@@ -10,6 +10,11 @@ data.ModMapLabels = {
 		{ key = "MapLabel_Willowbrook_Bastion",  x = 9100,  y = 9885,  type = "Town", scale = 4.5 },
 		{ key = "MapLabel_WreckingYardWillowbrook_Bastion",	x = 8790,  y = 9635, type = "POI", scale = 0.3 },
 	},
+	---Willowbrook Bastion![柳溪镇2026]---(3479667649)---
+	["\\Willowbrook Bastion! 2"] = {
+		{ key = "MapLabel_Willowbrook_Bastion",  x = 9100,  y = 9885,  type = "Town", scale = 4.5 },
+		{ key = "MapLabel_WreckingYardWillowbrook_Bastion",	x = 8790,  y = 9635, type = "POI", scale = 0.3 },
+	},
 	---Asakusa lake town[浅草湖镇]---(3482962418)---
 	["\\Asakusa lake town"] = {
 		{ key = "MapLabel_ASAKUSALAKE",          x = 10785, y = 11595, type = "Town" },
@@ -52,6 +57,10 @@ data.ModMapLabels = {
 	["\\42Grapeseed"] = {
 		{ key = "MapLabel_Grapeseed",            x = 6835,  y = 11204, type = "Town" },
 	},
+	---New Hartburg[新哈特堡]---(3741334453)---
+	["\\newhartburg"] = {
+		{ key = "MapLabel_newhartburg",            x = 6795,  y = 11435, type = "Town" },
+	},
 	---Fairhaven[费尔黑文]---(3533512793)---
 	["\\fairhavenmap"] = {
 		{ key = "MapLabel_Fairhaven",            x = 10652, y = 13347, type = "Town" },
@@ -74,7 +83,7 @@ data.ModMapLabels = {
 	},
 	---White Forest[白森林]---(3519054686)---
 	["\\linzimod"] = {
-		{ key = "MapLabel_WhiteForest",          x = 9605,  y = 11369, type = "Town" },
+		{ key = "MapLabel_WhiteForest",          x = 9305,  y = 11369, type = "Town" },
 	},
 	---Little Township[小马驹镇]---(3477336014)---
 	["\\LittleTownshipB42"] = {
@@ -334,7 +343,7 @@ data.ModMapLabels = {
 	},
 	---White forest ridge[白森岭]---(3659221974)---
 	["\\White_forest_ridge"] = {
-		{ key = "MapLabel_WhiteForestRidge",          x = 9605,  y = 12200, type = "Town" },
+		{ key = "MapLabel_WhiteForestRidge",          x = 9305,  y = 12200, type = "Town" },
 	},
 	---Delta-Creek-Munitions[德尔塔河弹药工厂]---(3665994726)---
     ["\\Delta-Creek-Munitions"] = {
@@ -367,6 +376,93 @@ data.ModMapLabels = {
 	---Lab Road[生化研究所道路拓展]---(3649120915)---
     ["\\LAB Road"] = {
         {key = "MapLabel_LABRoad",    x = 6107,y = 12487, type = "Town", scale = 2.0 },
-    }
+    },
+    ---Chinatown B42 version[唐人街 B42版本]---(3703704021)---
+    ["\\Chinatown B42 version"] = {
+        {key = "MapLabel_Chinatown",    x = 11254,y = 9002, type = "Town", scale = 3.0 },
+    },
+    ---Chinatown Expansion B42 version[唐人街扩展 B42版本]---(3703704638)---
+    ["\\Chinatown Expansion B42 version"] = {
+        {key = "MapLabel_ChinatownExpansion",    x = 10948,y = 8762, type = "Town", scale = 3.0 },
+    },
+    ---Chinatown Expansion B42 version[唐人街扩展 B42版本 无道路阻挡版]---(3703704638)---
+    ["\\Chinatown Expansion B42 version (Less Traffic Jam)"] = {
+        {key = "MapLabel_ChinatownExpansion",    x = 10948,y = 8762, type = "Town", scale = 3.0 },
+    },
+    ---VaultTec B42 version[辐射-避难所 B42版本]---(3697082724)---
+    ["\\VaultTec B42 version"] = {
+        {key = "MapLabel_VaultTecRosewood",    x = 6177,y = 10657, type = "Town", scale = 2.0 },
+        {key = "MapLabel_VaultTecMuldraugh",    x = 12342,y = 9151, type = "Town", scale = 2.0 },
+        {key = "MapLabel_VaultTecLouisville",    x = 14565,y = 2847, type = "Town", scale = 2.0 },
+    },
+    ---Crossroads Checkpoint B42[十字路口检查点]---(3703704638)---
+    ["\\Crossroads-Checkpoint"] = {
+        {key = "MapLabel_CrossroadsCheckpoint",    x = 11705,y = 8192, type = "Town", scale = 3.0 },
+    },
+    ---Muldraugh-Military checkpoint -Overpass (B42)[马尔德劳军事检查点]---(3677600363)---
+    ["\\Muldraugh-Checkpoint"] = {
+        {key = "MapLabel_MuldraughCheckpoint",    x = 10612,y = 10946, type = "Town", scale = 3.0 },
+    },
+    ---Haven Fall - 归来之地，终陨成墟 [B42][归来之地，终陨成墟]---(3728357493)---
+    ["\\HavenFall"] = {
+        {key = "MapLabel_HavenFall",    x = 4526,y = 9066, type = "Town" },
+    },
+    ---LV International Airport [B41/B42][路易斯维尔国际机场]---(3728357493)---
+    ["\\SimonMDLVInternationalAirport"] = {
+        {key = "MapLabel_LVInternationalAirport",    x = 13170,y = 4551, type = "Town", scale = 3.0  },
+    },
+	---Begonia_Town[海棠镇]---(3736155379)---
+	["\\Begonia_Town"] = {
+		{ key = "MapLabel_BegoniaTown",      x = 11990,  y = 7650,  type = "Town", scale = 5 },
+	},
+	---Chestown[切斯顿]---(2840889213)---
+    ["\\Chestown"] = {
+        {key = "MapLabel_Chestown",    x = 4682,y = 6730, type = "Town", scale = 2.3 },
+    },
+	---Macon[梅肯]---(3701164856)---
+    ["\\Macon"] = {
+        {key = "MapLabel_Macon",    x = 4030,y = 6790, type = "Town", scale = 2.3 },
+    },
+	---Cedar Hill[雪松山]---(2915656059)---
+    ["\\CedarHill"] = {
+        {key = "MapLabel_CedarHill",    x = 4965,  y = 6395,  type = "Town", scale = 4.0 },
+    },
+	---Sunset Lake Town[落日湖]---(3752069346)---
+	["\\Sunset Lake Town B42 version"] = {
+		{ key = "MapLabel_SunsetLakeTown",          x = 9880,  y = 11369, type = "Town" },
+	},
+    ---Greenport, KY (B42)[格林波特]---(3747595202)---
+    ["\\GreenportB42"] = {
+        {key = "MapLabel_Greenport",    x = 8390,y = 7627, type = "Town", scale = 3.0 },
+    },
+    ---Clover Lake[四叶草湖畔农庄&小屋]---(3747595202)---
+    ["\\Clover Lake"] = {
+        {key = "MapLabel_CloverLake",    x = 9750,y = 9376, type = "Town", scale = 2.0 },
+    },
+    ---Nekomata Ridge[猫又岭]---(3782173659)---
+    ["\\Nekomata Ridge"] = {
+        {key = "MapLabel_NekomataRidge",    x = 12539,y = 8840, type = "Town", scale = 5 },
+    },
+    ---Nellis Air Force Base[内利斯空军基地]---(3783433804)---
+    ["\\NellisAFB"] = {
+        {key = "MapLabel_NellisAFB",    x = 11097,y = 14454, type = "Town", scale = 4 },
+    },
+	---Xixi's Serene Cottage[汐汐的静谧之所]---(3685508479)---
+    ["\\Xixi's Serene Cottage"] = {
+        {key = "MapLabel_Xixi",    x = 7631,y = 8411, type = "Town", scale = 2.0 },
+    },
+    ---WheatfieldTown[麦田镇]---(3835967037)---
+    ["\\WheatfieldTown"] = {
+        {key = "MapLabel_WheatfieldTown", x = 8220, y = 9409, type = "Town"},
+    },
+    ---Big Bear Lake[大熊湖]---(3816175183)---
+    ["\\bigbearlake42"] = {
+        { key = "MapLabel_BigBearLake", x = 4800, y = 7800, type = "Town", scale = 5.5 },
+    },
+
+    ---Rabbit Hash, KY[兔杂镇]---(2815966702)---
+    ["\\RabbitHashKY"] = {
+        { key = "MapLabel_RabbitHash", x = 9344, y = 7424, type = "Town", scale = 3.5 },
+    },
 }
 return data

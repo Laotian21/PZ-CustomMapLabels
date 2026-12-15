@@ -1,0 +1,146 @@
+# 社区矢量标签包生态与交互式框选导出方案（可行性调研与架构设计）
+
+> 本文档基于对 Project Zomboid Build 42（`projectzomboid.jar` 与官方 Lua 源码）的逐项实证调研整理，作为 `v3-dev` 后续演进的核心技术蓝本。
+
+---
+
+## 一、方案总览与定位
+
+在 v3.0 地图名称标签框架基础上，将 `CustomMapLabels` 进一步演进为 **「社区矢量标注包生态（Vector Label Packs）」**，覆盖完整闭环：
+
+1. **作者 / 高玩侧**：在游戏世界地图上通过 **矩形框选 / 多边形钢笔工具 / 按模组自动圈选** 提取自己手绘的文字与图标标记，一键导出为轻量 JSON 标签包或剪贴板分享口令；
+2. **玩家侧**：既可通过工坊子模组、也可将 `.json` 文件直接放入 `Zomboid/Lua/CustomMapLabels/packs/` 或从剪贴板导入，默认关闭、按包/按城镇（子区域）自由勾选并**即时热加载**；
+3. **地图交互侧**：支持大地图城镇快捷开关图标、地名搜索与丝滑镜头跳转、场景模式一键切换，以及可选的探索/迷雾解锁模式。
+
+---
+
+## 二、为什么选择「矢量符号标签包」而非「PNG 整图贴图」
+
+对比 `ZhiziMaps`（通过 `styleAPI:newTextureLayer` 铺整张 PNG 攻略图并手工调 `x0/y0/x1/y1`、`dx/dy` 和高宽比 `AR`）：
+
+| 维度 | PNG 纹理贴图方案 | CML 矢量符号标签包方案 |
+|---|---|---|
+| 坐标精度 | 需逐图人工微调偏移与高宽比 | 直接记录真实世界坐标 `(x, y)`，天然零偏移 |
+| 清晰度与兼容性 | 放大变糊，遮挡底图、地图皮肤与迷雾 | 矢量无损清晰，完全透出底图并适配所有地图皮肤 |
+| 体积与分享 | 14 张 PNG 达数十 MB，无法口令分享 | 数百个文字+图标仅几十 KB JSON，支持剪贴板导入导出 |
+| 细粒度控制 | 焊死在整图内，无法单独开关或翻译 | 支持按包/按地区/按分类过滤、调字号倍率与多语言 |
+| 可借鉴亮点 | 大地图城镇中心快捷按钮（一点展开/收起）与读图解锁机制 | **直接吸收**：大地图快捷开关按钮 + 可选探索/读图解锁 |
+
+---
+
+## 三、B42 原生 API 可行性实证结论
+
+以下全部接口均已通过本机 B42 `projectzomboid.jar`（`javap`）及官方 Lua 源码核实，**100% 客户端原生可用**：
+
+| 能力需求 | 实证可用的 B42 原生 API | 结论与注意事项 |
+|---|---|---|
+| **无损抓取/回放手绘文字** | `WorldMapTextSymbolV2`: `isText()`, `getTranslatedText()`, `getUntranslatedText()`, `getLayerID()`, `addTranslatedText(text, layerID, x, y)`, `addUntranslatedText(key, layerID, x, y)` | **可行**。玩家手绘文字直接读 `getTranslatedText()`，回放用 `addTranslatedText` 无需强行绑定翻译键；设置 `setUserDefined(false)` 后不会与玩家手绘层冲突，也不怕「清除手绘涂鸦」误删。 |
+| **无损抓取/回放图标符号** | `WorldMapTextureSymbolV2`: `isTexture()`, `getSymbolID()`, `addTexture(symbolId, x, y)` + 全套 `x/y/r/g/b/a/scale/rotation/anchor/minZoom/maxZoom` | **可行**。可像素级 1:1 复刻高玩手绘的文字+图标混合标注图。 |
+| **第三方图标 Mod 缺失保护** | `MapSymbolDefinitions.getInstance():getSymbolById(symbolId)` | **可行**。加载图标前先校验 `~= nil`，缺失时安全跳过并记录到提示列表，绝不报错崩溃。 |
+| **自动扫描外部目录热加载** | `listFilesInZomboidLuaDirectory("CustomMapLabels/packs")` + `getFileReader(path, false)` + `getFileWriter(path, true, false)` | **可行**。无需手工维护索引文件，把 `.json` 丢进 `Zomboid/Lua/CustomMapLabels/packs/` 后点「扫描热重载」即可自动发现并加载。 |
+| **扫描其他模组目录** | `listFilesInModDirectory(modId, subDir)` + `getModFileReader(modId, path, false)` + `getModInfoByID(modId)` (`getId()`, `getName()`, `getWorkshopID()`) | **可行**。支持自动识别模组地图的 `modId`、`workshopId` 与第三方子模组自带的标签包。 |
+| **剪贴板双向导入导出** | `Clipboard.getClipboard()` / `Clipboard.setClipboard(str)` | **可行**。支持一键复制分享串与从剪贴板导入预览。 |
+| **矩形 & 多边形钢笔框选** | `ISWorldMap`: `uiToWorldX/Y`, `worldToUIX/Y`, `drawMapRect(bounds)`；`ISUIElement`: `drawLine2(x1, y1, x2, y2, a, r, g, b)` | **可行**。矩形支持 2.5D 斜视角透视绘制；多边形钢笔用 ~12 行射线法（Point-in-Polygon）判定包含关系，微秒级完成。 |
+| **框选实时高亮反馈** | `WorldMapBaseSymbolV2:renderOutline(r, g, b, a, thickness)` | **可行**。拖框或打点期间，落入选区的文字和图标可实时发光描边并统计数量。 |
+| **探索/迷雾解锁联动** | `WorldMapVisited.getInstance():isKnown(x, y)` / `isVisited(x, y)` | **可行**。可实现「仅在探索过或读过对应地图后显示隐藏地堡/物资点」硬核模式。 |
+| **视角丝滑跳转（不传送人物）** | `mapAPI:transitionTo(x, y, zoom)` | **可行**。可用于大地图地名搜索与快捷目录导航。 |
+
+### 关键架构决策：为什么外部包必须使用 JSON 而非 `.lua`
+1. **安全性**：通过轻量纯 Lua JSON 解析器（约 150 行标准 Lua 5.1）反序列化，绝不使用 `loadstring` 执行外部脚本，玩家导入网络分享包 100% 无代码注入风险。
+2. **UTF-8 中文无乱码**：实测证实 PZ 的 Kahlua2 编译器按单字节解析 `.lua` 源码字符串字面量会导致中文乱码；而 `getFileReader`（Java `BufferedReader`）与 `Clipboard.getClipboard()`（Java `String`）读取的是完整 UTF-8 字符串，解析 JSON 后传入 `addTranslatedText()` 中文 100% 正常渲染。
+
+---
+
+## 四、标签包 JSON 数据模型（草案 `schemaVersion = 1`）
+
+支持 **「总标签包 → 地区/城镇子分组 → 混合符号列表（text + texture）」** 两级默认关闭结构：
+
+```json
+{
+  "schemaVersion": 1,
+  "packId": "zhizi_b42_guide",
+  "name": { "en": "Zhizi B42 Annotated Guide", "cn": "无聊的栀子 B42 详尽标注包" },
+  "author": "无聊的栀子",
+  "version": "1.0.0",
+  "defaultEnabled": false,
+  "requiredSymbolIds": ["car", "gas", "gun", "medical"],
+  "regions": [
+    {
+      "id": "muldraugh",
+      "name": { "en": "Muldraugh", "cn": "马尔德劳" },
+      "defaultEnabled": false,
+      "scope": {
+        "type": "vanilla",
+        "modIds": [],
+        "workshopId": "",
+        "center": { "x": 10680, "y": 9850 }
+      },
+      "symbols": [
+        {
+          "kind": "text",
+          "text": "废车场",
+          "layerID": "text-note",
+          "x": 10760,
+          "y": 10485,
+          "r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0,
+          "scale": 0.65,
+          "rotation": 0.0,
+          "minZoom": 11.0,
+          "maxZoom": 24.0
+        },
+        {
+          "kind": "texture",
+          "symbolId": "car",
+          "x": 10760,
+          "y": 10510,
+          "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0,
+          "scale": 0.7,
+          "rotation": 0.0,
+          "minZoom": 11.0,
+          "maxZoom": 24.0
+        }
+      ]
+    }
+  ]
+}
+```
+
+- **归属规则**：
+  - `scope.type == "mod"`：只有当 `scope.modIds`（或兜底 `scope.workshopId`）对应地图模组已激活，且用户在管理器中勾选启用了该包/子分组时才渲染；
+  - `scope.type == "vanilla"`：玩家在管理器中按原版城镇/片区独立勾选启用。
+- **用户开关状态持久化**：保存在 `Zomboid/Lua/CustomMapLabels/pack_states.json`（格式 `{ "<packId>": { "enabled": true, "regions": { "<regionId>": true } } }`），跨存档保持偏好，卸载地图或取消勾选即刻清理零残留。
+
+---
+
+## 五、交互式范围框选导出器设计
+
+面向制作标注包的高玩与维护者，在世界地图内提供 3 种选区模式：
+
+1. **矩形框选（默认）**：鼠标左键拖拉矩形，支持 `Shift` 追加多个矩形、`Alt` 减去局部区域；覆盖 85%+ 规整城镇（如南北向长条形的马尔德劳）。
+2. **多边形钢笔工具（进阶）**：左键逐点打世界坐标锚点、`drawLine2` 实时连线预览、右键撤销上一个锚点、双击或回车闭合多边形；用于精准切割斜向道路、河岸或紧邻的模组地图边界。
+3. **按模组地图 cell 自动全选**：下拉选择某个已激活地图模组，自动按该模组 `worldmap.xml` 的 cell 范围选中全部手绘标注，免手动拉框。
+
+选区闭环：
+- 实时用 `sym:renderOutline(...)` 高亮所有命中符号，并统计 `X 个图标 + Y 个文字`；
+- 自动提取其中使用的所有 `symbolId` 并检测非原版图标依赖；
+- 弹出导出面板：填写包名、地区名、作者、归属（自动按选区中心反查模组地图或默认原版）→ 选择 **「保存到本地外部包（立即可用）」** 或 **「复制 JSON 到剪贴板」**。
+
+---
+
+## 六、分期实施路线
+
+| 阶段 | 核心交付物 | 依赖关系 |
+|---|---|---|
+| **P1：底层 JSON 与标签包核心** | 纯 Lua JSON 解析/序列化模块（`CML_Json.lua`）；`CML_PackManager.lua`（扫描 `Zomboid/Lua/CustomMapLabels/packs/` + `registerPack` API + `pack_states.json`）；`CML_Engine.lua` 扩展支持 `texture` 符号、`addTranslatedText` 与 `MapSymbolDefinitions` 缺失保护 | 无前置依赖，优先落地 |
+| **P2：游戏内标签包管理器 & 剪贴板导入** | 世界地图内弹窗 UI（按包/按地区勾选、默认关闭、一键热加载、显示缺失图标警告）；剪贴板导入预览弹窗；大地图城镇中心快捷展开/收起按钮（可选开关） | 依赖 P1 |
+| **P3：交互式框选导出工具** | 矩形框选（含 Shift/Alt 加减选）+ 多边形钢笔工具 + `renderOutline` 实时高亮 + 按模组 cell 自动归属与一键导出 | 依赖 P1、P2 |
+| **P4：进阶体验与联机扩展** | 地名搜索与 `transitionTo` 视角跳转侧边栏；场景预设切换条（探索/搜刮/纯净）；`WorldMapVisited` 迷雾解锁模式；B42 多人服主公共地标热下发 | 相互独立，可按需挑做 |
+
+---
+
+## 七、已知边界与风险控制
+
+1. **大量符号渲染性能**：单个大城标注包若超过 300~500 个符号，应为 `symbols` 合理设置 `minZoom`（如 `11.0+`），避免全图缩小时同时绘制过多图标拖慢帧率；可在导入/导出面板提供「一键套用推荐缩放阈值」选项。
+2. **剪贴板超大包处理**：几百个符号的紧凑 JSON 约 20~60 KB，`Clipboard` 可轻松承载；若单包达数千个符号，优先走 `Zomboid/Lua/CustomMapLabels/packs/*.json` 文件导入导出更稳妥。
+3. **非标图标 Mod 缺失**：加载阶段必须经过 `MapSymbolDefinitions.getInstance():getSymbolById(id)` 检查，不可假设所有玩家都装了同一套图标 Mod。
+4. **多人联机安全**：普通玩家导入的外部包仅写入本地客户端地图显示，不影响服务器；服主公告地标需校验管理员权限后由服务端下发。

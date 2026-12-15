@@ -1,0 +1,134 @@
+{
+  "UI_CML_PanelTitle": {
+    "en": "Custom Map Labels",
+    "cn": "自定义地图标签"
+  },
+  "UI_CML_SectionBasic": {
+    "en": "Basic Settings",
+    "cn": "基础开关"
+  },
+  "UI_CML_MasterSwitch_Text": {
+    "en": "Enable Custom Map Labels",
+    "cn": "启用自定义地图标签"
+  },
+  "UI_CML_MasterSwitch_Tooltip": {
+    "en": "Master switch. Disabling clears all managed map labels and restores rewritten vanilla labels immediately.",
+    "cn": "总开关。取消勾选后将立即移除本模组托管的所有地图标签，并还原被重写的原版地名。"
+  },
+  "UI_CML_EnableModLabels_Text": {
+    "en": "Show Mod Map Labels",
+    "cn": "显示模组地图标签"
+  },
+  "UI_CML_EnableModLabels_Tooltip": {
+    "en": "Display labels for currently activated map mods. Takes effect immediately after applying.",
+    "cn": "为当前已启用的地图模组显示自定义标签，点击应用后即时生效。"
+  },
+  "UI_CML_EnableVanillaRewrite_Text": {
+    "en": "Translate Vanilla Hardcoded Map Labels",
+    "cn": "汉化原版硬编码地图标签"
+  },
+  "UI_CML_EnableVanillaRewrite_Tooltip": {
+    "en": "Convert unlocalized vanilla landmark texts (prisons, lakes, malls, etc.) into translatable map labels.",
+    "cn": "将原版地图中硬编码的英文地名（监狱、湖泊、商场等）替换为可翻译的本地化标签；关闭后可恢复原文。"
+  },
+  "UI_CML_EnableVanillaExtra_Text": {
+    "en": "Show Extra Vanilla POI Labels",
+    "cn": "显示原版补充兴趣点标签"
+  },
+  "UI_CML_EnableVanillaExtra_Tooltip": {
+    "en": "Display additional community-curated vanilla labels such as storage units and wrecking yards.",
+    "cn": "显示原版地图的补充地点标签（如仓储单元、废车场等）。"
+  },
+  "UI_CML_SectionDisplay": {
+    "en": "Categories & Appearance",
+    "cn": "分类过滤与外观"
+  },
+  "UI_CML_CategoryFilter_Text": {
+    "en": "Visible Label Categories",
+    "cn": "显示的标签分类"
+  },
+  "UI_CML_CategoryFilter_Tooltip": {
+    "en": "Toggle specific label categories independently.",
+    "cn": "按分类独立控制各类地图标签的显示与隐藏。"
+  },
+  "UI_CML_Category_Town": {
+    "en": "Towns & Regions",
+    "cn": "城镇与大型区域"
+  },
+  "UI_CML_Category_POI": {
+    "en": "Points of Interest (POI)",
+    "cn": "兴趣点与地标 (POI)"
+  },
+  "UI_CML_Category_Building": {
+    "en": "Buildings & Facilities",
+    "cn": "建筑与设施"
+  },
+  "UI_CML_Category_Water": {
+    "en": "Lakes & Rivers",
+    "cn": "湖泊与河流"
+  },
+  "UI_CML_ScaleMultiplier_Text": {
+    "en": "Global Label Scale Multiplier",
+    "cn": "全局标签字号倍率"
+  },
+  "UI_CML_ScaleMultiplier_Tooltip": {
+    "en": "Multiply the font scale of all managed labels (0.5x to 2.0x) to adapt to different screen resolutions.",
+    "cn": "统一缩放所有托管标签的字体大小（0.5x 至 2.0x），方便适配 1080P / 2K / 4K 分辨率。"
+  },
+  "UI_CML_ColorMode_Text": {
+    "en": "Label Color Style",
+    "cn": "标签配色风格"
+  },
+  "UI_CML_ColorMode_Tooltip": {
+    "en": "Choose between Custom Map Labels preset colors or inheriting the active map layer style.",
+    "cn": "选择使用本模组的经典预设配色，或继承当前地图主题/图层的原生配色样式。"
+  },
+  "UI_CML_ColorMode_CML": {
+    "en": "CML Classic Colors",
+    "cn": "CML 经典配色"
+  },
+  "UI_CML_ColorMode_LayerDefault": {
+    "en": "Inherit Map Layer Style (Theme Friendly)",
+    "cn": "跟随地图图层样式（适配地图皮肤）"
+  },
+  "UI_CML_SectionTools": {
+    "en": "Maintainer & Debug Tools",
+    "cn": "维护与调试工具"
+  },
+  "UI_CML_DebugPicker_Text": {
+    "en": "Enable Map Right-Click Coordinate Picker",
+    "cn": "开启地图右键坐标采集工具"
+  },
+  "UI_CML_DebugPicker_Tooltip": {
+    "en": "Adds a [CML Debug] submenu when right-clicking the world map to copy label JSON templates and inspect nearby symbols.",
+    "cn": "在世界地图右键菜单中添加 [CML Debug] 选项，可一键复制坐标模板并查看附近已有地图符号信息。"
+  },
+  "UI_CML_ForceRefresh_Text": {
+    "en": "Refresh Map Labels Now",
+    "cn": "立即刷新地图标签"
+  },
+  "UI_CML_ForceRefresh_Tooltip": {
+    "en": "Force re-synchronization of all managed labels in the current game session.",
+    "cn": "强制重新同步当前存档中的全部托管地图标签。"
+  },
+  "UI_CML_Debug_MenuTitle": {
+    "en": "[CML Debug] Label Tools",
+    "cn": "[CML 调试] 标签采集工具"
+  },
+  "UI_CML_Debug_CopyJson": {
+    "en": "Copy JSON Label Template (x=%1, y=%2, zoom=%3)",
+    "cn": "复制 JSON 标签模板 (x=%1, y=%2, zoom=%3)"
+  },
+  "UI_CML_Debug_CopyLua": {
+    "en": "Copy Lua Register Snippet (x=%1, y=%2)",
+    "cn": "复制 Lua 注册片段 (x=%1, y=%2)"
+  },
+  "UI_CML_Debug_InspectNearby": {
+    "en": "Log Nearby Map Symbols to Console",
+    "cn": "在控制台输出附近地图符号信息"
+  },
+  "UI_CML_Debug_ForceSync": {
+    "en": "Force Resync All CML Labels",
+    "cn": "强制重载全部 CML 标签"
+  }
+}

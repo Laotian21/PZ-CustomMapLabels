@@ -1,0 +1,310 @@
+-- CustomMapLabels v3.0 — Registry & Public Extension API
+-- Third-party map mods can call CustomMapLabels.registerMod / registerTemplate / registerVanillaGroup / registerRewrite.
+
+local TemplatesData = require("generated/CML_TemplatesData")
+local ModLabelsData = require("generated/CML_ModLabelsData")
+local VanillaData = require("generated/CML_VanillaData")
+local VanillaRewritesData = require("generated/CML_VanillaRewritesData")
+
+CustomMapLabels = CustomMapLabels or {}
+local CML = CustomMapLabels
+
+CML.VERSION = "3.0.0"
+
+local Registry = {}
+Registry.templates = {}
+Registry.resolvedTemplates = {}
+Registry.mods = {}
+Registry.modsById = {}
+Registry.vanillaGroups = {}
+Registry.vanillaGroupsById = {}
+Registry.rewritesExact = {}
+Registry.rewritesNormalized = {}
+Registry.rewriteDefaultSource = {}
+Registry.rewriteKeys = {}
+
+function Registry.normalizeModId(modId)
+    if type(modId) ~= "string" then
+        return ""
+    end
+    return modId:gsub("[^%w]", ""):lower()
+end
+
+function Registry.trimLeadingSlash(modId)
+    if type(modId) ~= "string" then
+        return ""
+    end
+    return (modId:gsub("^\\+", ""))
+end
+
+function Registry.normalizeSourceText(text)
+    if type(text) ~= "string" then
+        return ""
+    end
+    local s = text:gsub("<[Bb][Rr]%s*/?>", " ")
+    s = s:gsub("%s+", " ")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    return s:lower()
+end
+
+function Registry.generateHeuristicKey(text)
+    if type(text) ~= "string" or text == "" then
+        return nil
+    end
+    local processed = text:gsub("<[Bb][Rr]%s*/?>", " ")
+    local sanitized = processed:gsub("[^%w%s]", ""):gsub("%s+", "")
+    if sanitized == "" then
+        return nil
+    end
+    return "MapLabel_" .. sanitized
+end
+
+local function notifyDirty()
+    if CML.markDirty then
+        CML.markDirty(false)
+    end
+end
+
+function Registry.registerTemplate(name, def)
+    if type(name) ~= "string" or name == "" or type(def) ~= "table" then
+        return false
+    end
+    Registry.templates[name] = def
+    Registry.resolvedTemplates = {}
+    notifyDirty()
+    return true
+end
+
+function Registry.resolveTemplate(name)
+    if type(name) ~= "string" or name == "" then
+        return nil
+    end
+    if Registry.resolvedTemplates[name] ~= nil then
+        return Registry.resolvedTemplates[name] or nil
+    end
+
+    local chain = {}
+    local visited = {}
+    local current = name
+    while current do
+        if visited[current] then
+            print("[CustomMapLabels] Warning: circular template inheritance at '" .. tostring(current) .. "'")
+            Registry.resolvedTemplates[name] = false
+            return nil
+        end
+        local tpl = Registry.templates[current]
+        if not tpl then
+            Registry.resolvedTemplates[name] = false
+            return nil
+        end
+        visited[current] = true
+        table.insert(chain, tpl)
+        current = tpl.inherits
+    end
+
+    local resolved = {}
+    for i = #chain, 1, -1 do
+        for k, v in pairs(chain[i]) do
+            if k ~= "inherits" then
+                resolved[k] = v
+            end
+        end
+    end
+
+    Registry.resolvedTemplates[name] = resolved
+    return resolved
+end
+
+function Registry.buildLabelProps(conciseLabel)
+    if type(conciseLabel) ~= "table" then
+        return nil
+    end
+    local tpl = Registry.resolveTemplate(conciseLabel.type or "POI")
+    local full = {}
+    if tpl then
+        for k, v in pairs(tpl) do
+            full[k] = v
+        end
+    end
+    for k, v in pairs(conciseLabel) do
+        full[k] = v
+    end
+    full.category = full.category or (tpl and tpl.category) or "POI"
+    return full
+end
+
+function Registry.registerMod(entry)
+    if type(entry) ~= "table" or type(entry.labels) ~= "table" then
+        return false
+    end
+
+    local modIds = {}
+    if type(entry.modIds) == "table" then
+        for _, id in ipairs(entry.modIds) do
+            if type(id) == "string" and id ~= "" then
+                table.insert(modIds, Registry.trimLeadingSlash(id))
+            end
+        end
+    elseif type(entry.modId) == "string" and entry.modId ~= "" then
+        table.insert(modIds, Registry.trimLeadingSlash(entry.modId))
+    end
+
+    if #modIds == 0 then
+        return false
+    end
+
+    local logicalId = entry.id or Registry.normalizeModId(modIds[1])
+    local normalizedEntry = {
+        id = logicalId,
+        workshopId = entry.workshopId,
+        modIds = modIds,
+        labels = entry.labels,
+    }
+
+    local existingIdx = Registry.modsById[logicalId]
+    if existingIdx then
+        Registry.mods[existingIdx] = normalizedEntry
+    else
+        table.insert(Registry.mods, normalizedEntry)
+        Registry.modsById[logicalId] = #Registry.mods
+    end
+
+    notifyDirty()
+    return true
+end
+
+function Registry.registerVanillaGroup(groupId, labels, defaultEnabled)
+    if type(groupId) ~= "string" or groupId == "" or type(labels) ~= "table" then
+        return false
+    end
+    local groupEntry = {
+        id = groupId,
+        defaultEnabled = defaultEnabled ~= false,
+        labels = labels,
+    }
+    local existingIdx = Registry.vanillaGroupsById[groupId]
+    if existingIdx then
+        Registry.vanillaGroups[existingIdx] = groupEntry
+    else
+        table.insert(Registry.vanillaGroups, groupEntry)
+        Registry.vanillaGroupsById[groupId] = #Registry.vanillaGroups
+    end
+    notifyDirty()
+    return true
+end
+
+function Registry.registerRewrite(sources, key)
+    if type(key) ~= "string" or key == "" then
+        return false
+    end
+    local sourceList = type(sources) == "table" and sources or { sources }
+    local registeredAny = false
+    for _, src in ipairs(sourceList) do
+        if type(src) == "string" and src ~= "" then
+            Registry.rewritesExact[src] = key
+            local norm = Registry.normalizeSourceText(src)
+            if norm ~= "" then
+                Registry.rewritesNormalized[norm] = key
+            end
+            if not Registry.rewriteDefaultSource[key] then
+                Registry.rewriteDefaultSource[key] = src
+            end
+            registeredAny = true
+        end
+    end
+    if registeredAny then
+        Registry.rewriteKeys[key] = true
+        notifyDirty()
+    end
+    return registeredAny
+end
+
+function Registry.findRewriteKey(rawText)
+    if type(rawText) ~= "string" or rawText == "" then
+        return nil
+    end
+
+    local exact = Registry.rewritesExact[rawText]
+    if exact then
+        return exact
+    end
+
+    local norm = Registry.normalizeSourceText(rawText)
+    local byNorm = Registry.rewritesNormalized[norm]
+    if byNorm then
+        return byNorm
+    end
+
+    -- Case-preserving fallback for third-party map mods with hardcoded English labels
+    local heuristic = Registry.generateHeuristicKey(rawText)
+    if heuristic and getTextOrNull and getTextOrNull(heuristic) then
+        return heuristic
+    end
+
+    return nil
+end
+
+function Registry.getDefaultSourceForRewrite(key)
+    return Registry.rewriteDefaultSource[key]
+end
+
+function Registry.isRewriteKey(key)
+    return Registry.rewriteKeys[key] == true
+end
+
+function Registry.getAllManagedKeys()
+    local exact = {}
+    local lower = {}
+
+    local function collect(labels)
+        for _, lbl in ipairs(labels) do
+            if type(lbl.key) == "string" and lbl.key ~= "" then
+                exact[lbl.key] = true
+                lower[lbl.key:lower()] = lbl.key
+            end
+        end
+    end
+
+    for _, modEntry in ipairs(Registry.mods) do
+        collect(modEntry.labels)
+    end
+    for _, grp in ipairs(Registry.vanillaGroups) do
+        collect(grp.labels)
+    end
+
+    return exact, lower
+end
+
+-- Bootstrap built-in generated datasets
+if type(TemplatesData) == "table" then
+    for name, def in pairs(TemplatesData) do
+        Registry.registerTemplate(name, def)
+    end
+end
+
+if type(ModLabelsData) == "table" then
+    for _, entry in ipairs(ModLabelsData) do
+        Registry.registerMod(entry)
+    end
+end
+
+if type(VanillaData) == "table" then
+    for _, grp in ipairs(VanillaData) do
+        Registry.registerVanillaGroup(grp.id, grp.labels, grp.defaultEnabled)
+    end
+end
+
+if type(VanillaRewritesData) == "table" then
+    for _, rw in ipairs(VanillaRewritesData) do
+        Registry.registerRewrite(rw.sources, rw.key)
+    end
+end
+
+-- Public API facade
+CML.Registry = Registry
+CML.registerTemplate = Registry.registerTemplate
+CML.registerMod = Registry.registerMod
+CML.registerVanillaGroup = Registry.registerVanillaGroup
+CML.registerRewrite = Registry.registerRewrite
+
+return Registry

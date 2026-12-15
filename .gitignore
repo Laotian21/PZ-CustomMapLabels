@@ -1,1 +1,12 @@
-overlap
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Local scratch / scraping assets
+overlap/

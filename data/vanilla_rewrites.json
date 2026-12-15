@@ -1,0 +1,426 @@
+[
+  {
+    "key": "MapLabel_BrandenburgDetentionCenter",
+    "sources": [
+      "Brandenburg<br>Detention<br>Center"
+    ],
+    "text": {
+      "en": "Brandenburg<br>Detention Center",
+      "cn": "勃兰登堡监狱"
+    }
+  },
+  {
+    "key": "MapLabel_BrightValleyTrailerPark",
+    "sources": [
+      "Bright Valley<br>Trailer Park"
+    ],
+    "text": {
+      "en": "Bright Valley<br>Trailer Park",
+      "cn": "光明谷拖车公园"
+    }
+  },
+  {
+    "key": "MapLabel_CampArthur",
+    "sources": [
+      "Camp Arthur"
+    ],
+    "text": {
+      "en": "Camp Arthur",
+      "cn": "亚瑟营地"
+    }
+  },
+  {
+    "key": "MapLabel_CampCamus",
+    "sources": [
+      "Camp Camus"
+    ],
+    "text": {
+      "en": "Camp Camus",
+      "cn": "卡慕营地"
+    }
+  },
+  {
+    "key": "MapLabel_CampFitzgerald",
+    "sources": [
+      "Camp Fitzgerald"
+    ],
+    "text": {
+      "en": "Camp Fitzgerald",
+      "cn": "菲茨杰拉德营地"
+    }
+  },
+  {
+    "key": "MapLabel_CardinalPlaza",
+    "sources": [
+      "Cardinal<br>Plaza"
+    ],
+    "text": {
+      "en": "Cardinal<br>Plaza",
+      "cn": "主教广场"
+    }
+  },
+  {
+    "key": "MapLabel_ChapelmountDowns",
+    "sources": [
+      "Chapelmount<br>Downs"
+    ],
+    "text": {
+      "en": "Chapelmount<br>Downs",
+      "cn": "圣堂山马场"
+    }
+  },
+  {
+    "key": "MapLabel_Coalfield",
+    "sources": [
+      "Coalfield"
+    ],
+    "text": {
+      "en": "Coalfield",
+      "cn": "煤田镇"
+    }
+  },
+  {
+    "key": "MapLabel_CrossroadsMall",
+    "sources": [
+      "Crossroads<br>Mall"
+    ],
+    "text": {
+      "en": "Crossroads<br>Mall",
+      "cn": "十字路口购物中心"
+    }
+  },
+  {
+    "key": "MapLabel_DARKWALLOWLAKE",
+    "sources": [
+      "DARK WALLOW LAKE"
+    ],
+    "text": {
+      "en": "DARK WALLOW LAKE",
+      "cn": "黑沼湖"
+    }
+  },
+  {
+    "key": "MapLabel_DEERHEADLAKE",
+    "sources": [
+      "DEERHEAD LAKE"
+    ],
+    "text": {
+      "en": "DEERHEAD LAKE",
+      "cn": "鹿首湖"
+    }
+  },
+  {
+    "key": "MapLabel_DOEVALLEYFOREST",
+    "sources": [
+      "DOE VALLEY FOREST"
+    ],
+    "text": {
+      "en": "DOE VALLEY FOREST",
+      "cn": "雌鹿谷森林"
+    }
+  },
+  {
+    "key": "MapLabel_DOEVALLEYLAKE",
+    "sources": [
+      "DOE VALLEY LAKE"
+    ],
+    "text": {
+      "en": "DOE VALLEY LAKE",
+      "cn": "雌鹿谷湖"
+    }
+  },
+  {
+    "key": "MapLabel_DixieTrailerPark",
+    "sources": [
+      "Dixie Trailer Park"
+    ],
+    "text": {
+      "en": "Dixie Trailer Park",
+      "cn": "迪克西拖车公园"
+    }
+  },
+  {
+    "key": "MapLabel_FossoilField",
+    "sources": [
+      "Fossoil<br>Field"
+    ],
+    "text": {
+      "en": "Fossoil<br>Field",
+      "cn": "福索球场"
+    }
+  },
+  {
+    "key": "MapLabel_GrandOhioMall",
+    "sources": [
+      "Grand<br>Ohio<br>Mall"
+    ],
+    "text": {
+      "en": "Grand<br>Ohio<br>Mall",
+      "cn": "俄亥俄购物中心"
+    }
+  },
+  {
+    "key": "MapLabel_HOGWALLOWFOREST",
+    "sources": [
+      "HOG WALLOW FOREST"
+    ],
+    "text": {
+      "en": "HOG WALLOW FOREST",
+      "cn": "猪洼林"
+    }
+  },
+  {
+    "key": "MapLabel_HavishamHotel",
+    "sources": [
+      "Havisham<br>Hotel"
+    ],
+    "text": {
+      "en": "Havisham<br>Hotel",
+      "cn": "哈维沙姆酒店"
+    }
+  },
+  {
+    "key": "MapLabel_IroquoisPark",
+    "sources": [
+      "Iroquois Park"
+    ],
+    "text": {
+      "en": "Iroquois Park",
+      "cn": "易洛魁公园"
+    }
+  },
+  {
+    "key": "MapLabel_IrvingtonSpeedway",
+    "sources": [
+      "Irvington Speedway"
+    ],
+    "text": {
+      "en": "Irvington Speedway",
+      "cn": "欧文顿Speedway赛道"
+    }
+  },
+  {
+    "key": "MapLabel_JEFFERSONFOREST",
+    "sources": [
+      "JEFFERSON<br>FOREST",
+      "JEFFERSON FOREST"
+    ],
+    "text": {
+      "en": "JEFFERSON<br>FOREST",
+      "cn": "杰弗逊森林"
+    }
+  },
+  {
+    "key": "MapLabel_KentuckyStatePrison",
+    "sources": [
+      "Kentucky State<br>Prison"
+    ],
+    "text": {
+      "en": "Kentucky State<br>Prison",
+      "cn": "肯塔基州立监狱"
+    }
+  },
+  {
+    "key": "MapLabel_KnoxBoundaryCamp",
+    "sources": [
+      "Knox Boundary Camp"
+    ],
+    "text": {
+      "en": "Knox Boundary Camp",
+      "cn": "诺克斯边检营地"
+    }
+  },
+  {
+    "key": "MapLabel_LouisvilleBruiserFactory",
+    "sources": [
+      "Louisville Bruiser<br>Factory"
+    ],
+    "text": {
+      "en": "Louisville Bruiser<br>Factory",
+      "cn": "路易斯维尔<br>布鲁瑟棒球工厂"
+    }
+  },
+  {
+    "key": "MapLabel_LouisvilleExpoCenter",
+    "sources": [
+      "Louisville<br>Expo Center",
+      "Louisville Expo Center"
+    ],
+    "text": {
+      "en": "Louisville<br>Expo Center",
+      "cn": "路易斯维尔<br>会展中心"
+    }
+  },
+  {
+    "key": "MapLabel_LouisvilleGeneralHospital",
+    "sources": [
+      "Louisville<br>General<br>Hospital"
+    ],
+    "text": {
+      "en": "Louisville<br>General<br>Hospital",
+      "cn": "路易斯维尔<br>综合医院"
+    }
+  },
+  {
+    "key": "MapLabel_LouisvilleInternationalAirport",
+    "sources": [
+      "Louisville International<br>Airport"
+    ],
+    "text": {
+      "en": "Louisville International<br>Airport",
+      "cn": "路易斯维尔国际机场"
+    }
+  },
+  {
+    "key": "MapLabel_LouisvilleStateUniversity",
+    "sources": [
+      "Louisville<br>State<br>University"
+    ],
+    "text": {
+      "en": "Louisville<br>State<br>University",
+      "cn": "路易斯维尔州立大学"
+    }
+  },
+  {
+    "key": "MapLabel_LouisvilleTrainStation",
+    "sources": [
+      "Louisville<BR>Train Station",
+      "Louisville<br>Train Station"
+    ],
+    "text": {
+      "en": "Louisville<BR>Train Stations",
+      "cn": "路易斯维尔火车站"
+    }
+  },
+  {
+    "key": "MapLabel_McCoysLogging",
+    "sources": [
+      "McCoy's Logging"
+    ],
+    "text": {
+      "en": "McCoy's Logging",
+      "cn": "麦考伊伐木公司"
+    }
+  },
+  {
+    "key": "MapLabel_MeadshireEstate",
+    "sources": [
+      "Meadshire<BR>Estate",
+      "Meadshire<br>Estate"
+    ],
+    "text": {
+      "en": "Meadshire<BR>Estate",
+      "cn": "米德希尔别墅区"
+    }
+  },
+  {
+    "key": "MapLabel_OtterPond",
+    "sources": [
+      "Otter Pond"
+    ],
+    "text": {
+      "en": "Otter Pond",
+      "cn": "水獭池塘"
+    }
+  },
+  {
+    "key": "MapLabel_PSDelilah",
+    "sources": [
+      "PS Delilah"
+    ],
+    "text": {
+      "en": "PS Delilah",
+      "cn": "迪莉娅号水上餐厅"
+    }
+  },
+  {
+    "key": "MapLabel_PondviewShoppingCenter",
+    "sources": [
+      "Pondview<br>Shopping<br>Center"
+    ],
+    "text": {
+      "en": "Pondview<br>Shopping<br>Center",
+      "cn": "邦德唯优购物中心"
+    }
+  },
+  {
+    "key": "MapLabel_PonyRoamO",
+    "sources": [
+      "Pony Roam-O"
+    ],
+    "text": {
+      "en": "Pony Roam-O",
+      "cn": "小马漫步马场"
+    }
+  },
+  {
+    "key": "MapLabel_ScenicGroveTrailerPark",
+    "sources": [
+      "Scenic Grove<br>Trailer Park"
+    ],
+    "text": {
+      "en": "Scenic Grove<br>Trailer Park",
+      "cn": "林景拖车公园"
+    }
+  },
+  {
+    "key": "MapLabel_StMichaelsCathedral",
+    "sources": [
+      "St. Michael's<br>Cathedral"
+    ],
+    "text": {
+      "en": "St. Michael's<br>Cathedral",
+      "cn": "圣米迦勒<br>大教堂"
+    }
+  },
+  {
+    "key": "MapLabel_StPeregrinHospital",
+    "sources": [
+      "St. Peregrin<br>Hospital"
+    ],
+    "text": {
+      "en": "St. Peregrin<br>Hospital",
+      "cn": "圣佩雷格林医院"
+    }
+  },
+  {
+    "key": "MapLabel_SunderlandHillsSanatorium",
+    "sources": [
+      "Sunderland Hills<br>Sanatorium"
+    ],
+    "text": {
+      "en": "Sunderland Hills<br>Sanatorium",
+      "cn": "桑德兰山疗养院"
+    }
+  },
+  {
+    "key": "MapLabel_Trainyard",
+    "sources": [
+      "Trainyard"
+    ],
+    "text": {
+      "en": "Trainyard",
+      "cn": "铁路调度站"
+    }
+  },
+  {
+    "key": "MapLabel_WADSWORTHLAKE",
+    "sources": [
+      "WADSWORTH LAKE"
+    ],
+    "text": {
+      "en": "WADSWORTH LAKE",
+      "cn": "沃兹沃思湖"
+    }
+  },
+  {
+    "key": "MapLabel_WestMapleCountryClub",
+    "sources": [
+      "West Maple<br>Country Club"
+    ],
+    "text": {
+      "en": "West Maple<br>Country Club",
+      "cn": "西枫乡村俱乐部"
+    }
+  }
+]

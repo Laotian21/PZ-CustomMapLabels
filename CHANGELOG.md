@@ -139,3 +139,21 @@ fix:修复地图标签重复的问题
 - 为旧版中英文 TXT 补齐 23 个新标签，与 JSON 翻译保持一致。
 - 补齐英文版的切斯顿、内利斯空军基地和勃兰登堡监狱，修正马尔德劳消防局的键名大小写并去除重复项。
 - 修正十字路口检查站、路易斯维尔国际机场和四叶草湖畔农庄的工坊编号注释。
+
+---
+
+## Version 3.0.0 - 2026-12-15（架构全面重构）
+
+### 核心 Bug 修复
+- **修复 42 条原版硬编码地标汉化静默失效**：废弃破坏大小写的 `string.lower` 键生成逻辑，改用显式原版重写映射表（支持 `<br>`/`<BR>` 归一化）+ 保大小写启发式兜底，并支持关闭开关后无损还原原文。
+- **修复 `PZAPI.ModOptions:create` 参数顺序反转**：持久化 ID 固定为 `"CustomMapLabels"`，解决切换游戏语言导致玩家配置丢失的问题。
+- **修复选项改动无法即时生效与类型兜底隐患**：补齐 `options.apply()` 回调与统一安全读取接口，点击应用即刻刷新地图标签，无需重进存档。
+- **修复中途卸载地图模组产生“幽灵残留标签”**：同步引擎改为全量托管键清理，并新增位置+键去重逻辑杜绝重影。
+- **移除 `OnGameStart` 强行弹窗 Hack**：改为 Hook `ISWorldMap:initDataAndStyle` 与 `ShowWorldMap` 实现零闪屏延迟注入，并在切存档时重置会话状态。
+
+### 架构与功能升级
+- **模块化运行时框架**：拆分为 `CML_Registry`、`CML_Options`、`CML_Engine`、`CML_Hooks`、`CML_DebugTool` 五大客户端模块，开放第三方注册 API（`CustomMapLabels.registerMod` / `registerTemplate` / `registerVanillaGroup` / `registerRewrite`），支持多级模板继承与 `modIds` 别名数组。
+- **全新 ModOptions 面板**：新增原版汉化独立开关、分类过滤（城镇 / POI / 建筑 / 水系）、全局字号倍率（0.5x~2.0x）、地图图层配色继承模式及手动刷新按钮。
+- **内置维护者右键踩点工具**：支持在世界地图右键一键复制 JSON/Lua 标签模板与控制台检视附近地图符号。
+- **SSOT 单一数据源与自动化构建**：数据全部迁入 `data/*.json`，由 `tools/validate.py` 与 `tools/build.py` 自动生成 Lua 数据、新版 B42 `.json` 翻译及双语创意工坊目录文档，新增 GitHub Actions CI 与 Python/Lua 双重自动化测试。
+- **仓库瘦身**：全面切向新版 B42 JSON 翻译（移除旧版 `.txt`），清理冗余顶层 `mod.info`、空 `common/` 目录及 `overlap/` 历史素材目录。

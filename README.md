@@ -4,6 +4,15 @@
 
 一个为《僵尸毁灭工程》模组地图标签提供可高度自定义功能的模组。它能够动态检测已激活的地图模组，并为其在游戏内地图上显示自定义的、美观的标签。
 
+> [!NOTE]
+> **v3.0 架构重构开发分支：[`v3-dev`](https://github.com/Laotian21/PZ-CustomMapLabels/tree/v3-dev)**
+>
+> 当前 `main` 分支保持与 Steam 创意工坊 2.8 同步的稳定版。下一代 v3.0 重构正在 [`v3-dev`](https://github.com/Laotian21/PZ-CustomMapLabels/tree/v3-dev) 分支推进，主要变化包括：
+> - **模块化运行时重写**：拆分为 `CML_Registry` / `CML_Options` / `CML_Engine` / `CML_Hooks` / `CML_DebugTool`，实现零闪屏延迟注入、卸载模组零残留，并开放第三方地图扩展注册 API；
+> - **修复核心 Bug**：修复 42 处原版硬编码地标汉化失效（支持关闭还原）、`ModOptions` 持久化 ID 错位与改动即时生效；
+> - **全新选项与调试工具**：支持分类过滤（城镇 / POI / 建筑 / 水系）、全局字号倍率、跟随地图图层配色及世界地图右键坐标采集；
+> - **SSOT 单一数据源流水线**：全部标签与翻译迁入 `data/*.json`，通过 `tools/build.py` 一键校验并生成 Lua 数据、新版 B42 JSON 翻译与工坊目录（详见该分支下的 `docs/DATA_GUIDE.md`）。
+
 ---
 
 ## 📥 安装

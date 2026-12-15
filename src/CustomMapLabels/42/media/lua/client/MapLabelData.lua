@@ -395,7 +395,7 @@ data.ModMapLabels = {
         {key = "MapLabel_VaultTecMuldraugh",    x = 12342,y = 9151, type = "Town", scale = 2.0 },
         {key = "MapLabel_VaultTecLouisville",    x = 14565,y = 2847, type = "Town", scale = 2.0 },
     },
-    ---Crossroads Checkpoint B42[十字路口检查点]---(3703704638)---
+    ---Crossroads Checkpoint B42[十字路口检查点]---(3686455777)---
     ["\\Crossroads-Checkpoint"] = {
         {key = "MapLabel_CrossroadsCheckpoint",    x = 11705,y = 8192, type = "Town", scale = 3.0 },
     },
@@ -407,7 +407,7 @@ data.ModMapLabels = {
     ["\\HavenFall"] = {
         {key = "MapLabel_HavenFall",    x = 4526,y = 9066, type = "Town" },
     },
-    ---LV International Airport [B41/B42][路易斯维尔国际机场]---(3728357493)---
+    ---LV International Airport [B41/B42][路易斯维尔国际机场]---(3045726312)---
     ["\\SimonMDLVInternationalAirport"] = {
         {key = "MapLabel_LVInternationalAirport",    x = 13170,y = 4551, type = "Town", scale = 3.0  },
     },
@@ -435,7 +435,7 @@ data.ModMapLabels = {
     ["\\GreenportB42"] = {
         {key = "MapLabel_Greenport",    x = 8390,y = 7627, type = "Town", scale = 3.0 },
     },
-    ---Clover Lake[四叶草湖畔农庄&小屋]---(3747595202)---
+    ---Clover Lake[四叶草湖畔农庄&小屋]---(3759558202)---
     ["\\Clover Lake"] = {
         {key = "MapLabel_CloverLake",    x = 9750,y = 9376, type = "Town", scale = 2.0 },
     },

@@ -36,7 +36,7 @@
 │   ├── test_pipeline.py         # 校验/构建/打包规范单元测试
 │   ├── test_runtime.lua         # Lua 5.1 & Kahlua2 双引擎 10 场景运行时测试
 │   └── KahluaRunner.java        # 使用本机 PZ 自带 Kahlua2 VM 运行测试的启动器
-├── docs/                        # 自动生成的创意工坊中英描述文档
+├── docs/                        # 自动生成的工坊描述 + 维护指南 (DATA_GUIDE.md) + 路线图 (ROADMAP.md)
 └── src/CustomMapLabels/         # 可直接发布到 Steam Workshop 的纯净模组目录
     └── 42/media/lua/
         ├── client/              # 5 个核心运行时模块 + generated/ 自动生成数据

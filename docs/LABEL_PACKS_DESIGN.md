@@ -36,7 +36,7 @@
 |---|---|---|
 | **无损抓取/回放手绘文字** | `WorldMapTextSymbolV2`: `isText()`, `getTranslatedText()`, `getUntranslatedText()`, `getLayerID()`, `addTranslatedText(text, layerID, x, y)`, `addUntranslatedText(key, layerID, x, y)` | **可行**。玩家手绘文字直接读 `getTranslatedText()`，回放用 `addTranslatedText` 无需强行绑定翻译键；设置 `setUserDefined(false)` 后不会与玩家手绘层冲突，也不怕「清除手绘涂鸦」误删。 |
 | **无损抓取/回放图标符号** | `WorldMapTextureSymbolV2`: `isTexture()`, `getSymbolID()`, `addTexture(symbolId, x, y)` + 全套 `x/y/r/g/b/a/scale/rotation/anchor/minZoom/maxZoom` | **可行**。可像素级 1:1 复刻高玩手绘的文字+图标混合标注图。 |
-| **第三方图标 Mod 缺失保护** | `MapSymbolDefinitions.getInstance():getSymbolById(symbolId)` | **可行**。加载图标前先校验 `~= nil`，缺失时安全跳过并记录到提示列表，绝不报错崩溃。 |
+| **第三方图标 Mod 缺失保护与溯源** | `MapSymbolDefinitions.getInstance():getSymbolById(symbolId)` (`getTexturePath()`) + `getModFileReader` / `listFilesInModDirectory` + `getModInfoByID(modId)` | **可行**。加载前校验 `~= nil` 防崩溃；**导出时**可通过贴图路径反查（散图 PNG）+ Mod Lua 注册脚本检索（`.pack` 图集兜底）自动定位所属图标 Mod 的 `modId`、`name` 与 `workshopId` 写入包元信息，玩家缺失时直接展示需安装的工坊 ID 并支持一键复制链接。 |
 | **自动扫描外部目录热加载** | `listFilesInZomboidLuaDirectory("CustomMapLabels/packs")` + `getFileReader(path, false)` + `getFileWriter(path, true, false)` | **可行**。无需手工维护索引文件，把 `.json` 丢进 `Zomboid/Lua/CustomMapLabels/packs/` 后点「扫描热重载」即可自动发现并加载。 |
 | **扫描其他模组目录** | `listFilesInModDirectory(modId, subDir)` + `getModFileReader(modId, path, false)` + `getModInfoByID(modId)` (`getId()`, `getName()`, `getWorkshopID()`) | **可行**。支持自动识别模组地图的 `modId`、`workshopId` 与第三方子模组自带的标签包。 |
 | **剪贴板双向导入导出** | `Clipboard.getClipboard()` / `Clipboard.setClipboard(str)` | **可行**。支持一键复制分享串与从剪贴板导入预览。 |
@@ -63,7 +63,14 @@
   "author": "无聊的栀子",
   "version": "1.0.0",
   "defaultEnabled": false,
-  "requiredSymbolIds": ["car", "gas", "gun", "medical"],
+  "requiredIconMods": [
+    {
+      "modId": "ExtraMapSymbols",
+      "workshopId": "2701170568",
+      "name": "Extra Map Symbols",
+      "symbolIds": ["car", "gas", "gun", "medical"]
+    }
+  ],
   "regions": [
     {
       "id": "muldraugh",

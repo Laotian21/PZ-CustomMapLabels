@@ -51,6 +51,13 @@ local function isMaskedIlliterateText(s)
     return s:find("^[%?%s]+$") ~= nil and s:find("%?") ~= nil
 end
 
+-- Public pre-check so P1b / callers can reject known untrackable text before creating a symbol.
+function Tracker.isTrackableText(s)
+    if type(s) ~= "string" or s == "" then
+        return false
+    end
+    return not isMaskedIlliterateText(s)
+end
 -- Fail-closed protection check:
 -- If isUserDefined() or isShared() throws, is missing, or returns anything other than false,
 -- treat the symbol as protected and NEVER delete it.
@@ -227,9 +234,31 @@ function Tracker:ensureApi(symAPI)
     return true
 end
 
+-- Remove an exact newly created symbol (scanned top-down) when claim() fails before tracking.
+local function removeJustCreatedSymbol(symAPI, sym)
+    local okCount, total = safeCall(symAPI, "getSymbolCount")
+    if not okCount or type(total) ~= "number" then
+        return false
+    end
+    for i = total - 1, 0, -1 do
+        local okSym, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
+        if okSym and cur == sym then
+            if Tracker.isProtectedSymbol(cur) then
+                return false
+            end
+            local rmOk = pcall(function() symAPI:removeSymbolByIndex(i) end)
+            return rmOk == true
+        end
+    end
+    return false
+end
+
 -- Phase 1 immediately after creating a symbol:
 -- ONLY place allowed to call setUserDefined(false). Verifies the flag actually cleared
--- and captures the immutable baseFingerprint. Returns (rec, nil) or (nil, err).
+-- and captures the immutable baseFingerprint.
+-- If baseFingerprint fails (e.g. Illiterate masked text "?"), safely removes the just-created
+-- non-protected symbol so failed claims never leak orphan symbols (B1).
+-- Returns (rec, nil) or (nil, err).
 function Tracker:claim(symAPI, sym, meta)
     if not symAPI or not sym then
         return nil, "invalid symAPI or symbol"
@@ -252,7 +281,8 @@ function Tracker:claim(symAPI, sym, meta)
 
     local baseFp, baseOk = Tracker.buildBaseFingerprint(sym)
     if not baseOk or not baseFp then
-        return nil, "failed to build reliable base fingerprint on claim"
+        removeJustCreatedSymbol(symAPI, sym)
+        return nil, "failed to build reliable base fingerprint on claim (reverted just-created symbol)"
     end
 
     local fullFp, fullOk = Tracker.buildFingerprint(sym)
@@ -267,6 +297,7 @@ function Tracker:claim(symAPI, sym, meta)
         uid = m.uid or "",
         kind = m.kind or "",
         finalized = false,
+        pendingRollback = false,
         baseFingerprint = baseFp,
         baseReliable = true,
         fingerprint = fullOk and fullFp or nil,
@@ -277,6 +308,68 @@ function Tracker:claim(symAPI, sym, meta)
         self.count = self.count + 1
     end
     return rec, nil
+end
+
+-- Controlled creation helpers: pre-validate text trackability and bind creation + claim
+-- into one lifecycle so failed claims never leave orphaned symbols on the map (B1).
+function Tracker:createTranslatedText(symAPI, text, layerID, x, y, meta)
+    if not symAPI then
+        return nil, nil, "invalid symAPI"
+    end
+    if not Tracker.isTrackableText(text) then
+        return nil, nil, "text is untrackable (empty or masked '?')"
+    end
+    local okAdd, sym = pcall(function()
+        return symAPI:addTranslatedText(text, layerID, x, y)
+    end)
+    if not okAdd or not sym then
+        return nil, nil, "addTranslatedText failed: " .. tostring(sym)
+    end
+    local rec, err = self:claim(symAPI, sym, meta)
+    if not rec then
+        return nil, nil, err
+    end
+    return sym, rec, nil
+end
+
+function Tracker:createUntranslatedText(symAPI, key, layerID, x, y, meta)
+    if not symAPI then
+        return nil, nil, "invalid symAPI"
+    end
+    if not Tracker.isTrackableText(key) then
+        return nil, nil, "key is untrackable (empty or masked '?')"
+    end
+    local okAdd, sym = pcall(function()
+        return symAPI:addUntranslatedText(key, layerID, x, y)
+    end)
+    if not okAdd or not sym then
+        return nil, nil, "addUntranslatedText failed: " .. tostring(sym)
+    end
+    local rec, err = self:claim(symAPI, sym, meta)
+    if not rec then
+        return nil, nil, err
+    end
+    return sym, rec, nil
+end
+
+function Tracker:createTexture(symAPI, symbolId, x, y, meta)
+    if not symAPI then
+        return nil, nil, "invalid symAPI"
+    end
+    if type(symbolId) ~= "string" or symbolId == "" then
+        return nil, nil, "invalid texture symbolId"
+    end
+    local okAdd, sym = pcall(function()
+        return symAPI:addTexture(symbolId, x, y)
+    end)
+    if not okAdd or not sym then
+        return nil, nil, "addTexture failed: " .. tostring(sym)
+    end
+    local rec, err = self:claim(symAPI, sym, meta)
+    if not rec then
+        return nil, nil, err
+    end
+    return sym, rec, nil
 end
 
 -- Phase 2 after symbol styling finishes:
@@ -353,7 +446,7 @@ local function matchesOwnedRecord(self, symAPI, sym, rec, allowUnfinalizedBase)
         local currentFp, okFp = Tracker.buildFingerprint(sym)
         return okFp and currentFp == rec.fingerprint
     end
-    if allowUnfinalizedBase then
+    if allowUnfinalizedBase or rec.pendingRollback then
         if not rec.baseReliable or not rec.baseFingerprint then
             return false
         end
@@ -409,7 +502,11 @@ local function rollbackBatch(self, symAPI, batchRecords)
             self:untrack(item.sym)
             removed = removed + 1
         else
-            -- Keep tracked for future retry!
+            -- Mark pendingRollback so subsequent cleanup() can safely retry using immutable baseFingerprint (B2)
+            local rec = batchRecords[item.sym]
+            if rec then
+                rec.pendingRollback = true
+            end
             failed = failed + 1
         end
     end
@@ -444,6 +541,33 @@ function Tracker:applyTransaction(symAPI, createFn)
             end
             return rec, err
         end,
+        createTranslatedText = function(text, layerID, x, y, meta)
+            local sym, rec, err = self:createTranslatedText(symAPI, text, layerID, x, y, meta)
+            if sym and rec then
+                batchRecords[sym] = rec
+            else
+                txError = txError or (err or "createTranslatedText failed")
+            end
+            return sym, rec, err
+        end,
+        createUntranslatedText = function(key, layerID, x, y, meta)
+            local sym, rec, err = self:createUntranslatedText(symAPI, key, layerID, x, y, meta)
+            if sym and rec then
+                batchRecords[sym] = rec
+            else
+                txError = txError or (err or "createUntranslatedText failed")
+            end
+            return sym, rec, err
+        end,
+        createTexture = function(symbolId, x, y, meta)
+            local sym, rec, err = self:createTexture(symAPI, symbolId, x, y, meta)
+            if sym and rec then
+                batchRecords[sym] = rec
+            else
+                txError = txError or (err or "createTexture failed")
+            end
+            return sym, rec, err
+        end,
         finalize = function(sym)
             local ok, err = self:finalize(symAPI, sym)
             if not ok then
@@ -455,26 +579,26 @@ function Tracker:applyTransaction(symAPI, createFn)
 
     local ok, res, err = pcall(createFn, tx)
     if not ok then
-        rollbackBatch(self, symAPI, batchRecords)
-        return false, tostring(res)
+        local _, rbFailed = rollbackBatch(self, symAPI, batchRecords)
+        return false, tostring(res), rbFailed
     end
     if txError then
-        rollbackBatch(self, symAPI, batchRecords)
-        return false, txError
+        local _, rbFailed = rollbackBatch(self, symAPI, batchRecords)
+        return false, txError, rbFailed
     end
     if res ~= true then
-        rollbackBatch(self, symAPI, batchRecords)
-        return false, err or "transaction callback did not return true"
+        local _, rbFailed = rollbackBatch(self, symAPI, batchRecords)
+        return false, err or "transaction callback did not return true", rbFailed
     end
 
     for sym, rec in pairs(batchRecords) do
         if self.owned[sym] ~= rec or not rec.finalized or not rec.reliable then
-            rollbackBatch(self, symAPI, batchRecords)
-            return false, "unfinalized or unreliable symbol in transaction"
+            local _, rbFailed = rollbackBatch(self, symAPI, batchRecords)
+            return false, "unfinalized or unreliable symbol in transaction", rbFailed
         end
     end
 
-    return true, nil
+    return true, nil, 0
 end
 
 -- Safe owned cleanup:

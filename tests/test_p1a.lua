@@ -1036,4 +1036,139 @@ runTest("11. P1a.2 repros: B1 pre-finalize reuse, B2 claim/finalize/remove throw
     end
 end)
 
-print("ALL " .. tostring(passed) .. " P1a.2 RUNTIME TESTS PASSED!")
+-- =========================================================================
+-- 12. P1a.3 Repros: B1 Claim Leak, B2 PendingRollback Retry, I1 ModStorage exists+nil
+-- =========================================================================
+
+runTest("12. P1a.3 repros: B1 zero orphan on failed claim, B2 pendingRollback retry, I1 ModStorage exists+nil", function()
+    -- --- B1: 3 consecutive failed transactions with "?" or Illiterate masked text leave 0 symbols! ---
+    do
+        local api = createRealisticB42SymbolsMock()
+        local tr = Tracker.new()
+        assertFalse(Tracker.isTrackableText("?"), "B1 isTrackableText rejects '?'")
+        assertTrue(Tracker.isTrackableText("SafeHouse"), "B1 isTrackableText accepts normal text")
+
+        -- Raw claim path (exact Codex repro)
+        for attempt = 1, 3 do
+            local okTx = tr:applyTransaction(api, function(tx)
+                local a = api:addTranslatedText("?", "text-note", 100, 100)
+                tx.claim(a, { packId = "p", regionId = "r", symbolId = "q" })
+                tx.finalize(a)
+                return true
+            end)
+            assertFalse(okTx, "B1 raw attempt #" .. tostring(attempt) .. " fails")
+            assertEq(api:getSymbolCount(), 0, "B1 raw attempt #" .. tostring(attempt) .. " leaves 0 symbols on map")
+            assertEq(tr:getCount(), 0, "B1 raw attempt #" .. tostring(attempt) .. " leaves 0 tracked")
+        end
+
+        -- Controlled creator path under simulated Illiterate trait masking normal text to "???"
+        local origAdd = api.addTranslatedText
+        api.addTranslatedText = function(self, text, layerID, x, y)
+            return origAdd(self, "?????????", layerID, x, y)
+        end
+        for attempt = 1, 3 do
+            local okTx = tr:applyTransaction(api, function(tx)
+                local sym = tx.createTranslatedText("SafeHouse", "text-note", 100, 100, { packId = "p", regionId = "r", symbolId = "s" })
+                if sym then
+                    sym:setScale(0.8)
+                    tx.finalize(sym)
+                end
+                return true
+            end)
+            assertFalse(okTx, "B1 illiterate attempt #" .. tostring(attempt) .. " fails")
+            assertEq(api:getSymbolCount(), 0, "B1 illiterate attempt #" .. tostring(attempt) .. " leaves 0 symbols")
+            assertEq(tr:getCount(), 0, "B1 illiterate attempt #" .. tostring(attempt) .. " leaves 0 tracked")
+        end
+    end
+
+    -- --- B2: Unfinalized symbol fails rollback remove -> retry cleanup() succeeds via pendingRollback ---
+    do
+        local api = createRealisticB42SymbolsMock()
+        local tr = Tracker.new()
+        local origRemove = api.removeSymbolByIndex
+        api.removeSymbolByIndex = function() error("temp remove failure") end
+
+        local okTx, _, rbFailed = tr:applyTransaction(api, function(tx)
+            local s = tx.createTexture("car", 150, 150, { packId = "p", regionId = "r", symbolId = "c" })
+            s:setScale(1.4)
+            -- Style error happens BEFORE tx.finalize(s)!
+            error("mid-styling failure")
+        end)
+        assertFalse(okTx, "B2 tx aborted")
+        assertEq(rbFailed, 1, "B2 reports 1 rollback failure")
+        assertEq(api:getSymbolCount(), 1, "B2 symbol still in api after temp remove fail")
+        assertEq(tr:getCount(), 1, "B2 record retained with pendingRollback=true")
+
+        -- Restore removeSymbolByIndex and retry cleanup()
+        api.removeSymbolByIndex = origRemove
+        local rem, _, reused, failed = tr:cleanup(api)
+        assertEq(rem, 1, "B2 retry cleanup removes pendingRollback unfinalized symbol")
+        assertEq(reused, 0, "B2 not misclassified as reused")
+        assertEq(failed, 0, "B2 0 failures on retry")
+        assertEq(api:getSymbolCount(), 0, "B2 map clean")
+        assertEq(tr:getCount(), 0, "B2 tracker empty")
+    end
+
+    -- --- I1: Real getModStorage() where exists()==true and reader()==nil (Java IOException) ---
+    do
+        Storage.resetBackend()
+        PackManager.reset()
+        local savedGetModStorage = _G.getModStorage
+        local function makeReader(str)
+            local lines = {}
+            for line in (str .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+            local i = 0
+            return {
+                readLine = function() i = i + 1; return lines[i] end,
+                close = function() end,
+            }
+        end
+
+        local disk = {
+            ["packs/x.json"] = assert(Json.encode(makeValidPack("x"))),
+            ["packs/y.json"] = assert(Json.encode(makeValidPack("y"))),
+            ["pack_states.json"] = '{"y":{"enabled":true,"source":"file","sourceId":"y.json","regions":{"muldraugh":true}}}',
+        }
+        local readerReturnsNil = true
+
+        _G.getModStorage = function()
+            return {
+                list = function(_, dir)
+                    local arr = { "x.json", "y.json" }
+                    return { size = function() return #arr end, get = function(_, idx) return arr[idx + 1] end }
+                end,
+                exists = function(_, path) return disk[path] ~= nil end,
+                reader = function(_, path)
+                    if path == "pack_states.json" and readerReturnsNil then
+                        return nil -- Simulates real B42 ModStorage.reader() catching IOException!
+                    end
+                    if disk[path] then return makeReader(disk[path]) end
+                    return nil
+                end,
+                writer = function(_, path)
+                    local buf = {}
+                    return {
+                        write = function(_, s) buf[#buf + 1] = s end,
+                        close = function() disk[path] = table.concat(buf) end,
+                    }
+                end,
+            }
+        end
+
+        assertTrue(PackManager.reload(), "I1 reload packs while ModStorage.reader returns nil")
+        assertEq(PackManager.getStatesLoadStatus(), "io_error", "I1 exists=true + reader=nil MUST be io_error")
+        assertFalse(PackManager.setPackEnabled("x", true), "I1 save blocked so disk Y is NOT overwritten")
+
+        readerReturnsNil = false
+        assertTrue(PackManager.reload(), "I1 reload recovers once ModStorage.reader works again")
+        assertEq(PackManager.getStatesLoadStatus(), "ok", "I1 recovered to ok")
+        assertTrue(PackManager.isPackEnabled("y"), "I1 original pack Y recovered intact")
+        assertTrue(PackManager.setPackEnabled("x", true), "I1 enabling X succeeds after recovery")
+        assertTrue(PackManager.isPackEnabled("x") and PackManager.isPackEnabled("y"), "I1 both X and Y preserved")
+
+        _G.getModStorage = savedGetModStorage
+        PackManager.reset()
+    end
+end)
+
+print("ALL " .. tostring(passed) .. " P1a.3 RUNTIME TESTS PASSED!")

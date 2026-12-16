@@ -311,11 +311,16 @@ local function readStatesRaw()
 
     local ms = resolveModStorage()
     if ms and ms.reader then
+        local knownToExist = false
         if ms.exists then
             local okEx, exists = pcall(function() return ms:exists(Storage.MOD_STORAGE_STATES_FILE) end)
-            if okEx and not exists then
+            if not okEx then
+                return nil, "ModStorage:exists(states) failed: " .. tostring(exists)
+            end
+            if not exists then
                 return nil, nil
             end
+            knownToExist = true
         end
         local ok, reader = pcall(function()
             return ms:reader(Storage.MOD_STORAGE_STATES_FILE)
@@ -324,6 +329,11 @@ local function readStatesRaw()
             return nil, "ModStorage:reader(states) failed: " .. tostring(reader)
         end
         if not reader then
+            -- Real B42 ModStorage.reader() catches IOException and returns Java null.
+            -- When exists() already confirmed the file is present, nil MUST be treated as io_error (I1).
+            if knownToExist then
+                return nil, "ModStorage:reader(states) returned nil for existing file (IOException)"
+            end
             return nil, nil
         end
         return readAllFromReader(reader, Schema.LIMITS.MAX_FILE_CHARS)

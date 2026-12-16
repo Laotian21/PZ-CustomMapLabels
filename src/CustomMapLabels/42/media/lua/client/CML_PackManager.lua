@@ -727,9 +727,316 @@ function PackManager.collectActiveSymbols(activatedInput)
     return out
 end
 
+-- =========================================================================
+-- P2: Missing Icon Mod Attribution, Pure Import Preview, Import, Delete & Quick Toggles
+-- =========================================================================
+
+local WORKSHOP_URL_PREFIX = "https://steamcommunity.com/sharedfiles/filedetails/?id="
+
+local function stripLeadingBom(text)
+    if type(text) ~= "string" then
+        return text
+    end
+    if Json.IS_UTF16_STRING then
+        if #text >= 1 and string.byte(text, 1) == 0xFEFF then
+            return string.sub(text, 2)
+        end
+    else
+        if #text >= 3
+            and string.byte(text, 1) == 0xEF
+            and string.byte(text, 2) == 0xBB
+            and string.byte(text, 3) == 0xBF
+        then
+            return string.sub(text, 4)
+        end
+    end
+    return text
+end
+
+function PackManager.resolveMissingIconMods(pack, missingIcons)
+    local out = {}
+    if type(pack) ~= "table" or type(missingIcons) ~= "table" or #missingIcons == 0 then
+        return out
+    end
+
+    local missingSet = {}
+    for _, sid in ipairs(missingIcons) do
+        missingSet[sid] = true
+    end
+
+    local attributed = {}
+    local reqMods = pack.requiredIconMods or {}
+    for _, req in ipairs(reqMods) do
+        local matched = {}
+        for _, sid in ipairs(req.symbolIds or {}) do
+            if missingSet[sid] then
+                matched[#matched + 1] = sid
+                attributed[sid] = true
+            end
+        end
+        if #matched > 0 then
+            table.sort(matched)
+            local wid = req.workshopId or ""
+            out[#out + 1] = {
+                modId = req.modId,
+                name = req.name or req.modId,
+                workshopId = wid,
+                url = (wid ~= "") and (WORKSHOP_URL_PREFIX .. wid) or "",
+                symbolIds = matched,
+            }
+        end
+    end
+
+    local unattributed = {}
+    for _, sid in ipairs(missingIcons) do
+        if not attributed[sid] then
+            unattributed[#unattributed + 1] = sid
+        end
+    end
+    if #unattributed > 0 then
+        table.sort(unattributed)
+        out[#out + 1] = {
+            modId = "",
+            name = "",
+            workshopId = "",
+            url = "",
+            symbolIds = unattributed,
+        }
+    end
+    return out
+end
+
+local function defaultIsIconDefined(symbolId)
+    if CML.Engine and type(CML.Engine.isTextureSymbolDefined) == "function" then
+        return CML.Engine.isTextureSymbolDefined(symbolId)
+    end
+    if not MapSymbolDefinitions then
+        return true -- Outside game without mock: do not falsely flag every icon
+    end
+    local ok, def = pcall(function()
+        local inst = MapSymbolDefinitions.getInstance()
+        return inst and inst:getSymbolById(symbolId) or nil
+    end)
+    return ok and def ~= nil
+end
+
+-- Pure read-only preview for clipboard / JSON import (mutates nothing on disk or in memory).
+function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
+    ensureStatesLoaded(false)
+    if type(rawJsonText) ~= "string" or rawJsonText:gsub("^%s+", ""):gsub("%s+$", "") == "" then
+        return { ok = false, err = "clipboard or JSON input is empty" }
+    end
+
+    local cleanText = stripLeadingBom(rawJsonText)
+    local decoded, decErr = Json.decode(cleanText, {
+        maxDepth = Schema.LIMITS.MAX_JSON_DEPTH,
+        maxLength = Schema.LIMITS.MAX_FILE_CHARS,
+    })
+    if not decoded then
+        return { ok = false, err = "JSON parse error: " .. tostring(decErr) }
+    end
+
+    local pack, valErr = Schema.validatePack(decoded)
+    if not pack then
+        return { ok = false, err = "Schema validation error: " .. tostring(valErr) }
+    end
+
+    local checkIcon = type(isIconDefinedFn) == "function" and isIconDefinedFn or defaultIsIconDefined
+    local textCount = 0
+    local textureCount = 0
+    local missingSet = {}
+    local missingIcons = {}
+
+    for _, reg in ipairs(pack.regions) do
+        for _, sym in ipairs(reg.symbols) do
+            if sym.kind == "text" then
+                textCount = textCount + 1
+            elseif sym.kind == "texture" then
+                textureCount = textureCount + 1
+                if not checkIcon(sym.symbolId) and not missingSet[sym.symbolId] then
+                    missingSet[sym.symbolId] = true
+                    missingIcons[#missingIcons + 1] = sym.symbolId
+                end
+            end
+        end
+    end
+    table.sort(missingIcons)
+
+    local conflictType = "none"
+    local existingFilename = nil
+    local existingCount = 0
+
+    local existing = mergedById[pack.packId]
+    if existing then
+        if existing.source == "api" then
+            conflictType = "api_conflict"
+        else
+            conflictType = "overwrite_file"
+            existingFilename = existing.sourceId
+            existingCount = existing.pack.symbolCount
+        end
+    end
+
+    local projectedTotal = currentTotalSymbols(nil) - existingCount + pack.symbolCount
+    local overBudget = projectedTotal > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET
+
+    return {
+        ok = true,
+        err = nil,
+        pack = deepCopy(pack),
+        packId = pack.packId,
+        name = deepCopy(pack.name),
+        author = pack.author,
+        version = pack.version,
+        regionCount = #pack.regions,
+        symbolCount = pack.symbolCount,
+        textCount = textCount,
+        textureCount = textureCount,
+        missingIcons = missingIcons,
+        missingIconMods = PackManager.resolveMissingIconMods(pack, missingIcons),
+        conflictType = conflictType,
+        existingFilename = existingFilename,
+        overBudget = overBudget,
+        projectedTotal = projectedTotal,
+    }
+end
+
+local function chooseImportFilename(packId)
+    local baseName, err = Storage.sanitizePackFilename(packId)
+    if not baseName then
+        return nil, err
+    end
+    if not fileEntriesByName[baseName] then
+        return baseName, nil
+    end
+    for i = 2, 99 do
+        local cand = Storage.sanitizePackFilename(packId, "_" .. tostring(i))
+        if cand and not fileEntriesByName[cand] then
+            return cand, nil
+        end
+    end
+    return nil, "could not allocate unused filename for packId '" .. tostring(packId) .. "'"
+end
+
+-- Persist validated JSON to ModStorage/packs/ and reload atomically.
+-- Newly imported external packs remain default-off per security contract.
+function PackManager.importFromJson(rawJsonText, opts)
+    opts = opts or {}
+    local preview = PackManager.previewJsonImport(rawJsonText, opts.isIconDefinedFn)
+    if not preview.ok then
+        return false, preview.err, preview
+    end
+    if preview.conflictType == "api_conflict" then
+        return false, "packId '" .. preview.packId .. "' is owned by a Mod API pack and cannot be overwritten", preview
+    end
+    if preview.conflictType == "overwrite_file" and not opts.allowOverwrite then
+        return false, "packId '" .. preview.packId .. "' already exists (pass allowOverwrite=true to update)", preview
+    end
+    if preview.overBudget then
+        return false, "importing pack would exceed total symbol budget (" .. tostring(preview.projectedTotal) .. " > " .. tostring(Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET) .. ")", preview
+    end
+
+    local targetFilename = preview.existingFilename
+    if not targetFilename then
+        local chosen, fErr = chooseImportFilename(preview.packId)
+        if not chosen then
+            return false, fErr, preview
+        end
+        targetFilename = chosen
+    end
+
+    local cleanText = stripLeadingBom(rawJsonText)
+    local wOk, wErr = Storage.writePack(targetFilename, cleanText)
+    if not wOk then
+        return false, wErr, preview
+    end
+
+    local reloadOk, reloadErr = PackManager.reload()
+    if not reloadOk and not mergedById[preview.packId] then
+        return false, reloadErr or "pack saved but failed to reload", preview
+    end
+
+    return true, nil, preview, targetFilename
+end
+
+function PackManager.deleteFilePack(packId)
+    ensureStatesLoaded(false)
+    local entry = mergedById[packId]
+    if not entry then
+        return false, "unknown packId: " .. tostring(packId)
+    end
+    if entry.source ~= "file" then
+        return false, "cannot delete non-file pack '" .. tostring(packId) .. "'"
+    end
+    local delOk, delErr = Storage.deletePack(entry.sourceId)
+    if not delOk then
+        return false, delErr
+    end
+    PackManager.reload()
+    return true, nil
+end
+
+-- Returns regions that have a world center point and match active mods (for on-map quick-toggle pins).
+function PackManager.getQuickToggleRegions(activatedInput)
+    ensureStatesLoaded(false)
+    local index = ModIndex.ensureIndex(activatedInput)
+    local out = {}
+
+    for i = 1, #orderedPackIds do
+        local pid = orderedPackIds[i]
+        local entry = mergedById[pid]
+        if entry then
+            local pEnabled = PackManager.isPackEnabled(pid)
+            for _, reg in ipairs(entry.pack.regions) do
+                if reg.scope and reg.scope.center and isScopeActive(reg.scope, index) then
+                    local rEnabled = PackManager.isRegionEnabled(pid, reg.id)
+                    out[#out + 1] = {
+                        packId = pid,
+                        regionId = reg.id,
+                        packName = deepCopy(entry.pack.name),
+                        regionName = deepCopy(reg.name),
+                        center = { x = reg.scope.center.x, y = reg.scope.center.y },
+                        packEnabled = pEnabled,
+                        regionEnabled = rEnabled,
+                        active = pEnabled and rEnabled,
+                        symbolCount = reg.symbolCount,
+                    }
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- One-click toggle for on-map quick pins:
+-- If currently active (packEnabled && regionEnabled) -> turns region off.
+-- Otherwise -> ensures pack is enabled AND turns region on.
+function PackManager.toggleRegionQuick(packId, regionId)
+    ensureStatesLoaded(false)
+    local entry = mergedById[packId]
+    if not entry or not entry.pack.regionsById[regionId] then
+        return false, false, "unknown pack or region"
+    end
+    local curActive = PackManager.isPackEnabled(packId) and PackManager.isRegionEnabled(packId, regionId)
+    if curActive then
+        local ok, err = PackManager.setRegionEnabled(packId, regionId, false)
+        return ok, false, err
+    end
+    if not PackManager.isPackEnabled(packId) then
+        local okP, errP = PackManager.setPackEnabled(packId, true)
+        if not okP then
+            return false, false, errP
+        end
+    end
+    local okR, errR = PackManager.setRegionEnabled(packId, regionId, true)
+    return okR, okR == true, errR
+end
+
 -- Public API facade
 CML.PackManager = PackManager
 CML.registerPack = PackManager.registerPack
 CML.reloadPacks = PackManager.reload
+CML.previewJsonImport = PackManager.previewJsonImport
+CML.importFromJson = PackManager.importFromJson
 
 return PackManager

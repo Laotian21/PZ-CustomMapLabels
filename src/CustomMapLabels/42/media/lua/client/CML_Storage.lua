@@ -44,6 +44,25 @@ function Storage.isSafePackFilename(filename)
     return true
 end
 
+function Storage.sanitizePackFilename(packId, suffix)
+    local base = type(packId) == "string" and packId or "pack"
+    base = base:gsub("[^A-Za-z0-9_%-]", "_")
+    base = base:gsub("^_+", ""):gsub("_+$", "")
+    if base == "" then
+        base = "pack"
+    end
+    local suf = (type(suffix) == "string" and suffix ~= "") and suffix or ""
+    local maxBase = 110 - #suf
+    if #base > maxBase then
+        base = base:sub(1, maxBase)
+    end
+    local fname = base .. suf .. ".json"
+    if not Storage.isSafePackFilename(fname) then
+        return nil, "could not construct safe filename"
+    end
+    return fname, nil
+end
+
 -- Returns (items, nil) on success, or (nil, err) if enumeration fails at any point.
 local function normalizeJavaOrLuaList(listObj)
     if listObj == nil then
@@ -295,6 +314,118 @@ function Storage.readPack(filename)
     end
 
     return nil, "no file reader API available"
+end
+
+function Storage.writePack(filename, content)
+    if not Storage.isSafePackFilename(filename) then
+        return false, "unsafe pack filename: " .. tostring(filename)
+    end
+    if type(content) ~= "string" or #content == 0 then
+        return false, "pack content must be a non-empty string"
+    end
+    if #content > Schema.LIMITS.MAX_FILE_CHARS then
+        return false, "pack content exceeds max size limit (" .. tostring(Schema.LIMITS.MAX_FILE_CHARS) .. " chars)"
+    end
+
+    if customBackend then
+        if type(customBackend.writePack) ~= "function" then
+            return false, "storage backend does not support writePack"
+        end
+        local ok, res, err = pcall(customBackend.writePack, filename, content)
+        if not ok then
+            return false, "writePack failed: " .. tostring(res)
+        end
+        if res == false then
+            return false, err or "writePack returned false"
+        end
+        if type(customBackend.readPack) == "function" and not customBackend.skipReadBack then
+            local rb, rbErr = Storage.readPack(filename)
+            if rbErr or rb ~= content then
+                return false, "pack write verification failed (read-back mismatch)"
+            end
+        end
+        return true, nil
+    end
+
+    local ms = resolveModStorage()
+    if ms and ms.writer then
+        local relPath = Storage.MOD_STORAGE_PACKS_DIR .. "/" .. filename
+        local ok, writer = pcall(function()
+            return ms:writer(relPath)
+        end)
+        if not ok then
+            return false, "ModStorage:writer(pack) failed: " .. tostring(writer)
+        end
+        local wOk, wErr = writeAllToWriter(writer, content)
+        if not wOk then
+            return false, wErr
+        end
+        if ms.reader then
+            local rb, rbErr = Storage.readPack(filename)
+            if rbErr or rb ~= content then
+                return false, "pack write verification failed (read-back mismatch)"
+            end
+        end
+        return true, nil
+    end
+
+    if type(getFileWriter) == "function" then
+        local relPath = Storage.LEGACY_PACKS_DIR .. "/" .. filename
+        local ok, writer = pcall(getFileWriter, relPath, true, false)
+        if not ok then
+            return false, "getFileWriter(pack) failed: " .. tostring(writer)
+        end
+        local wOk, wErr = writeAllToWriter(writer, content)
+        if not wOk then
+            return false, wErr
+        end
+        if type(getFileReader) == "function" then
+            local rb, rbErr = Storage.readPack(filename)
+            if rbErr or rb ~= content then
+                return false, "pack write verification failed (read-back mismatch)"
+            end
+        end
+        return true, nil
+    end
+
+    return false, "no file writer API available"
+end
+
+function Storage.deletePack(filename)
+    if not Storage.isSafePackFilename(filename) then
+        return false, "unsafe pack filename: " .. tostring(filename)
+    end
+
+    if customBackend then
+        if type(customBackend.deletePack) ~= "function" then
+            return false, "storage backend does not support deletePack"
+        end
+        local ok, res, err = pcall(customBackend.deletePack, filename)
+        if not ok then
+            return false, "deletePack failed: " .. tostring(res)
+        end
+        if res == false then
+            return false, err or "deletePack returned false"
+        end
+        return true, nil
+    end
+
+    local ms = resolveModStorage()
+    if ms and ms.delete then
+        local relPath = Storage.MOD_STORAGE_PACKS_DIR .. "/" .. filename
+        local ok, deleted = pcall(function()
+            return ms:delete(relPath)
+        end)
+        if not ok then
+            return false, "ModStorage:delete failed: " .. tostring(deleted)
+        end
+        if deleted == false then
+            return false, "ModStorage:delete returned false for " .. filename
+        end
+        return true, nil
+    end
+
+    return false, "pack deletion requires Build 42 ModStorage API"
 end
 
 local function readStatesRaw()

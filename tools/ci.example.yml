@@ -35,3 +35,4 @@ jobs:
           lua5.1 tests/test_runtime.lua
           lua5.1 tests/test_p1a.lua
           lua5.1 tests/test_p1b.lua
+          lua5.1 tests/test_p2.lua

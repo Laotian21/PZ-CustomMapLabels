@@ -5,6 +5,7 @@
 -- Pure ASCII source code.
 
 local Engine = require("CML_Engine")
+local PackManagerUI = require("CML_PackManagerUI")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -86,6 +87,45 @@ function Hooks.install()
                 end
             end
             return result
+        end
+    end
+
+    -- 4. Hook createChildren / render / onMouseDown / close for P2 Pack Manager button & quick-toggle pins
+    if type(ISWorldMap.createChildren) == "function" then
+        local origCreateChildren = ISWorldMap.createChildren
+        function ISWorldMap:createChildren(...)
+            local result = origCreateChildren(self, ...)
+            PackManagerUI.attachToWorldMap(self)
+            return result
+        end
+    end
+
+    if type(ISWorldMap.render) == "function" then
+        local origRender = ISWorldMap.render
+        function ISWorldMap:render(...)
+            local result = origRender(self, ...)
+            if isInGameSession() then
+                PackManagerUI.renderQuickPins(self)
+            end
+            return result
+        end
+    end
+
+    if type(ISWorldMap.onMouseDown) == "function" then
+        local origOnMouseDown = ISWorldMap.onMouseDown
+        function ISWorldMap:onMouseDown(x, y, ...)
+            if isInGameSession() and PackManagerUI.onWorldMapMouseDown(self, x, y) then
+                return true
+            end
+            return origOnMouseDown(self, x, y, ...)
+        end
+    end
+
+    if type(ISWorldMap.close) == "function" then
+        local origClose = ISWorldMap.close
+        function ISWorldMap:close(...)
+            PackManagerUI.closeForWorldMap(self)
+            return origClose(self, ...)
         end
     end
 

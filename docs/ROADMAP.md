@@ -42,9 +42,9 @@
 ### 2. 第三方地图标签冲突治理
 - 在 `data/mods.json` 支持可选字段 `suppressTexts: [...]` 或按半径清理重复非用户符号，解决第三方地图自带硬编码英文与本模组不同名自定义 key 坐标重叠时的叠字问题。
 
-### 3. `workshopId` 兜底匹配
-- 在 `CML_Engine.buildActivatedModsIndex()` 中同步缓存已激活模组的 `modInfo:getWorkshopID()` 集合。
-- 即使地图作者在更新中修改了 `mod.info` 的 `id`，只要创意工坊 ID 未变，仍可作为兜底自动识别并激活标签。
+### 3. `workshopId` 约束匹配与诊断
+- 实查 `data/mods.json` 已存在同工坊 ID 对应多个子模组/地图变体的情况（如 `3528889511`、`3580819781`、`3636964628`），因此**禁止**直接按 `workshopId` 盲目激活标签。
+- 统一采用优先级：`精确 modId → 去前导反斜杠 → 无歧义标准化匹配 → 仅在显式允许且全局唯一时的 workshopId 匹配 → 不匹配`；默认将 `workshopId` 定位为元数据与缺失依赖诊断提示。
 
 ---
 
@@ -75,4 +75,4 @@
 ## 工程运维备忘
 
 - **启用 GitHub Actions CI**：当前仓库已预备好 [`tools/ci.example.yml`](../tools/ci.example.yml)；在 GitHub 网页端或具备 `workflow` scope 的凭证下将其复制到 `.github/workflows/ci.yml`，即可自动在 Push / PR 时运行 `validate.py`、`build.py --check`、`tests/test_pipeline.py` 与 `lua5.1 tests/test_runtime.lua`。
-- **Lua 源码编码约定**：由于 PZ 的 Kahlua2 编译器按单字节解析 `.lua` 源码中的字符串字面量，所有手写 `.lua` 代码字符串必须坚持纯 ASCII，面向用户的中文文本一律经由 `Translate/*/UI.json` 或 `MapLabel.json` 通过 `getText()` 加载。
+- **Lua 源码编码与 Kahlua2 约束**：PZ 的 Kahlua2 编译器按单字节解析 `.lua` 源码中的字符串字面量，而运行期 Kahlua2 字符串操作基于 Java UTF-16 编码单元且缺少 Lua 5.1 的全局 `next()`；所有手写 `.lua` 代码必须坚持纯 ASCII、使用 `pairs()` 而非 `next()`，面向用户的中文文本一律经由 B42 JSON 翻译或 `CML_Json.lua` + `CML_Storage.lua` 加载。

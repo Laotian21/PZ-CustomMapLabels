@@ -1,0 +1,716 @@
+-- CustomMapLabels P1a -- Strict Pure-Lua JSON Codec (Dual-Runtime: Kahlua2 UTF-16 & Lua 5.1 UTF-8)
+-- Strictly pure ASCII source code. Zero loadstring / dynamic code execution.
+
+CustomMapLabels = CustomMapLabels or {}
+local CML = CustomMapLabels
+
+local Json = {}
+
+Json.DEFAULT_MAX_DEPTH = 32
+Json.DEFAULT_MAX_LENGTH = 1048576 -- 1 MiB / 1M code units
+
+local HUGE = math.huge or (1 / 0)
+
+-- Runtime detection:
+-- In PZ's Kahlua2 StringLib, string.char / string.byte / #str operate on Java UTF-16 char units.
+-- In standard Lua 5.1, string.char only accepts 0..255 bytes and throws for 0x4E2D.
+local IS_UTF16_STRING = false
+do
+    local ok, ch = pcall(string.char, 0x4E2D)
+    if ok and type(ch) == "string" and #ch == 1 and string.byte(ch, 1) == 0x4E2D then
+        IS_UTF16_STRING = true
+    end
+end
+
+Json.IS_UTF16_STRING = IS_UTF16_STRING
+
+-- Sentinel for JSON null (prevents Lua table holes)
+local NULL_MT = {
+    __tostring = function()
+        return "null"
+    end,
+}
+Json.null = setmetatable({ __cml_json_null = true }, NULL_MT)
+
+local ARRAY_MT = { __cml_json_type = "array" }
+local OBJECT_MT = { __cml_json_type = "object" }
+
+function Json.isNull(v)
+    return v == Json.null
+end
+
+function Json.array(tbl)
+    local t = tbl or {}
+    return setmetatable(t, ARRAY_MT)
+end
+
+function Json.object(tbl)
+    local t = tbl or {}
+    return setmetatable(t, OBJECT_MT)
+end
+
+function Json.getContainerType(tbl)
+    if type(tbl) ~= "table" then
+        return nil
+    end
+    local mt = getmetatable(tbl)
+    if mt == ARRAY_MT or (type(mt) == "table" and mt.__cml_json_type == "array") then
+        return "array"
+    end
+    if mt == OBJECT_MT or (type(mt) == "table" and mt.__cml_json_type == "object") then
+        return "object"
+    end
+    return nil
+end
+
+local function isFiniteNumber(n)
+    return type(n) == "number" and n == n and n ~= HUGE and n ~= -HUGE
+end
+
+local function encodeCodePointLua51(cp)
+    if cp <= 0x7F then
+        return string.char(cp)
+    elseif cp <= 0x7FF then
+        local b1 = 0xC0 + math.floor(cp / 0x40)
+        local b2 = 0x80 + (cp % 0x40)
+        return string.char(b1, b2)
+    elseif cp <= 0xFFFF then
+        local b1 = 0xE0 + math.floor(cp / 0x1000)
+        local b2 = 0x80 + (math.floor(cp / 0x40) % 0x40)
+        local b3 = 0x80 + (cp % 0x40)
+        return string.char(b1, b2, b3)
+    elseif cp <= 0x10FFFF then
+        local b1 = 0xF0 + math.floor(cp / 0x40000)
+        local b2 = 0x80 + (math.floor(cp / 0x1000) % 0x40)
+        local b3 = 0x80 + (math.floor(cp / 0x40) % 0x40)
+        local b4 = 0x80 + (cp % 0x40)
+        return string.char(b1, b2, b3, b4)
+    end
+    return nil
+end
+
+local function decodeUnicodeEscape(code1, code2)
+    if IS_UTF16_STRING then
+        if code2 then
+            return string.char(code1, code2)
+        end
+        return string.char(code1)
+    else
+        if code2 then
+            local cp = 0x10000 + (code1 - 0xD800) * 0x400 + (code2 - 0xDC00)
+            return encodeCodePointLua51(cp)
+        end
+        return encodeCodePointLua51(code1)
+    end
+end
+
+local ESCAPE_MAP = {
+    [34] = '"',   -- \"
+    [92] = "\\",  -- \\
+    [47] = "/",   -- \/
+    [98] = "\b",  -- \b
+    [102] = "\f", -- \f
+    [110] = "\n", -- \n
+    [114] = "\r", -- \r
+    [116] = "\t", -- \t
+}
+
+local function parseHex4(str, pos)
+    local hex = string.sub(str, pos, pos + 3)
+    if #hex ~= 4 then
+        return nil
+    end
+    if not string.find(hex, "^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$") then
+        return nil
+    end
+    return tonumber(hex, 16)
+end
+
+-- =========================================================================
+-- Decoder
+-- =========================================================================
+
+function Json.decode(text, opts)
+    if type(text) ~= "string" then
+        return nil, "JSON input must be a string"
+    end
+
+    opts = opts or {}
+    local maxDepth = opts.maxDepth or Json.DEFAULT_MAX_DEPTH
+    local maxLength = opts.maxLength or Json.DEFAULT_MAX_LENGTH
+
+    local len = #text
+    if len == 0 then
+        return nil, "JSON input is empty"
+    end
+    if len > maxLength then
+        return nil, "JSON input exceeds max length (" .. tostring(len) .. " > " .. tostring(maxLength) .. ")"
+    end
+
+    local pos = 1
+
+    -- Strip leading BOM (UTF-16 U+FEFF in Kahlua2, or UTF-8 EF BB BF in Lua 5.1)
+    if IS_UTF16_STRING then
+        if string.byte(text, 1) == 0xFEFF then
+            pos = 2
+        end
+    else
+        if len >= 3
+            and string.byte(text, 1) == 0xEF
+            and string.byte(text, 2) == 0xBB
+            and string.byte(text, 3) == 0xBF
+        then
+            pos = 4
+        end
+    end
+
+    local function fail(msg, atPos)
+        error("JSON_ERR@" .. tostring(atPos or pos) .. ": " .. msg, 0)
+    end
+
+    local function skipWhitespace()
+        while pos <= len do
+            local b = string.byte(text, pos)
+            if b == 32 or b == 9 or b == 10 or b == 13 then
+                pos = pos + 1
+            else
+                break
+            end
+        end
+    end
+
+    local parseValue
+
+    local function parseString()
+        -- Opening quote already verified at pos
+        pos = pos + 1
+        local chunks = {}
+        local chunkCount = 0
+        local chunkStart = pos
+
+        while pos <= len do
+            local b = string.byte(text, pos)
+            if b == 34 then -- '"'
+                if pos > chunkStart then
+                    chunkCount = chunkCount + 1
+                    chunks[chunkCount] = string.sub(text, chunkStart, pos - 1)
+                end
+                pos = pos + 1
+                if chunkCount == 0 then
+                    return ""
+                elseif chunkCount == 1 then
+                    return chunks[1]
+                else
+                    return table.concat(chunks)
+                end
+            elseif b == 92 then -- '\'
+                if pos > chunkStart then
+                    chunkCount = chunkCount + 1
+                    chunks[chunkCount] = string.sub(text, chunkStart, pos - 1)
+                end
+                pos = pos + 1
+                if pos > len then
+                    fail("unterminated escape sequence", pos)
+                end
+                local esc = string.byte(text, pos)
+                local mapped = ESCAPE_MAP[esc]
+                if mapped then
+                    chunkCount = chunkCount + 1
+                    chunks[chunkCount] = mapped
+                    pos = pos + 1
+                elseif esc == 117 then -- 'u'
+                    local code1 = parseHex4(text, pos + 1)
+                    if not code1 then
+                        fail("invalid unicode escape sequence", pos)
+                    end
+                    pos = pos + 5
+                    if code1 >= 0xDC00 and code1 <= 0xDFFF then
+                        fail("unpaired low surrogate in unicode escape", pos - 6)
+                    elseif code1 >= 0xD800 and code1 <= 0xDBFF then
+                        if pos + 5 > len
+                            or string.byte(text, pos) ~= 92
+                            or string.byte(text, pos + 1) ~= 117
+                        then
+                            fail("unpaired high surrogate in unicode escape", pos - 6)
+                        end
+                        local code2 = parseHex4(text, pos + 2)
+                        if not code2 or code2 < 0xDC00 or code2 > 0xDFFF then
+                            fail("invalid low surrogate after high surrogate", pos)
+                        end
+                        pos = pos + 6
+                        local decoded = decodeUnicodeEscape(code1, code2)
+                        if not decoded then
+                            fail("failed to encode surrogate pair", pos)
+                        end
+                        chunkCount = chunkCount + 1
+                        chunks[chunkCount] = decoded
+                    else
+                        local decoded = decodeUnicodeEscape(code1, nil)
+                        if not decoded then
+                            fail("failed to encode unicode scalar", pos)
+                        end
+                        chunkCount = chunkCount + 1
+                        chunks[chunkCount] = decoded
+                    end
+                else
+                    fail("invalid escape character", pos)
+                end
+                chunkStart = pos
+            elseif b < 0x20 then
+                fail("unescaped control character in string", pos)
+            else
+                pos = pos + 1
+            end
+        end
+
+        fail("unterminated string", pos)
+    end
+
+    local function parseNumber()
+        local startPos = pos
+        local b = string.byte(text, pos)
+
+        -- Optional minus
+        if b == 45 then -- '-'
+            pos = pos + 1
+            if pos > len then
+                fail("invalid number", startPos)
+            end
+            b = string.byte(text, pos)
+        end
+
+        -- Integer part
+        if b == 48 then -- '0'
+            pos = pos + 1
+            if pos <= len then
+                local nextB = string.byte(text, pos)
+                if nextB >= 48 and nextB <= 57 then
+                    fail("leading zero in number", startPos)
+                end
+            end
+        elseif b >= 49 and b <= 57 then -- '1'..'9'
+            pos = pos + 1
+            while pos <= len do
+                local nb = string.byte(text, pos)
+                if nb >= 48 and nb <= 57 then
+                    pos = pos + 1
+                else
+                    break
+                end
+            end
+        else
+            fail("invalid number", startPos)
+        end
+
+        -- Fractional part
+        if pos <= len and string.byte(text, pos) == 46 then -- '.'
+            pos = pos + 1
+            if pos > len then
+                fail("incomplete fractional number", startPos)
+            end
+            local fb = string.byte(text, pos)
+            if fb < 48 or fb > 57 then
+                fail("expected digit after decimal point", pos)
+            end
+            pos = pos + 1
+            while pos <= len do
+                local nb = string.byte(text, pos)
+                if nb >= 48 and nb <= 57 then
+                    pos = pos + 1
+                else
+                    break
+                end
+            end
+        end
+
+        -- Exponent part
+        if pos <= len then
+            local eb = string.byte(text, pos)
+            if eb == 101 or eb == 69 then -- 'e' or 'E'
+                pos = pos + 1
+                if pos <= len then
+                    local sb = string.byte(text, pos)
+                    if sb == 43 or sb == 45 then -- '+' or '-'
+                        pos = pos + 1
+                    end
+                end
+                if pos > len then
+                    fail("incomplete exponent in number", startPos)
+                end
+                local db = string.byte(text, pos)
+                if db < 48 or db > 57 then
+                    fail("expected digit in exponent", pos)
+                end
+                pos = pos + 1
+                while pos <= len do
+                    local nb = string.byte(text, pos)
+                    if nb >= 48 and nb <= 57 then
+                        pos = pos + 1
+                    else
+                        break
+                    end
+                end
+            end
+        end
+
+        local rawNum = string.sub(text, startPos, pos - 1)
+        local num = tonumber(rawNum)
+        if not isFiniteNumber(num) then
+            fail("number overflow or non-finite value: " .. rawNum, startPos)
+        end
+        return num
+    end
+
+    local function parseArray(depth)
+        if depth > maxDepth then
+            fail("max nesting depth exceeded (" .. tostring(maxDepth) .. ")", pos)
+        end
+        pos = pos + 1 -- skip '['
+        local arr = Json.array({})
+        local count = 0
+
+        skipWhitespace()
+        if pos <= len and string.byte(text, pos) == 93 then -- ']'
+            pos = pos + 1
+            return arr
+        end
+
+        while true do
+            skipWhitespace()
+            if pos > len then
+                fail("unterminated array", pos)
+            end
+            local val = parseValue(depth)
+            count = count + 1
+            arr[count] = val
+
+            skipWhitespace()
+            if pos > len then
+                fail("unterminated array", pos)
+            end
+            local sep = string.byte(text, pos)
+            if sep == 44 then -- ','
+                pos = pos + 1
+                skipWhitespace()
+                if pos <= len and string.byte(text, pos) == 93 then
+                    fail("trailing comma in array", pos)
+                end
+            elseif sep == 93 then -- ']'
+                pos = pos + 1
+                return arr
+            else
+                fail("expected ',' or ']' in array", pos)
+            end
+        end
+    end
+
+    local function parseObject(depth)
+        if depth > maxDepth then
+            fail("max nesting depth exceeded (" .. tostring(maxDepth) .. ")", pos)
+        end
+        pos = pos + 1 -- skip '{'
+        local obj = Json.object({})
+
+        skipWhitespace()
+        if pos <= len and string.byte(text, pos) == 125 then -- '}'
+            pos = pos + 1
+            return obj
+        end
+
+        while true do
+            skipWhitespace()
+            if pos > len then
+                fail("unterminated object", pos)
+            end
+            if string.byte(text, pos) ~= 34 then
+                fail("expected string key in object", pos)
+            end
+            local keyPos = pos
+            local key = parseString()
+            if obj[key] ~= nil then
+                fail("duplicate object key '" .. key .. "'", keyPos)
+            end
+
+            skipWhitespace()
+            if pos > len or string.byte(text, pos) ~= 58 then -- ':'
+                fail("expected ':' after object key", pos)
+            end
+            pos = pos + 1
+
+            skipWhitespace()
+            local val = parseValue(depth)
+            obj[key] = val
+
+            skipWhitespace()
+            if pos > len then
+                fail("unterminated object", pos)
+            end
+            local sep = string.byte(text, pos)
+            if sep == 44 then -- ','
+                pos = pos + 1
+                skipWhitespace()
+                if pos <= len and string.byte(text, pos) == 125 then
+                    fail("trailing comma in object", pos)
+                end
+            elseif sep == 125 then -- '}'
+                pos = pos + 1
+                return obj
+            else
+                fail("expected ',' or '}' in object", pos)
+            end
+        end
+    end
+
+    parseValue = function(depth)
+        skipWhitespace()
+        if pos > len then
+            fail("unexpected end of JSON input", pos)
+        end
+        local b = string.byte(text, pos)
+        if b == 34 then -- '"'
+            return parseString()
+        elseif b == 123 then -- '{'
+            return parseObject(depth + 1)
+        elseif b == 91 then -- '['
+            return parseArray(depth + 1)
+        elseif b == 116 then -- 't'
+            if string.sub(text, pos, pos + 3) == "true" then
+                pos = pos + 4
+                return true
+            end
+            fail("invalid literal", pos)
+        elseif b == 102 then -- 'f'
+            if string.sub(text, pos, pos + 4) == "false" then
+                pos = pos + 5
+                return false
+            end
+            fail("invalid literal", pos)
+        elseif b == 110 then -- 'n'
+            if string.sub(text, pos, pos + 3) == "null" then
+                pos = pos + 4
+                return Json.null
+            end
+            fail("invalid literal", pos)
+        elseif b == 45 or (b >= 48 and b <= 57) then
+            return parseNumber()
+        else
+            fail("unexpected token", pos)
+        end
+    end
+
+    local ok, result = pcall(function()
+        local val = parseValue(0)
+        skipWhitespace()
+        if pos <= len then
+            fail("unexpected trailing data after JSON value", pos)
+        end
+        return val
+    end)
+
+    if not ok then
+        local errStr = tostring(result)
+        local cleaned = errStr:gsub("^.-JSON_ERR@", "at pos ")
+        return nil, cleaned
+    end
+    return result, nil
+end
+
+-- =========================================================================
+-- Encoder
+-- =========================================================================
+
+local ENCODE_ESCAPES = {
+    [34] = '\\"',
+    [92] = "\\\\",
+    [8] = "\\b",
+    [12] = "\\f",
+    [10] = "\\n",
+    [13] = "\\r",
+    [9] = "\\t",
+}
+
+local function encodeString(str)
+    local len = #str
+    local out = { '"' }
+    local outCount = 1
+    local chunkStart = 1
+
+    for i = 1, len do
+        local b = string.byte(str, i)
+        local esc = ENCODE_ESCAPES[b]
+        if esc or b < 0x20 then
+            if i > chunkStart then
+                outCount = outCount + 1
+                out[outCount] = string.sub(str, chunkStart, i - 1)
+            end
+            outCount = outCount + 1
+            if esc then
+                out[outCount] = esc
+            else
+                out[outCount] = string.format("\\u%04x", b)
+            end
+            chunkStart = i + 1
+        end
+    end
+
+    if chunkStart <= len then
+        outCount = outCount + 1
+        out[outCount] = string.sub(str, chunkStart, len)
+    end
+    outCount = outCount + 1
+    out[outCount] = '"'
+    return table.concat(out)
+end
+
+local function encodeNumber(n)
+    if not isFiniteNumber(n) then
+        return nil, "cannot encode non-finite number (NaN or Infinity)"
+    end
+    if n == 0 then
+        return "0", nil
+    end
+    if math.floor(n) == n and math.abs(n) < 9007199254740992 then
+        return string.format("%.0f", n), nil
+    end
+    local s = string.format("%.17g", n)
+    -- Guard against locale-specific decimal comma just in case
+    s = s:gsub(",", ".")
+    return s, nil
+end
+
+local function classifyTable(tbl)
+    local explicit = Json.getContainerType(tbl)
+    local strCount = 0
+    local intCount = 0
+    local maxInt = 0
+
+    for k, _ in pairs(tbl) do
+        local kt = type(k)
+        if kt == "number" then
+            if not isFiniteNumber(k) or k < 1 or math.floor(k) ~= k then
+                return nil, "table contains invalid numeric key: " .. tostring(k)
+            end
+            intCount = intCount + 1
+            if k > maxInt then
+                maxInt = k
+            end
+        elseif kt == "string" then
+            strCount = strCount + 1
+        else
+            return nil, "table contains unsupported key type: " .. kt
+        end
+    end
+
+    if strCount > 0 and intCount > 0 then
+        return nil, "table mixes array indices and string keys"
+    end
+
+    if explicit == "array" then
+        if strCount > 0 then
+            return nil, "explicit JSON array contains string keys"
+        end
+        if maxInt ~= intCount then
+            return nil, "sparse array is not allowed in JSON (max index " .. tostring(maxInt) .. ", count " .. tostring(intCount) .. ")"
+        end
+        return "array", intCount
+    end
+
+    if explicit == "object" then
+        if intCount > 0 then
+            return nil, "explicit JSON object contains numeric keys"
+        end
+        return "object", strCount
+    end
+
+    -- Unmarked table
+    if intCount == 0 and strCount == 0 then
+        return "object", 0
+    end
+    if intCount > 0 then
+        if maxInt ~= intCount then
+            return nil, "sparse array is not allowed in JSON (max index " .. tostring(maxInt) .. ", count " .. tostring(intCount) .. ")"
+        end
+        return "array", intCount
+    end
+    return "object", strCount
+end
+
+function Json.encode(value, opts)
+    opts = opts or {}
+    local maxDepth = opts.maxDepth or Json.DEFAULT_MAX_DEPTH
+    local visiting = {}
+
+    local function fail(msg)
+        error("JSON_ENC_ERR: " .. msg, 0)
+    end
+
+    local function encodeValue(v, depth)
+        if v == nil or v == Json.null then
+            return "null"
+        end
+        local vt = type(v)
+        if vt == "boolean" then
+            return v and "true" or "false"
+        elseif vt == "number" then
+            local s, err = encodeNumber(v)
+            if not s then
+                fail(err)
+            end
+            return s
+        elseif vt == "string" then
+            return encodeString(v)
+        elseif vt == "table" then
+            if depth >= maxDepth then
+                fail("max nesting depth exceeded (" .. tostring(maxDepth) .. ")")
+            end
+            if visiting[v] then
+                fail("circular reference detected")
+            end
+            visiting[v] = true
+
+            local kind, countOrErr = classifyTable(v)
+            if not kind then
+                visiting[v] = nil
+                fail(countOrErr)
+            end
+
+            local result
+            if kind == "array" then
+                local parts = {}
+                for i = 1, countOrErr do
+                    parts[i] = encodeValue(v[i], depth + 1)
+                end
+                result = "[" .. table.concat(parts, ",") .. "]"
+            else
+                local keys = {}
+                local kc = 0
+                for k, _ in pairs(v) do
+                    kc = kc + 1
+                    keys[kc] = k
+                end
+                table.sort(keys)
+                local parts = {}
+                for i = 1, kc do
+                    local k = keys[i]
+                    parts[i] = encodeString(k) .. ":" .. encodeValue(v[k], depth + 1)
+                end
+                result = "{" .. table.concat(parts, ",") .. "}"
+            end
+
+            visiting[v] = nil
+            return result
+        else
+            fail("unsupported value type: " .. vt)
+        end
+    end
+
+    local ok, encoded = pcall(encodeValue, value, 0)
+    if not ok then
+        local errStr = tostring(encoded):gsub("^.-JSON_ENC_ERR:%s*", "")
+        return nil, errStr
+    end
+    return encoded, nil
+end
+
+CML.Json = Json
+return Json

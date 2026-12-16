@@ -37,7 +37,7 @@
 | **无损抓取/回放手绘文字** | `WorldMapTextSymbolV2`: `isText()`, `getTranslatedText()`, `getUntranslatedText()`, `getLayerID()`, `addTranslatedText(text, layerID, x, y)`, `addUntranslatedText(key, layerID, x, y)` | **可行**。玩家手绘文字直接读 `getTranslatedText()`，回放用 `addTranslatedText` 无需强行绑定翻译键；设置 `setUserDefined(false)` 后不会与玩家手绘层冲突，也不怕「清除手绘涂鸦」误删。 |
 | **无损抓取/回放图标符号** | `WorldMapTextureSymbolV2`: `isTexture()`, `getSymbolID()`, `addTexture(symbolId, x, y)` + 全套 `x/y/r/g/b/a/scale/rotation/anchor/minZoom/maxZoom` | **可行**。可像素级 1:1 复刻高玩手绘的文字+图标混合标注图。 |
 | **第三方图标 Mod 缺失保护与溯源** | `MapSymbolDefinitions.getInstance():getSymbolById(symbolId)` (`getTexturePath()`) + `getModFileReader` / `listFilesInModDirectory` + `getModInfoByID(modId)` | **可行**。加载前校验 `~= nil` 防崩溃；**导出时**可通过贴图路径反查（散图 PNG）+ Mod Lua 注册脚本检索（`.pack` 图集兜底）自动定位所属图标 Mod 的 `modId`、`name` 与 `workshopId` 写入包元信息，玩家缺失时直接展示需安装的工坊 ID 并支持一键复制链接。 |
-| **自动扫描外部目录热加载** | `listFilesInZomboidLuaDirectory("CustomMapLabels/packs")` + `getFileReader(path, false)` + `getFileWriter(path, true, false)` | **可行**。无需手工维护索引文件，把 `.json` 丢进 `Zomboid/Lua/CustomMapLabels/packs/` 后点「扫描热重载」即可自动发现并加载。 |
+| **自动扫描外部目录热加载** | 优先 `getModStorage()`（`Zomboid/mod_storage/<小写modId>/`，提供 `list`/`reader`/`writer`/`exists`/`delete`），自动回退旧版 `listFilesInZomboidLuaDirectory("CustomMapLabels/packs")` + `getFileReader` / `getFileWriter` | **可行（已在 P1a `CML_Storage.lua` 抽象）**。统一使用相对路径（与外部 `packId` 解耦，拒绝路径穿越），把 `.json` 放入 `packs/` 后即可自动发现并原子热重载。 |
 | **扫描其他模组目录** | `listFilesInModDirectory(modId, subDir)` + `getModFileReader(modId, path, false)` + `getModInfoByID(modId)` (`getId()`, `getName()`, `getWorkshopID()`) | **可行**。支持自动识别模组地图的 `modId`、`workshopId` 与第三方子模组自带的标签包。 |
 | **剪贴板双向导入导出** | `Clipboard.getClipboard()` / `Clipboard.setClipboard(str)` | **可行**。支持一键复制分享串与从剪贴板导入预览。 |
 | **矩形 & 多边形钢笔框选** | `ISWorldMap`: `uiToWorldX/Y`, `worldToUIX/Y`, `drawMapRect(bounds)`；`ISUIElement`: `drawLine2(x1, y1, x2, y2, a, r, g, b)` | **可行**。矩形支持 2.5D 斜视角透视绘制；多边形钢笔用 ~12 行射线法（Point-in-Polygon）判定包含关系，微秒级完成。 |
@@ -46,8 +46,9 @@
 | **视角丝滑跳转（不传送人物）** | `mapAPI:transitionTo(x, y, zoom)` | **可行**。可用于大地图地名搜索与快捷目录导航。 |
 
 ### 关键架构决策：为什么外部包必须使用 JSON 而非 `.lua`
-1. **安全性**：通过轻量纯 Lua JSON 解析器（约 150 行标准 Lua 5.1）反序列化，绝不使用 `loadstring` 执行外部脚本，玩家导入网络分享包 100% 无代码注入风险。
-2. **UTF-8 中文无乱码**：实测证实 PZ 的 Kahlua2 编译器按单字节解析 `.lua` 源码字符串字面量会导致中文乱码；而 `getFileReader`（Java `BufferedReader`）与 `Clipboard.getClipboard()`（Java `String`）读取的是完整 UTF-8 字符串，解析 JSON 后传入 `addTranslatedText()` 中文 100% 正常渲染。
+1. **安全性**：通过轻量纯 Lua JSON 解析器（`CML_Json.lua`）反序列化，绝不使用 `loadstring` 执行外部脚本，严格拒绝重复键、非法转义、超深嵌套、循环引用与稀疏数组，玩家导入网络分享包 100% 无代码注入风险。
+2. **双运行时 Unicode 兼容**：实测字节码证实 PZ 的 Kahlua2 编译器按单字节解析 `.lua` 源码字面量，而运行期 Kahlua2 `StringLib` 的 `string.byte`/`string.char`/`#str` 操作的是 Java UTF-16 编码单元（标准 Lua 5.1 按 UTF-8 字节）。因此手写 `.lua` 坚持纯 ASCII，而 `CML_Json.lua` 在运行期自动探测环境，对 `\uXXXX` 与代理对分别输出原生 UTF-16（Kahlua2）或 UTF-8（Lua 5.1），确保经 `BufferedReader` / `Clipboard` 读入的中文与 Emoji 100% 正常往返。
+3. **符号对象池与所有权安全（`CML_SymbolTracker.lua`）**：B42 字节码显示 `WorldMapBaseSymbol` 新建默认 `userDefined = true`，且 V2 包装器继承 `PooledObject` 会在删除后回池复用，明文符号 `getUntranslatedText()` 返回 `nil`。因此禁止按坐标/文本/索引或单独按 `isUserDefined() == false` 盲删，统一通过 `(session generation + API 实例 + 包装对象引用 + 抗文盲结构指纹)` 双重核对，无条件保护玩家手绘与共享符号，并在无法确认归属时优先保留。
 
 ---
 
@@ -84,6 +85,7 @@
       },
       "symbols": [
         {
+          "id": "scrapyard_text_01",
           "kind": "text",
           "text": "废车场",
           "layerID": "text-note",
@@ -92,10 +94,15 @@
           "r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0,
           "scale": 0.65,
           "rotation": 0.0,
+          "anchorX": 0.5,
+          "anchorY": 0.5,
+          "matchPerspective": false,
+          "applyZoom": true,
           "minZoom": 11.0,
           "maxZoom": 24.0
         },
         {
+          "id": "scrapyard_icon_01",
           "kind": "texture",
           "symbolId": "car",
           "x": 10760,
@@ -112,10 +119,12 @@
 }
 ```
 
-- **归属规则**：
-  - `scope.type == "mod"`：只有当 `scope.modIds`（或兜底 `scope.workshopId`）对应地图模组已激活，且用户在管理器中勾选启用了该包/子分组时才渲染；
-  - `scope.type == "vanilla"`：玩家在管理器中按原版城镇/片区独立勾选启用。
-- **用户开关状态持久化**：保存在 `Zomboid/Lua/CustomMapLabels/pack_states.json`（格式 `{ "<packId>": { "enabled": true, "regions": { "<regionId>": true } } }`），跨存档保持偏好，卸载地图或取消勾选即刻清理零残留。
+- **归属与稳定身份规则**：
+  - 每个符号必须具备地区内唯一稳定 `id`，内部唯一身份为 `packId/regionId/symbol.id`；
+  - `scope.type == "mod"`：`modIds` 必填非空；按 `精确 modId → 去前导反斜杠 → 无歧义标准化` 严格匹配（`workshopId` 仅作元数据与诊断提示，避免同工坊多子模组误激活）；
+  - `scope.type == "vanilla"`：玩家在管理器中按原版城镇/片区独立勾选启用；
+  - 外部文件包首次导入**强制默认关闭**（作者无法通过 JSON `defaultEnabled` 绕过用户选择）。
+- **用户开关状态持久化**：经由 `CML_Storage.lua` 保存在 `pack_states.json`（优先 `ModStorage`，兼容回退 `Zomboid/Lua/CustomMapLabels/pack_states.json`），跨存档保持偏好，取消勾选或卸载地图即刻清理。
 
 ---
 
@@ -136,11 +145,12 @@
 
 ## 六、分期实施路线
 
-| 阶段 | 核心交付物 | 依赖关系 |
+| 阶段 | 核心交付物 | 状态 / 依赖关系 |
 |---|---|---|
-| **P1：底层 JSON 与标签包核心** | 纯 Lua JSON 解析/序列化模块（`CML_Json.lua`）；`CML_PackManager.lua`（扫描 `Zomboid/Lua/CustomMapLabels/packs/` + `registerPack` API + `pack_states.json`）；`CML_Engine.lua` 扩展支持 `texture` 符号、`addTranslatedText` 与 `MapSymbolDefinitions` 缺失保护 | 无前置依赖，优先落地 |
-| **P2：游戏内标签包管理器 & 剪贴板导入** | 世界地图内弹窗 UI（按包/按地区勾选、默认关闭、一键热加载、显示缺失图标警告）；剪贴板导入预览弹窗；大地图城镇中心快捷展开/收起按钮（可选开关） | 依赖 P1 |
-| **P3：交互式框选导出工具** | 矩形框选（含 Shift/Alt 加减选）+ 多边形钢笔工具 + `renderOutline` 实时高亮 + 按模组 cell 自动归属与一键导出 | 依赖 P1、P2 |
+| **P1a：底层数据、存储与生命周期底座** | 纯 Lua 双运行时 JSON 编解码（`CML_Json.lua`）；Schema v1 校验（`CML_PackSchema.lua`）；`ModStorage` 优先/旧版回退存储层（`CML_Storage.lua`）；原子快照热重载包管理器（`CML_PackManager.lua`）；防对象池复用所有权追踪器（`CML_SymbolTracker.lua`）+ 真 Kahlua2 双运行时测试 | **已完成（v3-dev）** |
+| **P1b：引擎渲染接入与热重载联调** | `CML_Engine.lua` 接入 `CML_SymbolTracker`、明文与 `texture` 符号渲染、`MapSymbolDefinitions` 缺失图标按包汇总保护；修正 v3.0 启发式清理/重写按实例恢复边界；统一 Options 与 DebugTool 热重载入口 | 依赖 P1a，下一步推进 |
+| **P2：游戏内标签包管理器 & 剪贴板导入** | 世界地图内弹窗 UI（按包/按地区勾选、默认关闭、一键热加载、显示缺失图标警告）；剪贴板导入预览弹窗；大地图城镇中心快捷展开/收起按钮（可选开关） | 依赖 P1b |
+| **P3：交互式框选导出工具** | 矩形框选（含 Shift/Alt 加减选）+ 多边形钢笔工具 + `renderOutline` 实时高亮 + 按模组 cell 自动归属与一键导出 | 依赖 P1b、P2 |
 | **P4：进阶体验与联机扩展** | 地名搜索与 `transitionTo` 视角跳转侧边栏；场景预设切换条（探索/搜刮/纯净）；`WorldMapVisited` 迷雾解锁模式；B42 多人服主公共地标热下发 | 相互独立，可按需挑做 |
 
 ---

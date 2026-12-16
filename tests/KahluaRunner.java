@@ -84,6 +84,25 @@ public class KahluaRunner {
 
         rawset.invoke(env, "require", requireFn);
 
+        // Inject authentic Java UTF-16 Unicode fixtures directly into Kahlua globals
+        // (mirrors BufferedReader.readLine() and Clipboard.getClipboard() inside real PZ B42).
+        Object fixtures = platformCls.getMethod("newTable").invoke(platform);
+        rawset.invoke(fixtures, "CN_MULDRAUGH", "\u9a6c\u5c14\u5fb7\u52b3");
+        rawset.invoke(fixtures, "CN_ZHONGWEN", "\u4e2d\u6587");
+        rawset.invoke(fixtures, "EMOJI_GRIN", "\uD83D\uDE00");
+        rawset.invoke(fixtures, "BOM_JSON",
+            "\uFEFF{\"raw\":\"\u9a6c\u5c14\u5fb7\u52b3\",\"esc\":\"\\u4E2D\\u6587\",\"emoji\":\"\\uD83D\\uDE00\"}"
+        );
+        rawset.invoke(fixtures, "RAW_CN_PACK_JSON",
+            "{\"schemaVersion\":1,\"packId\":\"cn_fixture\",\"name\":{\"en\":\"CN Pack\",\"cn\":\"\u4e2d\u6587\u6807\u6ce8\u5305\"},"
+            + "\"author\":\"\u65e0\u804a\u7684\u6800\u5b50\",\"version\":\"1.0.0\",\"defaultEnabled\":true,"
+            + "\"regions\":[{\"id\":\"muldraugh\",\"name\":{\"en\":\"Muldraugh\",\"cn\":\"\u9a6c\u5c14\u5fb7\u52b3\"},"
+            + "\"defaultEnabled\":true,\"scope\":{\"type\":\"vanilla\",\"modIds\":[]},"
+            + "\"symbols\":[{\"id\":\"s1\",\"kind\":\"text\",\"text\":\"\u5e9f\u8f66\u573a\",\"x\":10760,\"y\":10485},"
+            + "{\"id\":\"s2\",\"kind\":\"texture\",\"symbolId\":\"car\",\"x\":10760,\"y\":10510,\"scale\":0.7}]}]}"
+        );
+        rawset.invoke(env, "CML_JAVA_FIXTURES", fixtures);
+
         try (InputStreamReader reader = new InputStreamReader(new FileInputStream(testFile), StandardCharsets.UTF_8)) {
             Object closure = loadis.invoke(null, reader, testFile.getName(), env);
             Object[] ret = (Object[]) pcall.invoke(thread, closure, new Object[0]);

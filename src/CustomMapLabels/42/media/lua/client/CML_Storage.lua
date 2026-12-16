@@ -1,0 +1,430 @@
+-- CustomMapLabels P1a -- Storage Abstraction Layer
+-- Prefers Build 42 `getModStorage()` (Zomboid/mod_storage/<lowercase_modId>/),
+-- with automatic fallback to legacy `listFilesInZomboidLuaDirectory` / `getFileReader` / `getFileWriter`.
+-- Pure ASCII source code. Never constructs file paths from untrusted external packId values.
+
+local Json = require("CML_Json")
+local Schema = require("CML_PackSchema")
+
+CustomMapLabels = CustomMapLabels or {}
+local CML = CustomMapLabels
+
+local Storage = {}
+
+Storage.MOD_STORAGE_PACKS_DIR = "packs"
+Storage.MOD_STORAGE_STATES_FILE = "pack_states.json"
+
+Storage.LEGACY_PACKS_DIR = "CustomMapLabels/packs"
+Storage.LEGACY_STATES_FILE = "CustomMapLabels/pack_states.json"
+
+local customBackend = nil
+
+function Storage.setBackend(backend)
+    customBackend = backend
+end
+
+function Storage.resetBackend()
+    customBackend = nil
+end
+
+function Storage.isSafePackFilename(filename)
+    if type(filename) ~= "string" then
+        return false
+    end
+    if #filename == 0 or #filename > 128 then
+        return false
+    end
+    -- Reject path traversal or separators
+    if filename:find("[/\\:]") or filename:find("%.%.", 1, false) then
+        return false
+    end
+    -- Require .json extension (case-insensitive)
+    if not filename:lower():find("%.json$") then
+        return false
+    end
+    return true
+end
+
+local function normalizeJavaOrLuaList(listObj)
+    local out = {}
+    if listObj == nil then
+        return out
+    end
+    -- Check Java java.util.List (size() / get(i)) first so both userdata and Lua mocks work
+    local hasSize = (type(listObj) == "userdata" or type(listObj) == "table")
+        and listObj.size ~= nil and listObj.get ~= nil
+    if hasSize then
+        local ok, n = pcall(function() return listObj:size() end)
+        if ok and type(n) == "number" then
+            for i = 0, n - 1 do
+                local okItem, item = pcall(function() return listObj:get(i) end)
+                if okItem and type(item) == "string" then
+                    table.insert(out, item)
+                end
+            end
+            return out
+        end
+    end
+    if type(listObj) == "table" then
+        for i = 1, #listObj do
+            if type(listObj[i]) == "string" then
+                table.insert(out, listObj[i])
+            end
+        end
+    end
+    return out
+end
+
+local function readAllFromReader(reader, maxChars)
+    if not reader then
+        return nil, "file not found or reader is nil"
+    end
+    local limit = maxChars or Schema.LIMITS.MAX_FILE_CHARS
+    local lines = {}
+    local lineCount = 0
+    local totalLen = 0
+    local truncated = false
+
+    local ok, err = pcall(function()
+        while true do
+            local line = reader:readLine()
+            if line == nil then
+                break
+            end
+            totalLen = totalLen + #line + 1
+            if totalLen > limit then
+                truncated = true
+                break
+            end
+            lineCount = lineCount + 1
+            lines[lineCount] = line
+        end
+    end)
+
+    pcall(function()
+        if reader.close then
+            reader:close()
+        end
+    end)
+
+    if not ok then
+        return nil, "read error: " .. tostring(err)
+    end
+    if truncated then
+        return nil, "file exceeds max size limit (" .. tostring(limit) .. " chars)"
+    end
+    return table.concat(lines, "\n"), nil
+end
+
+local function writeAllToWriter(writer, content)
+    if not writer then
+        return false, "failed to open file writer"
+    end
+    local ok, err = pcall(function()
+        writer:write(content)
+    end)
+    local closeOk, closeErr = pcall(function()
+        if writer.close then
+            writer:close()
+        end
+    end)
+    if not ok then
+        return false, "write error: " .. tostring(err)
+    end
+    if not closeOk then
+        return false, "close error: " .. tostring(closeErr)
+    end
+    return true, nil
+end
+
+local function resolveModStorage()
+    if type(getModStorage) ~= "function" then
+        return nil
+    end
+    local ok, ms = pcall(getModStorage)
+    if ok and ms ~= nil then
+        return ms
+    end
+    return nil
+end
+
+function Storage.getBackendKind()
+    if customBackend then
+        return customBackend.kind or "custom"
+    end
+    if resolveModStorage() then
+        return "mod_storage"
+    end
+    if type(getFileReader) == "function" or type(listFilesInZomboidLuaDirectory) == "function" then
+        return "legacy"
+    end
+    return "none"
+end
+
+local function extractPackFilenames(rawList)
+    local items = normalizeJavaOrLuaList(rawList)
+    local filtered = {}
+    local seen = {}
+    for _, name in ipairs(items) do
+        if type(name) == "string" and not name:find("%.%.", 1, false) then
+            -- Only strip an expected packs/ prefix; reject arbitrary nested paths
+            local cleaned = name:gsub("^packs[/\\]", "")
+            if Storage.isSafePackFilename(cleaned) and not seen[cleaned] then
+                seen[cleaned] = true
+                table.insert(filtered, cleaned)
+            end
+        end
+    end
+    table.sort(filtered)
+    return filtered
+end
+
+function Storage.listPacks()
+    if customBackend then
+        if type(customBackend.listPacks) ~= "function" then
+            return nil, "storage backend does not support listPacks"
+        end
+        local ok, raw, err = pcall(customBackend.listPacks)
+        if not ok then
+            return nil, "listPacks failed: " .. tostring(raw)
+        end
+        if raw == nil then
+            return nil, err or "listPacks returned nil"
+        end
+        return extractPackFilenames(raw), nil
+    end
+
+    local ms = resolveModStorage()
+    if ms and ms.list then
+        local ok, raw = pcall(function()
+            return ms:list(Storage.MOD_STORAGE_PACKS_DIR)
+        end)
+        if ok and raw ~= nil then
+            return extractPackFilenames(raw), nil
+        end
+        if not ok then
+            return nil, "ModStorage:list failed: " .. tostring(raw)
+        end
+        return {}, nil
+    end
+
+    if type(listFilesInZomboidLuaDirectory) == "function" then
+        local ok, raw = pcall(listFilesInZomboidLuaDirectory, Storage.LEGACY_PACKS_DIR)
+        if not ok then
+            return nil, "listFilesInZomboidLuaDirectory failed: " .. tostring(raw)
+        end
+        if raw == nil then
+            return {}, nil
+        end
+        return extractPackFilenames(raw), nil
+    end
+
+    return nil, "no directory listing API available"
+end
+
+function Storage.readPack(filename)
+    if not Storage.isSafePackFilename(filename) then
+        return nil, "unsafe pack filename: " .. tostring(filename)
+    end
+
+    if customBackend then
+        if type(customBackend.readPack) ~= "function" then
+            return nil, "storage backend does not support readPack"
+        end
+        local ok, content, err = pcall(customBackend.readPack, filename)
+        if not ok then
+            return nil, "readPack failed: " .. tostring(content)
+        end
+        if content == nil then
+            return nil, err or ("pack file not found: " .. filename)
+        end
+        if type(content) ~= "string" then
+            return nil, "readPack returned non-string"
+        end
+        if #content > Schema.LIMITS.MAX_FILE_CHARS then
+            return nil, "file exceeds max size limit (" .. tostring(Schema.LIMITS.MAX_FILE_CHARS) .. " chars)"
+        end
+        return content, nil
+    end
+
+    local ms = resolveModStorage()
+    if ms and ms.reader then
+        local relPath = Storage.MOD_STORAGE_PACKS_DIR .. "/" .. filename
+        local ok, reader = pcall(function()
+            return ms:reader(relPath)
+        end)
+        if not ok then
+            return nil, "ModStorage:reader failed: " .. tostring(reader)
+        end
+        return readAllFromReader(reader, Schema.LIMITS.MAX_FILE_CHARS)
+    end
+
+    if type(getFileReader) == "function" then
+        local relPath = Storage.LEGACY_PACKS_DIR .. "/" .. filename
+        local ok, reader = pcall(getFileReader, relPath, false)
+        if not ok then
+            return nil, "getFileReader failed: " .. tostring(reader)
+        end
+        return readAllFromReader(reader, Schema.LIMITS.MAX_FILE_CHARS)
+    end
+
+    return nil, "no file reader API available"
+end
+
+local function readStatesRaw()
+    if customBackend then
+        if type(customBackend.readStates) ~= "function" then
+            return nil, nil
+        end
+        local ok, content, err = pcall(customBackend.readStates)
+        if not ok then
+            return nil, "readStates failed: " .. tostring(content)
+        end
+        return content, err
+    end
+
+    local ms = resolveModStorage()
+    if ms and ms.reader then
+        if ms.exists then
+            local okEx, exists = pcall(function() return ms:exists(Storage.MOD_STORAGE_STATES_FILE) end)
+            if okEx and not exists then
+                return nil, nil
+            end
+        end
+        local ok, reader = pcall(function()
+            return ms:reader(Storage.MOD_STORAGE_STATES_FILE)
+        end)
+        if not ok then
+            return nil, "ModStorage:reader(states) failed: " .. tostring(reader)
+        end
+        if not reader then
+            return nil, nil
+        end
+        return readAllFromReader(reader, Schema.LIMITS.MAX_FILE_CHARS)
+    end
+
+    if type(getFileReader) == "function" then
+        local ok, reader = pcall(getFileReader, Storage.LEGACY_STATES_FILE, false)
+        if not ok then
+            return nil, "getFileReader(states) failed: " .. tostring(reader)
+        end
+        if not reader then
+            return nil, nil
+        end
+        return readAllFromReader(reader, Schema.LIMITS.MAX_FILE_CHARS)
+    end
+
+    return nil, nil
+end
+
+local function normalizeStatesTable(decoded)
+    local out = {}
+    if type(decoded) ~= "table" or decoded == Json.null then
+        return nil, "states root must be a JSON object"
+    end
+    for packId, entry in pairs(decoded) do
+        if type(packId) == "string" and type(entry) == "table" and entry ~= Json.null then
+            local cleanRegions = {}
+            if type(entry.regions) == "table" and entry.regions ~= Json.null then
+                for regId, regEnabled in pairs(entry.regions) do
+                    if type(regId) == "string" and type(regEnabled) == "boolean" then
+                        cleanRegions[regId] = regEnabled
+                    end
+                end
+            end
+            out[packId] = {
+                enabled = entry.enabled == true,
+                regions = cleanRegions,
+            }
+        end
+    end
+    return out, nil
+end
+
+function Storage.loadStates()
+    local raw, readErr = readStatesRaw()
+    if readErr then
+        return {}, readErr
+    end
+    if not raw or raw == "" then
+        return {}, nil
+    end
+    local decoded, decErr = Json.decode(raw, {
+        maxDepth = 16,
+        maxLength = Schema.LIMITS.MAX_FILE_CHARS,
+    })
+    if not decoded then
+        return {}, "corrupted pack_states.json: " .. tostring(decErr)
+    end
+    local normalized, normErr = normalizeStatesTable(decoded)
+    if not normalized then
+        return {}, "invalid pack_states.json: " .. tostring(normErr)
+    end
+    return normalized, nil
+end
+
+function Storage.saveStates(states)
+    if type(states) ~= "table" then
+        return false, "states must be a table"
+    end
+    local payload = Json.object({})
+    for packId, entry in pairs(states) do
+        if type(packId) == "string" and type(entry) == "table" then
+            local regs = Json.object({})
+            if type(entry.regions) == "table" then
+                for regId, enabled in pairs(entry.regions) do
+                    if type(regId) == "string" and type(enabled) == "boolean" then
+                        regs[regId] = enabled
+                    end
+                end
+            end
+            payload[packId] = Json.object({
+                enabled = entry.enabled == true,
+                regions = regs,
+            })
+        end
+    end
+
+    local encoded, encErr = Json.encode(payload)
+    if not encoded then
+        return false, "failed to encode states: " .. tostring(encErr)
+    end
+
+    if customBackend then
+        if type(customBackend.writeStates) ~= "function" then
+            return false, "storage backend does not support writeStates"
+        end
+        local ok, res, err = pcall(customBackend.writeStates, encoded)
+        if not ok then
+            return false, "writeStates failed: " .. tostring(res)
+        end
+        if res == false then
+            return false, err or "writeStates returned false"
+        end
+        return true, nil
+    end
+
+    local ms = resolveModStorage()
+    if ms and ms.writer then
+        local ok, writer = pcall(function()
+            return ms:writer(Storage.MOD_STORAGE_STATES_FILE)
+        end)
+        if not ok then
+            return false, "ModStorage:writer failed: " .. tostring(writer)
+        end
+        return writeAllToWriter(writer, encoded)
+    end
+
+    if type(getFileWriter) == "function" then
+        local ok, writer = pcall(getFileWriter, Storage.LEGACY_STATES_FILE, true, false)
+        if not ok then
+            return false, "getFileWriter failed: " .. tostring(writer)
+        end
+        return writeAllToWriter(writer, encoded)
+    end
+
+    return false, "no file writer API available"
+end
+
+CML.Storage = Storage
+return Storage

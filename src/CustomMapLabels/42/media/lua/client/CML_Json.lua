@@ -10,6 +10,7 @@ Json.DEFAULT_MAX_DEPTH = 32
 Json.DEFAULT_MAX_LENGTH = 1048576 -- 1 MiB / 1M code units
 
 local HUGE = math.huge or (1 / 0)
+local MAX_SAFE_INTEGER = 9007199254740991 -- 2^53 - 1
 
 -- Runtime detection:
 -- In PZ's Kahlua2 StringLib, string.char / string.byte / #str operate on Java UTF-16 char units.
@@ -356,8 +357,12 @@ function Json.decode(text, opts)
             fail("invalid number", startPos)
         end
 
+        local hasFraction = false
+        local hasExponent = false
+
         -- Fractional part
         if pos <= len and string.byte(text, pos) == 46 then -- '.'
+            hasFraction = true
             pos = pos + 1
             if pos > len then
                 fail("incomplete fractional number", startPos)
@@ -381,6 +386,7 @@ function Json.decode(text, opts)
         if pos <= len then
             local eb = string.byte(text, pos)
             if eb == 101 or eb == 69 then -- 'e' or 'E'
+                hasExponent = true
                 pos = pos + 1
                 if pos <= len then
                     local sb = string.byte(text, pos)
@@ -411,6 +417,9 @@ function Json.decode(text, opts)
         local num = tonumber(rawNum)
         if not isFiniteNumber(num) then
             fail("number overflow or non-finite value: " .. rawNum, startPos)
+        end
+        if not hasFraction and not hasExponent and math.abs(num) > MAX_SAFE_INTEGER then
+            fail("integer exceeds safe IEEE-754 exact range (use string for IDs): " .. rawNum, startPos)
         end
         return num
     end
@@ -583,7 +592,79 @@ local ENCODE_ESCAPES = {
     [9] = "\\t",
 }
 
+local function validateRawUnicodeString(str)
+    local len = #str
+    local i = 1
+    if IS_UTF16_STRING then
+        while i <= len do
+            local b = string.byte(str, i)
+            if b >= 0xD800 and b <= 0xDBFF then
+                if i + 1 > len then
+                    return false, "unpaired high surrogate in string"
+                end
+                local b2 = string.byte(str, i + 1)
+                if not b2 or b2 < 0xDC00 or b2 > 0xDFFF then
+                    return false, "unpaired high surrogate in string"
+                end
+                i = i + 2
+            elseif b >= 0xDC00 and b <= 0xDFFF then
+                return false, "unpaired low surrogate in string"
+            else
+                i = i + 1
+            end
+        end
+    else
+        while i <= len do
+            local b = string.byte(str, i)
+            if b < 0x80 then
+                i = i + 1
+            elseif b >= 0xC2 and b <= 0xDF then
+                local b2 = string.byte(str, i + 1)
+                if not b2 or b2 < 0x80 or b2 > 0xBF then
+                    return false, "invalid UTF-8 2-byte sequence in string"
+                end
+                i = i + 2
+            elseif b >= 0xE0 and b <= 0xEF then
+                local b2 = string.byte(str, i + 1)
+                local b3 = string.byte(str, i + 2)
+                if not b2 or not b3 or b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then
+                    return false, "invalid UTF-8 3-byte sequence in string"
+                end
+                if b == 0xE0 and b2 < 0xA0 then
+                    return false, "overlong UTF-8 3-byte sequence in string"
+                end
+                if b == 0xED and b2 >= 0xA0 then
+                    return false, "surrogate code point in UTF-8 string"
+                end
+                i = i + 3
+            elseif b >= 0xF0 and b <= 0xF4 then
+                local b2 = string.byte(str, i + 1)
+                local b3 = string.byte(str, i + 2)
+                local b4 = string.byte(str, i + 3)
+                if not b2 or not b3 or not b4
+                    or b2 < 0x80 or b2 > 0xBF
+                    or b3 < 0x80 or b3 > 0xBF
+                    or b4 < 0x80 or b4 > 0xBF
+                then
+                    return false, "invalid UTF-8 4-byte sequence in string"
+                end
+                if (b == 0xF0 and b2 < 0x90) or (b == 0xF4 and b2 > 0x8F) then
+                    return false, "out-of-range UTF-8 4-byte sequence in string"
+                end
+                i = i + 4
+            else
+                return false, "invalid UTF-8 lead byte in string"
+            end
+        end
+    end
+    return true, nil
+end
+
 local function encodeString(str)
+    local okUni, uniErr = validateRawUnicodeString(str)
+    if not okUni then
+        return nil, uniErr
+    end
     local len = #str
     local out = { '"' }
     local outCount = 1
@@ -613,10 +694,8 @@ local function encodeString(str)
     end
     outCount = outCount + 1
     out[outCount] = '"'
-    return table.concat(out)
+    return table.concat(out), nil
 end
-
-local MAX_SAFE_INTEGER = 9007199254740991 -- 2^53 - 1
 
 local function isValidJsonNumberText(s)
     if type(s) ~= "string" then
@@ -786,7 +865,11 @@ function Json.encode(value, opts)
             end
             return s
         elseif vt == "string" then
-            return encodeString(v)
+            local es, sErr = encodeString(v)
+            if not es then
+                fail(sErr)
+            end
+            return es
         elseif vt == "table" then
             if depth >= maxDepth then
                 fail("max nesting depth exceeded (" .. tostring(maxDepth) .. ")")
@@ -820,7 +903,12 @@ function Json.encode(value, opts)
                 local parts = {}
                 for i = 1, kc do
                     local k = keys[i]
-                    parts[i] = encodeString(k) .. ":" .. encodeValue(v[k], depth + 1)
+                    local ek, kErr = encodeString(k)
+                    if not ek then
+                        visiting[v] = nil
+                        fail(kErr)
+                    end
+                    parts[i] = ek .. ":" .. encodeValue(v[k], depth + 1)
                 end
                 result = "{" .. table.concat(parts, ",") .. "}"
             end

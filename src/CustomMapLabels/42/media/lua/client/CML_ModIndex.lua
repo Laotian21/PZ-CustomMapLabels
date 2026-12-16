@@ -53,22 +53,34 @@ function ModIndex.build(activatedList)
         trimmed = {},
         normalized = {},
         normalizedCount = {},
+        complete = true,
     }
     if activatedList == nil then
         return index
     end
 
     local seenTrimmed = {}
-    local isJavaList = (type(activatedList) == "userdata" or type(activatedList) == "table")
-        and activatedList.size ~= nil and activatedList.get ~= nil
+    local okProbe, isJavaList = pcall(function()
+        return (type(activatedList) == "userdata" or type(activatedList) == "table")
+            and activatedList.size ~= nil and activatedList.get ~= nil
+    end)
+    if not okProbe then
+        index.complete = false
+        return index
+    end
+
     if isJavaList then
         local ok, count = pcall(function() return activatedList:size() end)
-        if ok and type(count) == "number" then
-            for i = 0, count - 1 do
-                local okItem, rawId = pcall(function() return activatedList:get(i) end)
-                if okItem then
-                    addModId(index, seenTrimmed, rawId)
-                end
+        if not ok or type(count) ~= "number" or count < 0 then
+            index.complete = false
+            return index
+        end
+        for i = 0, count - 1 do
+            local okItem, rawId = pcall(function() return activatedList:get(i) end)
+            if not okItem then
+                index.complete = false
+            else
+                addModId(index, seenTrimmed, rawId)
             end
         end
         return index
@@ -129,8 +141,8 @@ function ModIndex.isAnyActivated(candidateModIds, activatedInput)
         end
     end
 
-    -- Normalized fallback is DISABLED unless unambiguous normalizedCount is present
-    if type(normalizedMap) == "table" and type(normalizedCount) == "table" then
+    -- Normalized fallback is DISABLED unless enumeration was complete AND normalizedCount is present
+    if index.complete ~= false and type(normalizedMap) == "table" and type(normalizedCount) == "table" then
         for _, rawId in ipairs(candidateModIds) do
             if type(rawId) == "string" and rawId ~= "" then
                 local trimmed = ModIndex.trimLeadingSlash(rawId)

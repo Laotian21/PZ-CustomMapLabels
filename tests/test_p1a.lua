@@ -820,4 +820,220 @@ runTest("10. Batch stability: 2,000 symbols + 100 refresh cycles with zero growt
     assertEq(api:getSymbolByIndex(0), playerPin, "playerPin survived")
 end)
 
-print("ALL " .. tostring(passed) .. " P1a.1 RUNTIME TESTS PASSED!")
+-- =========================================================================
+-- 11. P1a.2 Adversarial Repros: B1, B2, I1-I5, JSON Decode/Encode Nits
+-- =========================================================================
+
+runTest("11. P1a.2 repros: B1 pre-finalize reuse, B2 claim/finalize/remove throws, I1-I5, JSON nits", function()
+    -- --- B1: Wrapper recycled into a player symbol BETWEEN claim() and finalize() ---
+    do
+        local api = createRealisticB42SymbolsMock()
+        local tr = Tracker.new()
+        local playerRef = nil
+        local finResult = nil
+
+        local okTx = tr:applyTransaction(api, function(tx)
+            local a = api:addTranslatedText("A", "text-note", 100, 100)
+            tx.claim(a, { packId = "p", regionId = "r", symbolId = "a" })
+
+            api:removeSymbolByIndex(0)
+            local b = api:addTranslatedText("PLAYER", "text-note", 300, 300)
+            assertTrue(b == a, "B1 wrapper recycled")
+            assertTrue(b:isUserDefined(), "B1 player symbol starts userDefined=true")
+            playerRef = b
+
+            finResult = tx.finalize(a)
+            return false
+        end)
+        assertFalse(okTx, "B1 tx fails")
+        assertFalse(finResult, "B1 finalize rejects recycled player symbol")
+        assertTrue(playerRef:isUserDefined(), "B1 player symbol stays userDefined=true (not mutated!)")
+        assertEq(api:getSymbolCount(), 1, "B1 player symbol preserved on rollback")
+        assertEq(api:getSymbolByIndex(0), playerRef, "B1 playerRef intact")
+    end
+
+    -- --- B2a: getScale() throws on finalize(), callback ignores false and returns true ---
+    do
+        local api = createRealisticB42SymbolsMock()
+        local tr = Tracker.new()
+        local okTx = tr:applyTransaction(api, function(tx)
+            local s = api:addTexture("car", 100, 100)
+            tx.claim(s, { packId = "p", regionId = "r", symbolId = "s" })
+            s.getScale = function() error("boom getScale") end
+            local finOk = tx.finalize(s)
+            assertFalse(finOk, "B2a finalize returns false when getScale throws")
+            return true -- callback tries to commit anyway!
+        end)
+        assertFalse(okTx, "B2a transaction MUST fail when finalize failed")
+        assertEq(api:getSymbolCount(), 0, "B2a rolled back via immutable baseFingerprint")
+        assertEq(tr:getCount(), 0, "B2a tracker clean")
+    end
+
+    -- --- B2b: setUserDefined(false) throws during claim(), callback still returns true ---
+    do
+        local api = createRealisticB42SymbolsMock()
+        local tr = Tracker.new()
+        local okTx = tr:applyTransaction(api, function(tx)
+            local s = api:addTexture("car", 100, 100)
+            s.setUserDefined = function() error("boom setUserDefined") end
+            local rec = tx.claim(s, { packId = "p", regionId = "r", symbolId = "s" })
+            assertEq(rec, nil, "B2b claim returns nil on throw")
+            return true
+        end)
+        assertFalse(okTx, "B2b transaction MUST abort when claim failed")
+        assertEq(tr:getCount(), 0, "B2b nothing tracked")
+    end
+
+    -- --- B2c: removeSymbolByIndex() throws during cleanup() -> keep record for retry ---
+    do
+        local api = createRealisticB42SymbolsMock()
+        local tr = Tracker.new()
+        local s = api:addTexture("car", 100, 100)
+        assertTrue(tr:track(api, s, { packId = "p", regionId = "r", symbolId = "s" }) ~= nil, "B2c track")
+
+        local origRemove = api.removeSymbolByIndex
+        api.removeSymbolByIndex = function() error("boom remove") end
+        local removed1, _, _, failed1 = tr:cleanup(api)
+        assertEq(removed1, 0, "B2c reports 0 actually removed")
+        assertEq(failed1, 1, "B2c reports 1 remove failure")
+        assertEq(api:getSymbolCount(), 1, "B2c symbol still in api")
+        assertEq(tr:getCount(), 1, "B2c tracking record retained for retry")
+
+        api.removeSymbolByIndex = origRemove
+        local removed2, _, _, failed2 = tr:cleanup(api)
+        assertEq(removed2, 1, "B2c retry succeeds")
+        assertEq(failed2, 0, "B2c retry 0 failures")
+        assertEq(api:getSymbolCount(), 0, "B2c symbol removed on retry")
+        assertEq(tr:getCount(), 0, "B2c tracker empty")
+    end
+
+    -- --- I4: Illiterate trait masks text to "?" -> unreliable, never mis-deleted ---
+    do
+        local api = createRealisticB42SymbolsMock()
+        local tr = Tracker.new()
+        local a = api:addTranslatedText("?", "text-note", 100, 100)
+        local rec, err = tr:track(api, a, { packId = "p", regionId = "r", symbolId = "illit" })
+        assertEq(rec, nil, "I4 masked '?' text refused as unreliable fingerprint")
+        assertTrue(err ~= nil, "I4 error returned")
+
+        -- Also verify if symbol becomes masked AFTER tracking (e.g. trait/runtime change), cleanup preserves it
+        local normal = api:addTranslatedText("SafeHouse", "text-note", 200, 200)
+        assertTrue(tr:track(api, normal, { packId = "p", regionId = "r", symbolId = "n" }) ~= nil, "I4 track normal")
+        normal._translated = "?????????"
+        local remIllit = tr:cleanup(api)
+        assertEq(remIllit, 0, "I4 newly masked symbol conservatively preserved")
+    end
+
+    -- --- I5: ModIndex partial Java List enumeration failure disables normalized fallback ---
+    do
+        local brokenList = {
+            size = function() return 2 end,
+            get = function(_, i)
+                if i == 0 then return "a-b" end
+                error("boom get(1)")
+            end,
+        }
+        local idx = ModIndex.build(brokenList)
+        assertFalse(idx.complete, "I5 index marked incomplete")
+        assertTrue(ModIndex.isAnyActivated({ "a-b" }, idx), "I5 exact match still works")
+        assertFalse(ModIndex.isAnyActivated({ "a.b" }, idx), "I5 normalized fallback disabled when incomplete")
+    end
+
+    -- --- I1, I2, I3: Legacy unbound state, transient I/O state recovery, budget non-eviction ---
+    do
+        PackManager.reset()
+        local memFiles = {}
+        local memStates = '{"x":{"enabled":true,"regions":{"muldraugh":true}}}'
+        local failReadStates = false
+
+        Storage.setBackend({
+            kind = "memory",
+            listPacks = function()
+                local out = {}
+                for k, _ in pairs(memFiles) do out[#out + 1] = k end
+                return out
+            end,
+            readPack = function(fname) return memFiles[fname] end,
+            readStates = function()
+                if failReadStates then return nil, "temporary I/O failure" end
+                return memStates
+            end,
+            writeStates = function(str) memStates = str; return true end,
+        })
+
+        -- I1: Legacy unbound state (missing source/sourceId) MUST NOT auto-enable external file pack!
+        memFiles["x.json"] = assert(Json.encode(makeValidPack("x")))
+        assertTrue(PackManager.reload(), "I1 reload x.json")
+        assertFalse(PackManager.isPackEnabled("x"), "I1 legacy unbound state does NOT enable x")
+        assertEq(#PackManager.collectActiveSymbols({}), 0, "I1 legacy active=0")
+
+        -- I2: Disk has enabled pack Y -> transient I/O error -> blocked write -> recovery preserves Y!
+        PackManager.reset()
+        memFiles = {
+            ["x.json"] = assert(Json.encode(makeValidPack("x"))),
+            ["y.json"] = assert(Json.encode(makeValidPack("y"))),
+        }
+        memStates = '{"y":{"enabled":true,"source":"file","sourceId":"y.json","regions":{"muldraugh":true}}}'
+        failReadStates = true
+
+        assertTrue(PackManager.reload(), "I2 reload packs during state I/O outage")
+        assertEq(PackManager.getStatesLoadStatus(), "io_error", "I2 status is io_error")
+        local blockedOk = PackManager.setPackEnabled("x", true)
+        assertFalse(blockedOk, "I2 state write blocked during io_error so disk Y is not wiped")
+
+        failReadStates = false
+        assertTrue(PackManager.reload(), "I2 reload retries and recovers states")
+        assertEq(PackManager.getStatesLoadStatus(), "ok", "I2 states recovered")
+        assertTrue(PackManager.isPackEnabled("y"), "I2 disk pack Y preserved!")
+        assertTrue(PackManager.setPackEnabled("x", true), "I2 enabling X now succeeds")
+        assertTrue(PackManager.isPackEnabled("y") and PackManager.isPackEnabled("x"), "I2 both X and Y enabled")
+
+        -- I3: Updating a.json from 2 -> 3 symbols under total budget 4 MUST NOT evict z.json (2 symbols)!
+        PackManager.reset()
+        memStates = nil
+        memFiles = {
+            ["a.json"] = assert(Json.encode(makeValidPack("pack_a"))),
+            ["z.json"] = assert(Json.encode(makeValidPack("pack_z"))),
+        }
+        local savedBudget = Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET
+        Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET = 4
+        assertTrue(PackManager.reload(), "I3 initial load a(2) + z(2) = 4")
+
+        local pAGrow = makeValidPack("pack_a")
+        pAGrow.regions[1].symbols[3] = { id = "extra_3", kind = "texture", symbolId = "gas", x = 1, y = 1 }
+        memFiles["a.json"] = assert(Json.encode(pAGrow))
+
+        assertFalse(PackManager.reload(), "I3 oversized update reports budget error")
+        local pa = PackManager.getPack("pack_a")
+        local pz = PackManager.getPack("pack_z")
+        assertTrue(pa ~= nil and pa.symbolCount == 2, "I3 a.json preserved at 2 symbols")
+        assertTrue(pz ~= nil and pz.symbolCount == 2, "I3 sibling z.json NOT evicted!")
+        Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET = savedBudget
+
+        Storage.resetBackend()
+        PackManager.reset()
+    end
+
+    -- --- JSON Nits: decode unsafe integer > 2^53-1 rejected, encode raw lone surrogate rejected ---
+    do
+        local vBig, eBig = Json.decode("9007199254740993")
+        assertEq(vBig, nil, "Nit1 decode 9007199254740993 rejected")
+        assertTrue(eBig ~= nil and eBig:find("safe") ~= nil, "Nit1 unsafe integer err")
+
+        local vMax, eMax = Json.decode("9007199254740991")
+        assertEq(eMax, nil, "Nit1 decode 2^53-1 still allowed")
+        assertEq(vMax, 9007199254740991, "Nit1 2^53-1 value exact")
+
+        if Json.IS_UTF16_STRING then
+            local encBad, encErr = Json.encode(string.char(0xD800))
+            assertEq(encBad, nil, "Nit2 encode lone UTF-16 surrogate rejected")
+            assertTrue(encErr ~= nil, "Nit2 surrogate err")
+        else
+            local encBad, encErr = Json.encode(string.char(0xED, 0xA0, 0x80))
+            assertEq(encBad, nil, "Nit2 encode invalid UTF-8 surrogate rejected")
+            assertTrue(encErr ~= nil, "Nit2 utf8 err")
+        end
+    end
+end)
+
+print("ALL " .. tostring(passed) .. " P1a.2 RUNTIME TESTS PASSED!")

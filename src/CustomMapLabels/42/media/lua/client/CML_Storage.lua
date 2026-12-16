@@ -371,26 +371,28 @@ local function normalizeStatesTable(decoded)
     return out, nil
 end
 
+-- Returns (statesTable, errOrNil, statusKind)
+-- statusKind is one of: "ok", "missing", "corrupted", "io_error".
 function Storage.loadStates()
     local raw, readErr = readStatesRaw()
     if readErr then
-        return {}, readErr
+        return {}, readErr, "io_error"
     end
     if not raw or raw == "" then
-        return {}, nil
+        return {}, nil, "missing"
     end
     local decoded, decErr = Json.decode(raw, {
         maxDepth = 16,
         maxLength = Schema.LIMITS.MAX_FILE_CHARS,
     })
     if not decoded then
-        return {}, "corrupted pack_states.json: " .. tostring(decErr)
+        return {}, "corrupted pack_states.json: " .. tostring(decErr), "corrupted"
     end
     local normalized, normErr = normalizeStatesTable(decoded)
     if not normalized then
-        return {}, "invalid pack_states.json: " .. tostring(normErr)
+        return {}, "invalid pack_states.json: " .. tostring(normErr), "corrupted"
     end
-    return normalized, nil
+    return normalized, nil, "ok"
 end
 
 local function verifyStatesReadBack(expectedEncoded)

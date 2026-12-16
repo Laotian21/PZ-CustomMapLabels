@@ -1,13 +1,13 @@
--- CustomMapLabels P1a.1 -- Runtime Symbol Ownership & Lifecycle Tracker
+-- CustomMapLabels P1a.2 -- Runtime Symbol Ownership & Lifecycle Tracker
 -- Tracks CML-created WorldMapSymbolsV2 symbols using:
 --   session generation + symAPI identity + wrapper reference + reliable structural fingerprint
--- Fixes:
---   * B1: Distinguishes text_key (untranslated) vs text_plain (translated) fingerprints so
---         PooledObject reuse into different plain text at same coords/style is never mis-deleted.
---   * B2: Transaction rollback validates ownership/fingerprint (full if finalized, immutable
---         base fingerprint if unfinalized), requires explicit `true` return, and requires all
---         claimed symbols to be finalized before commit.
---   * I1: Fail-closed safeCall & isProtectedSymbol (any missing/throwing getter preserves symbol).
+-- P1a.2 guarantees:
+--   * B1: setUserDefined(false) runs ONLY in claim() with immediate verification;
+--         finalize() validates protection + immutable baseFingerprint BEFORE locking full fingerprint.
+--   * B2: claim/finalize failures taint the active transaction; commit requires finalized && reliable;
+--         removeSymbolByIndex() failure retains tracking record for retry & reports real counts.
+--   * I4: Illiterate-masked text (all '?'/whitespace) on both translated and untranslated getters
+--         is treated as unreliable (conservative preserve).
 -- Pure ASCII source code.
 
 CustomMapLabels = CustomMapLabels or {}
@@ -41,6 +41,16 @@ local function safeCall(obj, methodName)
     return true, res
 end
 
+-- In B42, the Illiterate trait replaces non-whitespace characters with '?' on BOTH
+-- getTranslatedText() and getUntranslatedText(). Such masked strings cannot distinguish
+-- two different labels, so treat them as unreliable for ownership matching.
+local function isMaskedIlliterateText(s)
+    if type(s) ~= "string" or s == "" then
+        return false
+    end
+    return s:find("^[%?%s]+$") ~= nil and s:find("%?") ~= nil
+end
+
 -- Fail-closed protection check:
 -- If isUserDefined() or isShared() throws, is missing, or returns anything other than false,
 -- treat the symbol as protected and NEVER delete it.
@@ -60,8 +70,7 @@ function Tracker.isProtectedSymbol(sym)
 end
 
 -- Immutable creation identity fingerprint: (kind, kindSpec, worldX, worldY).
--- Used both as the prefix of full fingerprint and to verify unfinalized symbols during rollback.
--- Returns (fingerprintString, true) or (nil, false) if any required getter failed/is unreliable.
+-- Never overwritten by finalize(). Returns (baseFp, true) or (nil, false).
 function Tracker.buildBaseFingerprint(sym)
     if sym == nil then
         return nil, false
@@ -104,14 +113,15 @@ function Tracker.buildBaseFingerprint(sym)
         end
         local okUntran, untran = safeCall(sym, "getUntranslatedText")
         if okUntran and type(untran) == "string" and untran ~= "" then
-            -- Untranslated key text (stable even under Illiterate trait or language switch)
+            -- Note: Illiterate trait can also mask getUntranslatedText() to "???" in B42
+            if isMaskedIlliterateText(untran) then
+                return nil, false
+            end
             kindSpec = "text_key|" .. tostring(#layerId) .. ":" .. layerId
                 .. "|" .. tostring(#untran) .. ":" .. untran
         else
-            -- Plain translated text: MUST include actual translated text to prevent
-            -- PooledObject reuse collisions at identical coords & style (B1).
             local okTran, tran = safeCall(sym, "getTranslatedText")
-            if not okTran or type(tran) ~= "string" then
+            if not okTran or type(tran) ~= "string" or isMaskedIlliterateText(tran) then
                 return nil, false
             end
             kindSpec = "text_plain|" .. tostring(#layerId) .. ":" .. layerId
@@ -128,7 +138,7 @@ function Tracker.buildBaseFingerprint(sym)
 end
 
 -- Full structural fingerprint including style properties.
--- Returns (fingerprintString, true) or (nil, false) if any getter fails.
+-- Returns (fingerprintString, true) or (nil, false) if any getter fails or is unreliable.
 function Tracker.buildFingerprint(sym)
     local baseFp, baseOk = Tracker.buildBaseFingerprint(sym)
     if not baseOk or not baseFp then
@@ -218,22 +228,34 @@ function Tracker:ensureApi(symAPI)
 end
 
 -- Phase 1 immediately after creating a symbol:
--- Clears default userDefined=true and records immutable baseFingerprint for safe rollback.
+-- ONLY place allowed to call setUserDefined(false). Verifies the flag actually cleared
+-- and captures the immutable baseFingerprint. Returns (rec, nil) or (nil, err).
 function Tracker:claim(symAPI, sym, meta)
     if not symAPI or not sym then
-        return nil
+        return nil, "invalid symAPI or symbol"
     end
     self:ensureApi(symAPI)
 
-    pcall(function()
-        if type(sym.setUserDefined) == "function" then
-            sym:setUserDefined(false)
+    local okSet, setErr = pcall(function()
+        if type(sym.setUserDefined) ~= "function" then
+            error("missing setUserDefined")
         end
+        sym:setUserDefined(false)
     end)
+    if not okSet then
+        return nil, "setUserDefined(false) failed: " .. tostring(setErr)
+    end
+
+    if Tracker.isProtectedSymbol(sym) then
+        return nil, "symbol remained protected after setUserDefined(false)"
+    end
 
     local baseFp, baseOk = Tracker.buildBaseFingerprint(sym)
-    local fullFp, fullOk = Tracker.buildFingerprint(sym)
+    if not baseOk or not baseFp then
+        return nil, "failed to build reliable base fingerprint on claim"
+    end
 
+    local fullFp, fullOk = Tracker.buildFingerprint(sym)
     local m = meta or {}
     local isNew = (self.owned[sym] == nil)
     local rec = {
@@ -246,49 +268,66 @@ function Tracker:claim(symAPI, sym, meta)
         kind = m.kind or "",
         finalized = false,
         baseFingerprint = baseFp,
-        baseReliable = baseOk,
-        fingerprint = fullFp,
+        baseReliable = true,
+        fingerprint = fullOk and fullFp or nil,
         reliable = fullOk,
     }
     self.owned[sym] = rec
     if isNew then
         self.count = self.count + 1
     end
-    return rec
+    return rec, nil
 end
 
--- Phase 2 after all symbol styling properties are applied:
--- Locks the final full structural fingerprint.
+-- Phase 2 after symbol styling finishes:
+-- NEVER calls setUserDefined(false) and NEVER overwrites baseFingerprint.
+-- Verifies protection + immutable baseFingerprint BEFORE locking the full fingerprint.
+-- Returns (true, nil) or (false, err).
 function Tracker:finalize(symAPI, sym)
     if not symAPI or not sym or symAPI ~= self.api then
-        return false
+        return false, "symAPI mismatch on finalize"
     end
     local rec = self.owned[sym]
-    if not rec or rec.generation ~= self.generation then
-        return false
+    if not rec or rec.api ~= symAPI or rec.generation ~= self.generation then
+        return false, "untracked or stale symbol on finalize"
     end
-    pcall(function()
-        if type(sym.setUserDefined) == "function" then
-            sym:setUserDefined(false)
-        end
-    end)
-    local baseFp, baseOk = Tracker.buildBaseFingerprint(sym)
+    if Tracker.isProtectedSymbol(sym) then
+        -- Wrapper was recycled into a user-defined or shared symbol before finalize!
+        self:untrack(sym)
+        return false, "symbol became protected before finalize (possible PooledObject reuse)"
+    end
+
+    local currentBase, baseOk = Tracker.buildBaseFingerprint(sym)
+    if not baseOk or currentBase ~= rec.baseFingerprint then
+        -- Wrapper identity changed before finalize: untrack and preserve foreign symbol!
+        self:untrack(sym)
+        return false, "symbol base identity changed before finalize (possible PooledObject reuse)"
+    end
+
     local fullFp, fullOk = Tracker.buildFingerprint(sym)
-    rec.baseFingerprint = baseFp
-    rec.baseReliable = baseOk
+    if not fullOk or not fullFp then
+        rec.fingerprint = nil
+        rec.reliable = false
+        rec.finalized = false
+        return false, "failed to build reliable full fingerprint on finalize"
+    end
+
     rec.fingerprint = fullFp
-    rec.reliable = fullOk
+    rec.reliable = true
     rec.finalized = true
-    return fullOk
+    return true, nil
 end
 
 function Tracker:track(symAPI, sym, meta)
-    local rec = self:claim(symAPI, sym, meta)
+    local rec, claimErr = self:claim(symAPI, sym, meta)
     if not rec then
-        return nil
+        return nil, claimErr
     end
-    self:finalize(symAPI, sym)
-    return rec
+    local finOk, finErr = self:finalize(symAPI, sym)
+    if not finOk then
+        return nil, finErr
+    end
+    return rec, nil
 end
 
 function Tracker:untrack(sym)
@@ -333,24 +372,22 @@ function Tracker:isOwned(symAPI, sym)
 end
 
 -- Safe rollback: verifies generation, API, protection, and full/base fingerprint before deleting.
--- If a wrapper was externally deleted and recycled into a foreign symbol mid-transaction,
--- rollback detects the mismatch, untracks it, and PRESERVES the foreign symbol (B2).
+-- Keeps tracking record if removeSymbolByIndex() throws so callers can retry.
 local function rollbackBatch(self, symAPI, batchRecords)
     if not symAPI then
-        return 0
+        return 0, 0
     end
     local okCount, total = safeCall(symAPI, "getSymbolCount")
     if not okCount or type(total) ~= "number" then
-        for sym, _ in pairs(batchRecords) do
-            self:untrack(sym)
-        end
-        return 0
+        return 0, 0
     end
 
+    local present = {}
     local indicesToRemove = {}
     for i = 0, total - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
         if okSym and sym ~= nil then
+            present[sym] = true
             local rec = batchRecords[sym]
             if rec ~= nil then
                 if matchesOwnedRecord(self, symAPI, sym, rec, true) then
@@ -363,37 +400,56 @@ local function rollbackBatch(self, symAPI, batchRecords)
         end
     end
 
+    local removed = 0
+    local failed = 0
     for i = #indicesToRemove, 1, -1 do
         local item = indicesToRemove[i]
-        pcall(function() symAPI:removeSymbolByIndex(item.idx) end)
-        self:untrack(item.sym)
+        local rmOk = pcall(function() symAPI:removeSymbolByIndex(item.idx) end)
+        if rmOk then
+            self:untrack(item.sym)
+            removed = removed + 1
+        else
+            -- Keep tracked for future retry!
+            failed = failed + 1
+        end
     end
 
+    -- Untrack any batch records no longer present in symAPI
     for sym, _ in pairs(batchRecords) do
-        self:untrack(sym)
+        if not present[sym] then
+            self:untrack(sym)
+        end
     end
-    return #indicesToRemove
+    return removed, failed
 end
 
 -- Strict transactional batch helper:
---   * createFn(tx) MUST return `true` to commit (returning `false`, `nil`, or throwing rolls back).
---   * Every symbol passed to tx.claim() MUST be finalized via tx.finalize() before commit;
---     otherwise the entire batch rolls back to prevent stale fingerprints.
+--   * Any failed tx.claim() or tx.finalize() taints the transaction and forces rollback.
+--   * createFn(tx) MUST return `true` to commit.
+--   * Every claimed record MUST be finalized && reliable before commit.
 function Tracker:applyTransaction(symAPI, createFn)
     if not self:ensureApi(symAPI) then
         return false, "invalid symbolsAPI"
     end
     local batchRecords = {}
+    local txError = nil
+
     local tx = {
         claim = function(sym, meta)
-            local rec = self:claim(symAPI, sym, meta)
+            local rec, err = self:claim(symAPI, sym, meta)
             if rec then
                 batchRecords[sym] = rec
+            else
+                txError = txError or (err or "claim failed")
             end
-            return rec
+            return rec, err
         end,
         finalize = function(sym)
-            return self:finalize(symAPI, sym)
+            local ok, err = self:finalize(symAPI, sym)
+            if not ok then
+                txError = txError or (err or "finalize failed")
+            end
+            return ok, err
         end,
     }
 
@@ -402,16 +458,19 @@ function Tracker:applyTransaction(symAPI, createFn)
         rollbackBatch(self, symAPI, batchRecords)
         return false, tostring(res)
     end
+    if txError then
+        rollbackBatch(self, symAPI, batchRecords)
+        return false, txError
+    end
     if res ~= true then
         rollbackBatch(self, symAPI, batchRecords)
         return false, err or "transaction callback did not return true"
     end
 
-    -- Enforce that every claimed symbol completed finalize() before commit
-    for _, rec in pairs(batchRecords) do
-        if not rec.finalized then
+    for sym, rec in pairs(batchRecords) do
+        if self.owned[sym] ~= rec or not rec.finalized or not rec.reliable then
             rollbackBatch(self, symAPI, batchRecords)
-            return false, "unfinalized symbol in transaction (missing tx.finalize)"
+            return false, "unfinalized or unreliable symbol in transaction"
         end
     end
 
@@ -419,27 +478,24 @@ function Tracker:applyTransaction(symAPI, createFn)
 end
 
 -- Safe owned cleanup:
--- 1) Rejects cross-API cleanup (invalidates stale tracking instead of touching a new API).
--- 2) Unconditionally skips protected symbols (fail-closed on throwing/missing getters).
--- 3) Requires object identity + generation + full reliable fingerprint match.
--- 4) Detects PooledObject reuse -> untracks and PRESERVES foreign symbol.
--- 5) Removes confirmed indices in reverse order and prunes externally deleted records.
+-- Returns (removedCount, prunedCount, reusedCount, failedRemoveCount).
+-- If removeSymbolByIndex() throws, retains tracking record so cleanup can be retried.
 function Tracker:cleanup(symAPI, filterFn)
     if not symAPI then
         self:invalidate()
-        return 0, 0, 0
+        return 0, 0, 0, 0
     end
     if self.api ~= nil and self.api ~= symAPI then
         self:invalidate()
-        return 0, 0, 0
+        return 0, 0, 0, 0
     end
     if self.count == 0 then
-        return 0, 0, 0
+        return 0, 0, 0, 0
     end
 
     local okCount, total = safeCall(symAPI, "getSymbolCount")
     if not okCount or type(total) ~= "number" then
-        return 0, 0, 0
+        return 0, 0, 0, 0
     end
 
     local present = {}
@@ -465,10 +521,17 @@ function Tracker:cleanup(symAPI, filterFn)
         end
     end
 
+    local removedCount = 0
+    local failedCount = 0
     for i = #toRemove, 1, -1 do
         local item = toRemove[i]
-        pcall(function() symAPI:removeSymbolByIndex(item.idx) end)
-        self:untrack(item.sym)
+        local rmOk = pcall(function() symAPI:removeSymbolByIndex(item.idx) end)
+        if rmOk then
+            self:untrack(item.sym)
+            removedCount = removedCount + 1
+        else
+            failedCount = failedCount + 1
+        end
     end
 
     local prunedCount = 0
@@ -484,7 +547,7 @@ function Tracker:cleanup(symAPI, filterFn)
         end
     end
 
-    return #toRemove, prunedCount, reusedCount
+    return removedCount, prunedCount, reusedCount, failedCount
 end
 
 CML.SymbolTracker = Tracker

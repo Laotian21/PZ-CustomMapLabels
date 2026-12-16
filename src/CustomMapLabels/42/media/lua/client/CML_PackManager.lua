@@ -19,8 +19,7 @@ local apiEntriesById = {}    -- packId -> { pack, source = "api", sourceId = tag
 local mergedById = {}        -- packId -> entry
 local orderedPackIds = {}    -- sorted list of packId
 local states = {}            -- packId -> { enabled, source, sourceId, regions = { [regId]=bool } }
-local statesLoaded = false
-local statesCorrupted = false
+local statesLoadStatus = "unloaded" -- "unloaded" | "ok" | "missing" | "corrupted" | "io_error"
 local stateDiagnostics = {}
 local runtimeDiagnostics = {}
 
@@ -51,18 +50,34 @@ local function addDiagnostic(bucket, level, code, source, packId, message)
     })
 end
 
-local function ensureStatesLoaded()
-    if statesLoaded then
+local function ensureStatesLoaded(allowRetry)
+    if statesLoadStatus == "ok" or statesLoadStatus == "missing" then
         return
     end
-    local loaded, err = Storage.loadStates()
-    states = loaded or {}
-    statesLoaded = true
-    if err then
-        statesCorrupted = true
-        addDiagnostic(stateDiagnostics, "warning", "STATES_LOAD_ERROR", "pack_states.json", "", err)
+    if statesLoadStatus == "corrupted" and not allowRetry then
+        return
+    end
+    if statesLoadStatus == "io_error" and not allowRetry then
+        return
+    end
+
+    local loaded, err, kind = Storage.loadStates()
+    kind = kind or (err and "corrupted" or "ok")
+
+    if kind == "ok" or kind == "missing" then
+        states = loaded or {}
+        statesLoadStatus = kind
+        stateDiagnostics = {}
+    elseif kind == "io_error" then
+        -- Do NOT overwrite memory with permanent loaded=true; allow retry on next reload()
+        statesLoadStatus = "io_error"
+        stateDiagnostics = {}
+        addDiagnostic(stateDiagnostics, "error", "STATES_IO_ERROR", "pack_states.json", "", err or "I/O error reading states")
     else
-        statesCorrupted = false
+        states = {}
+        statesLoadStatus = "corrupted"
+        stateDiagnostics = {}
+        addDiagnostic(stateDiagnostics, "warning", "STATES_LOAD_ERROR", "pack_states.json", "", err or "corrupted states file")
     end
 end
 
@@ -118,16 +133,17 @@ local function cloneStates(src)
     return out
 end
 
--- Check whether a saved state entry belongs to the current pack's source.
--- Prevents a different file reusing an old packId from silently inheriting user enablement.
+-- Strict source-bound authorization (I1):
+-- BOTH source and sourceId MUST be present and match exactly.
+-- Legacy state entries missing source/sourceId never match and migrate safely to default-off.
 local function stateMatchesEntrySource(st, entry)
-    if not st then
+    if not st or not entry then
         return false
     end
-    if st.source ~= nil and st.source ~= entry.source then
+    if type(st.source) ~= "string" or st.source == "" or st.source ~= entry.source then
         return false
     end
-    if st.sourceId ~= nil and st.sourceId ~= entry.sourceId then
+    if type(st.sourceId) ~= "string" or st.sourceId == "" or st.sourceId ~= entry.sourceId then
         return false
     end
     return true
@@ -139,15 +155,19 @@ function PackManager.reset()
     mergedById = {}
     orderedPackIds = {}
     states = {}
-    statesLoaded = false
-    statesCorrupted = false
+    statesLoadStatus = "unloaded"
     stateDiagnostics = {}
     runtimeDiagnostics = {}
 end
 
+function PackManager.getStatesLoadStatus()
+    ensureStatesLoaded(false)
+    return statesLoadStatus
+end
+
 function PackManager.hasCorruptedStates()
-    ensureStatesLoaded()
-    return statesCorrupted
+    ensureStatesLoaded(false)
+    return statesLoadStatus == "corrupted"
 end
 
 function PackManager.getDiagnostics()
@@ -232,7 +252,8 @@ end
 --   Phase 2c: Admit non-conflicting newcomers within total symbol budget; quarantine colliding newcomers (no alphabetical hijack!).
 function PackManager.reload()
     runtimeDiagnostics = {}
-    ensureStatesLoaded()
+    -- Retry reading pack_states.json if a previous load hit a transient I/O error (I2)
+    ensureStatesLoaded(true)
 
     local filenames, listErr = Storage.listPacks()
     if not filenames then
@@ -319,7 +340,8 @@ function PackManager.reload()
         usedSymbols = usedSymbols + aEntry.pack.symbolCount
     end
 
-    -- Phase 2b: Existing still-present file owners get first priority (anti-hijack!)
+    -- Phase 2b: Pre-reserve symbol budget for ALL still-present existing file owners first (I3),
+    -- so an oversized update to one existing file can NEVER evict a valid sibling existing pack!
     local existingNames = {}
     for fname, _ in pairs(fileEntriesByName) do
         if presentSet[fname] then
@@ -328,11 +350,22 @@ function PackManager.reload()
     end
     table.sort(existingNames)
 
+    local reservedExistingBudget = {} -- fname -> pre-reserved symbol count
+    for _, fname in ipairs(existingNames) do
+        local prev = fileEntriesByName[fname]
+        local prevPid = prev.pack.packId
+        if not claimedOwners[prevPid] then
+            reservedExistingBudget[fname] = prev.pack.symbolCount
+            usedSymbols = usedSymbols + prev.pack.symbolCount
+        end
+    end
+
     local deferredNewcomers = {} -- filenames that are new OR switched to a different packId
 
     for _, fname in ipairs(existingNames) do
         local prev = fileEntriesByName[fname]
         local prevPid = prev.pack.packId
+        local reserved = reservedExistingBudget[fname] or 0
         local res = parsedByName[fname]
 
         if res and res.ok then
@@ -340,6 +373,7 @@ function PackManager.reload()
             if newPid == prevPid then
                 if claimedOwners[prevPid] then
                     hadError = true
+                    usedSymbols = usedSymbols - reserved
                     addDiagnostic(
                         runtimeDiagnostics,
                         "error",
@@ -348,36 +382,38 @@ function PackManager.reload()
                         prevPid,
                         "packId '" .. prevPid .. "' conflicts with '" .. tostring(claimedOwners[prevPid]) .. "'"
                     )
-                elseif usedSymbols + res.pack.symbolCount > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET then
-                    hadError = true
-                    addDiagnostic(
-                        runtimeDiagnostics,
-                        "error",
-                        "TOTAL_BUDGET_EXCEEDED",
-                        fname,
-                        prevPid,
-                        "updated pack exceeds total symbol budget; preserving last-good snapshot"
-                    )
-                    if usedSymbols + prev.pack.symbolCount <= Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET then
+                else
+                    local delta = res.pack.symbolCount - reserved
+                    if usedSymbols + delta > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET then
+                        -- Oversized update rejected: keep prev within its already-reserved budget!
+                        hadError = true
+                        addDiagnostic(
+                            runtimeDiagnostics,
+                            "error",
+                            "TOTAL_BUDGET_EXCEEDED",
+                            fname,
+                            prevPid,
+                            "updated pack exceeds total symbol budget; preserving last-good snapshot"
+                        )
                         claimedOwners[prevPid] = fname
                         candidateFiles[fname] = prev
-                        usedSymbols = usedSymbols + prev.pack.symbolCount
+                    else
+                        claimedOwners[prevPid] = fname
+                        candidateFiles[fname] = {
+                            pack = res.pack,
+                            source = "file",
+                            sourceId = fname,
+                        }
+                        usedSymbols = usedSymbols + delta
                     end
-                else
-                    claimedOwners[prevPid] = fname
-                    candidateFiles[fname] = {
-                        pack = res.pack,
-                        source = "file",
-                        sourceId = fname,
-                    }
-                    usedSymbols = usedSymbols + res.pack.symbolCount
                 end
             else
-                -- Existing file changed its packId: evaluate in newcomer phase so it cannot hijack another existing owner
+                -- Existing file changed packId: release its old reservation and evaluate in newcomer phase
+                usedSymbols = usedSymbols - reserved
                 deferredNewcomers[#deferredNewcomers + 1] = fname
             end
         else
-            -- Parse/validation failed for existing file: keep last-good snapshot!
+            -- Parse/validation failed for existing file: keep last-good snapshot within reserved budget!
             hadError = true
             addDiagnostic(
                 runtimeDiagnostics,
@@ -387,10 +423,11 @@ function PackManager.reload()
                 prevPid,
                 (res and res.reason) or "failed to reload pack file"
             )
-            if not claimedOwners[prevPid] and usedSymbols + prev.pack.symbolCount <= Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET then
+            if not claimedOwners[prevPid] then
                 claimedOwners[prevPid] = fname
                 candidateFiles[fname] = prev
-                usedSymbols = usedSymbols + prev.pack.symbolCount
+            else
+                usedSymbols = usedSymbols - reserved
             end
         end
     end
@@ -545,8 +582,24 @@ function PackManager.isRegionEnabled(packId, regionId)
     return reg.defaultEnabled == true
 end
 
-function PackManager.setPackEnabled(packId, enabled)
-    ensureStatesLoaded()
+local function guardStateWriteAllowed(opts)
+    ensureStatesLoaded(true)
+    if statesLoadStatus == "io_error" then
+        return false, "refusing to overwrite pack_states.json while previous state load failed (io_error)"
+    end
+    if statesLoadStatus == "corrupted" and not (opts and opts.forceOverwrite == true) then
+        return false, "refusing to silently overwrite corrupted pack_states.json (pass forceOverwrite=true to reset)"
+    end
+    return true, nil
+end
+
+function PackManager.setPackEnabled(packId, enabled, opts)
+    local canWrite, guardErr = guardStateWriteAllowed(opts)
+    if not canWrite then
+        addDiagnostic(runtimeDiagnostics, "warning", "STATES_WRITE_BLOCKED", "pack_states.json", tostring(packId), guardErr)
+        return false, guardErr
+    end
+
     local entry = mergedById[packId]
     if type(packId) ~= "string" or not entry then
         return false, "unknown packId: " .. tostring(packId)
@@ -570,14 +623,19 @@ function PackManager.setPackEnabled(packId, enabled)
     end
 
     states = candidate
-    statesCorrupted = false
+    statesLoadStatus = "ok"
     stateDiagnostics = {}
     notifyDirty()
     return true, nil
 end
 
-function PackManager.setRegionEnabled(packId, regionId, enabled)
-    ensureStatesLoaded()
+function PackManager.setRegionEnabled(packId, regionId, enabled, opts)
+    local canWrite, guardErr = guardStateWriteAllowed(opts)
+    if not canWrite then
+        addDiagnostic(runtimeDiagnostics, "warning", "STATES_WRITE_BLOCKED", "pack_states.json", tostring(packId), guardErr)
+        return false, guardErr
+    end
+
     local entry = mergedById[packId]
     if not entry then
         return false, "unknown packId: " .. tostring(packId)
@@ -607,7 +665,7 @@ function PackManager.setRegionEnabled(packId, regionId, enabled)
     end
 
     states = candidate
-    statesCorrupted = false
+    statesLoadStatus = "ok"
     stateDiagnostics = {}
     notifyDirty()
     return true, nil

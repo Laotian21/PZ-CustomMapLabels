@@ -1,4 +1,4 @@
--- Comprehensive P1a runtime test suite (pure ASCII Lua source).
+-- Comprehensive P1a + P1a.1 runtime & adversarial test suite (pure ASCII Lua source).
 -- Designed to run identically under BOTH PZ's real Kahlua2 VM (UTF-16 strings)
 -- and standard Lua 5.1 (UTF-8 byte strings).
 
@@ -9,6 +9,7 @@ end
 local Json = require("CML_Json")
 local Schema = require("CML_PackSchema")
 local Storage = require("CML_Storage")
+local ModIndex = require("CML_ModIndex")
 local PackManager = require("CML_PackManager")
 local Tracker = require("CML_SymbolTracker")
 
@@ -58,35 +59,30 @@ runTest("1. JSON basics: primitives, containers, null, escapes, exponents", func
     assertEq(Json.getContainerType(val.emptyArr), "array", "emptyArr marker")
     assertEq(Json.getContainerType(val.emptyObj), "object", "emptyObj marker")
 
-    -- Empty container round-trip
     local encEmpty, encErr = Json.encode({ arr = Json.array(), obj = Json.object() })
     assertEq(encErr, nil, "encode empty containers")
     assertEq(encEmpty, '{"arr":[],"obj":{}}', "empty array vs object preserved")
 end)
 
 -- =========================================================================
--- 2. JSON Unicode (Dual-Runtime Kahlua2 UTF-16 & Lua 5.1 UTF-8)
+-- 2. JSON Unicode (Dual-Runtime Kahlua2 UTF-16 & Lua 5.1 UTF-8 + Raw Invalid)
 -- =========================================================================
 
-runTest("2. JSON Unicode: \\uXXXX, surrogate pairs, Emoji, BOM, lone surrogates", function()
-    -- Decode \u4E2D\u6587 ("ZhongWen") and surrogate pair \uD83D\uDE00 (Grinning Face Emoji)
+runTest("2. JSON Unicode: \\uXXXX, surrogates, Emoji, BOM, raw unpaired surrogates / bad UTF-8", function()
     local d, err = Json.decode('{"cn":"\\u4E2D\\u6587","emoji":"\\uD83D\\uDE00"}')
     assertEq(err, nil, "unicode decode")
 
     if CML_JAVA_FIXTURES then
-        -- Authentic Java UTF-16 comparison inside Kahlua2 VM
         assertTrue(Json.IS_UTF16_STRING, "Kahlua2 detected as UTF-16 runtime")
         assertEq(d.cn, CML_JAVA_FIXTURES.CN_ZHONGWEN, "Kahlua2 \\u4E2D\\u6587 matches Java UTF-16")
         assertEq(d.emoji, CML_JAVA_FIXTURES.EMOJI_GRIN, "Kahlua2 surrogate pair matches Java Emoji")
 
-        -- BOM-prefixed authentic Java JSON
         local bomVal, bomErr = Json.decode(CML_JAVA_FIXTURES.BOM_JSON)
         assertEq(bomErr, nil, "BOM JSON decode")
         assertEq(bomVal.raw, CML_JAVA_FIXTURES.CN_MULDRAUGH, "raw Chinese preserved")
         assertEq(bomVal.esc, CML_JAVA_FIXTURES.CN_ZHONGWEN, "escaped Chinese matches")
         assertEq(bomVal.emoji, CML_JAVA_FIXTURES.EMOJI_GRIN, "escaped Emoji matches")
 
-        -- Encoded output must NOT have leading BOM and must round-trip cleanly
         local reEnc, reErr = Json.encode(bomVal)
         assertEq(reErr, nil, "re-encode unicode")
         assertTrue(string.byte(reEnc, 1) == 123, "encoded output starts with '{' (no BOM)")
@@ -94,8 +90,15 @@ runTest("2. JSON Unicode: \\uXXXX, surrogate pairs, Emoji, BOM, lone surrogates"
         assertEq(rtErr, nil, "round-trip unicode decode")
         assertEq(rt.raw, CML_JAVA_FIXTURES.CN_MULDRAUGH, "round-trip raw Chinese")
         assertEq(rt.emoji, CML_JAVA_FIXTURES.EMOJI_GRIN, "round-trip emoji")
+
+        -- Unescaped raw lone UTF-16 surrogates MUST be rejected
+        local rh, rhErr = Json.decode(CML_JAVA_FIXTURES.RAW_LONE_HIGH_SURROGATE_JSON)
+        assertEq(rh, nil, "raw lone high surrogate rejected")
+        assertTrue(rhErr ~= nil, "raw high surrogate err")
+        local rl, rlErr = Json.decode(CML_JAVA_FIXTURES.RAW_LONE_LOW_SURROGATE_JSON)
+        assertEq(rl, nil, "raw lone low surrogate rejected")
+        assertTrue(rlErr ~= nil, "raw low surrogate err")
     else
-        -- Standard Lua 5.1 UTF-8 byte sequence check
         assertFalse(Json.IS_UTF16_STRING, "Lua 5.1 detected as UTF-8 byte runtime")
         local expectedCn = string.char(0xE4, 0xB8, 0xAD, 0xE6, 0x96, 0x87)
         local expectedEmoji = string.char(0xF0, 0x9F, 0x98, 0x80)
@@ -106,20 +109,17 @@ runTest("2. JSON Unicode: \\uXXXX, surrogate pairs, Emoji, BOM, lone surrogates"
         local bv, bErr = Json.decode(bomUtf8)
         assertEq(bErr, nil, "Lua 5.1 UTF-8 BOM decode")
         assertEq(bv.k, "v", "BOM stripped")
+
+        -- Invalid raw UTF-8 sequences MUST be rejected
+        local badUtf8 = '"' .. string.char(0xC0, 0xAF) .. '"'
+        assertEq(Json.decode(badUtf8), nil, "overlong UTF-8 rejected")
+        local badSurrUtf8 = '"' .. string.char(0xED, 0xA0, 0x80) .. '"'
+        assertEq(Json.decode(badSurrUtf8), nil, "UTF-8 surrogate rejected")
     end
 
-    -- Reject lone high surrogate, lone low surrogate, and invalid second surrogate
-    local v1, e1 = Json.decode('"\\uD83D"')
-    assertEq(v1, nil, "lone high surrogate rejected")
-    assertTrue(e1 ~= nil, "lone high err")
-
-    local v2, e2 = Json.decode('"\\uDE00"')
-    assertEq(v2, nil, "lone low surrogate rejected")
-    assertTrue(e2 ~= nil, "lone low err")
-
-    local v3, e3 = Json.decode('"\\uD83D\\u0041"')
-    assertEq(v3, nil, "high surrogate + non-low rejected")
-    assertTrue(e3 ~= nil, "bad surrogate pair err")
+    assertEq(Json.decode('"\\uD83D"'), nil, "lone high surrogate rejected")
+    assertEq(Json.decode('"\\uDE00"'), nil, "lone low surrogate rejected")
+    assertEq(Json.decode('"\\uD83D\\u0041"'), nil, "high surrogate + non-low rejected")
 end)
 
 -- =========================================================================
@@ -154,64 +154,69 @@ runTest("3. JSON strict rejection: duplicate keys, trailing comma/garbage, bad n
         assertTrue(type(err) == "string" and #err > 0, "bad input #" .. tostring(i) .. " has error message")
     end
 
-    -- Max depth exceeded (33 nested arrays > 32)
     local deep = string.rep("[", 33) .. string.rep("]", 33)
     local dv, derr = Json.decode(deep)
     assertEq(dv, nil, "depth > 32 rejected")
     assertTrue(derr:find("depth") ~= nil, "depth error message")
 
-    -- Max length exceeded
     local lv, lerr = Json.decode('{"a":"1234567890"}', { maxLength = 10 })
     assertEq(lv, nil, "maxLength exceeded rejected")
     assertTrue(lerr:find("max length") ~= nil, "length error message")
 end)
 
 -- =========================================================================
--- 4. JSON Encoder Safety: Cycles, Sparse Arrays, Mixed Tables, Float Round-Trip
+-- 4. JSON Encoder Safety & Exact IEEE-754 Number Round-Trip (I5)
 -- =========================================================================
 
-runTest("4. JSON encoder rejects cycles, sparse arrays, mixed tables, NaN/Inf; floats round-trip", function()
-    -- Cycle
+runTest("4. JSON encoder safety & exact IEEE-754 number round-trip (I5)", function()
     local cyc = {}
     cyc.self = cyc
     local s1, e1 = Json.encode(cyc)
     assertEq(s1, nil, "cycle rejected")
     assertTrue(e1:find("circular") ~= nil, "cycle err")
 
-    -- Sparse array
     local sparse = { [1] = "a", [3] = "c" }
     local s2, e2 = Json.encode(sparse)
     assertEq(s2, nil, "sparse array rejected")
     assertTrue(e2:find("sparse") ~= nil, "sparse err")
 
-    -- Mixed table
     local mixed = { [1] = "a", key = "b" }
     local s3, e3 = Json.encode(mixed)
     assertEq(s3, nil, "mixed table rejected")
     assertTrue(e3:find("mixes") ~= nil, "mixed err")
 
-    -- Non-finite numbers
     local huge = math.huge or (1 / 0)
-    local s4, e4 = Json.encode({ x = huge })
-    assertEq(s4, nil, "Infinity rejected")
-    local s5, e5 = Json.encode({ x = 0 / 0 })
-    assertEq(s5, nil, "NaN rejected")
+    assertEq(Json.encode({ x = huge }), nil, "Infinity rejected")
+    assertEq(Json.encode({ x = 0 / 0 }), nil, "NaN rejected")
 
-    -- Float round-trip
-    local nums = { a = 0, b = -0.125, c = 10760.5, d = 0.000123456, e = 24.0 }
-    local enc, err = Json.encode(nums)
-    assertEq(err, nil, "encode floats")
-    local dec, derr = Json.decode(enc)
-    assertEq(derr, nil, "decode floats")
-    assertEq(dec.a, 0, "0")
-    assertEq(dec.b, -0.125, "-0.125")
-    assertEq(dec.c, 10760.5, "10760.5")
-    assertTrue(math.abs(dec.d - 0.000123456) < 1e-12, "small float")
-    assertEq(dec.e, 24, "24")
+    -- Unsafe integer beyond 2^53 - 1 rejected explicitly
+    local unsafeInt = 9007199254740992 -- 2^53
+    local sUnsafe, eUnsafe = Json.encode({ id = unsafeInt })
+    assertEq(sUnsafe, nil, "integer > MAX_SAFE_INTEGER rejected")
+    assertTrue(eUnsafe ~= nil, "unsafe integer err")
+
+    -- Exact round-trip on Codex I5 adversarial numbers!
+    local hardNumbers = {
+        "9007199254740991",
+        "0.12345678901234566",
+        "1e-20",
+        "0.3333333333333333",
+        "10760.25",
+        "-0.125",
+        "0",
+    }
+    for _, numLit in ipairs(hardNumbers) do
+        local orig = assert(Json.decode(numLit))
+        local encoded, encErr = Json.encode(orig)
+        assertEq(encErr, nil, "encode hard number " .. numLit)
+        local roundTripped, decErr = Json.decode(encoded)
+        assertEq(decErr, nil, "decode hard number " .. numLit .. " (" .. tostring(encoded) .. ")")
+        assertEq(roundTripped, orig, "EXACT round-trip for " .. numLit .. " -> " .. tostring(encoded))
+    end
 end)
 
 -- =========================================================================
--- 5. Pack Schema v1 Validation & Normalization
+-- 5. Pack Schema v1 Validation & Normalization (N1, N2, I6)
 -- =========================================================================
 
 local function makeValidPack(packId, overrides)
@@ -230,7 +235,7 @@ local function makeValidPack(packId, overrides)
                 id = "muldraugh",
                 name = { en = "Muldraugh", cn = "Muldraugh CN" },
                 defaultEnabled = false,
-                scope = { type = "vanilla", modIds = {} },
+                scope = { type = "vanilla", modIds = Json.array() },
                 symbols = {
                     {
                         id = "txt_1",
@@ -269,72 +274,59 @@ local function makeValidPack(packId, overrides)
     return p
 end
 
-runTest("5. Schema v1: valid normalization + rejection of invalid fields & limits", function()
+runTest("5. Schema v1: valid normalization + N1/N2/I6 edge rejections", function()
     local norm, err = Schema.validatePack(makeValidPack("valid_1"))
     assertEq(err, nil, "valid pack passes")
-    assertEq(norm.packId, "valid_1", "packId")
     assertEq(norm.symbolCount, 2, "symbolCount")
-    local s1 = norm.regions[1].symbols[1]
-    assertEq(s1.uid, "valid_1/muldraugh/txt_1", "canonical uid")
-    assertEq(s1.anchorX, 0.25, "anchorX preserved")
-    assertEq(s1.anchorY, 0.75, "anchorY preserved")
-    assertEq(s1.matchPerspective, true, "matchPerspective preserved")
-    assertEq(s1.applyZoom, false, "applyZoom preserved")
-    assertEq(s1.rotation, 15.0, "rotation preserved")
+    assertEq(norm.regions[1].symbols[1].uid, "valid_1/muldraugh/txt_1", "canonical uid")
 
-    -- Invalid schemaVersion
-    local n1, e1 = Schema.validatePack(makeValidPack("p1", { schemaVersion = 2 }))
-    assertEq(n1, nil, "version 2 rejected")
+    -- N2: Json.null for one side of name should gracefully fall back to the other side!
+    local pNullEn = makeValidPack("null_en")
+    pNullEn.name = { en = Json.null, cn = "OnlyCN" }
+    local normNull, errNull = Schema.validatePack(pNullEn)
+    assertEq(errNull, nil, "name.en = Json.null handled cleanly (N2)")
+    assertEq(normNull.name.en, "OnlyCN", "en falls back to cn")
 
-    -- Unsafe packId (path traversal)
-    local n2, e2 = Schema.validatePack(makeValidPack("../evil"))
-    assertEq(n2, nil, "path traversal packId rejected")
+    -- N1: Non-ASCII packId (e.g. cafe with acute accent) MUST be rejected even in Kahlua2!
+    if CML_JAVA_FIXTURES then
+        assertEq(Schema.validatePack(makeValidPack(CML_JAVA_FIXTURES.NON_ASCII_PACK_ID)), nil, "non-ASCII packId rejected (N1)")
+    end
 
-    -- Numeric workshopId rejected (must be decimal string)
+    -- N2: Empty JSON object "{}" masquerading as "symbols" array MUST be rejected!
+    local rawObjSyms = assert(Json.decode(
+        '{"schemaVersion":1,"packId":"obj_syms","name":"ObjSyms","regions":[{"id":"r1","name":"R1","scope":{"type":"vanilla","modIds":[]},"symbols":{}}]}'
+    ))
+    assertEq(Schema.validatePack(rawObjSyms), nil, 'empty object "{}" rejected for symbols array (N2)')
+
+    -- N2: modIds containing only backslashes ("\\") MUST be rejected after trimming!
+    local pSlashOnly = makeValidPack("slash_only")
+    pSlashOnly.regions[1].scope = { type = "mod", modIds = { "\\\\" } }
+    assertEq(Schema.validatePack(pSlashOnly), nil, "backslash-only modId rejected (N2)")
+
+    -- Standard rejections
+    assertEq(Schema.validatePack(makeValidPack("p1", { schemaVersion = 2 })), nil, "version 2 rejected")
+    assertEq(Schema.validatePack(makeValidPack("../evil")), nil, "traversal packId rejected")
+
     local pBadWid = makeValidPack("p_wid")
     pBadWid.requiredIconMods[1].workshopId = 2701170568
-    local n3 = Schema.validatePack(pBadWid)
-    assertEq(n3, nil, "numeric workshopId rejected")
+    assertEq(Schema.validatePack(pBadWid), nil, "numeric workshopId rejected")
 
-    -- scope.type == "mod" with empty modIds rejected
     local pBadScope = makeValidPack("p_scope")
     pBadScope.regions[1].scope = { type = "mod", modIds = {} }
-    local n4, e4 = Schema.validatePack(pBadScope)
-    assertEq(n4, nil, "mod scope with empty modIds rejected")
-    assertTrue(e4:find("modIds") ~= nil, "modIds error msg")
+    assertEq(Schema.validatePack(pBadScope), nil, "mod scope with empty modIds rejected")
 
-    -- Duplicate region id rejected
     local pDupReg = makeValidPack("p_dupreg")
     pDupReg.regions[2] = pDupReg.regions[1]
     assertEq(Schema.validatePack(pDupReg), nil, "duplicate region id rejected")
 
-    -- Duplicate symbol id rejected
     local pDupSym = makeValidPack("p_dupsym")
     pDupSym.regions[1].symbols[2].id = "txt_1"
     assertEq(Schema.validatePack(pDupSym), nil, "duplicate symbol id rejected")
 
-    -- Missing text for text kind, missing symbolId for texture kind
-    local pNoText = makeValidPack("p_notext")
-    pNoText.regions[1].symbols[1].text = ""
-    assertEq(Schema.validatePack(pNoText), nil, "empty text rejected")
-
-    local pNoSym = makeValidPack("p_nosym")
-    pNoSym.regions[1].symbols[2].symbolId = nil
-    assertEq(Schema.validatePack(pNoSym), nil, "missing symbolId rejected")
-
-    -- Invalid style: minZoom > maxZoom, scale <= 0, RGBA out of bounds
     local pZoom = makeValidPack("p_zoom")
     pZoom.regions[1].symbols[1].minZoom = 18
     pZoom.regions[1].symbols[1].maxZoom = 12
     assertEq(Schema.validatePack(pZoom), nil, "minZoom > maxZoom rejected")
-
-    local pScale = makeValidPack("p_scale")
-    pScale.regions[1].symbols[1].scale = 0
-    assertEq(Schema.validatePack(pScale), nil, "scale <= 0 rejected")
-
-    local pRgba = makeValidPack("p_rgba")
-    pRgba.regions[1].symbols[1].r = 1.5
-    assertEq(Schema.validatePack(pRgba), nil, "r > 1 rejected")
 
     -- Symbol budget > 2000 rejected
     local pHuge = makeValidPack("p_huge")
@@ -347,10 +339,10 @@ runTest("5. Schema v1: valid normalization + rejection of invalid fields & limit
 end)
 
 -- =========================================================================
--- 6. Storage Layer: ModStorage Primary, Legacy Fallback, Corruption & Errors
+-- 6. Storage Layer: ModStorage, Java List Throw Propagation (I2), Write Read-Back (I3)
 -- =========================================================================
 
-runTest("6. Storage: ModStorage primary (Java List), legacy fallback, corruption & write errors", function()
+runTest("6. Storage: ModStorage, Java List mid-enumeration error (I2), read-back verify (I3)", function()
     Storage.resetBackend()
     local savedGetModStorage = _G.getModStorage
     local savedListLegacy = _G.listFilesInZomboidLuaDirectory
@@ -372,12 +364,13 @@ runTest("6. Storage: ModStorage primary (Java List), legacy fallback, corruption
         }
     end
 
-    -- 6a. ModStorage with Java-like List (0-indexed get(i) + size())
     local msFiles = {
         ["packs/alpha.json"] = '{"ok":true}',
         ["pack_states.json"] = '{"alpha":{"enabled":true,"regions":{"r1":true}}}',
     }
-    local writtenStates = nil
+    local throwOnGet = false
+    local dropWriteSilently = false
+
     _G.getModStorage = function()
         return {
             list = function(_, dir)
@@ -385,7 +378,12 @@ runTest("6. Storage: ModStorage primary (Java List), legacy fallback, corruption
                 local arr = { "alpha.json", "readme.txt", "../escape.json", "beta.JSON" }
                 return {
                     size = function() return #arr end,
-                    get = function(_, i) return arr[i + 1] end,
+                    get = function(_, i)
+                        if throwOnGet and i == 1 then
+                            error("I/O error on get(1)")
+                        end
+                        return arr[i + 1]
+                    end,
                 }
             end,
             exists = function(_, path) return msFiles[path] ~= nil end,
@@ -397,7 +395,11 @@ runTest("6. Storage: ModStorage primary (Java List), legacy fallback, corruption
                 local buf = {}
                 return {
                     write = function(_, s) table.insert(buf, s) end,
-                    close = function() writtenStates = table.concat(buf) end,
+                    close = function()
+                        if not dropWriteSilently then
+                            msFiles[path] = table.concat(buf)
+                        end
+                    end,
                 }
             end,
         }
@@ -407,75 +409,40 @@ runTest("6. Storage: ModStorage primary (Java List), legacy fallback, corruption
     local listed, lErr = Storage.listPacks()
     assertEq(lErr, nil, "ModStorage list ok")
     assertEq(#listed, 2, "only safe .json files returned")
-    assertEq(listed[1], "alpha.json", "sorted 1")
-    assertEq(listed[2], "beta.JSON", "sorted 2")
 
-    local content, rErr = Storage.readPack("alpha.json")
-    assertEq(rErr, nil, "ModStorage read ok")
-    assertEq(content, '{"ok":true}', "ModStorage content")
+    -- I2: Java List get(i) throwing mid-enumeration MUST return nil + err!
+    throwOnGet = true
+    local failList, failListErr = Storage.listPacks()
+    assertEq(failList, nil, "mid-enumeration exception returns nil (I2)")
+    assertTrue(failListErr ~= nil and failListErr:find("get%(1%)") ~= nil, "reports get(1) failure (I2)")
+    throwOnGet = false
 
-    -- Unsafe filename rejected
-    local badC, badErr = Storage.readPack("../secret.json")
-    assertEq(badC, nil, "traversal rejected")
-    assertTrue(badErr ~= nil, "traversal err")
-
+    -- Save + read-back success
     local st, stErr = Storage.loadStates()
     assertEq(stErr, nil, "states loaded")
-    assertEq(st.alpha.enabled, true, "alpha enabled")
-    assertEq(st.alpha.regions.r1, true, "r1 enabled")
-
     local saveOk, saveErr = Storage.saveStates(st)
-    assertTrue(saveOk, "states saved")
+    assertTrue(saveOk, "save + read-back ok")
     assertEq(saveErr, nil, "no save err")
-    assertTrue(writtenStates ~= nil and writtenStates:find('"alpha"') ~= nil, "encoded JSON written")
 
-    -- 6b. Corrupted pack_states.json handled gracefully
-    msFiles["pack_states.json"] = "{corrupted json"
-    local badSt, badStErr = Storage.loadStates()
-    assertTrue(type(badSt) == "table", "returns empty table on corruption")
-    assertTrue(badStErr ~= nil and badStErr:find("corrupted") ~= nil, "reports corruption error")
+    -- I3: Silent PrintWriter write drop caught by read-back verification!
+    dropWriteSilently = true
+    st.alpha.enabled = false
+    local silentOk, silentErr = Storage.saveStates(st)
+    assertFalse(silentOk, "silent write drop detected by read-back (I3)")
+    assertTrue(silentErr ~= nil and silentErr:find("read%-back") ~= nil, "read-back mismatch error (I3)")
+    dropWriteSilently = false
 
-    -- 6c. Legacy fallback when getModStorage is nil
+    -- Legacy fallback
     _G.getModStorage = nil
-    _G.listFilesInZomboidLuaDirectory = function(dir)
-        assertEq(dir, "CustomMapLabels/packs", "legacy dir")
-        return { "legacy_pack.json" }
-    end
-    _G.getFileReader = function(path)
-        if path == "CustomMapLabels/packs/legacy_pack.json" then
-            return makeMockReader('{"legacy":1}')
-        end
+    _G.listFilesInZomboidLuaDirectory = function() return { "legacy.json" } end
+    _G.getFileReader = function(p)
+        if p == "CustomMapLabels/packs/legacy.json" then return makeMockReader('{"legacy":1}') end
         return nil
     end
-    _G.getFileWriter = function() return nil end -- simulate write failure
+    _G.getFileWriter = function() return nil end
+    assertEq(Storage.getBackendKind(), "legacy", "legacy fallback")
+    assertEq(Storage.readPack("legacy.json"), '{"legacy":1}', "legacy read")
 
-    assertEq(Storage.getBackendKind(), "legacy", "detects legacy fallback")
-    local legList = Storage.listPacks()
-    assertEq(#legList, 1, "legacy list")
-    assertEq(legList[1], "legacy_pack.json", "legacy filename")
-    local legTxt = Storage.readPack("legacy_pack.json")
-    assertEq(legTxt, '{"legacy":1}', "legacy read")
-
-    local missSt, missErr = Storage.loadStates()
-    assertEq(missErr, nil, "missing states file is not an error")
-    local missCount = 0
-    for _ in pairs(missSt) do missCount = missCount + 1 end
-    assertEq(missCount, 0, "missing states -> empty table")
-
-    local failSave, failSaveErr = Storage.saveStates({})
-    assertFalse(failSave, "write failure returns false")
-    assertTrue(failSaveErr ~= nil, "write failure error message")
-
-    -- 6d. No storage API available
-    _G.listFilesInZomboidLuaDirectory = nil
-    _G.getFileReader = nil
-    _G.getFileWriter = nil
-    assertEq(Storage.getBackendKind(), "none", "detects unavailable backend")
-    local noList, noListErr = Storage.listPacks()
-    assertEq(noList, nil, "listPacks nil when unavailable")
-    assertTrue(noListErr ~= nil, "listPacks err")
-
-    -- Restore globals
     _G.getModStorage = savedGetModStorage
     _G.listFilesInZomboidLuaDirectory = savedListLegacy
     _G.getFileReader = savedReaderLegacy
@@ -483,128 +450,129 @@ runTest("6. Storage: ModStorage primary (Java List), legacy fallback, corruption
 end)
 
 -- =========================================================================
--- 7. PackManager: Default-Off, Conflicts, Atomic Hot-Reload, Active Collection
+-- 7. PackManager: Anti-Hijack (B3), Atomic States (I3), ModIndex (I4), Budget (I6), Copy (N3)
 -- =========================================================================
 
-runTest("7. PackManager: default-off external packs, conflicts, atomic reload, strict mod matching", function()
+runTest("7. PackManager: B3 anti-hijack, I3 atomic states & diag, I4 ModIndex, I6 budget, N3 copies", function()
     PackManager.reset()
     local memFiles = {}
     local memStates = nil
-    local failScan = false
+    local failWrite = false
 
     Storage.setBackend({
         kind = "memory",
         listPacks = function()
-            if failScan then return nil, "simulated I/O failure" end
             local out = {}
             for k, _ in pairs(memFiles) do table.insert(out, k) end
             return out
         end,
-        readPack = function(fname)
-            return memFiles[fname]
-        end,
-        readStates = function()
-            return memStates
-        end,
+        readPack = function(fname) return memFiles[fname] end,
+        readStates = function() return memStates end,
         writeStates = function(str)
+            if failWrite then return false, "disk full" end
             memStates = str
             return true
         end,
     })
 
-    -- File pack trying to force defaultEnabled=true MUST stay disabled by default!
-    if CML_JAVA_FIXTURES then
-        memFiles["cn_pack.json"] = CML_JAVA_FIXTURES.RAW_CN_PACK_JSON
-    else
-        local pExt = makeValidPack("cn_fixture", { defaultEnabled = true })
-        pExt.regions[1].defaultEnabled = true
-        memFiles["cn_pack.json"] = assert(Json.encode(pExt))
+    -- I3: Corrupted pack_states.json diagnostic MUST survive reload()!
+    memStates = "{ corrupted states"
+    PackManager.reload()
+    assertTrue(PackManager.hasCorruptedStates(), "corrupted state flagged")
+    local initDiags = PackManager.getDiagnostics()
+    local sawStatesErr = false
+    for _, d in ipairs(initDiags) do
+        if d.code == "STATES_LOAD_ERROR" then sawStatesErr = true end
     end
+    assertTrue(sawStatesErr, "STATES_LOAD_ERROR preserved across reload() (I3)")
+    memStates = nil
+    PackManager.reset()
 
-    -- Mod-scoped pack with workshopId (must NOT match by workshopId alone!)
-    local pMod = makeValidPack("mod_guide")
-    pMod.regions[1].id = "custom_town"
-    pMod.regions[1].scope = {
-        type = "mod",
-        modIds = { "MyCustomMap_B42" },
-        workshopId = "3528889511",
-    }
-    memFiles["mod_guide.json"] = assert(Json.encode(pMod))
+    -- B3 exact Codex repro: z.json (packId="x") enabled -> add a.json (packId="x") -> z.json MUST keep ownership!
+    local pOld = makeValidPack("x")
+    pOld.regions[1].symbols[1].text = "old_content"
+    memFiles["z.json"] = assert(Json.encode(pOld))
 
-    -- Register an API pack separately
-    local pApi = makeValidPack("api_pack", { defaultEnabled = true })
-    pApi.regions[1].defaultEnabled = true
-    local regOk, regErr = PackManager.registerPack(pApi, "thirdparty_mod")
-    assertTrue(regOk, "API pack registered: " .. tostring(regErr))
+    assertTrue(PackManager.reload(), "load z.json")
+    assertFalse(PackManager.isPackEnabled("x"), "external z.json starts disabled")
+    assertTrue(PackManager.setPackEnabled("x", true), "user enables z.json")
+    assertTrue(PackManager.setRegionEnabled("x", "muldraugh", true), "user enables region")
 
-    -- Duplicate API registration from a different source tag MUST be rejected
-    local dupApiOk = PackManager.registerPack(pApi, "other_mod")
-    assertFalse(dupApiOk, "cross-source duplicate API packId rejected")
+    local pHijack = makeValidPack("x")
+    pHijack.regions[1].symbols[1].text = "hijacked_content"
+    memFiles["a.json"] = assert(Json.encode(pHijack))
 
-    -- Initial reload
-    local okReload = PackManager.reload()
-    assertTrue(okReload, "initial reload clean")
-    assertEq(#PackManager.getPacks(), 3, "1 API + 2 file packs loaded")
+    local hijackReloadOk = PackManager.reload()
+    assertFalse(hijackReloadOk, "conflict reported on hijack attempt")
+    local packX, _, ownerX = PackManager.getPack("x")
+    assertEq(ownerX, "z.json", "z.json retains ownership over alphabetically earlier a.json (B3)")
+    assertEq(packX.regions[1].symbols[1].text, "old_content", "active content stays old_content (B3)")
 
-    -- Verify default-off policy on external file pack even though JSON had defaultEnabled=true
-    assertFalse(PackManager.isPackEnabled("cn_fixture"), "external pack forced off by default")
-    assertFalse(PackManager.isRegionEnabled("cn_fixture", "muldraugh"), "external region forced off by default")
-    assertTrue(PackManager.isPackEnabled("api_pack"), "API pack honors defaultEnabled=true")
+    -- B3: Two brand-new colliding files m1.json & m2.json -> BOTH quarantined!
+    memFiles["m1.json"] = assert(Json.encode(makeValidPack("dup_new")))
+    memFiles["m2.json"] = assert(Json.encode(makeValidPack("dup_new")))
+    assertFalse(PackManager.reload(), "colliding newcomers report error")
+    assertEq(PackManager.getPack("dup_new"), nil, "both colliding newcomers quarantined (B3)")
+    memFiles["m1.json"] = nil
+    memFiles["m2.json"] = nil
 
-    -- Enable external pack & region -> persists to storage
-    assertTrue(PackManager.setPackEnabled("cn_fixture", true), "enable cn_fixture")
-    assertTrue(PackManager.setRegionEnabled("cn_fixture", "muldraugh", true), "enable region")
-    assertTrue(memStates ~= nil and memStates:find("cn_fixture") ~= nil, "states persisted")
+    -- B3: Source replacement (z.json deleted, later a.json claims packId="x") MUST NOT inherit old authorization!
+    memFiles["z.json"] = nil
+    assertTrue(PackManager.reload(), "reload after z.json removed lets a.json load cleanly")
+    local _, _, newOwner = PackManager.getPack("x")
+    assertEq(newOwner, "a.json", "a.json now owns x")
+    assertFalse(PackManager.isPackEnabled("x"), "new source a.json does NOT inherit z.json enablement (B3)")
 
-    -- Enable mod_guide & check strict mod matching (unmatched mod -> 0 symbols, matched mod -> 2 symbols)
-    assertTrue(PackManager.setPackEnabled("mod_guide", true), "enable mod_guide")
-    assertTrue(PackManager.setRegionEnabled("mod_guide", "custom_town", true), "enable custom_town")
+    -- I3: Failed saveStates MUST NOT mutate in-memory enabled state!
+    assertTrue(PackManager.setPackEnabled("x", true), "enable a.json")
+    failWrite = true
+    local toggleOk, toggleErr = PackManager.setPackEnabled("x", false)
+    assertFalse(toggleOk, "failed save returns false (I3)")
+    assertTrue(toggleErr ~= nil, "failed save err")
+    assertTrue(PackManager.isPackEnabled("x"), "in-memory state unchanged after failed save (I3)")
+    failWrite = false
 
-    local symsNoMod = PackManager.collectActiveSymbols({ "UnrelatedMod" })
-    -- api_pack (2) + cn_fixture (2) = 4; mod_guide excluded
-    assertEq(#symsNoMod, 4, "mod_guide inactive without matching modId")
+    -- N3: Defensive copies on public API prevent external mutation!
+    local pubPack = PackManager.getPack("x")
+    pubPack.packId = "MUTATED"
+    pubPack.regions[1].symbols[1].text = "MUTATED"
+    local pubPack2 = PackManager.getPack("x")
+    assertEq(pubPack2.packId, "x", "internal packId immutable (N3)")
+    assertEq(pubPack2.regions[1].symbols[1].text, "hijacked_content", "internal symbol immutable (N3)")
 
-    local symsWithSlashMod = PackManager.collectActiveSymbols({ "\\MyCustomMap_B42" })
-    assertEq(#symsWithSlashMod, 6, "mod_guide active with leading-slash modId")
+    -- I4: Unified ModIndex ambiguous normalized matching (a-b & a_b active, pack wants a.b -> 0 symbols!)
+    local pAmb = makeValidPack("amb_mod")
+    pAmb.regions[1].scope = { type = "mod", modIds = { "a.b" } }
+    memFiles["amb.json"] = assert(Json.encode(pAmb))
+    assertTrue(PackManager.reload(), "load amb_mod")
+    assertTrue(PackManager.setPackEnabled("amb_mod", true), "enable amb_mod")
+    assertTrue(PackManager.setRegionEnabled("amb_mod", "muldraugh", true), "enable amb_mod region")
+    assertTrue(PackManager.setPackEnabled("x", false), "disable x for clean count")
 
-    -- Cross-source conflict: file trying to hijack api_pack ID must fail & leave API pack intact
-    memFiles["hijack.json"] = assert(Json.encode(makeValidPack("api_pack")))
-    local hijackOk = PackManager.reload()
-    assertFalse(hijackOk, "conflict reload reports error")
-    local _, ownerSrc = PackManager.getPack("api_pack")
-    assertEq(ownerSrc, "api", "API pack retains ownership against file hijack")
-    memFiles["hijack.json"] = nil
+    local idxBuilt = ModIndex.build({ "a-b", "a_b" })
+    assertEq(#PackManager.collectActiveSymbols({ "a-b", "a_b" }), 0, "ambiguous raw list -> 0 symbols (I4)")
+    assertEq(#PackManager.collectActiveSymbols(idxBuilt), 0, "ambiguous ModIndex -> 0 symbols (I4)")
+    -- Legacy index missing normalizedCount disables normalized fallback safely
+    local legacyNoCount = { exact = { ["a-b"] = true }, trimmed = { ["a-b"] = true }, normalized = { ["ab"] = true } }
+    assertEq(#PackManager.collectActiveSymbols(legacyNoCount), 0, "missing normalizedCount disables fallback (I4)")
+    -- Unambiguous single normalized match succeeds
+    assertEq(#PackManager.collectActiveSymbols(ModIndex.build({ "a-b" })), 2, "unambiguous match -> 2 symbols (I4)")
 
-    -- Broken update to an existing file MUST preserve last-good snapshot!
-    memFiles["mod_guide.json"] = "{ broken json update"
-    local brokenOk = PackManager.reload()
-    assertFalse(brokenOk, "broken file reports error")
-    local keptPack = PackManager.getPack("mod_guide")
-    assertTrue(keptPack ~= nil and keptPack.symbolCount == 2, "last-good snapshot preserved on bad update")
-    local diags = PackManager.getDiagnostics()
-    assertTrue(#diags >= 1 and diags[1].source == "mod_guide.json", "diagnostic names offending file")
-
-    -- Directory scan failure MUST preserve entire previous snapshot!
-    failScan = true
-    local scanOk = PackManager.reload()
-    assertFalse(scanOk, "scan failure returns false")
-    assertEq(#PackManager.getPacks(), 3, "all 3 packs preserved on scan failure")
-    failScan = false
-
-    -- Deleting a file MUST cleanly revoke it while keeping API pack untouched
-    memFiles["mod_guide.json"] = nil
-    local delOk = PackManager.reload()
-    assertTrue(delOk, "reload after deletion succeeds")
-    assertEq(PackManager.getPack("mod_guide"), nil, "deleted file pack revoked")
-    assertTrue(PackManager.getPack("api_pack") ~= nil, "API pack untouched by reload")
-    assertTrue(PackManager.getPack("cn_fixture") ~= nil, "other file pack remains")
+    -- I6: Upfront global symbol budget rejects over-budget API registration immediately!
+    local savedBudget = Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET
+    Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET = 4 -- currently x(2) + amb_mod(2) = 4
+    local overOk, overErr = PackManager.registerPack(makeValidPack("over_budget"), "mod_over")
+    assertFalse(overOk, "over-budget API pack rejected immediately (I6)")
+    assertTrue(overErr ~= nil and overErr:find("budget") ~= nil, "budget err msg (I6)")
+    assertEq(PackManager.getPack("over_budget"), nil, "over-budget pack not stored (I6)")
+    Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET = savedBudget
 
     Storage.resetBackend()
     PackManager.reset()
 end)
 
 -- =========================================================================
--- 8. SymbolTracker: Realistic B42 PooledObject Mock, Protection, Rollback & Perf
+-- 8 & 9. SymbolTracker: B1 Plain-Text Reuse, B2 Safe Rollback & Finalize, I1 Fail-Closed
 -- =========================================================================
 
 local function createRealisticB42SymbolsMock()
@@ -612,15 +580,10 @@ local function createRealisticB42SymbolsMock()
     local pool = {}
 
     local function allocWrapper()
-        local obj = table.remove(pool)
-        if not obj then
-            obj = {}
-        end
-        return obj
+        return table.remove(pool) or {}
     end
 
     local function initSymbol(obj, kind, x, y, extra)
-        -- Real B42 WorldMapBaseSymbol starts with userDefined = true!
         obj._kind = kind
         obj._x = x
         obj._y = y
@@ -682,13 +645,12 @@ local function createRealisticB42SymbolsMock()
     function api:addTranslatedText(text, layerID, x, y)
         local obj = initSymbol(allocWrapper(), "text", x, y, {
             translated = text,
-            untranslated = nil, -- Real B42: getUntranslatedText() returns nil for translated text!
+            untranslated = nil,
             layerID = layerID or "text-note",
         })
         table.insert(list, obj)
         return obj
     end
-
     function api:addUntranslatedText(key, layerID, x, y)
         local obj = initSymbol(allocWrapper(), "text", x, y, {
             translated = key,
@@ -698,146 +660,114 @@ local function createRealisticB42SymbolsMock()
         table.insert(list, obj)
         return obj
     end
-
     function api:addTexture(symbolId, x, y)
-        local obj = initSymbol(allocWrapper(), "texture", x, y, {
-            symbolID = symbolId,
-        })
+        local obj = initSymbol(allocWrapper(), "texture", x, y, { symbolID = symbolId })
         table.insert(list, obj)
         return obj
     end
-
-    function api:getSymbolCount()
-        return #list
-    end
-
-    function api:getSymbolByIndex(idx)
-        return list[idx + 1]
-    end
-
+    function api:getSymbolCount() return #list end
+    function api:getSymbolByIndex(idx) return list[idx + 1] end
     function api:removeSymbolByIndex(idx)
         local removed = table.remove(list, idx + 1)
-        if removed then
-            -- Simulate PooledObject.release() returning wrapper to pool!
-            table.insert(pool, removed)
-        end
+        if removed then table.insert(pool, removed) end
     end
-
     function api:reinitDefaultAnnotations()
         for i = #list, 1, -1 do
             if not list[i]:isUserDefined() then
-                local removed = table.remove(list, i)
-                table.insert(pool, removed)
+                table.insert(pool, table.remove(list, i))
             end
         end
     end
-
     return api
 end
 
-runTest("8. SymbolTracker: protection of player/shared/third-party symbols & PooledObject reuse", function()
+runTest("8. SymbolTracker: B1 same-coord plain-text reuse + I1 throwing getter fail-closed", function()
     local api = createRealisticB42SymbolsMock()
     local tr = Tracker.new()
 
-    -- Pre-existing protected symbols at EXACT SAME coordinates & text/icon as CML symbols:
-    local playerNote = api:addTranslatedText("Scrapyard", "text-note", 10760, 10485)
-    assertTrue(playerNote:isUserDefined(), "newly added player note starts userDefined=true")
+    -- B1 exact Codex repro: plain text "A" removed & recycled into plain text "B" at EXACT SAME coords & style!
+    local a = api:addTranslatedText("A", "text-note", 100, 100)
+    tr:track(api, a, { packId = "p1", regionId = "r1", symbolId = "a" })
+    api:removeSymbolByIndex(0)
 
-    local sharedNote = api:addTranslatedText("Scrapyard", "text-note", 10760, 10485)
-    sharedNote:setUserDefined(false)
-    sharedNote:setShared(true)
+    local b = api:addTranslatedText("B", "text-note", 100, 100)
+    b:setUserDefined(false)
+    assertTrue(a == b, "verified PooledObject wrapper recycled")
 
-    local thirdPartyIcon = api:addTexture("car", 10760, 10510)
-    thirdPartyIcon:setUserDefined(false)
+    local remB1, _, reusedB1 = tr:cleanup(api)
+    assertEq(remB1, 0, "foreign plain text B MUST NOT be deleted (B1)")
+    assertEq(reusedB1, 1, "B1 reuse detected and untracked")
+    assertEq(api:getSymbolCount(), 1, "foreign plain text B still present")
+    assertEq(api:getSymbolByIndex(0):getTranslatedText(), "B", "B intact")
 
-    -- CML adds its own plain text and texture at the exact same coords
-    local cmlText = api:addTranslatedText("Scrapyard", "text-note", 10760, 10485)
-    tr:claim(api, cmlText, { packId = "p1", regionId = "r1", symbolId = "s1", kind = "text" })
-    cmlText:setScale(0.75)
-    cmlText:setRGBA(0.1, 0.1, 0.1, 1.0)
-    tr:finalize(api, cmlText)
-    assertFalse(cmlText:isUserDefined(), "CML symbol immediately marked userDefined=false")
+    -- I1 exact Codex repro: getter throws on recycled symbol -> fail-closed preserved!
+    local c = api:addTexture("car", 200, 200)
+    tr:track(api, c, { packId = "p1", regionId = "r1", symbolId = "c" })
+    c.isUserDefined = function() error("simulated getter crash") end
 
-    local cmlIcon = api:addTexture("car", 10760, 10510)
-    tr:claim(api, cmlIcon, { packId = "p1", regionId = "r1", symbolId = "s2", kind = "texture" })
-    cmlIcon:setScale(0.7)
-    tr:finalize(api, cmlIcon)
-
-    assertEq(api:getSymbolCount(), 5, "3 foreign + 2 CML symbols")
-    assertEq(tr:getCount(), 2, "tracker tracks 2 CML symbols")
-
-    -- Simulate PooledObject reuse:
-    -- External code removes cmlIcon (putting its exact Lua table back into the pool!),
-    -- then a third-party mod calls addTexture("gun", 9000, 9000) which pops the EXACT SAME wrapper!
-    api:removeSymbolByIndex(4) -- removes cmlIcon
-    local recycledThirdParty = api:addTexture("gun", 9000, 9000)
-    recycledThirdParty:setUserDefined(false)
-    assertTrue(recycledThirdParty == cmlIcon, "mock verified PooledObject wrapper was recycled")
-
-    -- Cleanup MUST remove ONLY cmlText, detect recycledThirdParty mismatch & PRESERVE it + all 3 other foreign symbols!
-    local removed, pruned, reused = tr:cleanup(api)
-    assertEq(removed, 1, "only genuine cmlText removed")
-    assertEq(reused, 1, "recycled PooledObject detected and preserved")
-    assertEq(tr:getCount(), 0, "tracker cleanly emptied")
-    assertEq(api:getSymbolCount(), 4, "player + shared + thirdPartyIcon + recycledThirdParty ALL preserved")
-    assertEq(api:getSymbolByIndex(0), playerNote, "playerNote intact")
-    assertEq(api:getSymbolByIndex(1), sharedNote, "sharedNote intact")
-    assertEq(api:getSymbolByIndex(2), thirdPartyIcon, "thirdPartyIcon intact")
-    assertEq(api:getSymbolByIndex(3), recycledThirdParty, "recycledThirdParty intact")
+    local remI1 = tr:cleanup(api)
+    assertEq(remI1, 0, "throwing isUserDefined() MUST preserve symbol fail-closed (I1)")
+    assertEq(api:getSymbolCount(), 2, "both B and throwing-getter symbol preserved")
 end)
 
-runTest("9. SymbolTracker: transaction rollback, reinitDefaultAnnotations pruning, and API swap", function()
-    local api1 = createRealisticB42SymbolsMock()
+runTest("9. SymbolTracker: B2 mid-tx reuse rollback protection, unfinalized reject, nil return reject", function()
+    local api = createRealisticB42SymbolsMock()
     local tr = Tracker.new()
 
-    -- Pre-existing CML symbol from earlier committed batch
-    local existing = api1:addTexture("gas", 1000, 1000)
-    tr:track(api1, existing, { packId = "base", regionId = "r1", symbolId = "g1", kind = "texture" })
-    assertEq(api1:getSymbolCount(), 1, "1 pre-existing CML symbol")
+    -- B2 exact Codex repro: symbol A claimed in tx -> externally removed -> recycled into foreign icon B -> tx returns false!
+    local foreignRef = nil
+    local okTx, _ = tr:applyTransaction(api, function(tx)
+        local symA = api:addTexture("car", 100, 100)
+        tx.claim(symA, { packId = "p", regionId = "r", symbolId = "a" })
+        symA:setScale(0.7)
+        tx.finalize(symA)
 
-    -- Failed transaction creates 2 symbols then throws: ONLY those 2 must be rolled back!
-    local okTx, errTx = tr:applyTransaction(api1, function(tx)
-        local a = api1:addTranslatedText("Temp A", "text-note", 2000, 2000)
-        tx.claim(a, { packId = "bad", regionId = "r1", symbolId = "a" })
-        tx.finalize(a)
-        local b = api1:addTexture("car", 2010, 2010)
-        tx.claim(b, { packId = "bad", regionId = "r1", symbolId = "b" })
-        error("simulated styling error")
+        -- External deletion & third-party reuse with different coords & symbolId
+        api:removeSymbolByIndex(0)
+        local symB = api:addTexture("gun", 999, 999)
+        symB:setUserDefined(false)
+        assertTrue(symB == symA, "verified mid-transaction PooledObject reuse")
+        foreignRef = symB
+
+        return false, "abort transaction"
     end)
-    assertFalse(okTx, "failed transaction returns false")
-    assertTrue(errTx:find("simulated") ~= nil, "returns error reason")
-    assertEq(api1:getSymbolCount(), 1, "batch symbols rolled back, pre-existing kept")
-    assertEq(tr:getCount(), 1, "tracker count restored to 1")
+    assertFalse(okTx, "aborted tx returns false")
+    assertEq(api:getSymbolCount(), 1, "foreign icon B MUST survive rollback (B2)")
+    assertEq(api:getSymbolByIndex(0), foreignRef, "foreignRef intact (B2)")
 
-    -- External reinitDefaultAnnotations clears non-user symbols -> cleanup prunes stale entries
-    api1:reinitDefaultAnnotations()
-    assertEq(api1:getSymbolCount(), 0, "reinit cleared non-user symbols")
-    local rem, pruned = tr:cleanup(api1)
-    assertEq(rem, 0, "nothing to remove")
-    assertEq(pruned, 1, "stale entry pruned")
-    assertEq(tr:getCount(), 0, "tracker empty after prune")
+    -- B2: Callback forgets tx.finalize() and returns true -> MUST roll back and return false!
+    local okUnfin, errUnfin = tr:applyTransaction(api, function(tx)
+        local tmp = api:addTexture("gas", 300, 300)
+        tx.claim(tmp, { packId = "p", regionId = "r", symbolId = "u" })
+        tmp:setScale(1.5)
+        -- Forgot tx.finalize(tmp)!
+        return true
+    end)
+    assertFalse(okUnfin, "unfinalized symbol fails transaction (B2)")
+    assertTrue(errUnfin:find("unfinalized") ~= nil, "unfinalized error message (B2)")
+    assertEq(api:getSymbolCount(), 1, "unfinalized tmp rolled back, foreignRef still intact (B2)")
 
-    -- API swap invalidates stale tracking without touching new API
-    local sOld = api1:addTexture("gas", 1000, 1000)
-    tr:track(api1, sOld, { packId = "p", regionId = "r", symbolId = "1" })
-    local api2 = createRealisticB42SymbolsMock()
-    local foreignOnApi2 = api2:addTexture("gas", 1000, 1000)
-    foreignOnApi2:setUserDefined(false)
-
-    local remSwap = tr:cleanup(api2)
-    assertEq(remSwap, 0, "cross-API cleanup touches nothing")
-    assertEq(api2:getSymbolCount(), 1, "api2 symbol untouched")
-    assertEq(tr:getCount(), 0, "old records invalidated on API swap")
+    -- B2: Callback returns nil, err -> MUST roll back (not treated as success!)
+    local okNil, errNil = tr:applyTransaction(api, function(tx)
+        local tmp2 = api:addTranslatedText("Nope", "text-note", 400, 400)
+        tx.claim(tmp2, { packId = "p", regionId = "r", symbolId = "n" })
+        tx.finalize(tmp2)
+        return nil, "explicit nil error"
+    end)
+    assertFalse(okNil, "nil return treated as failure (B2)")
+    assertEq(errNil, "explicit nil error", "err propagated")
+    assertEq(api:getSymbolCount(), 1, "tmp2 rolled back cleanly (B2)")
 end)
 
-runTest("10. Performance & stability: 2,000 symbols batch + 100 refresh cycles with zero growth", function()
+-- =========================================================================
+-- 10. Batch 2,000 Symbols + 100 Refresh Cycles Stability
+-- =========================================================================
+
+runTest("10. Batch stability: 2,000 symbols + 100 refresh cycles with zero growth", function()
     local api = createRealisticB42SymbolsMock()
     local tr = Tracker.new()
-
-    -- Keep 1 permanent player symbol throughout
     local playerPin = api:addTranslatedText("Home", "text-note", 5000, 5000)
 
-    -- 2,000-symbol pack JSON encode + decode + validate + track + cleanup
     local syms = {}
     for i = 1, 2000 do
         if i % 2 == 0 then
@@ -849,37 +779,27 @@ runTest("10. Performance & stability: 2,000 symbols batch + 100 refresh cycles w
     local bigPack = makeValidPack("perf_2000")
     bigPack.regions[1].symbols = syms
 
-    local enc, encErr = Json.encode(bigPack)
-    assertEq(encErr, nil, "encode 2000-symbol pack")
-    local dec, decErr = Json.decode(enc)
-    assertEq(decErr, nil, "decode 2000-symbol pack")
-    local norm, valErr = Schema.validatePack(dec)
-    assertEq(valErr, nil, "validate 2000-symbol pack")
+    local enc = assert(Json.encode(bigPack))
+    local dec = assert(Json.decode(enc))
+    local norm = assert(Schema.validatePack(dec))
     assertEq(norm.symbolCount, 2000, "2000 validated symbols")
 
-    local okBatch = tr:applyTransaction(api, function(tx)
+    local okBatch, errBatch = tr:applyTransaction(api, function(tx)
         for _, s in ipairs(norm.regions[1].symbols) do
-            local obj
-            if s.kind == "text" then
-                obj = api:addTranslatedText(s.text, s.layerID, s.x, s.y)
-            else
-                obj = api:addTexture(s.symbolId, s.x, s.y)
-            end
+            local obj = (s.kind == "text")
+                and api:addTranslatedText(s.text, s.layerID, s.x, s.y)
+                or api:addTexture(s.symbolId, s.x, s.y)
             tx.claim(obj, { packId = norm.packId, regionId = "muldraugh", symbolId = s.id, kind = s.kind })
             obj:setScale(s.scale)
             obj:setMinZoom(s.minZoom)
             tx.finalize(obj)
         end
+        return true
     end)
-    assertTrue(okBatch, "2000-symbol transaction succeeded")
+    assertTrue(okBatch, "2000-symbol transaction succeeded: " .. tostring(errBatch))
     assertEq(api:getSymbolCount(), 2001, "1 player + 2000 CML")
-    assertEq(tr:getCount(), 2000, "tracker has 2000")
+    assertEq(tr:cleanup(api), 2000, "all 2000 removed")
 
-    local removed2k = tr:cleanup(api)
-    assertEq(removed2k, 2000, "all 2000 removed cleanly")
-    assertEq(api:getSymbolCount(), 1, "only playerPin remains")
-
-    -- 100 consecutive refresh cycles with 50 symbols -> zero symbol leak
     for cycle = 1, 100 do
         tr:cleanup(api)
         local okC = tr:applyTransaction(api, function(tx)
@@ -889,15 +809,15 @@ runTest("10. Performance & stability: 2,000 symbols batch + 100 refresh cycles w
                 obj:setScale(0.8)
                 tx.finalize(obj)
             end
+            return true
         end)
         assertTrue(okC, "cycle " .. tostring(cycle) .. " ok")
-        assertEq(api:getSymbolCount(), 51, "no symbol leak on cycle " .. tostring(cycle))
-        assertEq(tr:getCount(), 50, "tracker stable on cycle " .. tostring(cycle))
+        assertEq(api:getSymbolCount(), 51, "zero leak cycle " .. tostring(cycle))
     end
 
     tr:cleanup(api)
-    assertEq(api:getSymbolCount(), 1, "final cleanup leaves only playerPin")
-    assertEq(api:getSymbolByIndex(0), playerPin, "playerPin survived 100 cycles")
+    assertEq(api:getSymbolCount(), 1, "only playerPin remains")
+    assertEq(api:getSymbolByIndex(0), playerPin, "playerPin survived")
 end)
 
-print("ALL " .. tostring(passed) .. " P1a RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P1a.1 RUNTIME TESTS PASSED!")

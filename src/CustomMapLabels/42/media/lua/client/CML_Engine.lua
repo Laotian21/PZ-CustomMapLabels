@@ -7,6 +7,7 @@
 
 local Registry = require("CML_Registry")
 local Options = require("CML_Options")
+local ModIndex = require("CML_ModIndex")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -29,52 +30,11 @@ function Engine.resetSession()
 end
 
 function Engine.buildActivatedModsIndex()
-    local index = {
-        exact = {},
-        trimmed = {},
-        normalized = {},
-    }
-    if not getActivatedMods then
-        return index
-    end
-    local activated = getActivatedMods()
-    if not activated then
-        return index
-    end
-    local count = activated:size()
-    for i = 0, count - 1 do
-        local raw = activated:get(i)
-        if type(raw) == "string" and raw ~= "" then
-            index.exact[raw] = true
-            local trimmed = Registry.trimLeadingSlash(raw)
-            index.trimmed[trimmed] = true
-            local norm = Registry.normalizeModId(trimmed)
-            if norm ~= "" then
-                index.normalized[norm] = true
-            end
-        end
-    end
-    return index
+    return ModIndex.buildFromGame()
 end
 
 function Engine.isAnyModIdActivated(modIds, activatedIndex)
-    if type(modIds) ~= "table" or not activatedIndex then
-        return false
-    end
-    for _, rawId in ipairs(modIds) do
-        if activatedIndex.exact[rawId] then
-            return true
-        end
-        local trimmed = Registry.trimLeadingSlash(rawId)
-        if activatedIndex.trimmed[trimmed] then
-            return true
-        end
-        local norm = Registry.normalizeModId(trimmed)
-        if norm ~= "" and activatedIndex.normalized[norm] then
-            return true
-        end
-    end
-    return false
+    return ModIndex.isAnyActivated(modIds, activatedIndex)
 end
 
 local function captureSymbolProps(sym)

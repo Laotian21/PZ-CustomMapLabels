@@ -1,6 +1,7 @@
--- CustomMapLabels P1a -- Storage Abstraction Layer
+-- CustomMapLabels P1a.1 -- Storage Abstraction Layer
 -- Prefers Build 42 `getModStorage()` (Zomboid/mod_storage/<lowercase_modId>/),
 -- with automatic fallback to legacy `listFilesInZomboidLuaDirectory` / `getFileReader` / `getFileWriter`.
+-- Propagates Java List enumeration failures loudly and verifies state writes via read-back.
 -- Pure ASCII source code. Never constructs file paths from untrusted external packId values.
 
 local Json = require("CML_Json")
@@ -34,45 +35,68 @@ function Storage.isSafePackFilename(filename)
     if #filename == 0 or #filename > 128 then
         return false
     end
-    -- Reject path traversal or separators
     if filename:find("[/\\:]") or filename:find("%.%.", 1, false) then
         return false
     end
-    -- Require .json extension (case-insensitive)
     if not filename:lower():find("%.json$") then
         return false
     end
     return true
 end
 
+-- Returns (items, nil) on success, or (nil, err) if enumeration fails at any point.
 local function normalizeJavaOrLuaList(listObj)
-    local out = {}
     if listObj == nil then
-        return out
+        return {}, nil
     end
-    -- Check Java java.util.List (size() / get(i)) first so both userdata and Lua mocks work
-    local hasSize = (type(listObj) == "userdata" or type(listObj) == "table")
-        and listObj.size ~= nil and listObj.get ~= nil
-    if hasSize then
-        local ok, n = pcall(function() return listObj:size() end)
-        if ok and type(n) == "number" then
-            for i = 0, n - 1 do
-                local okItem, item = pcall(function() return listObj:get(i) end)
-                if okItem and type(item) == "string" then
-                    table.insert(out, item)
-                end
-            end
-            return out
+
+    local okProbe, hasJavaList = pcall(function()
+        return (type(listObj) == "userdata" or type(listObj) == "table")
+            and listObj.size ~= nil and listObj.get ~= nil
+    end)
+    if not okProbe then
+        return nil, "failed to inspect directory list object: " .. tostring(hasJavaList)
+    end
+
+    if hasJavaList then
+        local okSize, n = pcall(function()
+            return listObj:size()
+        end)
+        if not okSize then
+            return nil, "directory list size() failed: " .. tostring(n)
         end
+        if type(n) ~= "number" or n < 0 or math.floor(n) ~= n then
+            return nil, "directory list size() returned invalid count: " .. tostring(n)
+        end
+
+        local out = {}
+        for i = 0, n - 1 do
+            local okItem, item = pcall(function()
+                return listObj:get(i)
+            end)
+            if not okItem then
+                return nil, "directory list get(" .. tostring(i) .. ") failed: " .. tostring(item)
+            end
+            if type(item) ~= "string" then
+                return nil, "directory list get(" .. tostring(i) .. ") returned non-string"
+            end
+            out[#out + 1] = item
+        end
+        return out, nil
     end
+
     if type(listObj) == "table" then
+        local out = {}
         for i = 1, #listObj do
-            if type(listObj[i]) == "string" then
-                table.insert(out, listObj[i])
+            if type(listObj[i]) ~= "string" then
+                return nil, "directory list entry #" .. tostring(i) .. " is non-string"
             end
+            out[#out + 1] = listObj[i]
         end
+        return out, nil
     end
-    return out
+
+    return nil, "unsupported directory list type: " .. type(listObj)
 end
 
 local function readAllFromReader(reader, maxChars)
@@ -162,12 +186,14 @@ function Storage.getBackendKind()
 end
 
 local function extractPackFilenames(rawList)
-    local items = normalizeJavaOrLuaList(rawList)
+    local items, enumErr = normalizeJavaOrLuaList(rawList)
+    if not items then
+        return nil, enumErr
+    end
     local filtered = {}
     local seen = {}
     for _, name in ipairs(items) do
         if type(name) == "string" and not name:find("%.%.", 1, false) then
-            -- Only strip an expected packs/ prefix; reject arbitrary nested paths
             local cleaned = name:gsub("^packs[/\\]", "")
             if Storage.isSafePackFilename(cleaned) and not seen[cleaned] then
                 seen[cleaned] = true
@@ -176,7 +202,7 @@ local function extractPackFilenames(rawList)
         end
     end
     table.sort(filtered)
-    return filtered
+    return filtered, nil
 end
 
 function Storage.listPacks()
@@ -191,7 +217,7 @@ function Storage.listPacks()
         if raw == nil then
             return nil, err or "listPacks returned nil"
         end
-        return extractPackFilenames(raw), nil
+        return extractPackFilenames(raw)
     end
 
     local ms = resolveModStorage()
@@ -199,13 +225,13 @@ function Storage.listPacks()
         local ok, raw = pcall(function()
             return ms:list(Storage.MOD_STORAGE_PACKS_DIR)
         end)
-        if ok and raw ~= nil then
-            return extractPackFilenames(raw), nil
-        end
         if not ok then
             return nil, "ModStorage:list failed: " .. tostring(raw)
         end
-        return {}, nil
+        if raw == nil then
+            return {}, nil
+        end
+        return extractPackFilenames(raw)
     end
 
     if type(listFilesInZomboidLuaDirectory) == "function" then
@@ -216,7 +242,7 @@ function Storage.listPacks()
         if raw == nil then
             return {}, nil
         end
-        return extractPackFilenames(raw), nil
+        return extractPackFilenames(raw)
     end
 
     return nil, "no directory listing API available"
@@ -319,7 +345,7 @@ end
 
 local function normalizeStatesTable(decoded)
     local out = {}
-    if type(decoded) ~= "table" or decoded == Json.null then
+    if type(decoded) ~= "table" or decoded == Json.null or Json.getContainerType(decoded) == "array" then
         return nil, "states root must be a JSON object"
     end
     for packId, entry in pairs(decoded) do
@@ -332,8 +358,12 @@ local function normalizeStatesTable(decoded)
                     end
                 end
             end
+            local src = (type(entry.source) == "string") and entry.source or nil
+            local srcId = (type(entry.sourceId) == "string") and entry.sourceId or nil
             out[packId] = {
                 enabled = entry.enabled == true,
+                source = src,
+                sourceId = srcId,
                 regions = cleanRegions,
             }
         end
@@ -363,6 +393,17 @@ function Storage.loadStates()
     return normalized, nil
 end
 
+local function verifyStatesReadBack(expectedEncoded)
+    local readBack, rbErr = readStatesRaw()
+    if rbErr then
+        return false, "state write verification read-back failed: " .. tostring(rbErr)
+    end
+    if readBack ~= expectedEncoded then
+        return false, "state write verification failed (read-back mismatch)"
+    end
+    return true, nil
+end
+
 function Storage.saveStates(states)
     if type(states) ~= "table" then
         return false, "states must be a table"
@@ -378,10 +419,17 @@ function Storage.saveStates(states)
                     end
                 end
             end
-            payload[packId] = Json.object({
+            local item = Json.object({
                 enabled = entry.enabled == true,
                 regions = regs,
             })
+            if type(entry.source) == "string" and entry.source ~= "" then
+                item.source = entry.source
+            end
+            if type(entry.sourceId) == "string" and entry.sourceId ~= "" then
+                item.sourceId = entry.sourceId
+            end
+            payload[packId] = item
         end
     end
 
@@ -401,6 +449,9 @@ function Storage.saveStates(states)
         if res == false then
             return false, err or "writeStates returned false"
         end
+        if type(customBackend.readStates) == "function" and not customBackend.skipReadBack then
+            return verifyStatesReadBack(encoded)
+        end
         return true, nil
     end
 
@@ -412,7 +463,14 @@ function Storage.saveStates(states)
         if not ok then
             return false, "ModStorage:writer failed: " .. tostring(writer)
         end
-        return writeAllToWriter(writer, encoded)
+        local wOk, wErr = writeAllToWriter(writer, encoded)
+        if not wOk then
+            return false, wErr
+        end
+        if ms.reader then
+            return verifyStatesReadBack(encoded)
+        end
+        return true, nil
     end
 
     if type(getFileWriter) == "function" then
@@ -420,7 +478,14 @@ function Storage.saveStates(states)
         if not ok then
             return false, "getFileWriter failed: " .. tostring(writer)
         end
-        return writeAllToWriter(writer, encoded)
+        local wOk, wErr = writeAllToWriter(writer, encoded)
+        if not wOk then
+            return false, wErr
+        end
+        if type(getFileReader) == "function" then
+            return verifyStatesReadBack(encoded)
+        end
+        return true, nil
     end
 
     return false, "no file writer API available"

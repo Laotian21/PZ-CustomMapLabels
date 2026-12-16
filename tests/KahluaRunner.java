@@ -101,6 +101,9 @@ public class KahluaRunner {
             + "\"symbols\":[{\"id\":\"s1\",\"kind\":\"text\",\"text\":\"\u5e9f\u8f66\u573a\",\"x\":10760,\"y\":10485},"
             + "{\"id\":\"s2\",\"kind\":\"texture\",\"symbolId\":\"car\",\"x\":10760,\"y\":10510,\"scale\":0.7}]}]}"
         );
+        rawset.invoke(fixtures, "RAW_LONE_HIGH_SURROGATE_JSON", "\"bad" + "\uD83D" + "end\"");
+        rawset.invoke(fixtures, "RAW_LONE_LOW_SURROGATE_JSON", "\"bad" + "\uDE00" + "end\"");
+        rawset.invoke(fixtures, "NON_ASCII_PACK_ID", "caf\u00e9");
         rawset.invoke(env, "CML_JAVA_FIXTURES", fixtures);
 
         try (InputStreamReader reader = new InputStreamReader(new FileInputStream(testFile), StandardCharsets.UTF_8)) {

@@ -12,9 +12,13 @@ Schema.SUPPORTED_VERSION = 1
 
 Schema.LIMITS = {
     MAX_FILE_CHARS = 1048576,
+    MAX_TOTAL_INPUT_CHARS = 4194304,
+    MAX_PACK_FILES = 64,
     MAX_JSON_DEPTH = 32,
     MAX_SYMBOLS_PER_PACK = 2000,
     MAX_REGIONS_PER_PACK = 128,
+    MAX_REQUIRED_ICON_MODS = 32,
+    MAX_SYMBOL_IDS_PER_ICON_MOD = 256,
     MAX_TEXT_LENGTH = 512,
     MAX_NAME_LENGTH = 128,
     MAX_ID_LENGTH = 64,
@@ -41,7 +45,8 @@ local function isValidId(s)
     if s:find("%.%.", 1, false) then
         return false
     end
-    return s:find("^[%w_%-%.]+$") ~= nil
+    -- Explicit ASCII range (Kahlua2 %w matches non-ASCII Java letters)
+    return s:find("^[A-Za-z0-9_%.%-]+$") ~= nil
 end
 
 local function isValidDecimalWorkshopId(s)
@@ -51,7 +56,8 @@ local function isValidDecimalWorkshopId(s)
     if type(s) ~= "string" or #s > 32 then
         return false
     end
-    return s:find("^%d+$") ~= nil
+    -- Explicit ASCII digits (Kahlua2 %d matches non-ASCII Java digits)
+    return s:find("^[0-9]+$") ~= nil
 end
 
 local function validateLocalizedName(raw, path)
@@ -62,12 +68,18 @@ local function validateLocalizedName(raw, path)
         return { en = raw, cn = raw }, nil
     end
 
-    if type(raw) ~= "table" or raw == Json.null then
+    if type(raw) ~= "table" or raw == Json.null or Json.getContainerType(raw) == "array" then
         return nil, path .. " must be a string or {en, cn} object"
     end
 
-    local en = isNullOrNil(raw.en) and nil or raw.en
-    local cn = isNullOrNil(raw.cn) and nil or raw.cn
+    local en = nil
+    if not isNullOrNil(raw.en) then
+        en = raw.en
+    end
+    local cn = nil
+    if not isNullOrNil(raw.cn) then
+        cn = raw.cn
+    end
 
     if en ~= nil and (type(en) ~= "string" or #en == 0 or #en > Schema.LIMITS.MAX_NAME_LENGTH) then
         return nil, path .. ".en must be a non-empty string (<= " .. tostring(Schema.LIMITS.MAX_NAME_LENGTH) .. " chars)"
@@ -87,6 +99,10 @@ end
 
 local function isArrayLike(tbl)
     if type(tbl) ~= "table" or tbl == Json.null then
+        return false, 0
+    end
+    -- Reject JSON objects (including empty "{}") masquerading as arrays
+    if Json.getContainerType(tbl) == "object" then
         return false, 0
     end
     local count = 0
@@ -114,15 +130,22 @@ local function validateRequiredIconMods(raw)
     if not okArr then
         return nil, "requiredIconMods must be an array"
     end
+    if count > Schema.LIMITS.MAX_REQUIRED_ICON_MODS then
+        return nil, "requiredIconMods count exceeds limit (" .. tostring(count) .. " > " .. tostring(Schema.LIMITS.MAX_REQUIRED_ICON_MODS) .. ")"
+    end
     local out = {}
     for i = 1, count do
         local item = raw[i]
         local basePath = "requiredIconMods[" .. tostring(i) .. "]"
-        if type(item) ~= "table" or item == Json.null then
+        if type(item) ~= "table" or item == Json.null or Json.getContainerType(item) == "array" then
             return nil, basePath .. " must be an object"
         end
-        if type(item.modId) ~= "string" or #item.modId == 0 or #item.modId > Schema.LIMITS.MAX_NAME_LENGTH then
+        if type(item.modId) ~= "string" then
             return nil, basePath .. ".modId must be a non-empty string"
+        end
+        local cleanedModId = (item.modId:gsub("^\\+", ""))
+        if #cleanedModId == 0 or #cleanedModId > Schema.LIMITS.MAX_NAME_LENGTH then
+            return nil, basePath .. ".modId must be a non-empty string after trimming leading slashes"
         end
         local wid = ""
         if not isNullOrNil(item.workshopId) then
@@ -131,7 +154,7 @@ local function validateRequiredIconMods(raw)
             end
             wid = item.workshopId
         end
-        local modName = item.modId
+        local modName = cleanedModId
         if not isNullOrNil(item.name) then
             if type(item.name) ~= "string" or #item.name > Schema.LIMITS.MAX_NAME_LENGTH then
                 return nil, basePath .. ".name must be a string (<= " .. tostring(Schema.LIMITS.MAX_NAME_LENGTH) .. " chars)"
@@ -144,6 +167,9 @@ local function validateRequiredIconMods(raw)
             if not okSym then
                 return nil, basePath .. ".symbolIds must be an array"
             end
+            if symCount > Schema.LIMITS.MAX_SYMBOL_IDS_PER_ICON_MOD then
+                return nil, basePath .. ".symbolIds count exceeds limit (" .. tostring(symCount) .. " > " .. tostring(Schema.LIMITS.MAX_SYMBOL_IDS_PER_ICON_MOD) .. ")"
+            end
             for j = 1, symCount do
                 local sid = item.symbolIds[j]
                 if type(sid) ~= "string" or #sid == 0 or #sid > Schema.LIMITS.MAX_NAME_LENGTH then
@@ -153,7 +179,7 @@ local function validateRequiredIconMods(raw)
             end
         end
         out[i] = {
-            modId = (item.modId:gsub("^\\+", "")),
+            modId = cleanedModId,
             workshopId = wid,
             name = modName,
             symbolIds = symIds,
@@ -163,7 +189,7 @@ local function validateRequiredIconMods(raw)
 end
 
 local function validateScope(raw, path)
-    if type(raw) ~= "table" or raw == Json.null then
+    if type(raw) ~= "table" or raw == Json.null or Json.getContainerType(raw) == "array" then
         return nil, path .. " must be an object"
     end
     local stype = raw.type
@@ -179,10 +205,14 @@ local function validateScope(raw, path)
         end
         for i = 1, count do
             local mid = raw.modIds[i]
-            if type(mid) ~= "string" or #mid == 0 or #mid > Schema.LIMITS.MAX_NAME_LENGTH then
+            if type(mid) ~= "string" then
                 return nil, path .. ".modIds[" .. tostring(i) .. "] must be a non-empty string"
             end
-            modIds[i] = (mid:gsub("^\\+", ""))
+            local cleaned = (mid:gsub("^\\+", ""))
+            if #cleaned == 0 or #cleaned > Schema.LIMITS.MAX_NAME_LENGTH then
+                return nil, path .. ".modIds[" .. tostring(i) .. "] must be a non-empty string after trimming leading slashes"
+            end
+            modIds[i] = cleaned
         end
     end
 

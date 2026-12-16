@@ -258,6 +258,60 @@ function Json.decode(text, opts)
                 chunkStart = pos
             elseif b < 0x20 then
                 fail("unescaped control character in string", pos)
+            elseif IS_UTF16_STRING then
+                if b >= 0xD800 and b <= 0xDBFF then
+                    if pos + 1 > len then
+                        fail("unpaired raw high surrogate in string", pos)
+                    end
+                    local b2 = string.byte(text, pos + 1)
+                    if not b2 or b2 < 0xDC00 or b2 > 0xDFFF then
+                        fail("unpaired raw high surrogate in string", pos)
+                    end
+                    pos = pos + 2
+                elseif b >= 0xDC00 and b <= 0xDFFF then
+                    fail("unpaired raw low surrogate in string", pos)
+                else
+                    pos = pos + 1
+                end
+            elseif b >= 0x80 then
+                -- Validate raw UTF-8 byte sequence in Lua 5.1 runtime
+                if b >= 0xC2 and b <= 0xDF then
+                    local b2 = string.byte(text, pos + 1)
+                    if not b2 or b2 < 0x80 or b2 > 0xBF then
+                        fail("invalid raw UTF-8 2-byte sequence", pos)
+                    end
+                    pos = pos + 2
+                elseif b >= 0xE0 and b <= 0xEF then
+                    local b2 = string.byte(text, pos + 1)
+                    local b3 = string.byte(text, pos + 2)
+                    if not b2 or not b3 or b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then
+                        fail("invalid raw UTF-8 3-byte sequence", pos)
+                    end
+                    if b == 0xE0 and b2 < 0xA0 then
+                        fail("overlong raw UTF-8 3-byte sequence", pos)
+                    end
+                    if b == 0xED and b2 >= 0xA0 then
+                        fail("surrogate code point in raw UTF-8 string", pos)
+                    end
+                    pos = pos + 3
+                elseif b >= 0xF0 and b <= 0xF4 then
+                    local b2 = string.byte(text, pos + 1)
+                    local b3 = string.byte(text, pos + 2)
+                    local b4 = string.byte(text, pos + 3)
+                    if not b2 or not b3 or not b4
+                        or b2 < 0x80 or b2 > 0xBF
+                        or b3 < 0x80 or b3 > 0xBF
+                        or b4 < 0x80 or b4 > 0xBF
+                    then
+                        fail("invalid raw UTF-8 4-byte sequence", pos)
+                    end
+                    if (b == 0xF0 and b2 < 0x90) or (b == 0xF4 and b2 > 0x8F) then
+                        fail("out-of-range raw UTF-8 4-byte sequence", pos)
+                    end
+                    pos = pos + 4
+                else
+                    fail("invalid raw UTF-8 lead byte", pos)
+                end
             else
                 pos = pos + 1
             end
@@ -562,6 +616,50 @@ local function encodeString(str)
     return table.concat(out)
 end
 
+local MAX_SAFE_INTEGER = 9007199254740991 -- 2^53 - 1
+
+local function isValidJsonNumberText(s)
+    if type(s) ~= "string" then
+        return false
+    end
+    local rest = s
+    if rest:sub(1, 1) == "-" then
+        rest = rest:sub(2)
+    end
+    -- Split optional exponent
+    local mantissa, exp = rest:match("^([^eE]+)[eE](.+)$")
+    if not mantissa then
+        mantissa = rest
+    else
+        if not exp:find("^[+-]?[0-9]+$") then
+            return false
+        end
+    end
+    local intPart, fracPart = mantissa:match("^([^%.]+)%.(.+)$")
+    if intPart then
+        if not fracPart:find("^[0-9]+$") then
+            return false
+        end
+    else
+        intPart = mantissa
+    end
+    if intPart == "0" then
+        return true
+    end
+    return intPart:find("^[1-9][0-9]*$") ~= nil
+end
+
+local function tryExactNumberFormat(n, candidate)
+    if type(candidate) ~= "string" then
+        return nil
+    end
+    local s = candidate:gsub(",", ".")
+    if isValidJsonNumberText(s) and tonumber(s) == n then
+        return s
+    end
+    return nil
+end
+
 local function encodeNumber(n)
     if not isFiniteNumber(n) then
         return nil, "cannot encode non-finite number (NaN or Infinity)"
@@ -569,13 +667,43 @@ local function encodeNumber(n)
     if n == 0 then
         return "0", nil
     end
-    if math.floor(n) == n and math.abs(n) < 9007199254740992 then
-        return string.format("%.0f", n), nil
+
+    -- Reject integers beyond IEEE-754 exact safe integer range (cannot guarantee integer fidelity)
+    if math.floor(n) == n and math.abs(n) > MAX_SAFE_INTEGER then
+        return nil, "integer exceeds safe IEEE-754 exact range (use string for IDs): " .. tostring(n)
     end
-    local s = string.format("%.17g", n)
-    -- Guard against locale-specific decimal comma just in case
-    s = s:gsub(",", ".")
-    return s, nil
+
+    -- 1. Try tostring(n) first: in Kahlua2 this uses Java Double.toString() (exact IEEE-754 round-trip!)
+    local raw = tostring(n)
+    if type(raw) == "string" then
+        -- Clean trailing ".0" on exact integers (e.g. 10760.0 -> 10760)
+        local stripped = raw:match("^(-?[0-9]+)%.0$")
+        if stripped then
+            local okInt = tryExactNumberFormat(n, stripped)
+            if okInt then
+                return okInt, nil
+            end
+        end
+        local okRaw = tryExactNumberFormat(n, raw)
+        if okRaw then
+            return okRaw, nil
+        end
+    end
+
+    -- 2. Fallback for standard Lua 5.1 where tostring uses %.14g
+    local g17 = tryExactNumberFormat(n, string.format("%.17g", n))
+    if g17 then
+        return g17, nil
+    end
+
+    if math.floor(n) == n then
+        local f0 = tryExactNumberFormat(n, string.format("%.0f", n))
+        if f0 then
+            return f0, nil
+        end
+    end
+
+    return nil, "number cannot be encoded with exact round-trip precision: " .. tostring(n)
 end
 
 local function classifyTable(tbl)

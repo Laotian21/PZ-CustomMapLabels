@@ -220,7 +220,8 @@ ISWorldMap = {
     prerender = function() end,
     render = function() end,
     onMouseDown = function() mapDragged = true; return false end,
-    onKeyPress = function(_, key) if key == 1 then mapClosedByEsc = true end end,
+    onKeyPress = function(_, key) return false end,
+    onKeyRelease = function(_, key) if key == 1 then mapClosedByEsc = true; return true end; return false end,
     close = function() end,
 }
 
@@ -753,21 +754,241 @@ runTest("4. P2.1 release gates: B1-B4 storage/import/delete safety, I1-I4 state/
         assertTrue(wm:onMouseDown(50, 50), "I3 click outside modal consumed")
         assertFalse(mapDragged, "I3 underlying map did NOT start dragging!")
 
+        -- Real B42 fires BOTH onKeyPress and onKeyRelease for a single ESC tap!
         mapClosedByEsc = false
-        wm:onKeyPress(1) -- ESC #1 closes preview modal
-        assertFalse(PackManagerUI.isPreviewModalOpen(wm), "I3 ESC #1 closed preview modal")
-        assertTrue(win:isVisible(), "I3 manager stays open after ESC #1")
-        assertFalse(mapClosedByEsc, "I3 map stayed open")
+        assertTrue(wm:onKeyPress(1), "I1 ESC #1 press consumed")
+        assertTrue(PackManagerUI.isPreviewModalOpen(wm), "I1 ESC #1 press does not double-close")
+        assertTrue(wm:onKeyRelease(1), "I1 ESC #1 release consumed")
+        assertFalse(PackManagerUI.isPreviewModalOpen(wm), "I1 ESC #1 closed ONLY preview modal")
+        assertTrue(win:isVisible(), "I1 manager stays open after ESC #1 tap")
+        assertFalse(mapClosedByEsc, "I1 map stayed open")
 
-        wm:onKeyPress(1) -- ESC #2 closes manager window
-        assertEq(wm._cmlPackManagerWin, nil, "I3 ESC #2 closed manager window")
-        assertFalse(mapClosedByEsc, "I3 map stayed open")
+        assertTrue(wm:onKeyPress(1), "I1 ESC #2 press consumed")
+        assertTrue(win:isVisible(), "I1 manager stays open until release")
+        assertTrue(wm:onKeyRelease(1), "I1 ESC #2 release consumed")
+        assertEq(wm._cmlPackManagerWin, nil, "I1 ESC #2 closed ONLY manager window")
+        assertFalse(mapClosedByEsc, "I1 map stayed open")
 
-        wm:onKeyPress(1) -- ESC #3 passes through to close map
-        assertTrue(mapClosedByEsc, "I3 ESC #3 closed map")
+        wm:onKeyPress(1)
+        wm:onKeyRelease(1) -- ESC #3 passes through to close map
+        assertTrue(mapClosedByEsc, "I1 ESC #3 closed map")
+    end
+end)
+
+-- =========================================================================
+-- Test 5: P2.2 Final Release-Gate Suite (B1, B2, I1, I2, I3)
+-- =========================================================================
+
+runTest("5. P2.2 release gates: overwrite snapshot, state-clear fail-closed, corrupted input budget, identical SCAN_FAILED", function()
+    local Schema = require("CML_PackSchema")
+
+    -- --- B1: Overwrite preview opened -> external actor replaces target file on disk -> confirm cancelled! ---
+    do
+        PackManager.reset()
+        local b1Files = {
+            ["shared.json"] = assert(Json.encode({
+                schemaVersion = 1, packId = "pack_v1", name = "Pack V1",
+                regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+            })),
+        }
+        local b1States = nil
+        Storage.setBackend({
+            kind = "p22_b1",
+            listPacks = function() local o = {}; for k in pairs(b1Files) do o[#o + 1] = k end; return o end,
+            readPack = function(f) return b1Files[f] end,
+            writePack = function(f, s) b1Files[f] = s; return true end,
+            deletePack = function(f) b1Files[f] = nil; return true end,
+            readStates = function() return b1States end,
+            writeStates = function(s) b1States = s; return true end,
+        })
+        assertTrue(PackManager.reload(), "B1 initial load")
+
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        local win = PackManagerUI.open(wm)
+
+        -- Clipboard has updated pack_v1 (version 2) -> preview detects overwrite of shared.json
+        clipboardVal = assert(Json.encode({
+            schemaVersion = 1, packId = "pack_v1", name = "Pack V1 Updated", version = "2.0.0",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        win:onImportClipboard()
+        assertTrue(PackManagerUI.isPreviewModalOpen(wm), "B1 overwrite preview open")
+        assertEq(win.previewModal.preview.conflictType, "overwrite_file", "B1 preview sees overwrite_file")
+
+        -- External actor replaces shared.json with a completely different pack BEFORE user clicks Confirm!
+        local externalJson = assert(Json.encode({
+            schemaVersion = 1, packId = "external_other", name = "External Pack",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        b1Files["shared.json"] = externalJson
+
+        win.previewModal:onConfirmImport()
+        assertTrue(PackManagerUI.isPreviewModalOpen(wm), "B1 overwrite failed so preview stayed open with error")
+        assertEq(b1Files["shared.json"], externalJson, "B1 external file on disk was NOT clobbered!")
+        assertTrue(PackManager.getPack("external_other") ~= nil, "B1 list refreshed to show external_other")
+        win:close()
+    end
+
+    -- --- B2 Part A: deleteFilePack propagates state-save failure & re-import cannot revive old enabled state ---
+    do
+        PackManager.reset()
+        local b2Files = {}
+        local b2States = nil
+        local failStateWrite = false
+        Storage.setBackend({
+            kind = "p22_b2a",
+            listPacks = function() local o = {}; for k in pairs(b2Files) do o[#o + 1] = k end; return o end,
+            readPack = function(f) return b2Files[f] end,
+            writePack = function(f, s) b2Files[f] = s; return true end,
+            deletePack = function(f) b2Files[f] = nil; return true end,
+            readStates = function() return b2States end,
+            writeStates = function(s)
+                if failStateWrite then return false, "disk readonly" end
+                b2States = s
+                return true
+            end,
+        })
+
+        local pJson = assert(Json.encode({
+            schemaVersion = 1, packId = "b2_pack", name = "B2 Pack",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        assertTrue(PackManager.importFromJson(pJson), "B2A initial import")
+        assertTrue(PackManager.toggleRegionQuick("b2_pack", "r1"), "B2A enable pack+region")
+        assertTrue(PackManager.isPackEnabled("b2_pack") and PackManager.isRegionEnabled("b2_pack", "r1"), "B2A enabled")
+
+        -- Delete while saveStates fails -> MUST return false (never silently succeed with stale state!)
+        failStateWrite = true
+        local delOk, delErr = PackManager.deleteFilePack("b2_pack")
+        assertFalse(delOk, "B2A deleteFilePack returns false when state clear fails")
+        assertTrue(tostring(delErr):find("state", 1, true) ~= nil, "B2A error reports state cleanup failure")
+
+        -- Re-import while saveStates still fails -> MUST fail BEFORE writing to disk!
+        local reImpFail = PackManager.importFromJson(pJson)
+        assertFalse(reImpFail, "B2A re-import refused while stale state cannot be cleared")
+        assertEq(b2Files["b2_pack.json"], nil, "B2A file NOT written when stale state clear fails")
+
+        -- Once saveStates recovers -> re-import clears stale state and starts DISABLED!
+        failStateWrite = false
+        local reImpOk, reImpErr = PackManager.importFromJson(pJson)
+        assertTrue(reImpOk, "B2A re-import succeeds once state save recovers: " .. tostring(reImpErr))
+        assertFalse(PackManager.isPackEnabled("b2_pack"), "B2A re-imported pack starts DISABLED")
+        assertFalse(PackManager.isRegionEnabled("b2_pack", "r1"), "B2A re-imported region starts DISABLED")
+    end
+
+    -- --- B2 Part B: Transient state io_error on startup CANNOT bypass clearStateBindingIfPresent ---
+    do
+        PackManager.reset()
+        local b2bFiles = {}
+        local b2bStates = assert(Json.encode({
+            ghost_pack = { enabled = true, source = "file", sourceId = "ghost_pack.json", regions = { r1 = true } },
+        }))
+        local failStateRead = true
+        Storage.setBackend({
+            kind = "p22_b2b",
+            listPacks = function() local o = {}; for k in pairs(b2bFiles) do o[#o + 1] = k end; return o end,
+            readPack = function(f) return b2bFiles[f] end,
+            writePack = function(f, s) b2bFiles[f] = s; return true end,
+            deletePack = function(f) b2bFiles[f] = nil; return true end,
+            readStates = function()
+                if failStateRead then return nil, "transient io_error" end
+                return b2bStates
+            end,
+            writeStates = function(s) b2bStates = s; return true end,
+        })
+        PackManager.reload()
+        assertEq(PackManager.getStatesLoadStatus(), "io_error", "B2B states in io_error")
+
+        local ghostJson = assert(Json.encode({
+            schemaVersion = 1, packId = "ghost_pack", name = "Ghost Pack",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local okWhileIoErr = PackManager.importFromJson(ghostJson)
+        assertFalse(okWhileIoErr, "B2B import refused while pack_states.json is in io_error")
+        assertEq(b2bFiles["ghost_pack.json"], nil, "B2B ghost_pack.json NOT written during io_error")
+
+        -- Recover state read -> import now clears old enabled state on disk and starts DISABLED!
+        failStateRead = false
+        local okRecovered, errRec = PackManager.importFromJson(ghostJson)
+        assertTrue(okRecovered, "B2B import succeeds after state io_error recovers: " .. tostring(errRec))
+        assertFalse(PackManager.isPackEnabled("ghost_pack"), "B2B ghost_pack starts DISABLED (no resurrected authorization)")
+        assertFalse(PackManager.isRegionEnabled("ghost_pack", "r1"), "B2B ghost_pack region starts DISABLED")
+    end
+
+    -- --- I2: Corrupted/quarantined disk files ARE counted in previewJsonImport cumulative input budget ---
+    do
+        PackManager.reset()
+        local savedMaxInput = Schema.LIMITS.MAX_TOTAL_INPUT_CHARS
+        Schema.LIMITS.MAX_TOTAL_INPUT_CHARS = 500
+
+        local i2Files = {
+            ["bad_1.json"] = string.rep("x", 220),
+            ["bad_2.json"] = string.rep("y", 220),
+        }
+        Storage.setBackend({
+            kind = "p22_i2",
+            listPacks = function() local o = {}; for k in pairs(i2Files) do o[#o + 1] = k end; return o end,
+            readPack = function(f) return i2Files[f] end,
+            writePack = function(f, s) i2Files[f] = s; return true end,
+            deletePack = function(f) i2Files[f] = nil; return true end,
+            readStates = function() return nil end,
+            writeStates = function() return true end,
+        })
+        PackManager.reload() -- bad_1 & bad_2 fail JSON decode -> NOT in fileEntriesByName, but ARE on disk!
+
+        local smallValid = assert(Json.encode({
+            schemaVersion = 1, packId = "small_p", name = "Small",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        -- 220 + 220 + #smallValid (>100) > 500 -> preview MUST flag overInputBudget upfront!
+        local prev = PackManager.previewJsonImport(smallValid)
+        assertTrue(prev.ok, "I2 preview parsed JSON")
+        assertTrue(prev.overInputBudget and prev.overBudget, "I2 preview counted corrupted disk files toward input budget")
+        assertFalse(PackManager.importFromJson(smallValid), "I2 import rejected before writing to disk")
+        assertEq(i2Files["small_p.json"], nil, "I2 small_p.json was NEVER written")
+
+        Schema.LIMITS.MAX_TOTAL_INPUT_CHARS = savedMaxInput
+    end
+
+    -- --- I3: Identical-content overwrite + subsequent SCAN_FAILED MUST return false ---
+    do
+        PackManager.reset()
+        local sameJson = assert(Json.encode({
+            schemaVersion = 1, packId = "same_pack", name = "Same",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local i3Files = { ["same_pack.json"] = sameJson }
+        local failScanAfterWrite = false
+        local triggerFailOnWrite = false
+        Storage.setBackend({
+            kind = "p22_i3",
+            listPacks = function()
+                if failScanAfterWrite then return nil, "simulated SCAN_FAILED" end
+                local o = {}; for k in pairs(i3Files) do o[#o + 1] = k end; return o
+            end,
+            readPack = function(f) return i3Files[f] end,
+            writePack = function(f, s)
+                i3Files[f] = s
+                if triggerFailOnWrite then
+                    failScanAfterWrite = true
+                end
+                return true
+            end,
+            deletePack = function(f) i3Files[f] = nil; return true end,
+            readStates = function() return nil end,
+            writeStates = function() return true end,
+        })
+        assertTrue(PackManager.reload(), "I3 initial load")
+
+        triggerFailOnWrite = true
+        local okSame, errSame = PackManager.importFromJson(sameJson, { allowOverwrite = true })
+        assertFalse(okSame, "I3 identical-content overwrite fails when reload hits SCAN_FAILED")
+        assertTrue(tostring(errSame):find("SCAN_FAILED", 1, true) ~= nil or tostring(errSame):find("reload", 1, true) ~= nil, "I3 error mentions reload/scan failure")
     end
 end)
 
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P2.1 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P2.2 RUNTIME TESTS PASSED!")

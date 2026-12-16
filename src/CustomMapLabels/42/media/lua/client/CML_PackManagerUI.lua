@@ -198,6 +198,8 @@ local function buildImportPreviewClass()
         local allowOverwrite = (self.preview.conflictType == "overwrite_file")
         local ok, err, _, savedFilename = PackManager.importFromJson(self.rawJson, {
             allowOverwrite = allowOverwrite,
+            expectedFilename = allowOverwrite and self.preview.existingFilename or nil,
+            expectedOriginalRaw = allowOverwrite and self.preview.existingRawText or nil,
         })
         if ok then
             if self.parentManager then
@@ -209,6 +211,9 @@ local function buildImportPreviewClass()
             end
             self:close()
         else
+            if self.parentManager then
+                self.parentManager:refreshData(self.preview.packId)
+            end
             self.statusMsg = tr("UI_CML_Status_ImportFail", tostring(err))
         end
     end
@@ -916,6 +921,17 @@ function PackManagerUI.isPreviewModalOpen(mapUI)
     end
     local pm = mapUI._cmlPackManagerWin.previewModal
     return pm ~= nil and pm:isVisible()
+end
+
+function PackManagerUI.hasOpenWindow(mapUI)
+    if not mapUI or not mapUI._cmlPackManagerWin then
+        return false
+    end
+    local win = mapUI._cmlPackManagerWin
+    if win.previewModal and win.previewModal:isVisible() then
+        return true
+    end
+    return win:isVisible() == true
 end
 
 -- ESC priority: close preview modal -> close pack manager window -> let world map handle ESC (I3)

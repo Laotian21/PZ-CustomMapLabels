@@ -23,6 +23,7 @@ local statesLoadStatus = "unloaded" -- "unloaded" | "ok" | "missing" | "corrupte
 local stateDiagnostics = {}
 local runtimeDiagnostics = {}
 local stateRevision = 1      -- Monotonic counter incremented on any pack/state change for UI caching (I4)
+local lastSuccessfulScanSeq = 0 -- Monotonic counter incremented ONLY when reload() finishes a real directory scan (I3)
 
 local function bumpRevision()
     stateRevision = stateRevision + 1
@@ -167,6 +168,7 @@ function PackManager.reset()
     statesLoadStatus = "unloaded"
     stateDiagnostics = {}
     runtimeDiagnostics = {}
+    lastSuccessfulScanSeq = 0
     bumpRevision()
 end
 
@@ -528,6 +530,7 @@ function PackManager.reload()
 
     -- Atomic commit
     fileEntriesByName = candidateFiles
+    lastSuccessfulScanSeq = lastSuccessfulScanSeq + 1
     rebuildMergedIndex()
     bumpRevision()
     notifyDirty()
@@ -928,8 +931,8 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
 
     local conflictType = "none"
     local existingFilename = nil
+    local existingRawText = nil
     local existingCount = 0
-    local existingInputChars = 0
 
     local existing = mergedById[pack.packId]
     if existing then
@@ -938,26 +941,36 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
         else
             conflictType = "overwrite_file"
             existingFilename = existing.sourceId
+            existingRawText = existing.rawText
             existingCount = existing.pack.symbolCount
-            existingInputChars = existing.rawText and #existing.rawText or 0
         end
     end
 
-    -- Check ALL 3 budgets upfront in preview: symbols, file count, and cumulative input chars (B4)
+    -- Check ALL 3 budgets upfront in preview: symbols, file count, and cumulative input chars (B4, I2)
     local normalizedClean = Storage.normalizeNewlines(cleanText)
     local projectedTotal = currentTotalSymbols(nil) - existingCount + pack.symbolCount
     local overSymbolBudget = projectedTotal > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET
 
-    local diskFiles = Storage.listPacks()
-    local diskFileCount = diskFiles and #diskFiles or 0
+    local diskFiles, diskListErr = Storage.listPacks()
+    if not diskFiles then
+        return { ok = false, err = "cannot scan packs directory: " .. tostring(diskListErr) }
+    end
+    local diskFileCount = #diskFiles
     local projectedFiles = diskFileCount + ((conflictType == "none") and 1 or 0)
     local overFileBudget = projectedFiles > Schema.LIMITS.MAX_PACK_FILES
 
+    -- I2: Sum ALL readable disk files (including corrupted/quarantined) so preview matches reload() exactly
+    local existingLower = existingFilename and existingFilename:lower() or nil
     local currentInputChars = 0
-    for _, fEntry in pairs(fileEntriesByName) do
-        currentInputChars = currentInputChars + (fEntry.rawText and #fEntry.rawText or 0)
+    for _, fname in ipairs(diskFiles) do
+        if not (conflictType == "overwrite_file" and existingLower and fname:lower() == existingLower) then
+            local rawDisk = Storage.readPack(fname)
+            if type(rawDisk) == "string" then
+                currentInputChars = currentInputChars + #rawDisk
+            end
+        end
     end
-    local projectedInputChars = currentInputChars - existingInputChars + #normalizedClean
+    local projectedInputChars = currentInputChars + #normalizedClean
     local overInputBudget = projectedInputChars > Schema.LIMITS.MAX_TOTAL_INPUT_CHARS
 
     local overBudget = overSymbolBudget or overFileBudget or overInputBudget
@@ -978,6 +991,7 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
         missingIconMods = PackManager.resolveMissingIconMods(pack, missingIcons),
         conflictType = conflictType,
         existingFilename = existingFilename,
+        existingRawText = existingRawText,
         overBudget = overBudget,
         overSymbolBudget = overSymbolBudget,
         overFileBudget = overFileBudget,
@@ -1032,17 +1046,19 @@ local function chooseImportFilename(packId)
 end
 
 local function clearStateBindingIfPresent(packId)
+    -- B2: Retry state load FIRST before checking states[packId] == nil so io_error/corrupted can never bypass!
+    ensureStatesLoaded(true)
+    if statesLoadStatus == "io_error" or statesLoadStatus == "corrupted" then
+        return false, "cannot clear old pack state while pack_states.json is unavailable (" .. tostring(statesLoadStatus) .. ")"
+    end
     if states[packId] == nil then
         return true, nil
-    end
-    if statesLoadStatus == "io_error" or statesLoadStatus == "corrupted" then
-        return false, "state file unavailable"
     end
     local candidate = cloneStates(states)
     candidate[packId] = nil
     local ok, err = Storage.saveStates(candidate)
     if not ok then
-        return false, err
+        return false, "failed to clear saved state for pack '" .. tostring(packId) .. "': " .. tostring(err)
     end
     states = candidate
     statesLoadStatus = "ok"
@@ -1051,7 +1067,7 @@ local function clearStateBindingIfPresent(packId)
 end
 
 -- Persist validated JSON to ModStorage/packs/ and reload atomically.
--- Newly imported external packs remain default-off per security contract (B1, B2, B4, I1).
+-- Newly imported external packs remain default-off per security contract (B1, B2, I2, I3).
 function PackManager.importFromJson(rawJsonText, opts)
     opts = opts or {}
     local preview = PackManager.previewJsonImport(rawJsonText, opts.isIconDefinedFn)
@@ -1076,7 +1092,37 @@ function PackManager.importFromJson(rawJsonText, opts)
 
     local isOverwrite = (preview.conflictType == "overwrite_file")
     local targetFilename = preview.existingFilename
-    if not targetFilename then
+
+    if opts.expectedFilename and (not isOverwrite or opts.expectedFilename ~= targetFilename) then
+        PackManager.reload()
+        return false, "target file '" .. tostring(opts.expectedFilename) .. "' changed on disk; overwrite cancelled and list refreshed", preview
+    end
+
+    if isOverwrite then
+        -- B1: Re-read target file from disk right before overwriting to ensure no external replacement occurred!
+        local expectedOrigRaw = opts.expectedOriginalRaw or preview.existingRawText
+        local curRaw, readErr = Storage.readPack(targetFilename)
+        if readErr or not curRaw then
+            PackManager.reload()
+            return false, "target file '" .. targetFilename .. "' missing or unreadable; overwrite cancelled and list refreshed", preview
+        end
+        local curNorm = Storage.normalizeNewlines(stripLeadingBom(curRaw))
+        local decoded = Json.decode(curNorm, {
+            maxDepth = Schema.LIMITS.MAX_JSON_DEPTH,
+            maxLength = Schema.LIMITS.MAX_FILE_CHARS,
+        })
+        local validated = decoded and Schema.validatePack(decoded) or nil
+        local expectedNorm = expectedOrigRaw and Storage.normalizeNewlines(stripLeadingBom(expectedOrigRaw)) or nil
+        if not validated or validated.packId ~= preview.packId or (expectedNorm and curNorm ~= expectedNorm) then
+            PackManager.reload()
+            return false, "target file '" .. targetFilename .. "' changed on disk; overwrite cancelled and list refreshed", preview
+        end
+    else
+        -- B2: For brand-new imports, clear any stale prior state BEFORE touching disk (fail closed on io_error/save failure)
+        local clrOk, clrErr = clearStateBindingIfPresent(preview.packId)
+        if not clrOk then
+            return false, clrErr, preview
+        end
         local chosen, fErr = chooseImportFilename(preview.packId)
         if not chosen then
             return false, fErr, preview
@@ -1090,14 +1136,13 @@ function PackManager.importFromJson(rawJsonText, opts)
         return false, wErr, preview
     end
 
-    -- For brand-new imports (not overwrites), clear any stale prior state entry so default-off is guaranteed (I1)
-    if not isOverwrite then
-        clearStateBindingIfPresent(preview.packId)
-    end
-
+    -- I3: Require a fresh successful directory scan in reload() so identical-content overwrite cannot pass on SCAN_FAILED
+    local beforeScanSeq = lastSuccessfulScanSeq
     local reloadOk, reloadErr = PackManager.reload()
+    local scanSucceeded = (lastSuccessfulScanSeq > beforeScanSeq)
     local activeEntry = mergedById[preview.packId]
-    local verified = activeEntry ~= nil
+    local verified = scanSucceeded
+        and activeEntry ~= nil
         and activeEntry.source == "file"
         and activeEntry.sourceId == targetFilename
         and activeEntry.rawText == normalizedText
@@ -1106,15 +1151,14 @@ function PackManager.importFromJson(rawJsonText, opts)
         return false, "pack written to disk (" .. targetFilename .. ") but failed to activate on reload: " .. tostring(reloadErr or "verification mismatch"), preview
     end
     if not reloadOk then
-        -- Target pack itself activated cleanly, though another unrelated file may have diagnostics
-        -- If directory scan failed, verified would have been false on new/updated content.
+        -- Target pack itself activated cleanly on a fresh scan, though another unrelated file may have diagnostics
     end
 
     return true, nil, preview, targetFilename
 end
 
 -- Safe file pack deletion with pre-delete disk verification, post-delete reload verification,
--- and state binding cleanup (B3, B4, I1).
+-- and mandatory state binding cleanup (B2, B3, B4, I3).
 function PackManager.deleteFilePack(packId)
     ensureStatesLoaded(false)
     local entry = mergedById[packId]
@@ -1139,7 +1183,8 @@ function PackManager.deleteFilePack(packId)
         maxLength = Schema.LIMITS.MAX_FILE_CHARS,
     })
     local validated = decoded and Schema.validatePack(decoded) or nil
-    if not validated or validated.packId ~= packId or (entry.rawText and curNorm ~= entry.rawText) then
+    local expectedNorm = entry.rawText and Storage.normalizeNewlines(stripLeadingBom(entry.rawText)) or nil
+    if not validated or validated.packId ~= packId or (expectedNorm and curNorm ~= expectedNorm) then
         PackManager.reload()
         return false, "target file '" .. targetFilename .. "' changed on disk; deletion cancelled and list refreshed"
     end
@@ -1149,16 +1194,24 @@ function PackManager.deleteFilePack(packId)
         return false, delErr
     end
 
-    -- I1: Clear saved enablement state for deleted pack so future re-imports start default-off!
-    clearStateBindingIfPresent(packId)
+    -- B2: Clear saved enablement state for deleted pack and check result (never silently ignore failure!)
+    local clrOk, clrErr = clearStateBindingIfPresent(packId)
 
-    -- B4: Verify reload actually removed the deleted pack from runtime index!
+    -- B4 & I3: Require a fresh successful directory scan AND removal from runtime index!
+    local beforeScanSeq = lastSuccessfulScanSeq
     local reloadOk, reloadErr = PackManager.reload()
+    local scanSucceeded = (lastSuccessfulScanSeq > beforeScanSeq)
+    if not scanSucceeded then
+        return false, "file deleted on disk (" .. targetFilename .. ") but directory scan failed on reload: " .. tostring(reloadErr)
+    end
     if mergedById[packId] ~= nil then
         return false, "file deleted on disk (" .. targetFilename .. ") but runtime reload failed: " .. tostring(reloadErr or "pack still present")
     end
-    if not reloadOk and not Storage.listPacks() then
-        return false, "file deleted on disk but directory scan failed on reload: " .. tostring(reloadErr)
+    if not clrOk then
+        return false, "file deleted on disk (" .. targetFilename .. ") but failed to clear saved state: " .. tostring(clrErr)
+    end
+    if not reloadOk then
+        -- Deleted pack is gone on a fresh scan; unrelated files may carry diagnostics
     end
 
     return true, nil

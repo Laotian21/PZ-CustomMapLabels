@@ -129,19 +129,27 @@ function Hooks.install()
         end
     end
 
-    -- I3: ESC closes preview modal first, then Pack Manager window, before letting ISWorldMap close
+    -- I1: Real B42 fires BOTH onKeyPress and onKeyRelease for a single ESC tap!
+    -- Block underlying map on onKeyPress without closing yet, then close ONE layer on onKeyRelease.
+    local hasOnKeyRelease = (type(ISWorldMap.onKeyRelease) == "function")
     if type(ISWorldMap.onKeyPress) == "function" then
         local origOnKeyPress = ISWorldMap.onKeyPress
         function ISWorldMap:onKeyPress(key, ...)
             local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
-            if isInGameSession() and key == escCode and PackManagerUI.handleEscapeKey(self) then
-                return true
+            if isInGameSession() and key == escCode then
+                if hasOnKeyRelease then
+                    if PackManagerUI.hasOpenWindow(self) then
+                        return true
+                    end
+                elseif PackManagerUI.handleEscapeKey(self) then
+                    return true
+                end
             end
             return origOnKeyPress(self, key, ...)
         end
     end
 
-    if type(ISWorldMap.onKeyRelease) == "function" then
+    if hasOnKeyRelease then
         local origOnKeyRelease = ISWorldMap.onKeyRelease
         function ISWorldMap:onKeyRelease(key, ...)
             local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1

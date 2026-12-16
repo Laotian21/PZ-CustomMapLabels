@@ -1,4 +1,5 @@
--- CustomMapLabels v3.0 — Optional World Map Right-Click Coordinate Picker & Symbol Inspector
+-- CustomMapLabels P1b -- Optional World Map Right-Click Coordinate Picker & Symbol Inspector
+-- Pure ASCII source code.
 
 local Options = require("CML_Options")
 local Engine = require("CML_Engine")
@@ -58,37 +59,56 @@ function DebugTool.inspectNearbySymbols(mapUI, worldX, worldY)
     local found = 0
     for i = 0, symAPI:getSymbolCount() - 1 do
         local sym = symAPI:getSymbolByIndex(i)
-        if sym and sym:isText() then
+        if sym and ((sym.isText and sym:isText()) or (sym.isTexture and sym:isTexture())) then
             local sx = sym:getWorldX()
             local sy = sym:getWorldY()
             local dx = sx - worldX
             local dy = sy - worldY
             if (dx * dx + dy * dy) <= (INSPECT_RADIUS * INSPECT_RADIUS) then
                 found = found + 1
-                print(string.format(
-                    "  #%d text=%q layer=%q pos=(%d,%d) scale=%.3f rot=%.1f zoom=[%.1f..%.1f] user=%s",
-                    i,
-                    tostring(sym:getUntranslatedText()),
-                    tostring(sym:getLayerID()),
-                    math.floor(sx + 0.5),
-                    math.floor(sy + 0.5),
-                    sym:getScale(),
-                    sym:getRotation(),
-                    sym:getMinZoom(),
-                    sym:getMaxZoom(),
-                    tostring(sym:isUserDefined())
-                ))
+                local isShared = (sym.isShared and sym:isShared()) or false
+                if sym.isTexture and sym:isTexture() then
+                    print(string.format(
+                        "  #%d [TEX] symbolId=%q pos=(%d,%d) scale=%.3f rot=%.1f zoom=[%.1f..%.1f] user=%s shared=%s",
+                        i,
+                        tostring(sym:getSymbolID()),
+                        math.floor(sx + 0.5),
+                        math.floor(sy + 0.5),
+                        sym:getScale(),
+                        sym:getRotation(),
+                        sym:getMinZoom(),
+                        sym:getMaxZoom(),
+                        tostring(sym:isUserDefined()),
+                        tostring(isShared)
+                    ))
+                else
+                    print(string.format(
+                        "  #%d [TXT] key=%q text=%q layer=%q pos=(%d,%d) scale=%.3f rot=%.1f zoom=[%.1f..%.1f] user=%s shared=%s",
+                        i,
+                        tostring(sym:getUntranslatedText()),
+                        tostring(sym.getTranslatedText and sym:getTranslatedText() or nil),
+                        tostring(sym:getLayerID()),
+                        math.floor(sx + 0.5),
+                        math.floor(sy + 0.5),
+                        sym:getScale(),
+                        sym:getRotation(),
+                        sym:getMinZoom(),
+                        sym:getMaxZoom(),
+                        tostring(sym:isUserDefined()),
+                        tostring(isShared)
+                    ))
+                end
             end
         end
     end
 
     if found == 0 then
-        print("[CustomMapLabels][Debug] No text symbols found within radius.")
+        print("[CustomMapLabels][Debug] No symbols found within radius.")
     end
 end
 
 function DebugTool.install()
-    if DebugTool._installed then
+    if CML._debugToolInstalled then
         return true
     end
     if not ISWorldMap or type(ISWorldMap.onRightMouseUp) ~= "function" then
@@ -163,13 +183,14 @@ function DebugTool.install()
             getText("UI_CML_Debug_ForceSync"),
             self,
             function()
-                Engine.sync(self)
+                Engine.reloadAll(self)
             end
         )
 
         return true
     end
 
+    CML._debugToolInstalled = true
     DebugTool._installed = true
     return true
 end
@@ -177,8 +198,9 @@ end
 CML.DebugTool = DebugTool
 
 DebugTool.install()
-if Events and Events.OnGameBoot then
+if Events and Events.OnGameBoot and not CML._debugToolEventsRegistered then
     Events.OnGameBoot.Add(DebugTool.install)
+    CML._debugToolEventsRegistered = true
 end
 
 return DebugTool

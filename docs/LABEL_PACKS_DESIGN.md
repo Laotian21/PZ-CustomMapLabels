@@ -148,7 +148,7 @@
 | 阶段 | 核心交付物 | 状态 / 依赖关系 |
 |---|---|---|
 | **P1a：底层数据、存储与生命周期底座** | 纯 Lua 双运行时 JSON 编解码（`CML_Json.lua`）；Schema v1 校验（`CML_PackSchema.lua`）；`ModStorage` 优先/旧版回退存储层（`CML_Storage.lua`）；原子快照热重载包管理器（`CML_PackManager.lua`）；防对象池复用所有权追踪器（`CML_SymbolTracker.lua`）+ 真 Kahlua2 双运行时测试 | **已完成（v3-dev）** |
-| **P1b：引擎渲染接入与热重载联调** | `CML_Engine.lua` 接入 `CML_SymbolTracker`、明文与 `texture` 符号渲染、`MapSymbolDefinitions` 缺失图标按包汇总保护；修正 v3.0 启发式清理/重写按实例恢复边界；统一 Options 与 DebugTool 热重载入口 | 依赖 P1a，下一步推进 |
+| **P1b：引擎渲染接入与热重载联调** | `CML_Engine.lua` 接入 `CML_SymbolTracker`、明文与 `texture` 符号渲染、`MapSymbolDefinitions` 缺失图标按包汇总保护；修正 v3.0 启发式清理与重写按实例恢复；统一 Options 与 DebugTool 热重载入口（`Engine.reloadAll`）与全局防重装哨兵 | **已完成（v3-dev，待 Codex 评审与实机存档验真）** |
 | **P2：游戏内标签包管理器 & 剪贴板导入** | 世界地图内弹窗 UI（按包/按地区勾选、默认关闭、一键热加载、显示缺失图标警告）；剪贴板导入预览弹窗；大地图城镇中心快捷展开/收起按钮（可选开关） | 依赖 P1b |
 | **P3：交互式框选导出工具** | 矩形框选（含 Shift/Alt 加减选）+ 多边形钢笔工具 + `renderOutline` 实时高亮 + 按模组 cell 自动归属与一键导出 | 依赖 P1b、P2 |
 | **P4：进阶体验与联机扩展** | 地名搜索与 `transitionTo` 视角跳转侧边栏；场景预设切换条（探索/搜刮/纯净）；`WorldMapVisited` 迷雾解锁模式；B42 多人服主公共地标热下发 | 相互独立，可按需挑做 |

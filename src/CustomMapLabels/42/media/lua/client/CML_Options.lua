@@ -1,4 +1,5 @@
--- CustomMapLabels v3.0 — ModOptions Panel & Safe Accessors
+-- CustomMapLabels P1b -- ModOptions Panel & Safe Accessors
+-- Pure ASCII source code.
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -97,7 +98,9 @@ local function onApplyOptions()
 end
 
 local function onForceRefreshClicked()
-    if CML.markDirty then
+    if CML.reloadAll then
+        CML.reloadAll()
+    elseif CML.markDirty then
         CML.markDirty(true)
     end
 end
@@ -208,8 +211,9 @@ end
 
 CML.Options = Options
 
-if Events and Events.OnGameBoot then
+if Events and Events.OnGameBoot and not CML._optionsEventsRegistered then
     Events.OnGameBoot.Add(Options.init)
+    CML._optionsEventsRegistered = true
 end
 
 return Options

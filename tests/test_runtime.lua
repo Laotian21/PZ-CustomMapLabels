@@ -184,8 +184,11 @@ local function newSymbol(text, layerID, x, y)
         _user = false,
     }
     function s:isText() return true end
+    function s:isTexture() return false end
     function s:isUserDefined() return self._user end
+    function s:isShared() return false end
     function s:getUntranslatedText() return self._text end
+    function s:getTranslatedText() return self._text end
     function s:getWorldX() return self._x end
     function s:getWorldY() return self._y end
     function s:getLayerID() return self._layerID end

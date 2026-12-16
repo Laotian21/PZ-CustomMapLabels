@@ -1,4 +1,4 @@
--- CustomMapLabels v3.0 — Registry & Public Extension API
+-- CustomMapLabels v3.0 -- Registry & Public Extension API
 -- Third-party map mods can call CustomMapLabels.registerMod / registerTemplate / registerVanillaGroup / registerRewrite.
 
 local TemplatesData = require("generated/CML_TemplatesData")

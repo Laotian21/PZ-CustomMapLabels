@@ -281,8 +281,9 @@ function Tracker:claim(symAPI, sym, meta)
 
     local baseFp, baseOk = Tracker.buildBaseFingerprint(sym)
     if not baseOk or not baseFp then
-        removeJustCreatedSymbol(symAPI, sym)
-        return nil, "failed to build reliable base fingerprint on claim (reverted just-created symbol)"
+        local reverted = removeJustCreatedSymbol(symAPI, sym)
+        local revFailed = reverted and 0 or 1
+        return nil, "failed to build reliable base fingerprint on claim (reverted=" .. tostring(reverted) .. ")", revFailed
     end
 
     local fullFp, fullOk = Tracker.buildFingerprint(sym)
@@ -325,51 +326,51 @@ function Tracker:createTranslatedText(symAPI, text, layerID, x, y, meta)
     if not okAdd or not sym then
         return nil, nil, "addTranslatedText failed: " .. tostring(sym)
     end
-    local rec, err = self:claim(symAPI, sym, meta)
+    local rec, err, revFailed = self:claim(symAPI, sym, meta)
     if not rec then
-        return nil, nil, err
+        return nil, nil, err, revFailed or 0
     end
-    return sym, rec, nil
+    return sym, rec, nil, 0
 end
 
 function Tracker:createUntranslatedText(symAPI, key, layerID, x, y, meta)
     if not symAPI then
-        return nil, nil, "invalid symAPI"
+        return nil, nil, "invalid symAPI", 0
     end
     if not Tracker.isTrackableText(key) then
-        return nil, nil, "key is untrackable (empty or masked '?')"
+        return nil, nil, "key is untrackable (empty or masked '?')", 0
     end
     local okAdd, sym = pcall(function()
         return symAPI:addUntranslatedText(key, layerID, x, y)
     end)
     if not okAdd or not sym then
-        return nil, nil, "addUntranslatedText failed: " .. tostring(sym)
+        return nil, nil, "addUntranslatedText failed: " .. tostring(sym), 0
     end
-    local rec, err = self:claim(symAPI, sym, meta)
+    local rec, err, revFailed = self:claim(symAPI, sym, meta)
     if not rec then
-        return nil, nil, err
+        return nil, nil, err, revFailed or 0
     end
-    return sym, rec, nil
+    return sym, rec, nil, 0
 end
 
 function Tracker:createTexture(symAPI, symbolId, x, y, meta)
     if not symAPI then
-        return nil, nil, "invalid symAPI"
+        return nil, nil, "invalid symAPI", 0
     end
     if type(symbolId) ~= "string" or symbolId == "" then
-        return nil, nil, "invalid texture symbolId"
+        return nil, nil, "invalid texture symbolId", 0
     end
     local okAdd, sym = pcall(function()
         return symAPI:addTexture(symbolId, x, y)
     end)
     if not okAdd or not sym then
-        return nil, nil, "addTexture failed: " .. tostring(sym)
+        return nil, nil, "addTexture failed: " .. tostring(sym), 0
     end
-    local rec, err = self:claim(symAPI, sym, meta)
+    local rec, err, revFailed = self:claim(symAPI, sym, meta)
     if not rec then
-        return nil, nil, err
+        return nil, nil, err, revFailed or 0
     end
-    return sym, rec, nil
+    return sym, rec, nil, 0
 end
 
 -- Phase 2 after symbol styling finishes:
@@ -530,41 +531,46 @@ function Tracker:applyTransaction(symAPI, createFn)
     end
     local batchRecords = {}
     local txError = nil
+    local claimRevertFailed = 0
 
     local tx = {
         claim = function(sym, meta)
-            local rec, err = self:claim(symAPI, sym, meta)
+            local rec, err, revFailed = self:claim(symAPI, sym, meta)
             if rec then
                 batchRecords[sym] = rec
             else
                 txError = txError or (err or "claim failed")
+                claimRevertFailed = claimRevertFailed + (revFailed or 0)
             end
             return rec, err
         end,
         createTranslatedText = function(text, layerID, x, y, meta)
-            local sym, rec, err = self:createTranslatedText(symAPI, text, layerID, x, y, meta)
+            local sym, rec, err, revFailed = self:createTranslatedText(symAPI, text, layerID, x, y, meta)
             if sym and rec then
                 batchRecords[sym] = rec
             else
                 txError = txError or (err or "createTranslatedText failed")
+                claimRevertFailed = claimRevertFailed + (revFailed or 0)
             end
             return sym, rec, err
         end,
         createUntranslatedText = function(key, layerID, x, y, meta)
-            local sym, rec, err = self:createUntranslatedText(symAPI, key, layerID, x, y, meta)
+            local sym, rec, err, revFailed = self:createUntranslatedText(symAPI, key, layerID, x, y, meta)
             if sym and rec then
                 batchRecords[sym] = rec
             else
                 txError = txError or (err or "createUntranslatedText failed")
+                claimRevertFailed = claimRevertFailed + (revFailed or 0)
             end
             return sym, rec, err
         end,
         createTexture = function(symbolId, x, y, meta)
-            local sym, rec, err = self:createTexture(symAPI, symbolId, x, y, meta)
+            local sym, rec, err, revFailed = self:createTexture(symAPI, symbolId, x, y, meta)
             if sym and rec then
                 batchRecords[sym] = rec
             else
                 txError = txError or (err or "createTexture failed")
+                claimRevertFailed = claimRevertFailed + (revFailed or 0)
             end
             return sym, rec, err
         end,
@@ -580,21 +586,21 @@ function Tracker:applyTransaction(symAPI, createFn)
     local ok, res, err = pcall(createFn, tx)
     if not ok then
         local _, rbFailed = rollbackBatch(self, symAPI, batchRecords)
-        return false, tostring(res), rbFailed
+        return false, tostring(res), rbFailed + claimRevertFailed
     end
     if txError then
         local _, rbFailed = rollbackBatch(self, symAPI, batchRecords)
-        return false, txError, rbFailed
+        return false, txError, rbFailed + claimRevertFailed
     end
     if res ~= true then
         local _, rbFailed = rollbackBatch(self, symAPI, batchRecords)
-        return false, err or "transaction callback did not return true", rbFailed
+        return false, err or "transaction callback did not return true", rbFailed + claimRevertFailed
     end
 
     for sym, rec in pairs(batchRecords) do
         if self.owned[sym] ~= rec or not rec.finalized or not rec.reliable then
             local _, rbFailed = rollbackBatch(self, symAPI, batchRecords)
-            return false, "unfinalized or unreliable symbol in transaction", rbFailed
+            return false, "unfinalized or unreliable symbol in transaction", rbFailed + claimRevertFailed
         end
     end
 

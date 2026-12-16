@@ -451,6 +451,26 @@ end
 
 -- Normalized, read-back verified pack write with overwrite guard & backup rollback (B1, B2).
 -- opts.allowOverwrite: if false/omitted and file already exists, refuses write without touching disk.
+local function stripLeadingBom(text)
+    if type(text) ~= "string" then
+        return text
+    end
+    if Json.IS_UTF16_STRING then
+        if #text >= 1 and string.byte(text, 1) == 0xFEFF then
+            return string.sub(text, 2)
+        end
+    else
+        if #text >= 3
+            and string.byte(text, 1) == 0xEF
+            and string.byte(text, 2) == 0xBB
+            and string.byte(text, 3) == 0xBF
+        then
+            return string.sub(text, 4)
+        end
+    end
+    return text
+end
+
 function Storage.writePack(filename, content, opts)
     opts = opts or {}
     if not Storage.isSafePackFilename(filename) then
@@ -474,13 +494,27 @@ function Storage.writePack(filename, content, opts)
     if exists and not opts.allowOverwrite then
         return false, "target pack file already exists: " .. filename
     end
+    if opts.expectedOriginalRaw ~= nil and not exists then
+        return false, "target file '" .. filename .. "' disappeared before overwrite; write cancelled"
+    end
 
-    -- Preserve backup of existing file before overwriting so a truncated/failed write can roll back (B2)
+    -- Preserve backup of existing file before overwriting so a truncated/failed write can roll back (B2),
+    -- and verify expectedOriginalRaw right before writePackRawOnly to close the pre-write race window (P2.3 B1).
     local backup = nil
     if exists then
         local prevText, prevErr = Storage.readPack(filename)
         if prevErr then
             return false, "failed to read backup of existing pack before overwrite: " .. tostring(prevErr)
+        end
+        if opts.expectedOriginalRaw ~= nil then
+            if type(prevText) ~= "string" then
+                return false, "target file '" .. filename .. "' disappeared before overwrite; write cancelled"
+            end
+            local curNorm = Storage.normalizeNewlines(stripLeadingBom(prevText))
+            local expNorm = Storage.normalizeNewlines(stripLeadingBom(opts.expectedOriginalRaw))
+            if curNorm ~= expNorm then
+                return false, "target file '" .. filename .. "' changed on disk before overwrite; write cancelled"
+            end
         end
         backup = Storage.normalizeNewlines(prevText)
     end

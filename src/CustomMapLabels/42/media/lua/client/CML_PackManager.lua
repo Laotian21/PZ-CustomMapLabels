@@ -276,6 +276,7 @@ function PackManager.reload()
         return false, listErr
     end
 
+    local nextScanSeq = lastSuccessfulScanSeq + 1
     local hadError = false
     local presentSet = {}
     local filesToProcess = filenames
@@ -422,6 +423,7 @@ function PackManager.reload()
                             source = "file",
                             sourceId = fname,
                             rawText = res.rawText,
+                            loadedScanSeq = nextScanSeq,
                         }
                         usedSymbols = usedSymbols + delta
                     end
@@ -522,6 +524,7 @@ function PackManager.reload()
                     source = "file",
                     sourceId = fname,
                     rawText = res.rawText,
+                    loadedScanSeq = nextScanSeq,
                 }
                 usedSymbols = usedSymbols + res.pack.symbolCount
             end
@@ -530,7 +533,7 @@ function PackManager.reload()
 
     -- Atomic commit
     fileEntriesByName = candidateFiles
-    lastSuccessfulScanSeq = lastSuccessfulScanSeq + 1
+    lastSuccessfulScanSeq = nextScanSeq
     rebuildMergedIndex()
     bumpRevision()
     notifyDirty()
@@ -959,14 +962,20 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
     local projectedFiles = diskFileCount + ((conflictType == "none") and 1 or 0)
     local overFileBudget = projectedFiles > Schema.LIMITS.MAX_PACK_FILES
 
-    -- I2: Sum ALL readable disk files (including corrupted/quarantined) so preview matches reload() exactly
+    -- I2 (P2.2 + P2.3): Sum ALL readable disk files (including corrupted/quarantined) to match reload(),
+    -- but skip reading completely when file count is already over limit and stop early once input budget is exceeded!
     local existingLower = existingFilename and existingFilename:lower() or nil
     local currentInputChars = 0
-    for _, fname in ipairs(diskFiles) do
-        if not (conflictType == "overwrite_file" and existingLower and fname:lower() == existingLower) then
-            local rawDisk = Storage.readPack(fname)
-            if type(rawDisk) == "string" then
-                currentInputChars = currentInputChars + #rawDisk
+    if not overFileBudget then
+        for _, fname in ipairs(diskFiles) do
+            if not (conflictType == "overwrite_file" and existingLower and fname:lower() == existingLower) then
+                local rawDisk = Storage.readPack(fname)
+                if type(rawDisk) == "string" then
+                    currentInputChars = currentInputChars + #rawDisk
+                    if currentInputChars + #normalizedClean > Schema.LIMITS.MAX_TOTAL_INPUT_CHARS then
+                        break
+                    end
+                end
             end
         end
     end
@@ -1098,9 +1107,10 @@ function PackManager.importFromJson(rawJsonText, opts)
         return false, "target file '" .. tostring(opts.expectedFilename) .. "' changed on disk; overwrite cancelled and list refreshed", preview
     end
 
+    local expectedOrigRaw = nil
     if isOverwrite then
         -- B1: Re-read target file from disk right before overwriting to ensure no external replacement occurred!
-        local expectedOrigRaw = opts.expectedOriginalRaw or preview.existingRawText
+        expectedOrigRaw = opts.expectedOriginalRaw or preview.existingRawText
         local curRaw, readErr = Storage.readPack(targetFilename)
         if readErr or not curRaw then
             PackManager.reload()
@@ -1131,12 +1141,19 @@ function PackManager.importFromJson(rawJsonText, opts)
     end
 
     local normalizedText = Storage.normalizeNewlines(stripLeadingBom(rawJsonText))
-    local wOk, wErr = Storage.writePack(targetFilename, normalizedText, { allowOverwrite = isOverwrite })
+    local wOk, wErr = Storage.writePack(targetFilename, normalizedText, {
+        allowOverwrite = isOverwrite,
+        expectedOriginalRaw = isOverwrite and expectedOrigRaw or nil,
+    })
     if not wOk then
+        if isOverwrite then
+            PackManager.reload()
+        end
         return false, wErr, preview
     end
 
-    -- I3: Require a fresh successful directory scan in reload() so identical-content overwrite cannot pass on SCAN_FAILED
+    -- I3 (P2.2) & I1 (P2.3): Require a fresh successful directory scan AND that this target file itself
+    -- was freshly parsed/committed in this exact reload scan (not preserved as a stale READ_FAILED fallback!)
     local beforeScanSeq = lastSuccessfulScanSeq
     local reloadOk, reloadErr = PackManager.reload()
     local scanSucceeded = (lastSuccessfulScanSeq > beforeScanSeq)
@@ -1145,6 +1162,7 @@ function PackManager.importFromJson(rawJsonText, opts)
         and activeEntry ~= nil
         and activeEntry.source == "file"
         and activeEntry.sourceId == targetFilename
+        and activeEntry.loadedScanSeq == lastSuccessfulScanSeq
         and activeEntry.rawText == normalizedText
 
     if not verified then

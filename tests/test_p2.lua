@@ -989,6 +989,146 @@ runTest("5. P2.2 release gates: overwrite snapshot, state-clear fail-closed, cor
     end
 end)
 
+-- =========================================================================
+-- Test 6: P2.3 Storage Race, Same-Content READ_FAILED, and Bounded Preview Reads
+-- =========================================================================
+
+runTest("6. P2.3 gates: Storage pre-write race check, loadedScanSeq on READ_FAILED, bounded preview reads", function()
+    local Schema = require("CML_PackSchema")
+
+    -- --- P2.3 B1: External swap AFTER Manager check, RIGHT BEFORE Storage backup read -> writePack cancels! ---
+    do
+        PackManager.reset()
+        local v1 = assert(Json.encode({
+            schemaVersion = 1, packId = "race_pack", name = "Race V1",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local v2 = assert(Json.encode({
+            schemaVersion = 1, packId = "race_pack", name = "Race V2",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local external = assert(Json.encode({
+            schemaVersion = 1, packId = "other_external", name = "External Swap",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local rFiles = { ["race_pack.json"] = v1 }
+        local readCount = 0
+        local armedSwap = false
+        Storage.setBackend({
+            kind = "p23_b1",
+            listPacks = function() local o = {}; for k in pairs(rFiles) do o[#o + 1] = k end; return o end,
+            readPack = function(f)
+                readCount = readCount + 1
+                local cur = rFiles[f]
+                -- After Manager's pre-write snapshot read (read #1 during import), swap disk file BEFORE Storage's backup read!
+                if armedSwap and readCount == 1 then
+                    rFiles[f] = external
+                end
+                return cur
+            end,
+            writePack = function(f, s) rFiles[f] = s; return true end,
+            deletePack = function(f) rFiles[f] = nil; return true end,
+            readStates = function() return nil end,
+            writeStates = function() return true end,
+        })
+        assertTrue(PackManager.reload(), "P2.3 B1 initial load")
+        readCount = 0
+        armedSwap = true
+
+        local okImp, errImp = PackManager.importFromJson(v2, { allowOverwrite = true })
+        assertFalse(okImp, "P2.3 B1 Storage.writePack cancelled overwrite when file swapped mid-window")
+        assertEq(rFiles["race_pack.json"], external, "P2.3 B1 externally swapped file preserved intact!")
+        assertTrue(tostring(errImp):find("changed on disk", 1, true) ~= nil, "P2.3 B1 error reports disk change")
+        assertTrue(PackManager.getPack("other_external") ~= nil, "P2.3 B1 manager refreshed to other_external")
+    end
+
+    -- --- P2.3 I1: Identical-content overwrite + target READ_FAILED during reload MUST return false ---
+    do
+        PackManager.reset()
+        local sameJson = assert(Json.encode({
+            schemaVersion = 1, packId = "same_readfail", name = "Same",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local i1Files = { ["same_readfail.json"] = sameJson }
+        local failReadOnReload = false
+        local wroteOnce = false
+        local verifyReadDone = false
+        Storage.setBackend({
+            kind = "p23_i1",
+            listPacks = function() local o = {}; for k in pairs(i1Files) do o[#o + 1] = k end; return o end,
+            readPack = function(f)
+                if failReadOnReload then
+                    return nil, "simulated reload READ_FAILED"
+                end
+                local cur = i1Files[f]
+                if wroteOnce and not verifyReadDone then
+                    -- This is Storage.writePack's post-write verifyPackReadBack -> let it pass, then fail next reload read!
+                    verifyReadDone = true
+                    failReadOnReload = true
+                end
+                return cur
+            end,
+            writePack = function(f, s)
+                i1Files[f] = s
+                wroteOnce = true
+                return true
+            end,
+            deletePack = function(f) i1Files[f] = nil; return true end,
+            readStates = function() return nil end,
+            writeStates = function() return true end,
+        })
+        assertTrue(PackManager.reload(), "P2.3 I1 initial load")
+        wroteOnce = false
+        verifyReadDone = false
+        failReadOnReload = false
+
+        local okSame, errSame = PackManager.importFromJson(sameJson, { allowOverwrite = true })
+        assertFalse(okSame, "P2.3 I1 identical-content overwrite fails when reload hits READ_FAILED on target")
+        assertTrue(tostring(errSame):find("failed to activate", 1, true) ~= nil, "P2.3 I1 error reports activation failure")
+    end
+
+    -- --- P2.3 I2: 150 files on disk (> MAX_PACK_FILES) -> preview does 0 disk reads; input budget breaks early ---
+    do
+        PackManager.reset()
+        local manyFiles = {}
+        for i = 1, 150 do
+            manyFiles["f_" .. tostring(i) .. ".json"] = string.rep("z", 100)
+        end
+        local diskReads = 0
+        Storage.setBackend({
+            kind = "p23_i2",
+            listPacks = function() local o = {}; for k in pairs(manyFiles) do o[#o + 1] = k end; table.sort(o); return o end,
+            readPack = function(f) diskReads = diskReads + 1; return manyFiles[f] end,
+            writePack = function(f, s) manyFiles[f] = s; return true end,
+            deletePack = function(f) manyFiles[f] = nil; return true end,
+            readStates = function() return nil end,
+            writeStates = function() return true end,
+        })
+        local probeJson = assert(Json.encode({
+            schemaVersion = 1, packId = "probe_p", name = "Probe",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+
+        diskReads = 0
+        local prevMany = PackManager.previewJsonImport(probeJson)
+        assertTrue(prevMany.ok and prevMany.overFileBudget and prevMany.overBudget, "P2.3 I2 flags overFileBudget for 150 files")
+        assertEq(diskReads, 0, "P2.3 I2 performed ZERO disk reads when file count already exceeds limit!")
+
+        -- Early break on input budget: 10 files x 200 chars each, limit=500 -> stops reading after 2-3 files!
+        local savedMaxInput = Schema.LIMITS.MAX_TOTAL_INPUT_CHARS
+        Schema.LIMITS.MAX_TOTAL_INPUT_CHARS = 500
+        manyFiles = {}
+        for i = 1, 10 do
+            manyFiles["b_" .. tostring(i) .. ".json"] = string.rep("a", 200)
+        end
+        diskReads = 0
+        local prevEarly = PackManager.previewJsonImport(probeJson)
+        assertTrue(prevEarly.ok and prevEarly.overInputBudget and prevEarly.overBudget, "P2.3 I2 flags overInputBudget")
+        assertTrue(diskReads <= 3, "P2.3 I2 broke out of disk read loop early (" .. tostring(diskReads) .. " reads <= 3)")
+        Schema.LIMITS.MAX_TOTAL_INPUT_CHARS = savedMaxInput
+    end
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P2.2 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P2.3 RUNTIME TESTS PASSED!")

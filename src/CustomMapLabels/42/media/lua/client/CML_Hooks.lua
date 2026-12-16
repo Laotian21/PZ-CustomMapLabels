@@ -1,5 +1,7 @@
--- CustomMapLabels P1b -- Zero-Flicker ISWorldMap Lifecycle Hooks
+-- CustomMapLabels P1b.1 -- Zero-Flicker ISWorldMap Lifecycle Hooks
 -- Uses global sentinels on CustomMapLabels to prevent duplicate wrapping or event registration.
+-- Avoids unconditional invalidation on idempotent initDataAndStyle() calls, and uses anchor
+-- liveness checks in debug-mode prerender to reliably recover after reinitDefaultAnnotations().
 -- Pure ASCII source code.
 
 local Engine = require("CML_Engine")
@@ -8,6 +10,9 @@ CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
 
 local Hooks = CML.Hooks or {}
+Hooks.DEBUG_LIVENESS_INTERVAL = 15 -- Check anchor liveness at most once every 15 debug frames
+
+local debugPrerenderCounter = 0
 
 local function isInGameSession()
     if MainScreen and MainScreen.instance then
@@ -24,13 +29,18 @@ function Hooks.install()
         return false
     end
 
-    -- 1. Hook initDataAndStyle: official initDefaultAnnotations() runs here and clears non-user symbols
+    -- 1. Hook initDataAndStyle:
+    -- Do NOT unconditionally invalidate tracker here because initDefaultAnnotations() can be a no-op
+    -- when annotations are already initialized (I1). Engine.sync() cleanly handles both cases:
+    -- still-present tracked symbols are removed cleanly, and wiped symbols are pruned automatically.
     if type(ISWorldMap.initDataAndStyle) == "function" then
         local origInitDataAndStyle = ISWorldMap.initDataAndStyle
         function ISWorldMap:initDataAndStyle(...)
-            Engine.onAnnotationsReinitialized()
             local result = origInitDataAndStyle(self, ...)
             if isInGameSession() then
+                if Engine.getTrackedCount() > 0 and not Engine.areTrackedSymbolsAlive(self) then
+                    Engine.onAnnotationsReinitialized()
+                end
                 Engine.sync(self)
             end
             return result
@@ -49,8 +59,10 @@ function Hooks.install()
         end
     end
 
-    -- 3. Hook prerender: O(1) dirty check + debug-mode recovery after map editor reinitDefaultAnnotations()
-    -- Never executes full sync per frame when clean.
+    -- 3. Hook prerender:
+    -- Normal gameplay: single O(1) Engine.isDirty() check (zero Java calls when clean).
+    -- Debug mode: throttled anchor-liveness check recovers even when 1 tracked icon is wiped
+    -- alongside many default annotations (symCount >= trackedCount) (I1).
     if type(ISWorldMap.prerender) == "function" then
         local origPrerender = ISWorldMap.prerender
         function ISWorldMap:prerender(...)
@@ -60,15 +72,14 @@ function Hooks.install()
             end
             if Engine.isDirty() then
                 Engine.sync(self)
-            elseif getDebug and getDebug() and Engine.getTrackedCount() > 0 and self.javaObject then
-                local okCount, symCount = pcall(function()
-                    local mApi = self.javaObject:getAPIv3()
-                    local sApi = mApi and mApi:getSymbolsAPIv2()
-                    return sApi and sApi:getSymbolCount() or nil
-                end)
-                if okCount and type(symCount) == "number" and symCount < Engine.getTrackedCount() then
-                    Engine.onAnnotationsReinitialized()
-                    Engine.sync(self)
+            elseif getDebug and getDebug() and Engine.getTrackedCount() > 0 then
+                debugPrerenderCounter = debugPrerenderCounter + 1
+                if debugPrerenderCounter >= (Hooks.DEBUG_LIVENESS_INTERVAL or 15) then
+                    debugPrerenderCounter = 0
+                    if not Engine.areTrackedSymbolsAlive(self) then
+                        Engine.onAnnotationsReinitialized()
+                        Engine.sync(self)
+                    end
                 end
             end
             return result
@@ -81,6 +92,7 @@ function Hooks.install()
 end
 
 local function onSessionReset()
+    debugPrerenderCounter = 0
     Hooks.install()
     Engine.resetSession()
 end

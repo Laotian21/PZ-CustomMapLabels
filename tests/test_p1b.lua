@@ -172,6 +172,7 @@ local function initSym(obj, kind, x, y, extra)
     obj.setShared = function(self, v) self._shared = (v == true) end
     obj.getLayerID = function(self) return self._layerID end
     obj.getUntranslatedText = function(self) return self._untranslated end
+    obj.setUntranslatedText = function(self, t) self._untranslated = t; self._translated = t end
     obj.getTranslatedText = function(self) return self._translated end
     obj.getSymbolID = function(self) return self._symbolID end
     obj.getRed = function(self) return self._r end
@@ -222,14 +223,22 @@ function symAPI:addTexture(symbolId, x, y)
     table.insert(mapSymbols, s)
     return s
 end
+local defaultAnnotationsInitialized = false
 function symAPI:initDefaultAnnotations()
-    -- Seed 2 different spellings sharing one vanilla rewriteKey + a third-party hardcoded "Ashenwood"
+    -- Mirror real B42: no-op if already initialized until reinitDefaultAnnotations() clears it!
+    if defaultAnnotationsInitialized then
+        return
+    end
+    defaultAnnotationsInitialized = true
+    -- Seed 2 different spellings sharing one vanilla rewriteKey + a nearby & a distant third-party "Ashenwood"
     local lv1 = self:addUntranslatedText("Louisville<br>Train Station", "text-building", 12500, 1500)
     lv1:setUserDefined(false)
     local lv2 = self:addUntranslatedText("Louisville<BR>Train Station", "text-building", 12600, 1600)
     lv2:setUserDefined(false)
-    local ash = self:addUntranslatedText("Ashenwood", "text-town", 11500, 9500)
-    ash:setUserDefined(false)
+    local ashNear = self:addUntranslatedText("Ashenwood", "text-town", 11535, 11424)
+    ashNear:setUserDefined(false)
+    local ashFar = self:addUntranslatedText("Ashenwood", "text-town", 30, 30)
+    ashFar:setUserDefined(false)
 end
 function symAPI:reinitDefaultAnnotations()
     for i = #mapSymbols, 1, -1 do
@@ -237,6 +246,7 @@ function symAPI:reinitDefaultAnnotations()
             table.insert(symbolPool, table.remove(mapSymbols, i))
         end
     end
+    defaultAnnotationsInitialized = false
     self:initDefaultAnnotations()
 end
 
@@ -443,41 +453,80 @@ runTest("2. P1b missing icon protection (MapSymbolDefinitions) & broken addTextu
     assertTrue(missing["icons_pack"] ~= nil and #missing["icons_pack"] == 1, "deduplicated missing icon list per pack")
     assertEq(missing["icons_pack"][1], "missing_mod_icon", "exact missing icon ID reported")
 
+    -- Nit 2: Verify missing-icon log anti-spam (3 consecutive syncs emit log ONLY ONCE!)
+    local origPrint = _G.print
+    local missingLogHits = 0
+    _G.print = function(msg)
+        if type(msg) == "string" and msg:find("Missing texture symbol definitions", 1, true) then
+            missingLogHits = missingLogHits + 1
+        end
+    end
+    -- Reset logged digest once, then run 3 consecutive identical syncs
+    Engine._loggedMissingDigest = ""
+    Engine.sync(ISWorldMap_instance)
+    Engine.sync(ISWorldMap_instance)
+    Engine.sync(ISWorldMap_instance)
+    _G.print = origPrint
+    assertEq(missingLogHits, 1, "Nit2: identical missing icons logged ONCE across 3 syncs")
+
     -- Clean up
     memFiles["icons_test.json"] = nil
     Engine.reloadAll(ISWorldMap_instance)
 end)
 
 -- =========================================================================
--- Test 3: Active-Only Reversible Suppression of Overlapping Third-Party Hardcoded Text
+-- Test 3: Active-Only Spatial Suppression & Retryable Restore (B3)
 -- =========================================================================
 
-runTest("3. P1b active-only suppression: inactive mod keeps third-party text, active suppresses & restores", function()
-    -- Initially activeModsList is empty -> Ashenwood mod is NOT active!
-    -- Third-party hardcoded "Ashenwood" MUST NOT have been deleted!
-    assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" end), 1,
-        "inactive mod MUST NOT suppress third-party hardcoded 'Ashenwood'")
+runTest("3. P1b B3: spatial suppression, master-OFF foreign MapLabel_ keep, retryable restore", function()
+    -- B3a: Master OFF MUST keep a third-party non-user symbol named "MapLabel_Ashenwood"
+    local foreignManaged = symAPI:addUntranslatedText("MapLabel_Ashenwood", "text-town", 4000, 4000)
+    foreignManaged:setUserDefined(false)
+    Options.controls.masterSwitch:setValue(false)
+    Engine.sync(ISWorldMap_instance)
+    assertEq(countSymbols(function(s) return s == foreignManaged end), 1,
+        "B3a: third-party MapLabel_Ashenwood preserved when master OFF")
+    -- Remove test foreignManaged cleanly before continuing
+    for i = symAPI:getSymbolCount() - 1, 0, -1 do
+        if symAPI:getSymbolByIndex(i) == foreignManaged then symAPI:removeSymbolByIndex(i) end
+    end
+    Options.controls.masterSwitch:setValue(true)
+    Engine.sync(ISWorldMap_instance)
 
-    -- Activate Ashenwood mod -> suppressed & replaced by MapLabel_Ashenwood
+    -- Initially activeModsList is empty -> BOTH near (11535,11424) and far (30,30) "Ashenwood" untouched!
+    assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" end), 2,
+        "inactive mod preserves both 'Ashenwood' symbols")
+
+    -- B3b: Activate Ashenwood mod -> suppresses ONLY nearby (11535,11424), keeps distant (30,30)!
     activeModsList = { "\\AshenwoodmodNewB42" }
     Engine.sync(ISWorldMap_instance)
-    assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" end), 0,
-        "active mod suppresses overlapping hardcoded 'Ashenwood'")
+    assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 0,
+        "B3b: overlapping nearby 'Ashenwood' suppressed")
+    assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 30 end), 1,
+        "B3b: distant 'Ashenwood' at (30,30) preserved!")
     assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "MapLabel_Ashenwood" end), 1,
         "managed MapLabel_Ashenwood rendered")
 
-    -- Turn masterSwitch OFF -> MapLabel_Ashenwood removed AND original "Ashenwood" RESTORED!
-    Options.controls.masterSwitch:setValue(false)
-    Engine.sync(ISWorldMap_instance)
-    assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "MapLabel_Ashenwood" end), 0,
-        "managed label removed when master OFF")
-    assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" end), 1,
-        "original third-party 'Ashenwood' cleanly restored when master OFF")
-
-    -- Restore masterSwitch ON and clear activeModsList
+    -- B3c: Deactivate mod while addUntranslatedText throws ONCE -> retains snapshot -> next sync restores!
     activeModsList = {}
-    Options.controls.masterSwitch:setValue(true)
+    local origAddUntran = symAPI.addUntranslatedText
+    local failOnce = true
+    symAPI.addUntranslatedText = function(self, ...)
+        if failOnce then
+            failOnce = false
+            error("simulated restore failure")
+        end
+        return origAddUntran(self, ...)
+    end
     Engine.sync(ISWorldMap_instance)
+    assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 0,
+        "B3c: first restore attempt failed gracefully")
+
+    -- Retry sync now that API recovered -> original nearby "Ashenwood" MUST be restored!
+    symAPI.addUntranslatedText = origAddUntran
+    Engine.sync(ISWorldMap_instance)
+    assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 1,
+        "B3c: retry sync restored original nearby 'Ashenwood' cleanly!")
 end)
 
 -- =========================================================================
@@ -546,22 +595,25 @@ runTest("5. P1b unified reloadAll via ModOptions button & DebugTool submenu (upd
 end)
 
 -- =========================================================================
--- Test 6: reinitDefaultAnnotations() Recovery in prerender + Hook Idempotency
+-- Test 6: I1 Single-Icon Recovery, Idempotent initDataAndStyle, Nit 1 Hook Count
 -- =========================================================================
 
-runTest("6. P1b prerender recovery after reinitDefaultAnnotations() & idempotent Hooks.install()", function()
-    -- Calling Hooks.install() repeatedly must not double-wrap initDataAndStyle
+runTest("6. P1b I1 & Nit1: single-icon recovery, no duplicate on repeat initDataAndStyle, hook count", function()
+    -- Nit 1: Verify Hooks.install() idempotency by counting Engine.sync calls directly
     Hooks.install()
     Hooks.install()
-    local beforeCalls = initDataCalls
-    ISWorldMap_instance:initDataAndStyle()
-    assertEq(initDataCalls, beforeCalls + 1, "initDataAndStyle wrapped exactly once")
+    local syncCalls = 0
+    local origSync = Engine.sync
+    Engine.sync = function(...)
+        syncCalls = syncCalls + 1
+        return origSync(...)
+    end
 
-    -- Register an API pack so we have tracked symbols
+    -- Register a 1-icon API pack (symCount of 4 default annotations >> trackedCount of 1!)
     assertTrue(PackManager.registerPack({
         schemaVersion = 1,
-        packId = "recover_pack",
-        name = "Recover Pack",
+        packId = "single_icon_pack",
+        name = "Single Icon Pack",
         defaultEnabled = true,
         regions = {
             {
@@ -570,56 +622,210 @@ runTest("6. P1b prerender recovery after reinitDefaultAnnotations() & idempotent
                 defaultEnabled = true,
                 scope = { type = "vanilla", modIds = Json.array() },
                 symbols = {
-                    { id = "k1", kind = "text", text = "Recovered Label", x = 5000, y = 5000 },
-                    { id = "k2", kind = "texture", symbolId = "gas", x = 5010, y = 5010 },
-                    { id = "k3", kind = "texture", symbolId = "car", x = 5020, y = 5020 },
-                    { id = "k4", kind = "texture", symbolId = "car", x = 5030, y = 5030 },
-                    { id = "k5", kind = "texture", symbolId = "car", x = 5040, y = 5040 },
-                    { id = "k6", kind = "texture", symbolId = "car", x = 5050, y = 5050 },
+                    { id = "only_one", kind = "texture", symbolId = "gas", x = 5010, y = 5010 },
                 },
             },
         },
-    }, "test_api"), "register recover_pack")
+    }, "test_api"), "register single_icon_pack")
     Engine.sync(ISWorldMap_instance)
-    assertEq(countSymbols(function(s) return s:isText() and s:getTranslatedText() == "Recovered Label" end), 1, "label present before reinit")
+    assertEq(countSymbols(function(s) return s:isTexture() and s:getSymbolID() == "gas" and s:getWorldX() == 5010 end), 1,
+        "1 gas icon present")
 
-    -- Simulate map editor calling reinitDefaultAnnotations() in debug mode (wiping all non-user symbols)
+    -- I1b + Nit 1: Calling initDataAndStyle() again when initDefaultAnnotations is a no-op
+    -- MUST invoke Engine.sync exactly once AND keep 1 icon (NEVER duplicate to 2!)
+    syncCalls = 0
+    ISWorldMap_instance:initDataAndStyle()
+    assertEq(syncCalls, 1, "Nit1: initDataAndStyle calls Engine.sync exactly once")
+    assertEq(countSymbols(function(s) return s:isTexture() and s:getSymbolID() == "gas" and s:getWorldX() == 5010 end), 1,
+        "I1b: repeat initDataAndStyle keeps 1 icon (no orphan duplicate)")
+
+    -- I1a: Wipe the 1 tracked icon while 4 default annotations exist (symCount=4 >= trackedCount=1!)
     debugFlag = true
+    Hooks.DEBUG_LIVENESS_INTERVAL = 1
     symAPI:reinitDefaultAnnotations()
-    assertEq(countSymbols(function(s) return s:isText() and s:getTranslatedText() == "Recovered Label" end), 0, "reinit wiped CML symbols")
+    assertEq(countSymbols(function(s) return s:isTexture() and s:getSymbolID() == "gas" and s:getWorldX() == 5010 end), 0,
+        "reinit wiped the 1 tracked icon")
+    assertTrue(symAPI:getSymbolCount() >= 4, "default annotations still outnumber tracked count")
 
-    -- One prerender() call in debug mode detects wipe -> invalidates tracker generation -> recovers cleanly!
+    syncCalls = 0
     ISWorldMap_instance:prerender()
-    assertEq(countSymbols(function(s) return s:isText() and s:getTranslatedText() == "Recovered Label" end), 1, "prerender recovered CML symbols after reinit")
+    assertEq(syncCalls, 1, "I1a: prerender detected missing anchor and re-synced once")
+    assertEq(countSymbols(function(s) return s:isTexture() and s:getSymbolID() == "gas" and s:getWorldX() == 5010 end), 1,
+        "I1a: single gas icon recovered alongside 4 default annotations!")
+
+    -- Next prerender() must be a no-op (0 syncs)
+    ISWorldMap_instance:prerender()
+    assertEq(syncCalls, 1, "I1a: subsequent prerender does not re-sync")
+
+    Engine.sync = origSync
     debugFlag = false
-    PackManager.unregisterApiPack("recover_pack")
+    Hooks.DEBUG_LIVENESS_INTERVAL = 15
+    PackManager.unregisterApiPack("single_icon_pack")
+    Engine.sync(ISWorldMap_instance)
 end)
 
 -- =========================================================================
--- Test 7: SymbolTracker Dual-Fault claim Revert Failure Propagation (P1a.3 Note)
+-- Test 7: P1b.1 Fault Injection (B1 In-Place Rewrite, B2 Cleanup Failure, I2, I3)
 -- =========================================================================
 
-runTest("7. SymbolTracker propagates removeJustCreatedSymbol() failure count on dual fault", function()
-    local tr = SymbolTracker.new()
-    local origRemove = symAPI.removeSymbolByIndex
-    symAPI.removeSymbolByIndex = function() error("boom remove during claim revert") end
+runTest("7. P1b.1 fault injection: B1 in-place rewrite throw, B2 3x remove fail, I2 getter throw, I3 O(N) rollback", function()
+    -- --- B1: In-place vanilla rewrite failure leaves original untouched with 0 userDefined=true ---
+    do
+        Options.controls.enableVanillaRewrite:setValue(false)
+        Engine.sync(ISWorldMap_instance)
+        local lvSym = nil
+        for _, s in ipairs(mapSymbols) do
+            if s:isText() and s:getUntranslatedText() == "Louisville<br>Train Station" then
+                lvSym = s
+                break
+            end
+        end
+        assertTrue(lvSym ~= nil, "B1 found original Louisville symbol")
+        local origSet = lvSym.setUntranslatedText
+        lvSym.setUntranslatedText = function() error("simulated setUntranslatedText throw") end
 
-    local beforeCount = symAPI:getSymbolCount()
-    local okTx, _, rbFailed = tr:applyTransaction(symAPI, function(tx)
-        local a = symAPI:addTranslatedText("?", "text-note", 100, 100)
-        tx.claim(a, { packId = "p", regionId = "r", symbolId = "q" })
-        return true
-    end)
-    symAPI.removeSymbolByIndex = origRemove
+        Options.controls.enableVanillaRewrite:setValue(true)
+        Engine.sync(ISWorldMap_instance)
+        assertEq(lvSym:getUntranslatedText(), "Louisville<br>Train Station", "B1 original text untouched on throw")
+        assertFalse(lvSym:isUserDefined(), "B1 original symbol stays userDefined=false (no save pollution)")
+        assertEq(countSymbols(function(s) return s:isText() and s:getWorldX() == 12500 and s:getWorldY() == 1500 end), 1,
+            "B1 zero duplicates at Louisville coords")
+        lvSym.setUntranslatedText = origSet
+        Engine.sync(ISWorldMap_instance)
+    end
 
-    assertFalse(okTx, "dual-fault transaction fails")
-    assertEq(rbFailed, 1, "reports rbFailed=1 when claim revert removeSymbolByIndex threw")
-    -- Clean up the un-reverted test symbol from mock mapSymbols
-    if symAPI:getSymbolCount() > beforeCount then
-        symAPI:removeSymbolByIndex(symAPI:getSymbolCount() - 1)
+    -- --- B2: Cleanup removeSymbolByIndex throws 3x in a row -> symbol count NEVER grows (stays 1)! ---
+    do
+        assertTrue(PackManager.registerPack({
+            schemaVersion = 1,
+            packId = "b2_gas_pack",
+            name = "B2 Gas",
+            defaultEnabled = true,
+            regions = {
+                {
+                    id = "r1",
+                    name = "R1",
+                    defaultEnabled = true,
+                    scope = { type = "vanilla", modIds = Json.array() },
+                    symbols = {
+                        { id = "g1", kind = "texture", symbolId = "gas", x = 7777, y = 7777 },
+                    },
+                },
+            },
+        }, "b2_api"), "B2 register gas pack")
+        assertTrue(Engine.sync(ISWorldMap_instance), "B2 initial sync ok")
+        assertEq(countSymbols(function(s) return s:isTexture() and s:getWorldX() == 7777 end), 1, "B2 initial 1 gas icon")
+
+        local origRemove = symAPI.removeSymbolByIndex
+        symAPI.removeSymbolByIndex = function() error("persistent remove failure") end
+        for attempt = 1, 3 do
+            local ok = Engine.sync(ISWorldMap_instance)
+            assertFalse(ok, "B2 sync #" .. tostring(attempt) .. " returns false on cleanup failure")
+            assertFalse(Engine.isDirty(), "B2 dirty cleared so prerender does not spin")
+            assertEq(Engine.getLastSyncStats().cleanupFailures, 1, "B2 reports cleanupFailures=1")
+            assertEq(countSymbols(function(s) return s:isTexture() and s:getWorldX() == 7777 end), 1,
+                "B2 icon count stays 1 on sync #" .. tostring(attempt) .. " (no growth!)")
+        end
+
+        -- Restore removeSymbolByIndex -> next sync recovers cleanly!
+        symAPI.removeSymbolByIndex = origRemove
+        assertTrue(Engine.sync(ISWorldMap_instance), "B2 recovery sync succeeds")
+        assertEq(countSymbols(function(s) return s:isTexture() and s:getWorldX() == 7777 end), 1, "B2 still cleanly 1 icon")
+        PackManager.unregisterApiPack("b2_gas_pack")
+        Engine.sync(ISWorldMap_instance)
+    end
+
+    -- --- I2: Throwing getScale() on one symbol during sync MUST NOT abort entire Engine.sync() ---
+    do
+        local badSym = symAPI:addUntranslatedText("Ashenwood", "text-town", 11535, 11424)
+        badSym:setUserDefined(false)
+        badSym.getScale = function() error("boom getScale") end
+        activeModsList = { "\\AshenwoodmodNewB42" }
+        local okCall, syncRes = pcall(Engine.sync, ISWorldMap_instance)
+        assertTrue(okCall, "I2 Engine.sync never throws on bad symbol getter")
+        assertTrue(syncRes, "I2 sync completes for other symbols")
+        assertEq(countSymbols(function(s) return s == badSym end), 1, "I2 bad symbol safely preserved")
+        activeModsList = {}
+        -- Remove badSym cleanly
+        for i = symAPI:getSymbolCount() - 1, 0, -1 do
+            if symAPI:getSymbolByIndex(i) == badSym then symAPI:removeSymbolByIndex(i) end
+        end
+        Engine.sync(ISWorldMap_instance)
+    end
+
+    -- --- I3: Empty batch rollback MUST NOT scan entire map (100 symbols + 100 throwing icons << 10,100) ---
+    do
+        local seedSyms = {}
+        for i = 1, 100 do
+            local s = symAPI:addTexture("car", 100 + i, 100 + i)
+            s:setUserDefined(false)
+            seedSyms[i] = s
+        end
+        local badIcons = {}
+        for i = 1, 100 do
+            badIcons[i] = { id = "b_" .. tostring(i), kind = "texture", symbolId = "broken_tex", x = i, y = i }
+        end
+        assertTrue(PackManager.registerPack({
+            schemaVersion = 1,
+            packId = "i3_perf_pack",
+            name = "I3 Perf",
+            defaultEnabled = true,
+            regions = {
+                {
+                    id = "r1",
+                    name = "R1",
+                    defaultEnabled = true,
+                    scope = { type = "vanilla", modIds = Json.array() },
+                    symbols = badIcons,
+                },
+            },
+        }, "i3_api"), "I3 register 100 throwing icons")
+
+        local getByIdxCalls = 0
+        local origGetByIdx = symAPI.getSymbolByIndex
+        symAPI.getSymbolByIndex = function(self, idx)
+            getByIdxCalls = getByIdxCalls + 1
+            return origGetByIdx(self, idx)
+        end
+        Engine.sync(ISWorldMap_instance)
+        symAPI.getSymbolByIndex = origGetByIdx
+
+        assertTrue(getByIdxCalls < 500, "I3 linear scan (<500 calls, got " .. tostring(getByIdxCalls) .. ", NOT 10,100!)")
+        PackManager.unregisterApiPack("i3_perf_pack")
+        for i = symAPI:getSymbolCount() - 1, 0, -1 do
+            local cur = symAPI:getSymbolByIndex(i)
+            for _, ss in ipairs(seedSyms) do
+                if cur == ss then
+                    symAPI:removeSymbolByIndex(i)
+                    break
+                end
+            end
+        end
+        Engine.sync(ISWorldMap_instance)
+    end
+
+    -- --- Dual-fault claim revert failure propagation ---
+    do
+        local tr = SymbolTracker.new()
+        local origRemove = symAPI.removeSymbolByIndex
+        symAPI.removeSymbolByIndex = function() error("boom remove during claim revert") end
+
+        local beforeCount = symAPI:getSymbolCount()
+        local okTx, _, rbFailed = tr:applyTransaction(symAPI, function(tx)
+            local a = symAPI:addTranslatedText("?", "text-note", 100, 100)
+            tx.claim(a, { packId = "p", regionId = "r", symbolId = "q" })
+            return true
+        end)
+        symAPI.removeSymbolByIndex = origRemove
+
+        assertFalse(okTx, "dual-fault transaction fails")
+        assertEq(rbFailed, 1, "reports rbFailed=1 when claim revert removeSymbolByIndex threw")
+        if symAPI:getSymbolCount() > beforeCount then
+            symAPI:removeSymbolByIndex(symAPI:getSymbolCount() - 1)
+        end
     end
 end)
 
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P1b RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P1b.1 RUNTIME TESTS PASSED!")

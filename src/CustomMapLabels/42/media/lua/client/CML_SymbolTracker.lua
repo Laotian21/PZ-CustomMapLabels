@@ -465,10 +465,52 @@ function Tracker:isOwned(symAPI, sym)
     return matchesOwnedRecord(self, symAPI, sym, rec, false)
 end
 
+-- Check whether at least one finalized tracked symbol is still alive in symAPI.
+-- Used in debug-mode prerender to reliably detect reinitDefaultAnnotations() wipes
+-- even when total map symbol count >= tracked count (I1).
+function Tracker:hasAnyTrackedAlive(symAPI)
+    if not symAPI or symAPI ~= self.api or self.count == 0 then
+        return true
+    end
+    -- Pick one finalized reliable anchor record
+    local anchorSym = nil
+    local anchorRec = nil
+    for sym, rec in pairs(self.owned) do
+        if rec.finalized and rec.reliable then
+            anchorSym = sym
+            anchorRec = rec
+            break
+        end
+    end
+    if not anchorSym then
+        return true
+    end
+    local okCount, total = safeCall(symAPI, "getSymbolCount")
+    if not okCount or type(total) ~= "number" then
+        return true
+    end
+    for i = 0, total - 1 do
+        local okSym, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
+        if okSym and cur == anchorSym then
+            return matchesOwnedRecord(self, symAPI, cur, anchorRec, false)
+        end
+    end
+    return false
+end
+
 -- Safe rollback: verifies generation, API, protection, and full/base fingerprint before deleting.
 -- Keeps tracking record if removeSymbolByIndex() throws so callers can retry.
 local function rollbackBatch(self, symAPI, batchRecords)
     if not symAPI then
+        return 0, 0
+    end
+    -- I3: Short-circuit empty batch rollbacks to avoid O(N*M) map scans when creations fail early
+    local hasBatch = false
+    for _ in pairs(batchRecords) do
+        hasBatch = true
+        break
+    end
+    if not hasBatch then
         return 0, 0
     end
     local okCount, total = safeCall(symAPI, "getSymbolCount")

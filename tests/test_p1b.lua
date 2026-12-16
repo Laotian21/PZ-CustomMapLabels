@@ -1249,8 +1249,57 @@ runTest("10. P1b.4 repros: B1 reverted restore retry, B2 full-FP recycled player
         assertEq(#Engine._pendingLeakedRestores, 0, "Imp pending queue cleared after repair")
         assertFalse(leakedSym:isUserDefined(), "Imp repaired to userDefined=false cleanly!")
     end
+
+    -- --- P1b.5: Leaked non-user symbol (setUserDefined succeeded, style+remove threw) recycled into identical-style player symbol MUST NOT be mutated! ---
+    do
+        activeModsList = { "\\AshenwoodmodNewB42" }
+        assertTrue(Engine.sync(ISWorldMap_instance), "P1b.5 suppress Ashenwood")
+        activeModsList = {}
+
+        local origAddUntran = symAPI.addUntranslatedText
+        local origRemove = symAPI.removeSymbolByIndex
+        local leakedNonUser = nil
+        symAPI.addUntranslatedText = function(self, text, layerID, x, y)
+            local s = origAddUntran(self, text, layerID, x, y)
+            if text == "Ashenwood" then
+                leakedNonUser = s
+                -- setUserDefined(false) SUCCEEDS, then setScale throws + remove throws!
+                s.setScale = function() error("boom setScale after setUserDefined(false)") end
+            end
+            return s
+        end
+        symAPI.removeSymbolByIndex = function(self, idx)
+            if self:getSymbolByIndex(idx) == leakedNonUser then error("boom revert remove") end
+            return origRemove(self, idx)
+        end
+        assertFalse(Engine.sync(ISWorldMap_instance), "P1b.5 style+revert dual-fault fails")
+        symAPI.addUntranslatedText = origAddUntran
+        symAPI.removeSymbolByIndex = origRemove
+        assertFalse(leakedNonUser:isUserDefined(), "P1b.5 leaked symbol had userDefined=false")
+
+        -- Remove leakedNonUser to pool, then recycle EXACT same wrapper as identical-style PLAYER symbol (userDefined=true!)
+        for i = symAPI:getSymbolCount() - 1, 0, -1 do
+            if symAPI:getSymbolByIndex(i) == leakedNonUser then
+                symAPI:removeSymbolByIndex(i)
+                break
+            end
+        end
+        local playerSameStyle = symAPI:addUntranslatedText("Ashenwood", "text-town", 11535, 11424)
+        assertTrue(playerSameStyle == leakedNonUser, "P1b.5 verified wrapper recycled")
+        assertTrue(playerSameStyle:isUserDefined(), "P1b.5 player symbol starts userDefined=true")
+
+        assertTrue(Engine.sync(ISWorldMap_instance), "P1b.5 sync runs")
+        assertTrue(playerSameStyle:isUserDefined(), "P1b.5 recycled player symbol stays userDefined=true!")
+
+        -- Re-enabling Ashenwood MUST NOT suppress the player symbol!
+        activeModsList = { "\\AshenwoodmodNewB42" }
+        assertTrue(Engine.sync(ISWorldMap_instance), "P1b.5 re-enable Ashenwood")
+        assertEq(countSymbols(function(s) return s == playerSameStyle and s:isUserDefined() end), 1,
+            "P1b.5 player symbol still untouched after re-enabling Ashenwood!")
+        activeModsList = {}
+    end
 end)
 
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P1b.4 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P1b.5 RUNTIME TESTS PASSED!")

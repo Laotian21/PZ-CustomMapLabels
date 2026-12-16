@@ -366,11 +366,17 @@ local function restoreSingleSuppressedSymbol(symAPI, origProps)
 
     local function buildLeakInfo()
         local fullFp, fullOk = SymbolTracker.buildFingerprint(restored)
+        local okUser, wasUser = safeCall(restored, "isUserDefined")
+        local expectedUser = nil
+        if okUser and type(wasUser) == "boolean" then
+            expectedUser = wasUser
+        end
         return {
             sym = restored,
             api = symAPI,
             origProps = origProps,
             fullFp = fullOk and fullFp or nil,
+            expectedUserDefined = expectedUser,
         }
     end
 
@@ -428,16 +434,17 @@ local function repairPendingLeakedRestores(symAPI)
         if entry.api ~= symAPI then
             -- Different map API instance: stale ref cannot be repaired here
         elseif presentMap[entry.sym] then
-            if not entry.fullFp then
-                -- Never had a reliable full fingerprint: conservatively preserve without mutating
+            if not entry.fullFp or entry.expectedUserDefined == nil then
+                -- Never had a reliable full fingerprint + userDefined state: conservatively preserve
             else
                 local okShared, isShared = safeCall(entry.sym, "isShared")
+                local okUser, curUser = safeCall(entry.sym, "isUserDefined")
                 local curFull, fullOk = SymbolTracker.buildFingerprint(entry.sym)
-                if (not okShared) or (not fullOk) then
+                if (not okShared) or (not okUser) or (not fullOk) then
                     -- Transient getter read error: keep pending & report failure so next sync retries cleanly
                     stillPending[#stillPending + 1] = entry
                     repairFailures = repairFailures + 1
-                elseif isShared == false and curFull == entry.fullFp then
+                elseif isShared == false and curUser == entry.expectedUserDefined and curFull == entry.fullFp then
                     local okClear = pcall(function() entry.sym:setUserDefined(false) end)
                     local okProps = okClear and (not SymbolTracker.isProtectedSymbol(entry.sym))
                         and pcall(applySymbolProps, entry.sym, entry.origProps)
@@ -446,7 +453,7 @@ local function repairPendingLeakedRestores(symAPI)
                         repairFailures = repairFailures + 1
                     end
                 end
-                -- Confirmed shared or full fingerprint mismatch (PooledObject recycled): drop cleanly without touching foreign symbol!
+                -- Confirmed shared, userDefined mismatch, or full fingerprint mismatch: drop cleanly & preserve foreign symbol!
             end
         elseif enumErrors > 0 then
             stillPending[#stillPending + 1] = entry

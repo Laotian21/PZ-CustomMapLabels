@@ -993,10 +993,12 @@ runTest("8. P1b.2 repros: B1-B3, I1-I3, and rewrite-only editor reset recovery",
         local origAddUntran = symAPI.addUntranslatedText
         local origRemove = symAPI.removeSymbolByIndex
         local leakedSym = nil
+        local origSetUser = nil
         symAPI.addUntranslatedText = function(self, text, layerID, x, y)
             local s = origAddUntran(self, text, layerID, x, y)
             if text == "Ashenwood" then
                 leakedSym = s
+                origSetUser = s.setUserDefined
                 s.setUserDefined = function() error("boom setUserDefined on restore") end
             end
             return s
@@ -1011,18 +1013,29 @@ runTest("8. P1b.2 repros: B1-B3, I1-I3, and rewrite-only editor reset recovery",
         local okDual = Engine.sync(ISWorldMap_instance)
         symAPI.addUntranslatedText = origAddUntran
         symAPI.removeSymbolByIndex = origRemove
-
-        assertFalse(okDual, "I3 sync returns false on dual-fault restore revert failure")
-        assertTrue(Engine.getLastSyncStats().rollbackFailures >= 1, "I3 rollbackFailures >= 1 reported")
-
-        -- Subsequent retry sync MUST NOT create a second duplicate "Ashenwood"
-        Engine.sync(ISWorldMap_instance)
-        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 1,
-            "I3 retry sync does NOT duplicate leaked Ashenwood")
-        -- Restore clean non-user Ashenwood for remaining assertions
-        if leakedSym then
-            leakedSym._user = false
+        if leakedSym and origSetUser then
+            leakedSym.setUserDefined = origSetUser
         end
+
+        assertFalse(okDual, "I3/B3 sync returns false on dual-fault restore revert failure")
+        assertTrue(Engine.getLastSyncStats().rollbackFailures >= 1, "I3/B3 rollbackFailures >= 1 reported")
+        assertTrue(leakedSym:isUserDefined(), "B3 leaked symbol temporarily userDefined=true before repair")
+
+        -- B3: Once API recovers, next sync MUST automatically repair userDefined=false with zero duplicate!
+        assertTrue(Engine.sync(ISWorldMap_instance), "B3 repair sync succeeds")
+        assertFalse(leakedSym:isUserDefined(), "B3 leaked symbol automatically repaired to userDefined=false!")
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 1,
+            "B3 exactly 1 Ashenwood after automatic repair")
+
+        -- B3: Re-enabling Ashenwood mod suppresses the repaired original cleanly (no duplicate pair!)
+        activeModsList = { "\\AshenwoodmodNewB42" }
+        assertTrue(Engine.sync(ISWorldMap_instance), "B3 re-enable Ashenwood succeeds")
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 0,
+            "B3 repaired Ashenwood cleanly suppressed on re-enable")
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "MapLabel_Ashenwood" end), 1,
+            "B3 exactly 1 MapLabel_Ashenwood on re-enable")
+        activeModsList = {}
+        assertTrue(Engine.sync(ISWorldMap_instance), "B3 clean teardown")
     end
 
     -- --- Editor reset recovery when ONLY vanilla rewrites are active (Tracker count == 0)! ---
@@ -1046,6 +1059,72 @@ runTest("8. P1b.2 repros: B1-B3, I1-I3, and rewrite-only editor reset recovery",
     end
 end)
 
+-- =========================================================================
+-- Test 9: P1b.3 Repros (B1 Last Tracked Removed Keeps Suppressed Snapshot, B2 Rewrite Enum Throw)
+-- =========================================================================
+
+runTest("9. P1b.3 repros: B1 suppressed snapshot survives last-tracked removal, B2 rewrite enum throw preserves rewrites", function()
+    -- --- B1 exact Codex repro ---
+    do
+        activeModsList = { "\\AshenwoodmodNewB42" }
+        assertTrue(Engine.sync(ISWorldMap_instance), "B1 initial Ashenwood sync")
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 0,
+            "B1 nearby Ashenwood suppressed")
+        assertEq(Engine.getTrackedCount(), 1, "B1 exactly 1 tracked replacement label")
+
+        -- Externally remove the SOLE tracked replacement label
+        for i = symAPI:getSymbolCount() - 1, 0, -1 do
+            local s = symAPI:getSymbolByIndex(i)
+            if s:isText() and s:getUntranslatedText() == "MapLabel_Ashenwood" then
+                symAPI:removeSymbolByIndex(i)
+                break
+            end
+        end
+
+        -- initDataAndStyle() triggers onAnnotationsReinitialized() -> MUST NOT discard _suppressedOriginals!
+        ISWorldMap_instance:initDataAndStyle()
+        Options.controls.masterSwitch:setValue(false)
+        assertTrue(Engine.sync(ISWorldMap_instance), "B1 master OFF sync")
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 1,
+            "B1 original nearby Ashenwood restored (snapshot NOT lost!)")
+
+        Options.controls.masterSwitch:setValue(true)
+        activeModsList = {}
+        assertTrue(Engine.sync(ISWorldMap_instance), "B1 teardown")
+    end
+
+    -- --- B2 exact Codex repro ---
+    do
+        -- Ensure Louisville texts are rewritten & tracked
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "MapLabel_LouisvilleTrainStation" end), 2,
+            "B2 both Louisville texts rewritten")
+
+        -- Inject a single getSymbolByIndex() throw during Step 3 rewrite scan (Tracker count == 0)
+        local origGet = symAPI.getSymbolByIndex
+        local threw = false
+        symAPI.getSymbolByIndex = function(self, idx)
+            if not threw then
+                threw = true
+                error("transient rewrite scan enum error")
+            end
+            return origGet(self, idx)
+        end
+        local okDuringThrow = Engine.sync(ISWorldMap_instance)
+        symAPI.getSymbolByIndex = origGet
+        assertFalse(okDuringThrow, "B2 sync returns false when rewrite enumeration had an error")
+
+        -- Once API recovers, master OFF MUST STILL restore both exact Louisville originals!
+        Options.controls.masterSwitch:setValue(false)
+        assertTrue(Engine.sync(ISWorldMap_instance), "B2 master OFF succeeds after recovery")
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Louisville<br>Train Station" end), 1,
+            "B2 Louisville <br> restored intact!")
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Louisville<BR>Train Station" end), 1,
+            "B2 Louisville <BR> restored intact!")
+        Options.controls.masterSwitch:setValue(true)
+        assertTrue(Engine.sync(ISWorldMap_instance), "B2 final restore")
+    end
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P1b.2 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P1b.3 RUNTIME TESTS PASSED!")

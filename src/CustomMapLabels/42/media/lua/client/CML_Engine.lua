@@ -26,6 +26,7 @@ Engine._tracker = SymbolTracker.new()
 Engine._rewritesBySymbol = {}         -- [sym] = { api, originalText, rewriteKey, fingerprint }
 Engine._rewriteFallbackByKeyPos = {}  -- [rewriteKey .. "@" .. posKey] = originalText
 Engine._suppressedOriginals = {}      -- [canonicalKey] = array of captured original symbol props
+Engine._pendingLeakedRestores = {}    -- array of { sym, api, origProps, baseFp } awaiting repair (B3)
 Engine._missingIconsByPack = {}       -- [packId] = array of missing symbolIds
 Engine._loggedMissingDigest = ""
 Engine._renderDiagnostics = {}
@@ -99,17 +100,22 @@ function Engine.hasActiveTrackedState()
     return Engine._tracker:getCount() > 0 or countMapEntries(Engine._rewritesBySymbol) > 0
 end
 
--- Check whether tracked symbols (or tracked vanilla rewrites in rewrite-only mode) are still alive.
+-- Check whether ANY tracked symbol OR tracked vanilla rewrite is still alive.
 -- Returns true conservatively on transient enumeration errors (B1).
 function Engine.areTrackedSymbolsAlive(mapUI)
     local symAPI = Engine._resolveMapSymbolsAPI(mapUI)
     if not symAPI then
         return true
     end
-    if Engine._tracker:getCount() > 0 then
-        return Engine._tracker:hasAnyTrackedAlive(symAPI)
+    local hasTracker = Engine._tracker:getCount() > 0
+    local hasRewrites = countMapEntries(Engine._rewritesBySymbol) > 0
+    if not hasTracker and not hasRewrites then
+        return true
     end
-    if countMapEntries(Engine._rewritesBySymbol) > 0 then
+    if hasTracker and Engine._tracker:hasAnyTrackedAlive(symAPI) then
+        return true
+    end
+    if hasRewrites then
         local okCount, total = safeCall(symAPI, "getSymbolCount")
         if not okCount or type(total) ~= "number" then
             return true
@@ -126,16 +132,15 @@ function Engine.areTrackedSymbolsAlive(mapUI)
                 end
             end
         end
-        return false
     end
-    return true
+    return false
 end
 
 -- Called when official annotations were genuinely wiped (e.g. reinitDefaultAnnotations).
+-- Preserves _suppressedOriginals and _rewritesBySymbol (both self-reconcile safely in Engine.sync)
+-- so external deletion of the last tracked symbol never loses third-party or rewrite restoration data (B1).
 function Engine.onAnnotationsReinitialized()
     Engine._tracker:invalidate()
-    Engine._rewritesBySymbol = {}
-    Engine._suppressedOriginals = {}
     Engine._dirty = true
 end
 
@@ -146,6 +151,7 @@ function Engine.resetSession()
     Engine._rewritesBySymbol = {}
     Engine._rewriteFallbackByKeyPos = {}
     Engine._suppressedOriginals = {}
+    Engine._pendingLeakedRestores = {}
     Engine._missingIconsByPack = {}
     Engine._loggedMissingDigest = ""
     Engine._renderDiagnostics = {}
@@ -330,17 +336,18 @@ local function hasEquivalentOriginalPresent(symAPI, origProps)
     return false
 end
 
--- Returns (ok, err, leakedUserSymbol) (I3):
--- leakedUserSymbol == true when creation succeeded, setUserDefined/style failed, AND revert remove failed.
+-- Returns (ok, err, leakedInfoOrNil) (B3):
+-- leakedInfoOrNil is { sym, api, origProps, baseFp } when creation succeeded, setUserDefined/style failed,
+-- AND revert remove ALSO failed, allowing the next sync to verify identity and repair userDefined=false cleanly.
 local function restoreSingleSuppressedSymbol(symAPI, origProps)
     if hasEquivalentOriginalPresent(symAPI, origProps) then
-        return true, nil, false
+        return true, nil, nil
     end
     local okAdd, restored = pcall(function()
         return symAPI:addUntranslatedText(origProps.originalText, origProps.layerID or "text-place", origProps.x, origProps.y)
     end)
     if not okAdd or not restored then
-        return false, "addUntranslatedText failed: " .. tostring(restored), false
+        return false, "addUntranslatedText failed: " .. tostring(restored), nil
     end
 
     local function tryRevertAdded()
@@ -357,20 +364,82 @@ local function restoreSingleSuppressedSymbol(symAPI, origProps)
         return false
     end
 
+    local function buildLeakInfo()
+        local baseFp = SymbolTracker.buildBaseFingerprint(restored)
+        return {
+            sym = restored,
+            api = symAPI,
+            origProps = origProps,
+            baseFp = baseFp,
+        }
+    end
+
     -- Immediately clear userDefined=true before styling so a style throw never pollutes player save
     local okClear, clearErr = pcall(function()
         restored:setUserDefined(false)
     end)
     if not okClear or SymbolTracker.isProtectedSymbol(restored) then
         local reverted = tryRevertAdded()
-        return false, "failed to clear userDefined on restored symbol: " .. tostring(clearErr), (not reverted)
+        return false, "failed to clear userDefined on restored symbol: " .. tostring(clearErr), (reverted and nil or buildLeakInfo())
     end
     local okStyle, styleErr = pcall(applySymbolProps, restored, origProps)
     if not okStyle then
         local reverted = tryRevertAdded()
-        return false, "failed to apply props on restored symbol: " .. tostring(styleErr), (not reverted)
+        return false, "failed to apply props on restored symbol: " .. tostring(styleErr), (reverted and nil or buildLeakInfo())
     end
-    return true, nil, false
+    return true, nil, nil
+end
+
+-- Repair any previously leaked restored original symbols once the B42 API recovers (B3).
+-- Verifies exact symAPI + wrapper reference + immutable baseFingerprint + non-shared before repairing.
+local function repairPendingLeakedRestores(symAPI)
+    if #Engine._pendingLeakedRestores == 0 then
+        return 0
+    end
+    local okCount, total = safeCall(symAPI, "getSymbolCount")
+    if not okCount or type(total) ~= "number" then
+        return #Engine._pendingLeakedRestores
+    end
+
+    local presentMap = {}
+    local enumErrors = 0
+    for i = 0, total - 1 do
+        local okS, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
+        if not okS then
+            enumErrors = enumErrors + 1
+        elseif cur ~= nil then
+            presentMap[cur] = true
+        end
+    end
+
+    local stillPending = {}
+    local repairFailures = 0
+
+    for _, entry in ipairs(Engine._pendingLeakedRestores) do
+        if entry.api ~= symAPI then
+            -- Different map API instance: stale ref cannot be repaired here
+        elseif presentMap[entry.sym] then
+            local okShared, isShared = safeCall(entry.sym, "isShared")
+            local curBase, baseOk = SymbolTracker.buildBaseFingerprint(entry.sym)
+            if okShared and isShared == false and baseOk and entry.baseFp and curBase == entry.baseFp then
+                local okClear = pcall(function() entry.sym:setUserDefined(false) end)
+                local okProps = okClear and (not SymbolTracker.isProtectedSymbol(entry.sym))
+                    and pcall(applySymbolProps, entry.sym, entry.origProps)
+                if not okProps then
+                    stillPending[#stillPending + 1] = entry
+                    repairFailures = repairFailures + 1
+                end
+            end
+            -- If shared or baseFingerprint changed (PooledObject reused), drop cleanly without touching foreign symbol!
+        elseif enumErrors > 0 then
+            -- Enumeration was incomplete: keep entry for retry
+            stillPending[#stillPending + 1] = entry
+            repairFailures = repairFailures + 1
+        end
+    end
+
+    Engine._pendingLeakedRestores = stillPending
+    return repairFailures
 end
 
 -- In-place text mutation via B42 WorldMapTextSymbolV2:setUntranslatedText() (B1).
@@ -516,18 +585,26 @@ function Engine.sync(mapUI)
         return false
     end
 
-    -- Step 3: In-place per-instance vanilla landmark rewrites & restorations (B1, I2).
+    -- Step 2b: Repair any pending leaked restored symbols from prior dual-faults before scanning (B3)
+    local rollbackFailures = repairPendingLeakedRestores(symAPI)
+
+    -- Step 3: In-place per-instance vanilla landmark rewrites & restorations (B1, B2, I2).
     -- Never mutates untracked third-party MapLabel_* symbols when vanillaRewriteOn is false (I2).
+    -- Tracks enumeration completeness so a transient getSymbolByIndex() throw NEVER prunes _rewritesBySymbol (B2).
     local managedExact, managedLower = Registry.getAllManagedKeys()
     local presentRewrites = {}
     local suppressCandidates = {}
 
     local okTotal, totalSymbols = safeCall(symAPI, "getSymbolCount")
-    totalSymbols = (okTotal and type(totalSymbols) == "number") and totalSymbols or 0
+    local rewriteEnumComplete = okTotal and type(totalSymbols) == "number"
+    local rewriteEnumErrors = rewriteEnumComplete and 0 or 1
+    totalSymbols = rewriteEnumComplete and totalSymbols or 0
 
     for i = 0, totalSymbols - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if okSym and sym and not SymbolTracker.isProtectedSymbol(sym) then
+        if not okSym then
+            rewriteEnumErrors = rewriteEnumErrors + 1
+        elseif sym and not SymbolTracker.isProtectedSymbol(sym) then
             local okText, isText = safeCall(sym, "isText")
             if okText and isText == true then
                 local okUntran, untranslated = safeCall(sym, "getUntranslatedText")
@@ -597,16 +674,25 @@ function Engine.sync(mapUI)
         end
     end
 
-    -- Prune stale rewrite entries no longer present in symAPI
-    for sym, _ in pairs(Engine._rewritesBySymbol) do
-        if not presentRewrites[sym] then
-            Engine._rewritesBySymbol[sym] = nil
+    -- B2: Only prune stale rewrite entries when enumeration completed cleanly!
+    if rewriteEnumComplete and rewriteEnumErrors == 0 then
+        for sym, _ in pairs(Engine._rewritesBySymbol) do
+            if not presentRewrites[sym] then
+                Engine._rewritesBySymbol[sym] = nil
+            end
         end
+    else
+        addRenderDiag(
+            "error",
+            "REWRITE_ENUM_FAILED",
+            "",
+            "",
+            "preserved _rewritesBySymbol because map enumeration had " .. tostring(rewriteEnumErrors) .. " error(s)"
+        )
     end
 
     -- Step 4: Render built-in mod & vanilla extra labels via controlled SymbolTracker transactions
     local builtinRendered = 0
-    local rollbackFailures = 0
     local renderedPlacementsByKey = {} -- [canonicalKey] = array of { x, y }
 
     for _, data in ipairs(labelsToInsert) do
@@ -672,10 +758,11 @@ function Engine.sync(mapUI)
             if stillCovered then
                 remaining[#remaining + 1] = origProps
             else
-                local okRest, restErr, leaked = restoreSingleSuppressedSymbol(symAPI, origProps)
+                local okRest, restErr, leakedInfo = restoreSingleSuppressedSymbol(symAPI, origProps)
                 if not okRest then
-                    if leaked then
-                        -- Symbol is already physically on map (revert threw): report rollback failure & do NOT duplicate on retry (I3)
+                    if leakedInfo then
+                        -- Queue pending repair so next sync clears userDefined=false & restores props cleanly (B3)
+                        Engine._pendingLeakedRestores[#Engine._pendingLeakedRestores + 1] = leakedInfo
                         rollbackFailures = rollbackFailures + 1
                         addRenderDiag("error", "SUPPRESS_RESTORE_REVERT_FAILED", "", managedKey, restErr)
                     else
@@ -861,7 +948,7 @@ function Engine.sync(mapUI)
     }
 
     Engine._dirty = false
-    return rollbackFailures == 0
+    return rollbackFailures == 0 and rewriteEnumComplete and rewriteEnumErrors == 0
 end
 
 function Engine.markDirty(syncNowIfReady)

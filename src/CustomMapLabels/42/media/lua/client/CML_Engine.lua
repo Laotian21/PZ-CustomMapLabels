@@ -68,13 +68,67 @@ function Engine.getTrackedCount()
     return Engine._tracker:getCount()
 end
 
--- Check if tracked symbols are still alive in symAPI (detects reinitDefaultAnnotations wipes).
+local function countMapEntries(tbl)
+    local n = 0
+    for _ in pairs(tbl) do
+        n = n + 1
+    end
+    return n
+end
+
+local function buildSuppressedSnapshotKey(origProps)
+    return table.concat({
+        tostring(origProps.originalText or ""),
+        tostring(origProps.layerID or ""),
+        buildPositionKey(origProps.x, origProps.y),
+    }, "|")
+end
+
+local function matchesTrackedRewrite(symAPI, sym, rec)
+    if not rec or rec.api ~= symAPI then
+        return false
+    end
+    if SymbolTracker.isProtectedSymbol(sym) then
+        return false
+    end
+    local fp, okFp = SymbolTracker.buildFingerprint(sym)
+    return okFp and fp == rec.fingerprint
+end
+
+function Engine.hasActiveTrackedState()
+    return Engine._tracker:getCount() > 0 or countMapEntries(Engine._rewritesBySymbol) > 0
+end
+
+-- Check whether tracked symbols (or tracked vanilla rewrites in rewrite-only mode) are still alive.
+-- Returns true conservatively on transient enumeration errors (B1).
 function Engine.areTrackedSymbolsAlive(mapUI)
     local symAPI = Engine._resolveMapSymbolsAPI(mapUI)
     if not symAPI then
         return true
     end
-    return Engine._tracker:hasAnyTrackedAlive(symAPI)
+    if Engine._tracker:getCount() > 0 then
+        return Engine._tracker:hasAnyTrackedAlive(symAPI)
+    end
+    if countMapEntries(Engine._rewritesBySymbol) > 0 then
+        local okCount, total = safeCall(symAPI, "getSymbolCount")
+        if not okCount or type(total) ~= "number" then
+            return true
+        end
+        for i = 0, total - 1 do
+            local okSym, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
+            if not okSym then
+                return true
+            end
+            if cur ~= nil then
+                local rec = Engine._rewritesBySymbol[cur]
+                if rec ~= nil and matchesTrackedRewrite(symAPI, cur, rec) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+    return true
 end
 
 -- Called when official annotations were genuinely wiped (e.g. reinitDefaultAnnotations).
@@ -231,15 +285,92 @@ function Engine._resolveMapSymbolsAPI(mapUI)
     return symAPI
 end
 
-local function matchesTrackedRewrite(symAPI, sym, rec)
-    if not rec or rec.api ~= symAPI then
+-- Deduplicated snapshot recorder for suppressed originals (B3).
+local function recordSuppressedOriginal(canonicalKey, origProps)
+    Engine._suppressedOriginals[canonicalKey] = Engine._suppressedOriginals[canonicalKey] or {}
+    local list = Engine._suppressedOriginals[canonicalKey]
+    local dedupeKey = buildSuppressedSnapshotKey(origProps)
+    for i = 1, #list do
+        if buildSuppressedSnapshotKey(list[i]) == dedupeKey then
+            return
+        end
+    end
+    list[#list + 1] = origProps
+end
+
+-- Check if an equivalent non-user original symbol is already present on symAPI (prevents duplicate restores after reinit) (B3).
+local function hasEquivalentOriginalPresent(symAPI, origProps)
+    local okC, total = safeCall(symAPI, "getSymbolCount")
+    if not okC or type(total) ~= "number" then
         return false
     end
-    if SymbolTracker.isProtectedSymbol(sym) then
+    local targetKey = buildSuppressedSnapshotKey(origProps)
+    for i = 0, total - 1 do
+        local okS, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
+        if okS and sym and not SymbolTracker.isProtectedSymbol(sym) then
+            local okT, isText = safeCall(sym, "isText")
+            if okT and isText == true then
+                local okU, untran = safeCall(sym, "getUntranslatedText")
+                local okL, layerId = safeCall(sym, "getLayerID")
+                local okX, wx = safeCall(sym, "getWorldX")
+                local okY, wy = safeCall(sym, "getWorldY")
+                if okU and okL and okX and okY then
+                    local curKey = table.concat({
+                        tostring(untran or ""),
+                        tostring(layerId or ""),
+                        buildPositionKey(wx, wy),
+                    }, "|")
+                    if curKey == targetKey then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- Returns (ok, err, leakedUserSymbol) (I3):
+-- leakedUserSymbol == true when creation succeeded, setUserDefined/style failed, AND revert remove failed.
+local function restoreSingleSuppressedSymbol(symAPI, origProps)
+    if hasEquivalentOriginalPresent(symAPI, origProps) then
+        return true, nil, false
+    end
+    local okAdd, restored = pcall(function()
+        return symAPI:addUntranslatedText(origProps.originalText, origProps.layerID or "text-place", origProps.x, origProps.y)
+    end)
+    if not okAdd or not restored then
+        return false, "addUntranslatedText failed: " .. tostring(restored), false
+    end
+
+    local function tryRevertAdded()
+        local okC, total = safeCall(symAPI, "getSymbolCount")
+        if okC and type(total) == "number" then
+            for i = total - 1, 0, -1 do
+                local okS, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
+                if okS and cur == restored then
+                    local rmOk = pcall(function() symAPI:removeSymbolByIndex(i) end)
+                    return rmOk == true
+                end
+            end
+        end
         return false
     end
-    local fp, okFp = SymbolTracker.buildFingerprint(sym)
-    return okFp and fp == rec.fingerprint
+
+    -- Immediately clear userDefined=true before styling so a style throw never pollutes player save
+    local okClear, clearErr = pcall(function()
+        restored:setUserDefined(false)
+    end)
+    if not okClear or SymbolTracker.isProtectedSymbol(restored) then
+        local reverted = tryRevertAdded()
+        return false, "failed to clear userDefined on restored symbol: " .. tostring(clearErr), (not reverted)
+    end
+    local okStyle, styleErr = pcall(applySymbolProps, restored, origProps)
+    if not okStyle then
+        local reverted = tryRevertAdded()
+        return false, "failed to apply props on restored symbol: " .. tostring(styleErr), (not reverted)
+    end
+    return true, nil, false
 end
 
 -- In-place text mutation via B42 WorldMapTextSymbolV2:setUntranslatedText() (B1).
@@ -273,48 +404,6 @@ local function isWithinSuppressionRadius(sx, sy, placements)
         end
     end
     return false
-end
-
-local function restoreSingleSuppressedSymbol(symAPI, origProps)
-    local okAdd, restored = pcall(function()
-        return symAPI:addUntranslatedText(origProps.originalText, origProps.layerID or "text-place", origProps.x, origProps.y)
-    end)
-    if not okAdd or not restored then
-        return false, "addUntranslatedText failed: " .. tostring(restored)
-    end
-    -- Immediately clear userDefined=true before styling so a style throw never pollutes player save
-    local okClear, clearErr = pcall(function()
-        restored:setUserDefined(false)
-    end)
-    if not okClear or SymbolTracker.isProtectedSymbol(restored) then
-        -- Best-effort revert of just-added symbol
-        local okC, total = safeCall(symAPI, "getSymbolCount")
-        if okC and type(total) == "number" then
-            for i = total - 1, 0, -1 do
-                local okS, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
-                if okS and cur == restored then
-                    pcall(function() symAPI:removeSymbolByIndex(i) end)
-                    break
-                end
-            end
-        end
-        return false, "failed to clear userDefined on restored symbol: " .. tostring(clearErr)
-    end
-    local okStyle, styleErr = pcall(applySymbolProps, restored, origProps)
-    if not okStyle then
-        local okC, total = safeCall(symAPI, "getSymbolCount")
-        if okC and type(total) == "number" then
-            for i = total - 1, 0, -1 do
-                local okS, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
-                if okS and cur == restored then
-                    pcall(function() symAPI:removeSymbolByIndex(i) end)
-                    break
-                end
-            end
-        end
-        return false, "failed to apply props on restored symbol: " .. tostring(styleErr)
-    end
-    return true, nil
 end
 
 local function logMissingIconsIfChanged(missingByPack)
@@ -427,31 +516,11 @@ function Engine.sync(mapUI)
         return false
     end
 
-    -- Step 3: Retryable restore of previously suppressed third-party originals whose managed key is no longer active (B3).
-    -- Keeps any item that failed to restore so a subsequent sync can retry cleanly!
-    for managedKey, capturedList in pairs(Engine._suppressedOriginals) do
-        if not activeBuiltInKeys[managedKey] and not activeBuiltInKeys[managedKey:lower()] then
-            local remaining = {}
-            for _, origProps in ipairs(capturedList) do
-                local okRest, restErr = restoreSingleSuppressedSymbol(symAPI, origProps)
-                if not okRest then
-                    remaining[#remaining + 1] = origProps
-                    addRenderDiag("warning", "SUPPRESS_RESTORE_FAILED", "", managedKey, restErr)
-                end
-            end
-            if #remaining > 0 then
-                Engine._suppressedOriginals[managedKey] = remaining
-            else
-                Engine._suppressedOriginals[managedKey] = nil
-            end
-        end
-    end
-
-    -- Step 4: In-place per-instance vanilla landmark rewrites & restorations (B1, I2).
-    -- Never deletes/recreates symbols for rewrites, and never blindly deletes untracked MapLabel_* keys (B3).
+    -- Step 3: In-place per-instance vanilla landmark rewrites & restorations (B1, I2).
+    -- Never mutates untracked third-party MapLabel_* symbols when vanillaRewriteOn is false (I2).
     local managedExact, managedLower = Registry.getAllManagedKeys()
     local presentRewrites = {}
-    local suppressCandidates = {} -- array of { idx, sym, canonicalKey, originalText }
+    local suppressCandidates = {}
 
     local okTotal, totalSymbols = safeCall(symAPI, "getSymbolCount")
     totalSymbols = (okTotal and type(totalSymbols) == "number") and totalSymbols or 0
@@ -471,13 +540,9 @@ function Engine.sync(mapUI)
                         Engine._rewritesBySymbol[sym] = nil
                     end
 
-                    if isTrackedRewrite or Registry.isRewriteKey(untranslated) then
+                    if isTrackedRewrite then
                         if not vanillaRewriteOn then
-                            local okX, wx = safeCall(sym, "getWorldX")
-                            local okY, wy = safeCall(sym, "getWorldY")
-                            local posKey = (okX and okY) and buildPositionKey(wx, wy) or ""
-                            local originalText = (isTrackedRewrite and rewriteRec.originalText)
-                                or (posKey ~= "" and Engine._rewriteFallbackByKeyPos[untranslated .. "@" .. posKey])
+                            local originalText = rewriteRec.originalText
                                 or Registry.getDefaultSourceForRewrite(untranslated)
                             if originalText then
                                 local okSet, setErr = setSymbolUntranslatedTextInPlace(sym, originalText)
@@ -495,7 +560,7 @@ function Engine.sync(mapUI)
                             local canonicalKey = managedExact[rewriteKey] and rewriteKey
                                 or managedLower[rewriteKey:lower()]
                             if canonicalKey then
-                                -- Defer suppression until AFTER replacement built-in label actually renders + spatial check (B3)
+                                -- Defer suppression until AFTER replacement built-in label actually renders + spatial check (B3/I1)
                                 if activeBuiltInKeys[canonicalKey] or activeBuiltInKeys[canonicalKey:lower()] then
                                     suppressCandidates[#suppressCandidates + 1] = {
                                         sym = sym,
@@ -539,7 +604,7 @@ function Engine.sync(mapUI)
         end
     end
 
-    -- Step 5: Render built-in mod & vanilla extra labels via controlled SymbolTracker transactions
+    -- Step 4: Render built-in mod & vanilla extra labels via controlled SymbolTracker transactions
     local builtinRendered = 0
     local rollbackFailures = 0
     local renderedPlacementsByKey = {} -- [canonicalKey] = array of { x, y }
@@ -596,6 +661,37 @@ function Engine.sync(mapUI)
         end
     end
 
+    -- Step 5a: Reconcile previously suppressed third-party originals against ACTUALLY rendered replacements (I1, B3, I3).
+    -- If a replacement built-in label was deactivated OR failed to render this sync, restore the original!
+    for managedKey, capturedList in pairs(Engine._suppressedOriginals) do
+        local activePlacements = renderedPlacementsByKey[managedKey]
+        local remaining = {}
+        for _, origProps in ipairs(capturedList) do
+            local stillCovered = activePlacements ~= nil
+                and isWithinSuppressionRadius(origProps.x, origProps.y, activePlacements)
+            if stillCovered then
+                remaining[#remaining + 1] = origProps
+            else
+                local okRest, restErr, leaked = restoreSingleSuppressedSymbol(symAPI, origProps)
+                if not okRest then
+                    if leaked then
+                        -- Symbol is already physically on map (revert threw): report rollback failure & do NOT duplicate on retry (I3)
+                        rollbackFailures = rollbackFailures + 1
+                        addRenderDiag("error", "SUPPRESS_RESTORE_REVERT_FAILED", "", managedKey, restErr)
+                    else
+                        remaining[#remaining + 1] = origProps
+                        addRenderDiag("warning", "SUPPRESS_RESTORE_FAILED", "", managedKey, restErr)
+                    end
+                end
+            end
+        end
+        if #remaining > 0 then
+            Engine._suppressedOriginals[managedKey] = remaining
+        else
+            Engine._suppressedOriginals[managedKey] = nil
+        end
+    end
+
     -- Step 5b: Suppress overlapping third-party hardcoded texts ONLY when:
     --   1) Replacement built-in label actually rendered successfully
     --   2) Third-party symbol is spatially within SUPPRESS_RADIUS of our rendered label (B3)
@@ -634,9 +730,7 @@ function Engine.sync(mapUI)
                 local entry = toRemove[i]
                 local okRm, rmErr = pcall(function() symAPI:removeSymbolByIndex(entry.idx) end)
                 if okRm then
-                    local ck = entry.info.canonicalKey
-                    Engine._suppressedOriginals[ck] = Engine._suppressedOriginals[ck] or {}
-                    table.insert(Engine._suppressedOriginals[ck], entry.info.origProps)
+                    recordSuppressedOriginal(entry.info.canonicalKey, entry.info.origProps)
                 else
                     addRenderDiag("warning", "SUPPRESS_REMOVE_FAILED", "", entry.info.canonicalKey, tostring(rmErr))
                 end

@@ -465,24 +465,21 @@ function Tracker:isOwned(symAPI, sym)
     return matchesOwnedRecord(self, symAPI, sym, rec, false)
 end
 
--- Check whether at least one finalized tracked symbol is still alive in symAPI.
--- Used in debug-mode prerender to reliably detect reinitDefaultAnnotations() wipes
--- even when total map symbol count >= tracked count (I1).
+-- Check whether ANY finalized tracked symbol is still alive in symAPI (B1).
+-- Never triggers full invalidation just because a single anchor was externally deleted;
+-- returns true conservatively on enumeration error so transient failures never wipe ownership.
 function Tracker:hasAnyTrackedAlive(symAPI)
     if not symAPI or symAPI ~= self.api or self.count == 0 then
         return true
     end
-    -- Pick one finalized reliable anchor record
-    local anchorSym = nil
-    local anchorRec = nil
-    for sym, rec in pairs(self.owned) do
+    local hasFinalized = false
+    for _, rec in pairs(self.owned) do
         if rec.finalized and rec.reliable then
-            anchorSym = sym
-            anchorRec = rec
+            hasFinalized = true
             break
         end
     end
-    if not anchorSym then
+    if not hasFinalized then
         return true
     end
     local okCount, total = safeCall(symAPI, "getSymbolCount")
@@ -491,8 +488,14 @@ function Tracker:hasAnyTrackedAlive(symAPI)
     end
     for i = 0, total - 1 do
         local okSym, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if okSym and cur == anchorSym then
-            return matchesOwnedRecord(self, symAPI, cur, anchorRec, false)
+        if not okSym then
+            return true -- Conservative: do not wipe tracker on transient enumeration error
+        end
+        if cur ~= nil then
+            local rec = self.owned[cur]
+            if rec ~= nil and matchesOwnedRecord(self, symAPI, cur, rec, false) then
+                return true
+            end
         end
     end
     return false
@@ -667,16 +670,20 @@ function Tracker:cleanup(symAPI, filterFn)
 
     local okCount, total = safeCall(symAPI, "getSymbolCount")
     if not okCount or type(total) ~= "number" then
-        return 0, 0, 0, 0
+        -- B2: Enumeration failed -> do NOT prune stale records and report failure so Engine aborts rebuild!
+        return 0, 0, 0, 1
     end
 
     local present = {}
     local toRemove = {}
     local reusedCount = 0
+    local enumFailedCount = 0
 
     for i = 0, total - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if okSym and sym ~= nil then
+        if not okSym then
+            enumFailedCount = enumFailedCount + 1
+        elseif sym ~= nil then
             present[sym] = true
             local rec = self.owned[sym]
             if rec ~= nil then
@@ -694,7 +701,7 @@ function Tracker:cleanup(symAPI, filterFn)
     end
 
     local removedCount = 0
-    local failedCount = 0
+    local failedCount = enumFailedCount
     for i = #toRemove, 1, -1 do
         local item = toRemove[i]
         local rmOk = pcall(function() symAPI:removeSymbolByIndex(item.idx) end)
@@ -706,16 +713,19 @@ function Tracker:cleanup(symAPI, filterFn)
         end
     end
 
+    -- B2: Only prune stale records when enumeration completed with zero errors!
     local prunedCount = 0
-    local stale = {}
-    for sym, _ in pairs(self.owned) do
-        if not present[sym] then
-            stale[#stale + 1] = sym
+    if enumFailedCount == 0 then
+        local stale = {}
+        for sym, _ in pairs(self.owned) do
+            if not present[sym] then
+                stale[#stale + 1] = sym
+            end
         end
-    end
-    for i = 1, #stale do
-        if self:untrack(stale[i]) then
-            prunedCount = prunedCount + 1
+        for i = 1, #stale do
+            if self:untrack(stale[i]) then
+                prunedCount = prunedCount + 1
+            end
         end
     end
 

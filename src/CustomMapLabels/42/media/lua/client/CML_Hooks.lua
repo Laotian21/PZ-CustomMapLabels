@@ -38,7 +38,7 @@ function Hooks.install()
         function ISWorldMap:initDataAndStyle(...)
             local result = origInitDataAndStyle(self, ...)
             if isInGameSession() then
-                if Engine.getTrackedCount() > 0 and not Engine.areTrackedSymbolsAlive(self) then
+                if Engine.hasActiveTrackedState() and not Engine.areTrackedSymbolsAlive(self) then
                     Engine.onAnnotationsReinitialized()
                 end
                 Engine.sync(self)
@@ -71,8 +71,11 @@ function Hooks.install()
                 return result
             end
             if Engine.isDirty() then
+                if getDebug and getDebug() and Engine.hasActiveTrackedState() and not Engine.areTrackedSymbolsAlive(self) then
+                    Engine.onAnnotationsReinitialized()
+                end
                 Engine.sync(self)
-            elseif getDebug and getDebug() and Engine.getTrackedCount() > 0 then
+            elseif getDebug and getDebug() and Engine.hasActiveTrackedState() then
                 debugPrerenderCounter = debugPrerenderCounter + 1
                 if debugPrerenderCounter >= (Hooks.DEBUG_LIVENESS_INTERVAL or 15) then
                     debugPrerenderCounter = 0

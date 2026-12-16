@@ -129,6 +129,29 @@ function Hooks.install()
         end
     end
 
+    -- I3: ESC closes preview modal first, then Pack Manager window, before letting ISWorldMap close
+    if type(ISWorldMap.onKeyPress) == "function" then
+        local origOnKeyPress = ISWorldMap.onKeyPress
+        function ISWorldMap:onKeyPress(key, ...)
+            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+            if isInGameSession() and key == escCode and PackManagerUI.handleEscapeKey(self) then
+                return true
+            end
+            return origOnKeyPress(self, key, ...)
+        end
+    end
+
+    if type(ISWorldMap.onKeyRelease) == "function" then
+        local origOnKeyRelease = ISWorldMap.onKeyRelease
+        function ISWorldMap:onKeyRelease(key, ...)
+            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+            if isInGameSession() and key == escCode and PackManagerUI.handleEscapeKey(self) then
+                return true
+            end
+            return origOnKeyRelease(self, key, ...)
+        end
+    end
+
     CML._hooksInstalled = true
     Hooks._installed = true
     return true

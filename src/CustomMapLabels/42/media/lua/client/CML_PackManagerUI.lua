@@ -52,8 +52,8 @@ end
 
 local function safeCopyClipboard(text)
     if Clipboard and type(Clipboard.setClipboard) == "function" and type(text) == "string" then
-        pcall(Clipboard.setClipboard, text)
-        return true
+        local ok = pcall(Clipboard.setClipboard, text)
+        return ok == true
     end
     return false
 end
@@ -450,6 +450,7 @@ local function buildPackManagerClass()
 
     function PackManagerWindow:refreshSelectedPackDetails()
         self.regionList:clear()
+        self.selectedMissingIds = {}
         self.selectedMissingMods = {}
         self.selectedWorkshopUrl = nil
 
@@ -571,8 +572,12 @@ local function buildPackManagerClass()
         return y + h
     end
 
+    function PackManagerWindow:isBlockedByModal()
+        return self.previewModal ~= nil and self.previewModal:isVisible()
+    end
+
     function PackManagerWindow:onSelectPack(entry)
-        if not entry then
+        if self:isBlockedByModal() or not entry then
             return
         end
         self.selectedPackId = entry.packId
@@ -581,6 +586,9 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:onToggleSelectedPack()
+        if self:isBlockedByModal() then
+            return
+        end
         local entry = self:getSelectedPackEntry()
         if not entry then
             return
@@ -597,11 +605,10 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:onClickRegionRow(data)
-        if not data or not data.region then
+        if self:isBlockedByModal() or not data or not data.region then
             return
         end
         local reg = data.region
-        -- Check if user clicked the right-hand [Jump] pill
         local mx = self.regionList.getMouseX and self.regionList:getMouseX() or 0
         local jumpThreshold = self.regionList:getWidth() - 78
         if reg.scope and reg.scope.center and mx >= jumpThreshold then
@@ -611,14 +618,13 @@ local function buildPackManagerClass()
 
         local curOn = PackManager.isRegionEnabled(data.packId, reg.id)
         local nextOn = not curOn
+        local ok, err
         if nextOn and not PackManager.isPackEnabled(data.packId) then
-            local okP, errP = PackManager.setPackEnabled(data.packId, true)
-            if not okP then
-                self:setStatus(tostring(errP), true)
-                return
-            end
+            -- I2: Single atomic state write enabling BOTH pack and region together
+            ok, err = PackManager.setPackAndRegionEnabled(data.packId, true, reg.id, true)
+        else
+            ok, err = PackManager.setRegionEnabled(data.packId, reg.id, nextOn)
         end
-        local ok, err = PackManager.setRegionEnabled(data.packId, reg.id, nextOn)
         if ok then
             Engine.sync(self.worldMap)
             self:refreshData(data.packId)
@@ -629,16 +635,23 @@ local function buildPackManagerClass()
 
     function PackManagerWindow:jumpToWorldPos(wx, wy)
         if not self.worldMap or not self.worldMap.mapAPI then
-            return
+            return false
         end
         local mapAPI = self.worldMap.mapAPI
         if type(mapAPI.transitionTo) == "function" then
-            pcall(function() mapAPI:transitionTo(wx, wy, 13.5) end)
-            self:setStatus(tr("UI_CML_Status_Jumped"), false)
+            local ok = pcall(function() mapAPI:transitionTo(wx, wy, 13.5) end)
+            if ok then
+                self:setStatus(tr("UI_CML_Status_Jumped"), false)
+                return true
+            end
         end
+        return false
     end
 
     function PackManagerWindow:onReloadPacks()
+        if self:isBlockedByModal() then
+            return
+        end
         local _, reloadOk, reloadErr = Engine.reloadAll(self.worldMap)
         self:refreshData(self.selectedPackId)
         if reloadOk then
@@ -649,6 +662,9 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:onImportClipboard()
+        if self:isBlockedByModal() then
+            return
+        end
         local rawText = safeReadClipboard()
         local preview = PackManager.previewJsonImport(rawText)
         if not preview.ok then
@@ -662,9 +678,19 @@ local function buildPackManagerClass()
         if self.previewModal then
             self.previewModal:close()
         end
-        local mw, mh = 540, 310
+        -- Dynamically size modal height based on font height, warnings, and missing icon rows (Nit)
+        local lh = getFontHeight(UIFont.Small) + 4
+        local extraLines = 0
+        if preview.conflictType ~= "none" then extraLines = extraLines + 1 end
+        if preview.overBudget then extraLines = extraLines + 1 end
+        if preview.missingIcons and #preview.missingIcons > 0 then
+            extraLines = extraLines + 1 + math.min(4, #(preview.missingIconMods or {}))
+        end
+        local sh = (getCore and getCore():getScreenHeight()) or 720
+        local mw = 560
+        local mh = math.min(sh - 80, math.max(320, 175 + extraLines * lh + 48))
         local mx = self.x + math.floor((self.width - mw) / 2)
-        local my = self.y + math.floor((self.height - mh) / 2)
+        local my = math.max(20, self.y + math.floor((self.height - mh) / 2))
         local modal = ModalCls:new(mx, my, mw, mh, rawText, preview, self)
         modal:initialise()
         modal:addToUIManager()
@@ -675,6 +701,9 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:onDeleteSelectedPack()
+        if self:isBlockedByModal() then
+            return
+        end
         local entry = self:getSelectedPackEntry()
         if not entry or entry.source ~= "file" then
             return
@@ -692,11 +721,16 @@ local function buildPackManagerClass()
             self:refreshData(nil)
             self:setStatus(tr("UI_CML_Status_Deleted"), false)
         else
+            -- Refresh UI in case file changed externally (B3)
+            self:refreshData(entry.packId)
             self:setStatus(tostring(err), true)
         end
     end
 
     function PackManagerWindow:onCopySelectedWorkshop()
+        if self:isBlockedByModal() then
+            return
+        end
         if self.selectedWorkshopUrl and safeCopyClipboard(self.selectedWorkshopUrl) then
             self:setStatus(tr("UI_CML_Status_CopiedUrl"), false)
         end
@@ -876,12 +910,37 @@ function PackManagerUI.syncButtonPosition(mapUI)
     end
 end
 
+function PackManagerUI.isPreviewModalOpen(mapUI)
+    if not mapUI or not mapUI._cmlPackManagerWin then
+        return false
+    end
+    local pm = mapUI._cmlPackManagerWin.previewModal
+    return pm ~= nil and pm:isVisible()
+end
+
+-- ESC priority: close preview modal -> close pack manager window -> let world map handle ESC (I3)
+function PackManagerUI.handleEscapeKey(mapUI)
+    if not mapUI or not mapUI._cmlPackManagerWin then
+        return false
+    end
+    local win = mapUI._cmlPackManagerWin
+    if win.previewModal and win.previewModal:isVisible() then
+        win.previewModal:close()
+        return true
+    end
+    if win:isVisible() then
+        win:close()
+        return true
+    end
+    return false
+end
+
 local function isUiOverlayBlockingMap(mapUI)
+    if PackManagerUI.isPreviewModalOpen(mapUI) then
+        return true
+    end
     if mapUI._cmlPackManagerWin and mapUI._cmlPackManagerWin:isVisible() then
         if mapUI._cmlPackManagerWin.isMouseOver and mapUI._cmlPackManagerWin:isMouseOver() then
-            return true
-        end
-        if mapUI._cmlPackManagerWin.previewModal and mapUI._cmlPackManagerWin.previewModal:isVisible() then
             return true
         end
     end
@@ -889,6 +948,52 @@ local function isUiOverlayBlockingMap(mapUI)
         return true
     end
     return false
+end
+
+-- Cached quick-pin metadata (invalidates on PackManager stateRevision or locale change) (I4)
+local quickPinCache = {
+    revision = -1,
+    isCn = nil,
+    items = {},
+    pillH = 24,
+}
+
+local function getCachedQuickPins()
+    local rev = PackManager.getStateRevision()
+    local cn = isChineseLocale()
+    if quickPinCache.revision == rev and quickPinCache.isCn == cn then
+        return quickPinCache.items, quickPinCache.pillH
+    end
+
+    local activatedIndex = Engine.buildActivatedModsIndex()
+    local regions = PackManager.getQuickToggleRegions(activatedIndex)
+    local fontH = getFontHeight(UIFont.Small)
+    local pillH = fontH + 8
+    local cached = {}
+
+    for _, item in ipairs(regions) do
+        local rName = PackManagerUI.resolveLocalizedName(item.regionName)
+        local label = (item.active and "[*] " or "[ ] ") .. rName
+        local pillW = measureTextWidth(UIFont.Small, label) + 14
+        cached[#cached + 1] = {
+            packId = item.packId,
+            regionId = item.regionId,
+            center = item.center,
+            active = item.active,
+            label = label,
+            pillW = pillW,
+        }
+    end
+
+    quickPinCache.revision = rev
+    quickPinCache.isCn = cn
+    quickPinCache.items = cached
+    quickPinCache.pillH = pillH
+    return cached, pillH
+end
+
+function PackManagerUI.invalidateQuickPinCache()
+    quickPinCache.revision = -1
 end
 
 function PackManagerUI.renderQuickPins(mapUI)
@@ -912,30 +1017,43 @@ function PackManagerUI.renderQuickPins(mapUI)
         return
     end
 
-    local activatedIndex = Engine.buildActivatedModsIndex()
-    local regions = PackManager.getQuickToggleRegions(activatedIndex)
-    if #regions == 0 then
+    local pins, pillH = getCachedQuickPins()
+    if #pins == 0 then
         return
     end
 
     local mx = mapUI.getMouseX and mapUI:getMouseX() or -9999
     local my = mapUI.getMouseY and mapUI:getMouseY() or -9999
     local blocked = isUiOverlayBlockingMap(mapUI)
-    local fontH = getFontHeight(UIFont.Small)
-    local pillH = fontH + 8
 
-    for _, item in ipairs(regions) do
+    for _, item in ipairs(pins) do
         local sx = mapAPI:worldToUIX(item.center.x, item.center.y)
         local sy = mapAPI:worldToUIY(item.center.x, item.center.y)
         if type(sx) == "number" and type(sy) == "number"
             and sx >= -100 and sx <= (mapUI.width or 1920) + 100
             and sy >= -40 and sy <= (mapUI.height or 1080) + 40
         then
-            local rName = PackManagerUI.resolveLocalizedName(item.regionName)
-            local label = (item.active and "[*] " or "[ ] ") .. rName
-            local pillW = measureTextWidth(UIFont.Small, label) + 14
+            local pillW = item.pillW
             local x1 = math.floor(sx - pillW / 2)
             local y1 = math.floor(sy - pillH / 2)
+
+            -- Vertical de-overlap when multiple packs share the same town center (I4)
+            local shifted = true
+            local guard = 0
+            while shifted and guard < 12 do
+                shifted = false
+                guard = guard + 1
+                for _, prev in ipairs(mapUI._cmlQuickPinRects) do
+                    local overlapX = (x1 < prev.x2 + 4) and (x1 + pillW + 4 > prev.x1)
+                    local overlapY = (y1 < prev.y2 + 3) and (y1 + pillH + 3 > prev.y1)
+                    if overlapX and overlapY then
+                        y1 = prev.y2 + 4
+                        shifted = true
+                        break
+                    end
+                end
+            end
+
             local hovered = (not blocked) and (mx >= x1 and my >= y1 and mx < x1 + pillW and my < y1 + pillH)
 
             if item.active then
@@ -945,7 +1063,7 @@ function PackManagerUI.renderQuickPins(mapUI)
                 mapUI:drawRect(x1, y1, pillW, pillH, hovered and 0.85 or 0.68, 0.12, 0.12, 0.14)
                 mapUI:drawRectBorder(x1, y1, pillW, pillH, hovered and 0.95 or 0.7, 0.75, 0.75, 0.8)
             end
-            mapUI:drawText(label, x1 + 7, y1 + 4, 1, 1, 1, 1, UIFont.Small)
+            mapUI:drawText(item.label, x1 + 7, y1 + 4, 1, 1, 1, 1, UIFont.Small)
 
             local rect = {
                 x1 = x1,
@@ -964,7 +1082,17 @@ function PackManagerUI.renderQuickPins(mapUI)
 end
 
 function PackManagerUI.onWorldMapMouseDown(mapUI, x, y)
-    if not mapUI or not mapUI._cmlQuickPinRects or #mapUI._cmlQuickPinRects == 0 then
+    if not mapUI then
+        return false
+    end
+    -- I3: True modal lock while ImportPreviewWindow is open -> prevent map dragging behind modal!
+    if PackManagerUI.isPreviewModalOpen(mapUI) then
+        if mapUI._cmlPackManagerWin and mapUI._cmlPackManagerWin.previewModal and mapUI._cmlPackManagerWin.previewModal.bringToTop then
+            mapUI._cmlPackManagerWin.previewModal:bringToTop()
+        end
+        return true
+    end
+    if not mapUI._cmlQuickPinRects or #mapUI._cmlQuickPinRects == 0 then
         return false
     end
     if isUiOverlayBlockingMap(mapUI) then

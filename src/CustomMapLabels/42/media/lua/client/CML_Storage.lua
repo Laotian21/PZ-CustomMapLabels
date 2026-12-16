@@ -28,6 +28,14 @@ function Storage.resetBackend()
     customBackend = nil
 end
 
+local WIN_RESERVED_STEMS = {
+    CON = true, PRN = true, AUX = true, NUL = true,
+    COM1 = true, COM2 = true, COM3 = true, COM4 = true, COM5 = true,
+    COM6 = true, COM7 = true, COM8 = true, COM9 = true,
+    LPT1 = true, LPT2 = true, LPT3 = true, LPT4 = true, LPT5 = true,
+    LPT6 = true, LPT7 = true, LPT8 = true, LPT9 = true,
+}
+
 function Storage.isSafePackFilename(filename)
     if type(filename) ~= "string" then
         return false
@@ -41,7 +49,22 @@ function Storage.isSafePackFilename(filename)
     if not filename:lower():find("%.json$") then
         return false
     end
+    -- Guard Windows reserved device names (e.g. CON.json, NUL.json, COM1.json) (B1)
+    local stem = filename:sub(1, #filename - 5):upper()
+    local baseStem = stem:match("^([^%.]+)") or stem
+    if WIN_RESERVED_STEMS[baseStem] then
+        return false
+    end
     return true
+end
+
+function Storage.normalizeNewlines(content)
+    if type(content) ~= "string" then
+        return ""
+    end
+    local s = content:gsub("\r\n", "\n"):gsub("\r", "\n")
+    s = s:gsub("\n+$", "")
+    return s
 end
 
 function Storage.sanitizePackFilename(packId, suffix)
@@ -50,6 +73,9 @@ function Storage.sanitizePackFilename(packId, suffix)
     base = base:gsub("^_+", ""):gsub("_+$", "")
     if base == "" then
         base = "pack"
+    end
+    if WIN_RESERVED_STEMS[base:upper()] then
+        base = "pack_" .. base
     end
     local suf = (type(suffix) == "string" and suffix ~= "") and suffix or ""
     local maxBase = 110 - #suf
@@ -316,33 +342,71 @@ function Storage.readPack(filename)
     return nil, "no file reader API available"
 end
 
-function Storage.writePack(filename, content)
+-- Check whether a pack file already exists on disk (case-insensitive guard via listPacks + ModStorage:exists) (B1).
+-- Returns (existsBool, errOrNil). On enumeration error returns (nil, err) so callers fail closed.
+function Storage.packExists(filename)
     if not Storage.isSafePackFilename(filename) then
-        return false, "unsafe pack filename: " .. tostring(filename)
+        return nil, "unsafe pack filename: " .. tostring(filename)
     end
-    if type(content) ~= "string" or #content == 0 then
-        return false, "pack content must be a non-empty string"
-    end
-    if #content > Schema.LIMITS.MAX_FILE_CHARS then
-        return false, "pack content exceeds max size limit (" .. tostring(Schema.LIMITS.MAX_FILE_CHARS) .. " chars)"
+    local lowerTarget = filename:lower()
+
+    if customBackend then
+        if type(customBackend.packExists) == "function" then
+            local ok, ex = pcall(customBackend.packExists, filename)
+            if not ok then
+                return nil, "packExists failed: " .. tostring(ex)
+            end
+            if ex == true then
+                return true, nil
+            end
+        end
+        local files, listErr = Storage.listPacks()
+        if not files then
+            return nil, listErr
+        end
+        for _, f in ipairs(files) do
+            if f:lower() == lowerTarget then
+                return true, nil
+            end
+        end
+        return false, nil
     end
 
+    local ms = resolveModStorage()
+    if ms and ms.exists then
+        local relPath = Storage.MOD_STORAGE_PACKS_DIR .. "/" .. filename
+        local okEx, ex = pcall(function() return ms:exists(relPath) end)
+        if not okEx then
+            return nil, "ModStorage:exists failed: " .. tostring(ex)
+        end
+        if ex == true then
+            return true, nil
+        end
+    end
+
+    local files, listErr = Storage.listPacks()
+    if not files then
+        return nil, listErr
+    end
+    for _, f in ipairs(files) do
+        if f:lower() == lowerTarget then
+            return true, nil
+        end
+    end
+    return false, nil
+end
+
+local function writePackRawOnly(filename, normalizedContent)
     if customBackend then
         if type(customBackend.writePack) ~= "function" then
             return false, "storage backend does not support writePack"
         end
-        local ok, res, err = pcall(customBackend.writePack, filename, content)
+        local ok, res, err = pcall(customBackend.writePack, filename, normalizedContent)
         if not ok then
             return false, "writePack failed: " .. tostring(res)
         end
         if res == false then
             return false, err or "writePack returned false"
-        end
-        if type(customBackend.readPack) == "function" and not customBackend.skipReadBack then
-            local rb, rbErr = Storage.readPack(filename)
-            if rbErr or rb ~= content then
-                return false, "pack write verification failed (read-back mismatch)"
-            end
         end
         return true, nil
     end
@@ -356,17 +420,7 @@ function Storage.writePack(filename, content)
         if not ok then
             return false, "ModStorage:writer(pack) failed: " .. tostring(writer)
         end
-        local wOk, wErr = writeAllToWriter(writer, content)
-        if not wOk then
-            return false, wErr
-        end
-        if ms.reader then
-            local rb, rbErr = Storage.readPack(filename)
-            if rbErr or rb ~= content then
-                return false, "pack write verification failed (read-back mismatch)"
-            end
-        end
-        return true, nil
+        return writeAllToWriter(writer, normalizedContent)
     end
 
     if type(getFileWriter) == "function" then
@@ -375,20 +429,81 @@ function Storage.writePack(filename, content)
         if not ok then
             return false, "getFileWriter(pack) failed: " .. tostring(writer)
         end
-        local wOk, wErr = writeAllToWriter(writer, content)
-        if not wOk then
-            return false, wErr
-        end
-        if type(getFileReader) == "function" then
-            local rb, rbErr = Storage.readPack(filename)
-            if rbErr or rb ~= content then
-                return false, "pack write verification failed (read-back mismatch)"
-            end
-        end
-        return true, nil
+        return writeAllToWriter(writer, normalizedContent)
     end
 
     return false, "no file writer API available"
+end
+
+local function verifyPackReadBack(filename, expectedNormalized)
+    if customBackend and (type(customBackend.readPack) ~= "function" or customBackend.skipReadBack) then
+        return true, nil
+    end
+    local rb, rbErr = Storage.readPack(filename)
+    if rbErr then
+        return false, "pack write verification read-back failed: " .. tostring(rbErr)
+    end
+    if Storage.normalizeNewlines(rb) ~= expectedNormalized then
+        return false, "pack write verification failed (read-back mismatch)"
+    end
+    return true, nil
+end
+
+-- Normalized, read-back verified pack write with overwrite guard & backup rollback (B1, B2).
+-- opts.allowOverwrite: if false/omitted and file already exists, refuses write without touching disk.
+function Storage.writePack(filename, content, opts)
+    opts = opts or {}
+    if not Storage.isSafePackFilename(filename) then
+        return false, "unsafe pack filename: " .. tostring(filename)
+    end
+    if type(content) ~= "string" then
+        return false, "pack content must be a string"
+    end
+    local normalized = Storage.normalizeNewlines(content)
+    if #normalized == 0 then
+        return false, "pack content must be non-empty"
+    end
+    if #normalized > Schema.LIMITS.MAX_FILE_CHARS then
+        return false, "pack content exceeds max size limit (" .. tostring(Schema.LIMITS.MAX_FILE_CHARS) .. " chars)"
+    end
+
+    local exists, exErr = Storage.packExists(filename)
+    if exErr then
+        return false, "failed to verify target file existence before write: " .. tostring(exErr)
+    end
+    if exists and not opts.allowOverwrite then
+        return false, "target pack file already exists: " .. filename
+    end
+
+    -- Preserve backup of existing file before overwriting so a truncated/failed write can roll back (B2)
+    local backup = nil
+    if exists then
+        local prevText, prevErr = Storage.readPack(filename)
+        if prevErr then
+            return false, "failed to read backup of existing pack before overwrite: " .. tostring(prevErr)
+        end
+        backup = Storage.normalizeNewlines(prevText)
+    end
+
+    local wOk, wErr = writePackRawOnly(filename, normalized)
+    local rbOk, rbErr = false, nil
+    if wOk then
+        rbOk, rbErr = verifyPackReadBack(filename, normalized)
+    end
+
+    if not wOk or not rbOk then
+        local failMsg = wErr or rbErr or "write failed"
+        if backup ~= nil then
+            local restOk = writePackRawOnly(filename, backup)
+            local restRbOk = restOk and verifyPackReadBack(filename, backup)
+            if not restRbOk then
+                failMsg = failMsg .. " (AND backup restore verification failed!)"
+            end
+        end
+        return false, failMsg
+    end
+
+    return true, nil
 end
 
 function Storage.deletePack(filename)

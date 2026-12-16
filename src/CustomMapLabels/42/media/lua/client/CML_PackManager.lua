@@ -14,7 +14,7 @@ local CML = CustomMapLabels
 
 local PackManager = {}
 
-local fileEntriesByName = {} -- filename -> { pack, source = "file", sourceId = filename }
+local fileEntriesByName = {} -- filename -> { pack, source = "file", sourceId = filename, rawText = normalized }
 local apiEntriesById = {}    -- packId -> { pack, source = "api", sourceId = tag }
 local mergedById = {}        -- packId -> entry
 local orderedPackIds = {}    -- sorted list of packId
@@ -22,6 +22,15 @@ local states = {}            -- packId -> { enabled, source, sourceId, regions =
 local statesLoadStatus = "unloaded" -- "unloaded" | "ok" | "missing" | "corrupted" | "io_error"
 local stateDiagnostics = {}
 local runtimeDiagnostics = {}
+local stateRevision = 1      -- Monotonic counter incremented on any pack/state change for UI caching (I4)
+
+local function bumpRevision()
+    stateRevision = stateRevision + 1
+end
+
+function PackManager.getStateRevision()
+    return stateRevision
+end
 
 local function notifyDirty()
     if CML.markDirty then
@@ -158,6 +167,7 @@ function PackManager.reset()
     statesLoadStatus = "unloaded"
     stateDiagnostics = {}
     runtimeDiagnostics = {}
+    bumpRevision()
 end
 
 function PackManager.getStatesLoadStatus()
@@ -231,6 +241,7 @@ function PackManager.registerPack(rawPack, sourceTag)
     }
 
     rebuildMergedIndex()
+    bumpRevision()
     notifyDirty()
     return true, nil
 end
@@ -241,6 +252,7 @@ function PackManager.unregisterApiPack(packId)
     end
     apiEntriesById[packId] = nil
     rebuildMergedIndex()
+    bumpRevision()
     notifyDirty()
     return true
 end
@@ -324,7 +336,11 @@ function PackManager.reload()
                 if not normalized then
                     parsedByName[fname] = { ok = false, code = "SCHEMA_INVALID", reason = valErr }
                 else
-                    parsedByName[fname] = { ok = true, pack = normalized }
+                    parsedByName[fname] = {
+                        ok = true,
+                        pack = normalized,
+                        rawText = Storage.normalizeNewlines(rawText),
+                    }
                 end
             end
         end
@@ -403,6 +419,7 @@ function PackManager.reload()
                             pack = res.pack,
                             source = "file",
                             sourceId = fname,
+                            rawText = res.rawText,
                         }
                         usedSymbols = usedSymbols + delta
                     end
@@ -502,6 +519,7 @@ function PackManager.reload()
                     pack = res.pack,
                     source = "file",
                     sourceId = fname,
+                    rawText = res.rawText,
                 }
                 usedSymbols = usedSymbols + res.pack.symbolCount
             end
@@ -511,6 +529,7 @@ function PackManager.reload()
     -- Atomic commit
     fileEntriesByName = candidateFiles
     rebuildMergedIndex()
+    bumpRevision()
     notifyDirty()
     return not hadError, hadError and "one or more pack files failed validation or conflicted" or nil
 end
@@ -625,6 +644,7 @@ function PackManager.setPackEnabled(packId, enabled, opts)
     states = candidate
     statesLoadStatus = "ok"
     stateDiagnostics = {}
+    bumpRevision()
     notifyDirty()
     return true, nil
 end
@@ -667,6 +687,50 @@ function PackManager.setRegionEnabled(packId, regionId, enabled, opts)
     states = candidate
     statesLoadStatus = "ok"
     stateDiagnostics = {}
+    bumpRevision()
+    notifyDirty()
+    return true, nil
+end
+
+-- Atomic combined state update (I2): updates BOTH pack and region in a single candidate snapshot
+-- and a single Storage.saveStates() write so a failure never leaves half-committed state!
+function PackManager.setPackAndRegionEnabled(packId, packEnabled, regionId, regionEnabled, opts)
+    local canWrite, guardErr = guardStateWriteAllowed(opts)
+    if not canWrite then
+        addDiagnostic(runtimeDiagnostics, "warning", "STATES_WRITE_BLOCKED", "pack_states.json", tostring(packId), guardErr)
+        return false, guardErr
+    end
+
+    local entry = mergedById[packId]
+    if not entry then
+        return false, "unknown packId: " .. tostring(packId)
+    end
+    if not entry.pack.regionsById[regionId] then
+        return false, "unknown regionId '" .. tostring(regionId) .. "' in pack '" .. packId .. "'"
+    end
+
+    local candidate = cloneStates(states)
+    local existing = candidate[packId]
+    local keepExisting = existing ~= nil and stateMatchesEntrySource(existing, entry)
+    local regs = (keepExisting and existing.regions) or {}
+    regs[regionId] = (regionEnabled == true)
+    candidate[packId] = {
+        enabled = (packEnabled == true),
+        source = entry.source,
+        sourceId = entry.sourceId,
+        regions = regs,
+    }
+
+    local ok, err = Storage.saveStates(candidate)
+    if not ok then
+        addDiagnostic(runtimeDiagnostics, "warning", "STATES_SAVE_ERROR", "pack_states.json", packId, err)
+        return false, err
+    end
+
+    states = candidate
+    statesLoadStatus = "ok"
+    stateDiagnostics = {}
+    bumpRevision()
     notifyDirty()
     return true, nil
 end
@@ -865,6 +929,7 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
     local conflictType = "none"
     local existingFilename = nil
     local existingCount = 0
+    local existingInputChars = 0
 
     local existing = mergedById[pack.packId]
     if existing then
@@ -874,11 +939,28 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
             conflictType = "overwrite_file"
             existingFilename = existing.sourceId
             existingCount = existing.pack.symbolCount
+            existingInputChars = existing.rawText and #existing.rawText or 0
         end
     end
 
+    -- Check ALL 3 budgets upfront in preview: symbols, file count, and cumulative input chars (B4)
+    local normalizedClean = Storage.normalizeNewlines(cleanText)
     local projectedTotal = currentTotalSymbols(nil) - existingCount + pack.symbolCount
-    local overBudget = projectedTotal > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET
+    local overSymbolBudget = projectedTotal > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET
+
+    local diskFiles = Storage.listPacks()
+    local diskFileCount = diskFiles and #diskFiles or 0
+    local projectedFiles = diskFileCount + ((conflictType == "none") and 1 or 0)
+    local overFileBudget = projectedFiles > Schema.LIMITS.MAX_PACK_FILES
+
+    local currentInputChars = 0
+    for _, fEntry in pairs(fileEntriesByName) do
+        currentInputChars = currentInputChars + (fEntry.rawText and #fEntry.rawText or 0)
+    end
+    local projectedInputChars = currentInputChars - existingInputChars + #normalizedClean
+    local overInputBudget = projectedInputChars > Schema.LIMITS.MAX_TOTAL_INPUT_CHARS
+
+    local overBudget = overSymbolBudget or overFileBudget or overInputBudget
 
     return {
         ok = true,
@@ -897,29 +979,79 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
         conflictType = conflictType,
         existingFilename = existingFilename,
         overBudget = overBudget,
+        overSymbolBudget = overSymbolBudget,
+        overFileBudget = overFileBudget,
+        overInputBudget = overInputBudget,
         projectedTotal = projectedTotal,
+        projectedFiles = projectedFiles,
+        projectedInputChars = projectedInputChars,
     }
 end
 
+-- Allocate an unused filename checking ALL files on disk (including corrupted/quarantined)
+-- with case-insensitive matching for Windows + ModStorage:exists() verification (B1).
 local function chooseImportFilename(packId)
+    local diskFiles, listErr = Storage.listPacks()
+    if not diskFiles then
+        return nil, "cannot enumerate packs directory before import: " .. tostring(listErr)
+    end
+
+    local occupiedLower = {}
+    for _, f in ipairs(diskFiles) do
+        occupiedLower[f:lower()] = true
+    end
+    for f, _ in pairs(fileEntriesByName) do
+        occupiedLower[f:lower()] = true
+    end
+
+    local function isAvailable(cand)
+        if not cand or occupiedLower[cand:lower()] then
+            return false
+        end
+        local ex, exErr = Storage.packExists(cand)
+        if exErr or ex == true then
+            return false
+        end
+        return true
+    end
+
     local baseName, err = Storage.sanitizePackFilename(packId)
     if not baseName then
         return nil, err
     end
-    if not fileEntriesByName[baseName] then
+    if isAvailable(baseName) then
         return baseName, nil
     end
     for i = 2, 99 do
         local cand = Storage.sanitizePackFilename(packId, "_" .. tostring(i))
-        if cand and not fileEntriesByName[cand] then
+        if isAvailable(cand) then
             return cand, nil
         end
     end
     return nil, "could not allocate unused filename for packId '" .. tostring(packId) .. "'"
 end
 
+local function clearStateBindingIfPresent(packId)
+    if states[packId] == nil then
+        return true, nil
+    end
+    if statesLoadStatus == "io_error" or statesLoadStatus == "corrupted" then
+        return false, "state file unavailable"
+    end
+    local candidate = cloneStates(states)
+    candidate[packId] = nil
+    local ok, err = Storage.saveStates(candidate)
+    if not ok then
+        return false, err
+    end
+    states = candidate
+    statesLoadStatus = "ok"
+    bumpRevision()
+    return true, nil
+end
+
 -- Persist validated JSON to ModStorage/packs/ and reload atomically.
--- Newly imported external packs remain default-off per security contract.
+-- Newly imported external packs remain default-off per security contract (B1, B2, B4, I1).
 function PackManager.importFromJson(rawJsonText, opts)
     opts = opts or {}
     local preview = PackManager.previewJsonImport(rawJsonText, opts.isIconDefinedFn)
@@ -932,10 +1064,17 @@ function PackManager.importFromJson(rawJsonText, opts)
     if preview.conflictType == "overwrite_file" and not opts.allowOverwrite then
         return false, "packId '" .. preview.packId .. "' already exists (pass allowOverwrite=true to update)", preview
     end
-    if preview.overBudget then
+    if preview.overFileBudget then
+        return false, "importing pack exceeds max file count limit (" .. tostring(preview.projectedFiles) .. " > " .. tostring(Schema.LIMITS.MAX_PACK_FILES) .. ")", preview
+    end
+    if preview.overInputBudget then
+        return false, "importing pack exceeds cumulative input size limit (" .. tostring(preview.projectedInputChars) .. " > " .. tostring(Schema.LIMITS.MAX_TOTAL_INPUT_CHARS) .. ")", preview
+    end
+    if preview.overSymbolBudget then
         return false, "importing pack would exceed total symbol budget (" .. tostring(preview.projectedTotal) .. " > " .. tostring(Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET) .. ")", preview
     end
 
+    local isOverwrite = (preview.conflictType == "overwrite_file")
     local targetFilename = preview.existingFilename
     if not targetFilename then
         local chosen, fErr = chooseImportFilename(preview.packId)
@@ -945,20 +1084,37 @@ function PackManager.importFromJson(rawJsonText, opts)
         targetFilename = chosen
     end
 
-    local cleanText = stripLeadingBom(rawJsonText)
-    local wOk, wErr = Storage.writePack(targetFilename, cleanText)
+    local normalizedText = Storage.normalizeNewlines(stripLeadingBom(rawJsonText))
+    local wOk, wErr = Storage.writePack(targetFilename, normalizedText, { allowOverwrite = isOverwrite })
     if not wOk then
         return false, wErr, preview
     end
 
+    -- For brand-new imports (not overwrites), clear any stale prior state entry so default-off is guaranteed (I1)
+    if not isOverwrite then
+        clearStateBindingIfPresent(preview.packId)
+    end
+
     local reloadOk, reloadErr = PackManager.reload()
-    if not reloadOk and not mergedById[preview.packId] then
-        return false, reloadErr or "pack saved but failed to reload", preview
+    local activeEntry = mergedById[preview.packId]
+    local verified = activeEntry ~= nil
+        and activeEntry.source == "file"
+        and activeEntry.sourceId == targetFilename
+        and activeEntry.rawText == normalizedText
+
+    if not verified then
+        return false, "pack written to disk (" .. targetFilename .. ") but failed to activate on reload: " .. tostring(reloadErr or "verification mismatch"), preview
+    end
+    if not reloadOk then
+        -- Target pack itself activated cleanly, though another unrelated file may have diagnostics
+        -- If directory scan failed, verified would have been false on new/updated content.
     end
 
     return true, nil, preview, targetFilename
 end
 
+-- Safe file pack deletion with pre-delete disk verification, post-delete reload verification,
+-- and state binding cleanup (B3, B4, I1).
 function PackManager.deleteFilePack(packId)
     ensureStatesLoaded(false)
     local entry = mergedById[packId]
@@ -968,11 +1124,43 @@ function PackManager.deleteFilePack(packId)
     if entry.source ~= "file" then
         return false, "cannot delete non-file pack '" .. tostring(packId) .. "'"
     end
-    local delOk, delErr = Storage.deletePack(entry.sourceId)
+
+    local targetFilename = entry.sourceId
+
+    -- B3: Re-read target file from disk right before deleting to ensure it was NOT externally replaced!
+    local curRaw, readErr = Storage.readPack(targetFilename)
+    if readErr or not curRaw then
+        PackManager.reload()
+        return false, "target file '" .. targetFilename .. "' missing or unreadable; deletion cancelled and list refreshed"
+    end
+    local curNorm = Storage.normalizeNewlines(stripLeadingBom(curRaw))
+    local decoded = Json.decode(curNorm, {
+        maxDepth = Schema.LIMITS.MAX_JSON_DEPTH,
+        maxLength = Schema.LIMITS.MAX_FILE_CHARS,
+    })
+    local validated = decoded and Schema.validatePack(decoded) or nil
+    if not validated or validated.packId ~= packId or (entry.rawText and curNorm ~= entry.rawText) then
+        PackManager.reload()
+        return false, "target file '" .. targetFilename .. "' changed on disk; deletion cancelled and list refreshed"
+    end
+
+    local delOk, delErr = Storage.deletePack(targetFilename)
     if not delOk then
         return false, delErr
     end
-    PackManager.reload()
+
+    -- I1: Clear saved enablement state for deleted pack so future re-imports start default-off!
+    clearStateBindingIfPresent(packId)
+
+    -- B4: Verify reload actually removed the deleted pack from runtime index!
+    local reloadOk, reloadErr = PackManager.reload()
+    if mergedById[packId] ~= nil then
+        return false, "file deleted on disk (" .. targetFilename .. ") but runtime reload failed: " .. tostring(reloadErr or "pack still present")
+    end
+    if not reloadOk and not Storage.listPacks() then
+        return false, "file deleted on disk but directory scan failed on reload: " .. tostring(reloadErr)
+    end
+
     return true, nil
 end
 
@@ -1008,9 +1196,7 @@ function PackManager.getQuickToggleRegions(activatedInput)
     return out
 end
 
--- One-click toggle for on-map quick pins:
--- If currently active (packEnabled && regionEnabled) -> turns region off.
--- Otherwise -> ensures pack is enabled AND turns region on.
+-- One-click atomic toggle for on-map quick pins (I2: single Storage.saveStates() write!).
 function PackManager.toggleRegionQuick(packId, regionId)
     ensureStatesLoaded(false)
     local entry = mergedById[packId]
@@ -1022,14 +1208,8 @@ function PackManager.toggleRegionQuick(packId, regionId)
         local ok, err = PackManager.setRegionEnabled(packId, regionId, false)
         return ok, false, err
     end
-    if not PackManager.isPackEnabled(packId) then
-        local okP, errP = PackManager.setPackEnabled(packId, true)
-        if not okP then
-            return false, false, errP
-        end
-    end
-    local okR, errR = PackManager.setRegionEnabled(packId, regionId, true)
-    return okR, okR == true, errR
+    local ok, err = PackManager.setPackAndRegionEnabled(packId, true, regionId, true)
+    return ok, ok == true, err
 end
 
 -- Public API facade

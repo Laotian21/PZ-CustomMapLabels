@@ -206,18 +206,21 @@ local currentZoom = 12.0
 local mapAPI = {
     getSymbolsAPIv2 = function() return symAPI end,
     getZoomF = function() return currentZoom end,
-    worldToUIX = function(_, wx) return wx / 20 end,
-    worldToUIY = function(_, wy) return wy / 20 end,
+    worldToUIX = function(_, wx, wy) return wx / 20 end,
+    worldToUIY = function(_, wx, wy) return wy / 20 end,
     transitionTo = function(_, x, y, z) lastJump = { x = x, y = y, z = z } end,
 }
 
+local mapDragged = false
+local mapClosedByEsc = false
 ISWorldMap = {
     createChildren = function() end,
     initDataAndStyle = function() end,
     ShowWorldMap = function() end,
     prerender = function() end,
     render = function() end,
-    onMouseDown = function() return false end,
+    onMouseDown = function() mapDragged = true; return false end,
+    onKeyPress = function(_, key) if key == 1 then mapClosedByEsc = true end end,
     close = function() end,
 }
 
@@ -346,11 +349,11 @@ runTest("1. P2 previewJsonImport & importFromJson: missing icon attribution, ove
     -- API-owned pack CANNOT be overwritten even with allowOverwrite=true
     assertTrue(PackManager.registerPack({
         schemaVersion = 1, packId = "api_locked", name = "API",
-        regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = {} } },
+        regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
     }, "mod_a"), "register api_locked")
     local rawApiConflict = assert(Json.encode({
         schemaVersion = 1, packId = "api_locked", name = "Hijack",
-        regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = {} } },
+        regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
     }))
     local okHijack = PackManager.importFromJson(rawApiConflict, { allowOverwrite = true })
     assertFalse(okHijack, "API pack cannot be overwritten by clipboard import")
@@ -467,8 +470,304 @@ runTest("3. P2 on-map quick-toggle pins: render in zoom range, click toggles reg
     currentZoom = 18.0
     worldMap:render()
     assertEq(#worldMap._cmlQuickPinRects, 0, "quick pins hidden when zoomed in past 16.5")
+    currentZoom = 12.0
+end)
+
+-- =========================================================================
+-- Test 4: P2.1 Release-Gate Suite (B1-B4, I1-I4)
+-- =========================================================================
+
+runTest("4. P2.1 release gates: B1-B4 storage/import/delete safety, I1-I4 state/modal/de-overlap", function()
+    local Schema = require("CML_PackSchema")
+
+    -- --- B1: Windows reserved names, corrupted file & case-insensitive file NEVER overwritten silently ---
+    do
+        assertFalse(Storage.isSafePackFilename("CON.json"), "B1 CON.json rejected")
+        assertFalse(Storage.isSafePackFilename("nul.json"), "B1 nul.json rejected")
+        assertFalse(Storage.isSafePackFilename("COM1.json"), "B1 COM1.json rejected")
+        local safeCon = Storage.sanitizePackFilename("CON")
+        assertEq(safeCon, "pack_CON.json", "B1 CON sanitized safely")
+
+        -- Case-insensitive Windows-like memory backend
+        PackManager.reset()
+        local ciFiles = {
+            ["corrupt_pack.json"] = "{ corrupted json",
+            ["muldraugh_guide.json"] = assert(Json.encode(samplePackTable)),
+        }
+        local ciStates = nil
+        local function findCiKey(fname)
+            local low = fname:lower()
+            for k, _ in pairs(ciFiles) do
+                if k:lower() == low then return k end
+            end
+            return nil
+        end
+        Storage.setBackend({
+            kind = "ci_memory",
+            listPacks = function()
+                local out = {}
+                for k, _ in pairs(ciFiles) do out[#out + 1] = k end
+                return out
+            end,
+            packExists = function(f) return findCiKey(f) ~= nil end,
+            readPack = function(f) local k = findCiKey(f); return k and ciFiles[k] or nil end,
+            writePack = function(f, s) local k = findCiKey(f) or f; ciFiles[k] = s; return true end,
+            deletePack = function(f) local k = findCiKey(f); if not k then return false end; ciFiles[k] = nil; return true end,
+            readStates = function() return ciStates end,
+            writeStates = function(s) ciStates = s; return true end,
+        })
+        PackManager.reload()
+
+        -- Import valid pack whose packId matches existing CORRUPTED file -> allocates corrupt_pack_2.json, keeps corrupt_pack.json!
+        local pCorruptName = assert(Json.encode({
+            schemaVersion = 1, packId = "corrupt_pack", name = "New Valid",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local okC, errC, _, fnameC = PackManager.importFromJson(pCorruptName)
+        assertTrue(okC, "B1 import alongside corrupted file succeeds: " .. tostring(errC))
+        assertEq(fnameC, "corrupt_pack_2.json", "B1 allocated _2.json instead of overwriting corrupt_pack.json")
+        assertEq(ciFiles["corrupt_pack.json"], "{ corrupted json", "B1 original corrupted file untouched!")
+
+        -- Import packId "Muldraugh_Guide" (case collision with muldraugh_guide.json) -> allocates _2.json!
+        local pCase = assert(Json.encode({
+            schemaVersion = 1, packId = "Muldraugh_Guide", name = "Case Pack",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local okCase, errCase, _, fnameCase = PackManager.importFromJson(pCase)
+        assertTrue(okCase, "B1 case-colliding packId imports cleanly: " .. tostring(errCase))
+        assertEq(fnameCase, "Muldraugh_Guide_2.json", "B1 avoided case-insensitive overwrite of muldraugh_guide.json")
+        assertTrue(ciFiles["muldraugh_guide.json"]:find("muldraugh_guide", 1, true) ~= nil, "B1 original muldraugh_guide.json intact")
+    end
+
+    -- --- B2: CRLF, trailing newline, Chinese JSON import cleanly + truncated overwrite rolls back old file! ---
+    do
+        PackManager.reset()
+        local b2Files = {}
+        local b2States = nil
+        local truncateNextWrite = false
+        Storage.setBackend({
+            kind = "b2_memory",
+            listPacks = function()
+                local out = {}
+                for k, _ in pairs(b2Files) do out[#out + 1] = k end
+                return out
+            end,
+            readPack = function(f)
+                -- Simulate Java BufferedReader.readLine() + "\n" join!
+                local raw = b2Files[f]
+                if not raw then return nil end
+                return Storage.normalizeNewlines(raw)
+            end,
+            writePack = function(f, s)
+                if truncateNextWrite then
+                    truncateNextWrite = false
+                    b2Files[f] = s:sub(1, 10) -- Truncated write!
+                    return true
+                end
+                b2Files[f] = s
+                return true
+            end,
+            deletePack = function(f) b2Files[f] = nil; return true end,
+            readStates = function() return b2States end,
+            writeStates = function(s) b2States = s; return true end,
+        })
+
+        local crlfJson = "{\r\n  \"schemaVersion\": 1,\r\n  \"packId\": \"crlf_pack\",\r\n  \"name\": \"CRLF Pack\",\r\n  \"regions\": [{\r\n    \"id\": \"r1\",\r\n    \"name\": \"R1\",\r\n    \"scope\": {\"type\": \"vanilla\", \"modIds\": []},\r\n    \"symbols\": [{\"id\": \"s1\", \"kind\": \"text\", \"text\": \"Old Text\", \"x\": 100, \"y\": 100}]\r\n  }]\r\n}\r\n\r\n"
+        local okCrlf, errCrlf = PackManager.importFromJson(crlfJson)
+        assertTrue(okCrlf, "B2 CRLF + trailing newlines import cleanly: " .. tostring(errCrlf))
+
+        if CML_JAVA_FIXTURES and CML_JAVA_FIXTURES.RAW_CN_PACK_JSON then
+            local okCn, errCn = PackManager.importFromJson(CML_JAVA_FIXTURES.RAW_CN_PACK_JSON .. "\r\n")
+            assertTrue(okCn, "B2 raw Chinese UTF-16 JSON with CRLF imports cleanly: " .. tostring(errCn))
+        end
+
+        -- Truncated overwrite MUST fail AND restore old file content!
+        local v2Json = crlfJson:gsub("Old Text", "New V2 Text")
+        truncateNextWrite = true
+        local okTrunc = PackManager.importFromJson(v2Json, { allowOverwrite = true })
+        assertFalse(okTrunc, "B2 truncated overwrite fails")
+        assertTrue(b2Files["crlf_pack.json"]:find("Old Text", 1, true) ~= nil, "B2 old file content rolled back intact!")
+    end
+
+    -- --- B3: External replacement before delete cancels deletion & refreshes list ---
+    do
+        PackManager.reset()
+        local b3Files = {
+            ["target.json"] = assert(Json.encode({
+                schemaVersion = 1, packId = "orig_id", name = "Orig",
+                regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+            })),
+        }
+        Storage.setBackend({
+            kind = "b3_memory",
+            listPacks = function() local o = {}; for k in pairs(b3Files) do o[#o + 1] = k end; return o end,
+            readPack = function(f) return b3Files[f] end,
+            writePack = function(f, s) b3Files[f] = s; return true end,
+            deletePack = function(f) b3Files[f] = nil; return true end,
+            readStates = function() return nil end,
+            writeStates = function() return true end,
+        })
+        assertTrue(PackManager.reload(), "B3 initial load")
+
+        -- External actor replaces target.json with a different packId!
+        b3Files["target.json"] = assert(Json.encode({
+            schemaVersion = 1, packId = "replaced_id", name = "Replaced",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local okDel = PackManager.deleteFilePack("orig_id")
+        assertFalse(okDel, "B3 deletion cancelled when file changed on disk")
+        assertTrue(b3Files["target.json"] ~= nil, "B3 replaced file preserved on disk!")
+        assertTrue(PackManager.getPack("replaced_id") ~= nil, "B3 manager refreshed to show replaced_id")
+    end
+
+    -- --- B4 + I1 + I2: 65th file rejected before write, reload failure returns false, delete clears state, atomic quick toggle ---
+    do
+        PackManager.reset()
+        local b4Files = {}
+        local b4States = nil
+        local failList = false
+        local stateWrites = 0
+        local failStateWrite = false
+        Storage.setBackend({
+            kind = "b4_memory",
+            listPacks = function()
+                if failList then return nil, "disk scan error" end
+                local o = {}
+                for k in pairs(b4Files) do o[#o + 1] = k end
+                return o
+            end,
+            readPack = function(f) return b4Files[f] end,
+            writePack = function(f, s) b4Files[f] = s; return true end,
+            deletePack = function(f) b4Files[f] = nil; return true end,
+            readStates = function() return b4States end,
+            writeStates = function(s)
+                stateWrites = stateWrites + 1
+                if failStateWrite then return false, "write failed" end
+                b4States = s
+                return true
+            end,
+        })
+
+        -- Fill up to MAX_PACK_FILES (temporarily set to 2 for fast test) -> 3rd file rejected in preview BEFORE write!
+        local savedMaxFiles = Schema.LIMITS.MAX_PACK_FILES
+        Schema.LIMITS.MAX_PACK_FILES = 2
+        assertTrue(PackManager.importFromJson(assert(Json.encode({
+            schemaVersion = 1, packId = "f1", name = "F1",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))), "B4 import f1")
+        assertTrue(PackManager.importFromJson(assert(Json.encode({
+            schemaVersion = 1, packId = "f2", name = "F2",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))), "B4 import f2")
+
+        local p3 = assert(Json.encode({
+            schemaVersion = 1, packId = "f3", name = "F3",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        local prev3 = PackManager.previewJsonImport(p3)
+        assertTrue(prev3.overFileBudget and prev3.overBudget, "B4 preview flags overFileBudget upfront")
+        assertFalse(PackManager.importFromJson(p3), "B4 3rd file rejected before touching disk")
+        assertEq(b4Files["f3.json"], nil, "B4 f3.json was NEVER written to disk")
+        Schema.LIMITS.MAX_PACK_FILES = savedMaxFiles
+
+        -- I2: toggleRegionQuick does ONE atomic saveStates() call -> failure leaves BOTH pack & region false!
+        stateWrites = 0
+        failStateWrite = true
+        local okQ = PackManager.toggleRegionQuick("f1", "r1")
+        assertFalse(okQ, "I2 failed quick toggle returns false")
+        assertEq(stateWrites, 1, "I2 single atomic saveStates call")
+        assertFalse(PackManager.isPackEnabled("f1"), "I2 packEnabled stays false (no half-commit)")
+        assertFalse(PackManager.isRegionEnabled("f1", "r1"), "I2 regionEnabled stays false")
+        failStateWrite = false
+
+        -- I1: Enable f1 + r1 -> delete f1 -> re-import f1 -> MUST start disabled!
+        assertTrue(PackManager.toggleRegionQuick("f1", "r1"), "I1 enable f1 + r1")
+        assertTrue(PackManager.isPackEnabled("f1") and PackManager.isRegionEnabled("f1", "r1"), "I1 both enabled")
+        assertTrue(PackManager.deleteFilePack("f1"), "I1 delete f1")
+        assertTrue(PackManager.importFromJson(assert(Json.encode({
+            schemaVersion = 1, packId = "f1", name = "F1 Reimported",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))), "I1 re-import f1")
+        assertFalse(PackManager.isPackEnabled("f1"), "I1 re-imported f1 starts DISABLED (no stale enablement)")
+        assertFalse(PackManager.isRegionEnabled("f1", "r1"), "I1 re-imported r1 starts DISABLED")
+
+        -- B4: Delete followed by directory scan failure MUST NOT report false success!
+        local origDel = Storage.deletePack
+        Storage.setBackend({
+            kind = "b4_scan_fail",
+            listPacks = function()
+                if failList then return nil, "scan failure after delete" end
+                local o = {}; for k in pairs(b4Files) do o[#o + 1] = k end; return o
+            end,
+            readPack = function(f) return b4Files[f] end,
+            writePack = function(f, s) b4Files[f] = s; return true end,
+            deletePack = function(f) b4Files[f] = nil; failList = true; return true end,
+            readStates = function() return b4States end,
+            writeStates = function(s) b4States = s; return true end,
+        })
+        assertFalse(PackManager.deleteFilePack("f2"), "B4 delete with subsequent scan failure returns false")
+        failList = false
+        PackManager.reload()
+    end
+
+    -- --- I3 & I4: Modal blocks map drag + ESC priority + Quick-pin vertical de-overlap ---
+    do
+        PackManager.reset()
+        local uiFiles = {}
+        local uiStates = nil
+        Storage.setBackend({
+            kind = "ui_mem",
+            listPacks = function() local o = {}; for k in pairs(uiFiles) do o[#o + 1] = k end; return o end,
+            readPack = function(f) return uiFiles[f] end,
+            writePack = function(f, s) uiFiles[f] = s; return true end,
+            deletePack = function(f) uiFiles[f] = nil; return true end,
+            readStates = function() return uiStates end,
+            writeStates = function(s) uiStates = s; return true end,
+        })
+
+        -- Two packs sharing the EXACT SAME town center (10680, 9850) -> vertical de-overlap!
+        assertTrue(PackManager.registerPack({
+            schemaVersion = 1, packId = "pin_a", name = "Pin A",
+            regions = { { id = "m", name = "Muldraugh A", scope = { type = "vanilla", modIds = Json.array(), center = { x = 10680, y = 9850 } }, symbols = Json.array() } },
+        }, "a"), "I4 register pin_a")
+        assertTrue(PackManager.registerPack({
+            schemaVersion = 1, packId = "pin_b", name = "Pin B",
+            regions = { { id = "m", name = "Muldraugh B", scope = { type = "vanilla", modIds = Json.array(), center = { x = 10680, y = 9850 } }, symbols = Json.array() } },
+        }, "b"), "I4 register pin_b")
+
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        wm:render()
+        assertEq(#wm._cmlQuickPinRects, 2, "I4 both pins rendered")
+        local r1, r2 = wm._cmlQuickPinRects[1], wm._cmlQuickPinRects[2]
+        assertTrue(r2.y1 >= r1.y2, "I4 second pin vertically de-overlapped below first pin (" .. tostring(r2.y1) .. " >= " .. tostring(r1.y2) .. ")")
+
+        -- Open Manager + Import Preview modal -> clicking map MUST NOT drag, ESC closes preview -> manager -> map!
+        local win = PackManagerUI.open(wm)
+        clipboardVal = assert(Json.encode(samplePackTable))
+        win:onImportClipboard()
+        assertTrue(PackManagerUI.isPreviewModalOpen(wm), "I3 preview modal open")
+
+        mapDragged = false
+        assertTrue(wm:onMouseDown(50, 50), "I3 click outside modal consumed")
+        assertFalse(mapDragged, "I3 underlying map did NOT start dragging!")
+
+        mapClosedByEsc = false
+        wm:onKeyPress(1) -- ESC #1 closes preview modal
+        assertFalse(PackManagerUI.isPreviewModalOpen(wm), "I3 ESC #1 closed preview modal")
+        assertTrue(win:isVisible(), "I3 manager stays open after ESC #1")
+        assertFalse(mapClosedByEsc, "I3 map stayed open")
+
+        wm:onKeyPress(1) -- ESC #2 closes manager window
+        assertEq(wm._cmlPackManagerWin, nil, "I3 ESC #2 closed manager window")
+        assertFalse(mapClosedByEsc, "I3 map stayed open")
+
+        wm:onKeyPress(1) -- ESC #3 passes through to close map
+        assertTrue(mapClosedByEsc, "I3 ESC #3 closed map")
+    end
 end)
 
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P2 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P2.1 RUNTIME TESTS PASSED!")

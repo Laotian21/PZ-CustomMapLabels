@@ -1125,6 +1125,132 @@ runTest("9. P1b.3 repros: B1 suppressed snapshot survives last-tracked removal, 
     end
 end)
 
+-- =========================================================================
+-- Test 10: P1b.4 Repros (B1 Reverted Restore Keeps Snapshot, B2 Full-FP Reuse Guard, Transient isShared Throw)
+-- =========================================================================
+
+runTest("10. P1b.4 repros: B1 reverted restore retry, B2 full-FP recycled player guard, transient isShared throw", function()
+    -- --- B1: setScale() throws once during restore while revert succeeds -> next sync restores original! ---
+    do
+        activeModsList = { "\\AshenwoodmodNewB42" }
+        assertTrue(Engine.sync(ISWorldMap_instance), "B1 suppress Ashenwood")
+        activeModsList = {}
+
+        local origAddUntran = symAPI.addUntranslatedText
+        local threwOnce = false
+        symAPI.addUntranslatedText = function(self, text, layerID, x, y)
+            local s = origAddUntran(self, text, layerID, x, y)
+            if text == "Ashenwood" and not threwOnce then
+                threwOnce = true
+                s.setScale = function() error("boom setScale once") end
+            end
+            return s
+        end
+        Engine.sync(ISWorldMap_instance)
+        symAPI.addUntranslatedText = origAddUntran
+
+        assertEq(#Engine._pendingLeakedRestores, 0, "B1 reverted restore MUST NOT enqueue _pendingLeakedRestores")
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 0,
+            "B1 reverted symbol cleanly removed on failed attempt")
+
+        assertTrue(Engine.sync(ISWorldMap_instance), "B1 retry sync succeeds")
+        assertEq(countSymbols(function(s) return s:isText() and s:getUntranslatedText() == "Ashenwood" and s:getWorldX() == 11535 end), 1,
+            "B1 original Ashenwood restored cleanly on retry!")
+    end
+
+    -- --- B2: Dual-fault leaked wrapper recycled into same-pos/same-text player symbol with scale=2.5 MUST NOT be mutated! ---
+    do
+        activeModsList = { "\\AshenwoodmodNewB42" }
+        assertTrue(Engine.sync(ISWorldMap_instance), "B2 suppress Ashenwood")
+        activeModsList = {}
+
+        local origAddUntran = symAPI.addUntranslatedText
+        local origRemove = symAPI.removeSymbolByIndex
+        local leakedSym = nil
+        symAPI.addUntranslatedText = function(self, text, layerID, x, y)
+            local s = origAddUntran(self, text, layerID, x, y)
+            if text == "Ashenwood" then
+                leakedSym = s
+                s.setUserDefined = function() error("boom setUserDefined") end
+            end
+            return s
+        end
+        symAPI.removeSymbolByIndex = function(self, idx)
+            if self:getSymbolByIndex(idx) == leakedSym then
+                error("boom remove revert")
+            end
+            return origRemove(self, idx)
+        end
+        assertFalse(Engine.sync(ISWorldMap_instance), "B2 dual-fault fails")
+        symAPI.addUntranslatedText = origAddUntran
+        symAPI.removeSymbolByIndex = origRemove
+
+        -- Remove leakedSym to return wrapper to pool, then create player symbol at EXACT same pos/text/layer with scale=2.5
+        for i = symAPI:getSymbolCount() - 1, 0, -1 do
+            if symAPI:getSymbolByIndex(i) == leakedSym then
+                symAPI:removeSymbolByIndex(i)
+                break
+            end
+        end
+        local playerReused = symAPI:addUntranslatedText("Ashenwood", "text-town", 11535, 11424)
+        playerReused:setScale(2.5)
+        assertTrue(playerReused == leakedSym, "B2 verified wrapper recycled")
+        assertTrue(playerReused:isUserDefined(), "B2 player symbol starts userDefined=true")
+
+        assertTrue(Engine.sync(ISWorldMap_instance), "B2 sync runs")
+        assertTrue(playerReused:isUserDefined(), "B2 recycled player symbol stays userDefined=true!")
+        assertNear(playerReused:getScale(), 2.5, 1e-4, "B2 recycled player symbol keeps scale=2.5!")
+        -- Clean up playerReused and re-seed normal Ashenwood for next sub-test
+        for i = symAPI:getSymbolCount() - 1, 0, -1 do
+            if symAPI:getSymbolByIndex(i) == playerReused then symAPI:removeSymbolByIndex(i) end
+        end
+        local fresh = symAPI:addUntranslatedText("Ashenwood", "text-town", 11535, 11424)
+        fresh:setUserDefined(false)
+    end
+
+    -- --- Important: Transient isShared() throw during pending repair keeps record & retries cleanly ---
+    do
+        activeModsList = { "\\AshenwoodmodNewB42" }
+        assertTrue(Engine.sync(ISWorldMap_instance), "Imp suppress Ashenwood")
+        activeModsList = {}
+
+        local origAddUntran = symAPI.addUntranslatedText
+        local origRemove = symAPI.removeSymbolByIndex
+        local leakedSym = nil
+        local origSetUser = nil
+        symAPI.addUntranslatedText = function(self, text, layerID, x, y)
+            local s = origAddUntran(self, text, layerID, x, y)
+            if text == "Ashenwood" then
+                leakedSym = s
+                origSetUser = s.setUserDefined
+                s.setUserDefined = function() error("boom setUserDefined") end
+            end
+            return s
+        end
+        symAPI.removeSymbolByIndex = function(self, idx)
+            if self:getSymbolByIndex(idx) == leakedSym then error("boom remove revert") end
+            return origRemove(self, idx)
+        end
+        assertFalse(Engine.sync(ISWorldMap_instance), "Imp dual-fault fails")
+        symAPI.addUntranslatedText = origAddUntran
+        symAPI.removeSymbolByIndex = origRemove
+        leakedSym.setUserDefined = origSetUser
+
+        -- Inject transient isShared() throw on next sync -> MUST fail & keep pending record!
+        local origIsShared = leakedSym.isShared
+        leakedSym.isShared = function() error("transient isShared throw") end
+        assertFalse(Engine.sync(ISWorldMap_instance), "Imp sync returns false when isShared threw")
+        assertEq(#Engine._pendingLeakedRestores, 1, "Imp pending repair record RETAINED after isShared throw")
+        assertTrue(leakedSym:isUserDefined(), "Imp still userDefined=true before recovery")
+
+        -- Recover isShared() -> third sync repairs cleanly!
+        leakedSym.isShared = origIsShared
+        assertTrue(Engine.sync(ISWorldMap_instance), "Imp third sync succeeds")
+        assertEq(#Engine._pendingLeakedRestores, 0, "Imp pending queue cleared after repair")
+        assertFalse(leakedSym:isUserDefined(), "Imp repaired to userDefined=false cleanly!")
+    end
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P1b.3 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P1b.4 RUNTIME TESTS PASSED!")

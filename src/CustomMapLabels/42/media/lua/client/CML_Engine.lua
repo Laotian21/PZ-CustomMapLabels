@@ -365,12 +365,12 @@ local function restoreSingleSuppressedSymbol(symAPI, origProps)
     end
 
     local function buildLeakInfo()
-        local baseFp = SymbolTracker.buildBaseFingerprint(restored)
+        local fullFp, fullOk = SymbolTracker.buildFingerprint(restored)
         return {
             sym = restored,
             api = symAPI,
             origProps = origProps,
-            baseFp = baseFp,
+            fullFp = fullOk and fullFp or nil,
         }
     end
 
@@ -380,18 +380,27 @@ local function restoreSingleSuppressedSymbol(symAPI, origProps)
     end)
     if not okClear or SymbolTracker.isProtectedSymbol(restored) then
         local reverted = tryRevertAdded()
-        return false, "failed to clear userDefined on restored symbol: " .. tostring(clearErr), (reverted and nil or buildLeakInfo())
+        local leakInfo = nil
+        if not reverted then
+            leakInfo = buildLeakInfo()
+        end
+        return false, "failed to clear userDefined on restored symbol: " .. tostring(clearErr), leakInfo
     end
     local okStyle, styleErr = pcall(applySymbolProps, restored, origProps)
     if not okStyle then
         local reverted = tryRevertAdded()
-        return false, "failed to apply props on restored symbol: " .. tostring(styleErr), (reverted and nil or buildLeakInfo())
+        local leakInfo = nil
+        if not reverted then
+            leakInfo = buildLeakInfo()
+        end
+        return false, "failed to apply props on restored symbol: " .. tostring(styleErr), leakInfo
     end
     return true, nil, nil
 end
 
--- Repair any previously leaked restored original symbols once the B42 API recovers (B3).
--- Verifies exact symAPI + wrapper reference + immutable baseFingerprint + non-shared before repairing.
+-- Repair any previously leaked restored original symbols once the B42 API recovers (B2/Important).
+-- Verifies exact symAPI + wrapper reference + FULL structural fingerprint + non-shared before repairing.
+-- Distinguishes transient getter throws (keep for retry & report failure) from confirmed mismatches (drop & preserve).
 local function repairPendingLeakedRestores(symAPI)
     if #Engine._pendingLeakedRestores == 0 then
         return 0
@@ -419,20 +428,27 @@ local function repairPendingLeakedRestores(symAPI)
         if entry.api ~= symAPI then
             -- Different map API instance: stale ref cannot be repaired here
         elseif presentMap[entry.sym] then
-            local okShared, isShared = safeCall(entry.sym, "isShared")
-            local curBase, baseOk = SymbolTracker.buildBaseFingerprint(entry.sym)
-            if okShared and isShared == false and baseOk and entry.baseFp and curBase == entry.baseFp then
-                local okClear = pcall(function() entry.sym:setUserDefined(false) end)
-                local okProps = okClear and (not SymbolTracker.isProtectedSymbol(entry.sym))
-                    and pcall(applySymbolProps, entry.sym, entry.origProps)
-                if not okProps then
+            if not entry.fullFp then
+                -- Never had a reliable full fingerprint: conservatively preserve without mutating
+            else
+                local okShared, isShared = safeCall(entry.sym, "isShared")
+                local curFull, fullOk = SymbolTracker.buildFingerprint(entry.sym)
+                if (not okShared) or (not fullOk) then
+                    -- Transient getter read error: keep pending & report failure so next sync retries cleanly
                     stillPending[#stillPending + 1] = entry
                     repairFailures = repairFailures + 1
+                elseif isShared == false and curFull == entry.fullFp then
+                    local okClear = pcall(function() entry.sym:setUserDefined(false) end)
+                    local okProps = okClear and (not SymbolTracker.isProtectedSymbol(entry.sym))
+                        and pcall(applySymbolProps, entry.sym, entry.origProps)
+                    if not okProps then
+                        stillPending[#stillPending + 1] = entry
+                        repairFailures = repairFailures + 1
+                    end
                 end
+                -- Confirmed shared or full fingerprint mismatch (PooledObject recycled): drop cleanly without touching foreign symbol!
             end
-            -- If shared or baseFingerprint changed (PooledObject reused), drop cleanly without touching foreign symbol!
         elseif enumErrors > 0 then
-            -- Enumeration was incomplete: keep entry for retry
             stillPending[#stillPending + 1] = entry
             repairFailures = repairFailures + 1
         end

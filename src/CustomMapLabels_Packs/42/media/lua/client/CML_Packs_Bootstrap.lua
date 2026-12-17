@@ -10,6 +10,7 @@ local PacksOptions = require("CML_Packs_Options")
 local PackManagerUI = require("CML_PackManagerUI")
 local PackExporter = require("CML_PackExporter")
 local SelectionTool = require("CML_SelectionTool")
+local PackEditor = require("CML_PackEditor")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -226,6 +227,7 @@ function Bootstrap.installHooks()
             local result = origRender(self, ...)
             if isInGameSession() then
                 PackManagerUI.renderQuickPins(self)
+                PackEditor.renderOverlay(self)
                 SelectionTool.render(self)
             end
             return result
@@ -311,6 +313,7 @@ function Bootstrap.installHooks()
         local origClose = ISWorldMap.close
         function ISWorldMap:close(...)
             SelectionTool.closeForWorldMap(self)
+            PackEditor.closeForWorldMap(self)
             PackManagerUI.closeForWorldMap(self)
             return origClose(self, ...)
         end

@@ -72,13 +72,57 @@ Exporter.VANILLA_TOWNS = {
     { id = "dixie", labelKey = "MapLabel_Dixie", en = "Dixie", x = 11500, y = 8800 },
 }
 
--- Verified icon mod signatures (ONLY Workshop IDs verified against Steam; matched ONLY via explicit texturePath directory segments, NEVER by symbolId substring!).
+local function buildAmmSExactIds()
+    local set = {}
+    local groups = {
+        { "AmmSCar_", 15 },
+        { "AmmSFurniture_", 25 },
+        { "AmmSSign_", 14 },
+        { "AmmSTool_", 28 },
+        { "AmmSWeapon_", 13 },
+    }
+    for _, g in ipairs(groups) do
+        for i = 1, g[2] do
+            set[g[1] .. tostring(i)] = true
+        end
+    end
+    return set
+end
+
+-- Verified icon mod signatures (ONLY Workshop IDs & exact symbol sets verified against real Steam Workshop mods;
+-- NEVER guesses via loose substrings!).
 Exporter.KNOWN_ICON_MODS = {
     {
         modId = "ExtraMapSymbols",
         workshopId = "2701170568",
         name = "Extra Map Symbols",
         pathSegments = { "extramapsymbols" },
+    },
+    {
+        modId = "AMMS_Standalone",
+        workshopId = "3020323164",
+        name = "Add More Map Symbols (AMMS)",
+        pathSegments = { "addmoremapsymbols", "amms_standalone" },
+        exactSymbolIds = buildAmmSExactIds(),
+    },
+    {
+        modId = "MapSymbolsPlusDeonHand",
+        workshopId = "3399645148",
+        name = "Map Symbols Plus (Hand-drawn)",
+        pathSegments = { "mapsymbolsplus", "mapsymbolsplusdeonhand" },
+        exactSymbolIds = {
+            MAmmo1 = true, MAmmo2 = true, MAmmo3 = true, MAssault = true, MBBQ = true,
+            MBasement = true, MBottle = true, MBunker = true, MBus = true, MChicken = true,
+            MCircle = true, MCow = true, MCrossover = true, MFoodFresh = true, MFoodPreserved = true,
+            MForge = true, MForkSpoon = true, MFurnace = true, MGasStation = true, MGashelmet = true,
+            MGasmask = true, MGenerator = true, MHelmet = true, MMetalBandsaw = true, MMilitary = true,
+            MMotorcycle = true, MParking = true, MPassenger = true, MPickup = true, MPig = true,
+            MPistol = true, MPropane = true, MRV = true, MRabbit = true, MSafePin = true,
+            MSafehouse = true, MSheep = true, MShotgun = true, MSkull = true, MSniper = true,
+            MStove = true, MTrailer = true, MTruck = true, MTurkey = true, MUknownPin = true,
+            MVan = true, MWarningPin = true, MWater = true, MWaterpump = true, MWell = true,
+            MWreck = true,
+        },
     },
 }
 
@@ -868,25 +912,28 @@ function Exporter.analyzeCustomIcons(items, opts)
         end
         local matchedMod = nil
 
-        -- Strategy 1: Verified texturePath directory segment matches a known verified icon mod
-        if texPath ~= "" then
-            for _, known in ipairs(Exporter.KNOWN_ICON_MODS) do
-                local segHit = false
+        -- Strategy 1: Verified texturePath directory segment OR verified exact symbolId set of known Workshop icon mods
+        for _, known in ipairs(Exporter.KNOWN_ICON_MODS) do
+            local hit = false
+            if texPath ~= "" then
                 for _, seg in ipairs(known.pathSegments or {}) do
                     if texturePathHasSegment(texPath, seg) then
-                        segHit = true
+                        hit = true
                         break
                     end
                 end
-                if segHit then
-                    local activeRec = activeByNorm[ModIndex.normalizeModId(known.modId)]
-                    matchedMod = {
-                        modId = activeRec and activeRec.modId or known.modId,
-                        workshopId = (activeRec and activeRec.workshopId ~= "") and activeRec.workshopId or known.workshopId,
-                        name = (activeRec and activeRec.name ~= "") and activeRec.name or known.name,
-                    }
-                    break
-                end
+            end
+            if not hit and known.exactSymbolIds and known.exactSymbolIds[sid] == true then
+                hit = true
+            end
+            if hit then
+                local activeRec = activeByNorm[ModIndex.normalizeModId(known.modId)]
+                matchedMod = {
+                    modId = activeRec and activeRec.modId or known.modId,
+                    workshopId = (activeRec and activeRec.workshopId ~= "") and activeRec.workshopId or known.workshopId,
+                    name = (activeRec and activeRec.name ~= "") and activeRec.name or known.name,
+                }
+                break
             end
         end
 

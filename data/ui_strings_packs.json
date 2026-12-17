@@ -446,5 +446,137 @@
   "UI_CML_Export_ErrIncrementalOverLimit": {
     "en": "Incremental update exceeds 2000-symbol pack limit or source scan was truncated; overwrite disabled to protect existing notes.",
     "cn": "增量合并后超过 2000 符号上限或上游扫描已截断，已禁止覆写以防丢失已有标记。"
+  },
+  "UI_CML_Export_Field_ExtraIconWid": {
+    "en": "Unknown Icon Workshop ID:",
+    "cn": "未知图标工坊 ID（选填）："
+  },
+  "UI_CML_Export_ErrExtraIconWid": {
+    "en": "Unknown Icon Workshop ID must be numeric digits only (e.g. 3020323164).",
+    "cn": "未知图标工坊 ID 只能填写纯数字（例如 3020323164）。"
+  },
+  "UI_CML_Btn_EditRegion": {
+    "en": "Edit",
+    "cn": "编辑"
+  },
+  "UI_CML_Btn_Editing": {
+    "en": "Editing",
+    "cn": "编辑中"
+  },
+  "UI_CML_Edit_Btn_SaveLock": {
+    "en": "Save & Lock",
+    "cn": "保存并回锁"
+  },
+  "UI_CML_Edit_Btn_CopyJson": {
+    "en": "Copy JSON",
+    "cn": "复制 JSON"
+  },
+  "UI_CML_Edit_Btn_Discard": {
+    "en": "Discard",
+    "cn": "放弃还原"
+  },
+  "UI_CML_Edit_Btn_ConfirmDiscard": {
+    "en": "Confirm Discard?",
+    "cn": "再次点击确认放弃"
+  },
+  "UI_CML_Edit_BannerHeader": {
+    "en": "[EDIT] %1 / %2 | +%3 added  ~%4 modified  -%5 deleted",
+    "cn": "[编辑中] %1 / %2 | 新增 +%3  修改 ~%4  删除 -%5"
+  },
+  "UI_CML_Edit_BannerHint": {
+    "en": "Edit symbols inside the amber box with vanilla map tools; your pre-existing personal notes are preserved.",
+    "cn": "请用原版地图工具在琥珀色框内增删修改标记，你原有的个人笔记会自动保留不丢失。"
+  },
+  "UI_CML_Edit_ApiBannerHint": {
+    "en": "Editing built-in pack: Save & Lock will create local copy '%1' without overwriting the mod file.",
+    "cn": "正在编辑内置模组包：点击保存并回锁会另存为本地副本「%1」。"
+  },
+  "UI_CML_Edit_DiscardConfirmHint": {
+    "en": "Unsaved edits detected! Click 'Confirm Discard?' again to revert this region.",
+    "cn": "检测到未保存改动！请再次点击「再次点击确认放弃」还原原标签包。"
+  },
+  "UI_CML_Edit_StatusRowLocked": {
+    "en": "This region is unlocked for editing. Use the top edit banner to Save & Lock or Discard.",
+    "cn": "该地区正处于解锁编辑状态，请使用地图顶部编辑条执行「保存并回锁」或「放弃还原」。"
+  },
+  "UI_CML_Edit_ErrAlreadyEditing": {
+    "en": "A region is already unlocked for editing. Save & Lock or Discard it first.",
+    "cn": "当前已有地区处于解锁编辑状态，请先保存回锁或放弃还原后再操作。"
+  },
+  "UI_CML_Edit_ErrSelectionActive": {
+    "en": "Exit area selection / export modal before unlocking a region.",
+    "cn": "请先退出框选或导出窗口后再解锁地区编辑。"
+  },
+  "UI_CML_Edit_ErrNoSymApi": {
+    "en": "World map symbols API is unavailable.",
+    "cn": "当前无法访问大地图符号接口。"
+  },
+  "UI_CML_Edit_ErrApiLocalExists": {
+    "en": "Local copy '%1' already exists. Unlock and edit '%1' directly instead.",
+    "cn": "本地副本「%1」已存在，请直接解锁并编辑该本地副本。"
+  },
+  "UI_CML_Edit_ErrPreScanFailed": {
+    "en": "Could not snapshot existing personal notes (%1); unlock cancelled to protect your map.",
+    "cn": "无法安全快照当前区域个人笔记（%1），已取消解锁以防误伤原标记。"
+  },
+  "UI_CML_Edit_ErrEmptyRegion": {
+    "en": "Region must keep at least 1 symbol. Use Discard or Delete Pack instead.",
+    "cn": "地区至少需要保留 1 个符号；如需清空请点击「放弃还原」或删除标签包。"
+  },
+  "UI_CML_Edit_ErrOverLimit": {
+    "en": "Pack symbol total (%1) exceeds Schema limit (%2); remove some symbols before saving.",
+    "cn": "保存后标签包总符号数（%1）超出上限（%2），请精简后再保存。"
+  },
+  "UI_CML_Edit_ErrBasePackStale": {
+    "en": "Target pack file changed externally while editing. Copy JSON to preserve your work, then reload.",
+    "cn": "编辑期间磁盘上的原标签包已被外部改动，请先点「复制 JSON」备份后再重载。"
+  },
+  "UI_CML_Edit_SavedWithCleanupWarn": {
+    "en": "Saved %1, but %2 draft symbol cleanup warning(s) occurred (%3).",
+    "cn": "已保存 %1，但清理草稿时发生 %2 处告警（%3）。"
+  },
+  "UI_CML_Edit_ErrWrongSaveContext": {
+    "en": "This edit lock belongs to another save/character; switch back to that save to save or discard.",
+    "cn": "此编辑锁属于其他存档或角色，已拦截自动读写与清理；请切回原存档再操作。"
+  },
+  "UI_CML_Edit_ErrPersonalConflict": {
+    "en": "Blocked: %1 pre-existing personal note(s) changed/missing across reload; ownership cannot be verified safely.",
+    "cn": "已拦截：重进存档后发现 %1 条原有个人笔记发生变动或缺失，无法安全区分归属，已禁止自动覆盖或批量清理。"
+  },
+  "UI_CML_Edit_ErrUncommittedCrash": {
+    "en": "Blocked: edit drafts were not saved to this map (e.g. crash before save); use Discard to restore locked pack safely.",
+    "cn": "已拦截：检测到草稿尚未写入本存档（可能上次未保存退出），请点击「放弃还原」安全恢复原锁定包。"
+  },
+  "UI_CML_Edit_ErrOutOfBounds": {
+    "en": "Blocked: %1 draft symbol(s) were moved outside the amber edit box; move them back inside or Discard.",
+    "cn": "已拦截：有 %1 个草稿标记被拖出了琥珀色编辑框，请移回框内后再保存，或放弃还原。"
+  },
+  "UI_CML_Edit_ErrUntrackableText": {
+    "en": "Blocked: %1 unreadable/masked ('???') text symbol(s) inside edit area (e.g. Illiterate trait); cannot save safely.",
+    "cn": "已拦截：编辑区内存在 %1 条被遮罩的乱码文字（如文盲特质导致的 ???），已禁止保存以防损坏原包文字。"
+  },
+  "UI_CML_Edit_ErrLockCorrupted": {
+    "en": "Editing lock file is unavailable (%1); resolve editing_lock.json before starting a new edit session.",
+    "cn": "编辑锁文件状态异常（%1），请先排查或修复 editing_lock.json 后再解锁新地区。"
+  },
+  "UI_CML_Edit_ErrSyncFailed": {
+    "en": "Map label sync failed before spawning drafts; unlock cancelled cleanly.",
+    "cn": "投放草稿前同步只读标签失败，已安全取消解锁。"
+  },
+  "UI_CML_Edit_ErrSessionChanged": {
+    "en": "Editing lock session changed on disk; action cancelled to protect another session.",
+    "cn": "磁盘上的编辑锁会话已变更，已取消当前操作以防误清其他会话。"
+  },
+  "UI_CML_Edit_ErrDiscardPending": {
+    "en": "This edit session is pending discard/rollback cleanup; click Discard to finish cleanup instead of Save.",
+    "cn": "此编辑会话处于放弃/回滚待清理状态，请点击「放弃还原」完成清理，不可继续保存。"
+  },
+  "UI_CML_Edit_ErrSavePending": {
+    "en": "Pack already saved and pending draft cleanup; click Save & Lock to finish cleaning drafts.",
+    "cn": "标签包已写入成功并等待清理草稿，请点击「保存并回锁」完成剩余清理。"
+  },
+  "UI_CML_Edit_ErrCrossSessionDeleteConfirm": {
+    "en": "Cross-session recovery detected %1 missing symbol(s); click Save & Lock again to confirm deleting them.",
+    "cn": "跨会话恢复检测到 %1 个原标记缺失，请核对后再次点击「保存并回锁」确认删除。"
   }
 }

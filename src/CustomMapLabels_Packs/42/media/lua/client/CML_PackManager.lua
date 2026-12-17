@@ -22,6 +22,10 @@ local states = {}            -- packId -> { enabled, source, sourceId, regions =
 local statesLoadStatus = "unloaded" -- "unloaded" | "ok" | "missing" | "corrupted" | "io_error"
 local stateDiagnostics = {}
 local runtimeDiagnostics = {}
+local editingLock = nil
+local editingLockSummary = nil -- Lightweight read-only render summary (N1: avoids per-frame 2000-symbol deepCopy!)
+local editingLockLoadStatus = "unloaded" -- "unloaded" | "ok" | "missing" | "corrupted" | "io_error"
+local saveContextMatcher = nil -- Optional fn(lockSaveContext) -> bool injected by CML_PackEditor (B2)
 local stateRevision = 1      -- Monotonic counter incremented on any pack/state change for UI caching (I4)
 local lastSuccessfulScanSeq = 0 -- Monotonic counter incremented ONLY when reload() finishes a real directory scan (I3)
 
@@ -168,8 +172,222 @@ function PackManager.reset()
     statesLoadStatus = "unloaded"
     stateDiagnostics = {}
     runtimeDiagnostics = {}
+    editingLock = nil
+    editingLockSummary = nil
+    editingLockLoadStatus = "unloaded"
     lastSuccessfulScanSeq = 0
     bumpRevision()
+end
+
+local function buildLockSummary(lockObj)
+    if not lockObj then
+        return nil
+    end
+    local eb = lockObj.editBounds or {}
+    local sc = lockObj.saveContext or {}
+    return {
+        sessionId = lockObj.sessionId,
+        phase = lockObj.phase,
+        packId = lockObj.packId,
+        targetPackId = lockObj.targetPackId or lockObj.packId,
+        regionId = lockObj.regionId,
+        source = lockObj.source,
+        sourceId = lockObj.sourceId,
+        packName = deepCopy(lockObj.packName),
+        regionName = deepCopy(lockObj.regionName),
+        regionScope = deepCopy(lockObj.regionScope),
+        editBounds = { x1 = eb.x1, y1 = eb.y1, x2 = eb.x2, y2 = eb.y2 },
+        saveContext = { saveName = sc.saveName, serverKey = sc.serverKey, characterKey = sc.characterKey },
+    }
+end
+
+function PackManager.setSaveContextMatcher(fn)
+    saveContextMatcher = (type(fn) == "function") and fn or nil
+end
+
+local function isEditingLockForCurrentSave(lockObj)
+    if not lockObj then
+        return false
+    end
+    if type(saveContextMatcher) == "function" then
+        local ok, matched = pcall(saveContextMatcher, lockObj.saveContext)
+        return ok and matched == true
+    end
+    return true
+end
+
+local function reloadEditingLockFromDisk()
+    local loaded, err, kind = Storage.loadEditingLock()
+    kind = kind or (err and "corrupted" or (loaded and "ok" or "missing"))
+    if kind == "ok" then
+        editingLock = loaded
+        editingLockSummary = buildLockSummary(loaded)
+        editingLockLoadStatus = "ok"
+    elseif kind == "missing" then
+        editingLock = nil
+        editingLockSummary = nil
+        editingLockLoadStatus = "missing"
+    elseif kind == "io_error" then
+        editingLockLoadStatus = "io_error"
+        addDiagnostic(runtimeDiagnostics, "warning", "EDITING_LOCK_IO_ERROR", "editing_lock.json", "", err or "I/O error reading editing_lock.json")
+    else
+        editingLock = nil
+        editingLockSummary = nil
+        editingLockLoadStatus = "corrupted"
+        addDiagnostic(runtimeDiagnostics, "warning", "EDITING_LOCK_CORRUPTED", "editing_lock.json", "", err or "corrupted editing_lock.json")
+    end
+    return editingLock, err, editingLockLoadStatus
+end
+
+local function ensureEditingLockLoaded(forceDiskReload)
+    if forceDiskReload then
+        reloadEditingLockFromDisk()
+        return
+    end
+    if editingLockLoadStatus == "ok" or editingLockLoadStatus == "missing" then
+        return
+    end
+    if editingLockLoadStatus == "corrupted" or editingLockLoadStatus == "io_error" then
+        return
+    end
+    reloadEditingLockFromDisk()
+end
+
+-- B1: Strict disk-fresh lock read that NEVER returns a stale cached object on io_error or corrupted!
+-- Returns (lockCopyOrNil, errOrNil, statusKind)
+function PackManager.getEditingLockStrict()
+    local loaded, err, status = reloadEditingLockFromDisk()
+    if status ~= "ok" or not loaded then
+        return nil, err, status
+    end
+    return deepCopy(loaded), nil, "ok"
+end
+
+function PackManager.getEditingLock(forceDiskReload)
+    if forceDiskReload == true then
+        local loaded = PackManager.getEditingLockStrict()
+        return loaded
+    end
+    ensureEditingLockLoaded(false)
+    if editingLockLoadStatus ~= "ok" or not editingLock then
+        return nil
+    end
+    return deepCopy(editingLock)
+end
+
+-- N1: Lightweight cached summary for per-frame UI/overlay rendering (zero baselineSymbols deep copy!).
+function PackManager.getEditingLockSummary()
+    ensureEditingLockLoaded(false)
+    if not editingLockSummary then
+        return nil
+    end
+    return editingLockSummary
+end
+
+function PackManager.getEditingLockStatus(forceDiskReload)
+    ensureEditingLockLoaded(forceDiskReload == true)
+    return editingLockLoadStatus
+end
+
+function PackManager.isRegionEditing(packId, regionId)
+    ensureEditingLockLoaded(false)
+    return editingLock ~= nil
+        and editingLock.packId == packId
+        and editingLock.regionId == regionId
+end
+
+function PackManager.isPackEditing(packId)
+    ensureEditingLockLoaded(false)
+    return editingLock ~= nil and (editingLock.packId == packId or editingLock.targetPackId == packId)
+end
+
+-- B3: Acquire a brand-new editing lock ONLY after re-reading disk and confirming no active/corrupted/unreadable lock exists!
+function PackManager.acquireEditingLock(lockObj)
+    if type(lockObj) ~= "table" or type(lockObj.sessionId) ~= "string" or lockObj.sessionId == "" then
+        return false, "editingLock must be a table with non-empty sessionId"
+    end
+    local curLock, curErr, status = reloadEditingLockFromDisk()
+    if status == "io_error" then
+        return false, "cannot acquire editing lock while editing_lock.json read failed (io_error): " .. tostring(curErr)
+    end
+    if status == "corrupted" then
+        return false, "cannot acquire editing lock while editing_lock.json is corrupted; resolve or reset corrupted lock first"
+    end
+    if status == "ok" and curLock ~= nil then
+        return false, "another editing lock is already active on disk (" .. tostring(curLock.packId) .. "/" .. tostring(curLock.regionId) .. ")"
+    end
+    local copy = deepCopy(lockObj)
+    local ok, err = Storage.saveEditingLock(copy)
+    if not ok then
+        return false, err
+    end
+    editingLock = copy
+    editingLockSummary = buildLockSummary(copy)
+    editingLockLoadStatus = "ok"
+    bumpRevision()
+    notifyDirty()
+    return true, nil
+end
+
+-- B3: Update an existing lock ONLY if disk still holds the exact same sessionId!
+function PackManager.updateEditingLock(expectedSessionId, updatedLockObj)
+    if type(expectedSessionId) ~= "string" or expectedSessionId == "" then
+        return false, "expectedSessionId is required to update editing lock"
+    end
+    if type(updatedLockObj) ~= "table" or updatedLockObj.sessionId ~= expectedSessionId then
+        return false, "updated editingLock sessionId mismatch"
+    end
+    local curLock, curErr, status = reloadEditingLockFromDisk()
+    if status ~= "ok" or not curLock then
+        return false, "cannot update editing lock (disk status=" .. tostring(status) .. "): " .. tostring(curErr)
+    end
+    if curLock.sessionId ~= expectedSessionId then
+        return false, "editing lock ownership changed on disk; update rejected"
+    end
+    local copy = deepCopy(updatedLockObj)
+    local ok, err = Storage.saveEditingLock(copy)
+    if not ok then
+        return false, err
+    end
+    editingLock = copy
+    editingLockSummary = buildLockSummary(copy)
+    editingLockLoadStatus = "ok"
+    bumpRevision()
+    notifyDirty()
+    return true, nil
+end
+
+-- Backward-compatible alias routed strictly through acquire/update ownership checks.
+function PackManager.setEditingLock(lockObj)
+    return PackManager.acquireEditingLock(lockObj)
+end
+
+-- B3: Clear editing lock ONLY after verifying disk ownership (or explicit forceResetCorrupted recovery).
+function PackManager.clearEditingLock(expectedSessionId, opts)
+    opts = opts or {}
+    local curLock, curErr, status = reloadEditingLockFromDisk()
+    if status == "io_error" then
+        return false, "cannot clear editing lock while editing_lock.json read failed (io_error): " .. tostring(curErr)
+    end
+    if status == "corrupted" then
+        if opts.forceResetCorrupted ~= true then
+            return false, "refusing to silently clear corrupted editing_lock.json (pass forceResetCorrupted=true for recovery)"
+        end
+    elseif status == "ok" and curLock ~= nil then
+        if type(expectedSessionId) ~= "string" or expectedSessionId == "" or curLock.sessionId ~= expectedSessionId then
+            return false, "cannot clear editing lock owned by another session"
+        end
+    end
+    local ok, err = Storage.saveEditingLock(nil)
+    if not ok then
+        return false, err
+    end
+    editingLock = nil
+    editingLockSummary = nil
+    editingLockLoadStatus = "missing"
+    bumpRevision()
+    notifyDirty()
+    return true, nil
 end
 
 function PackManager.getStatesLoadStatus()
@@ -266,8 +484,9 @@ end
 --   Phase 2c: Admit non-conflicting newcomers within total symbol budget; quarantine colliding newcomers (no alphabetical hijack!).
 function PackManager.reload()
     runtimeDiagnostics = {}
-    -- Retry reading pack_states.json if a previous load hit a transient I/O error (I2)
+    -- Retry reading pack_states.json and editing_lock.json if a previous load hit a transient I/O error (I2)
     ensureStatesLoaded(true)
+    ensureEditingLockLoaded(true)
 
     local filenames, listErr = Storage.listPacks()
     if not filenames then
@@ -755,6 +974,7 @@ end
 -- Internal zero-copy read-only collector for CML_Engine (P1b).
 function PackManager._collectActiveSymbolsInternal(activatedInput)
     ensureStatesLoaded()
+    ensureEditingLockLoaded(false)
     local index = ModIndex.ensureIndex(activatedInput)
     local active = {}
 
@@ -764,7 +984,11 @@ function PackManager._collectActiveSymbolsInternal(activatedInput)
             local entry = mergedById[pid]
             if entry then
                 for _, region in ipairs(entry.pack.regions) do
-                    if PackManager.isRegionEnabled(pid, region.id) and isScopeActive(region.scope, index) then
+                    local isEditingThis = (editingLock ~= nil
+                        and editingLock.packId == pid
+                        and editingLock.regionId == region.id
+                        and isEditingLockForCurrentSave(editingLock))
+                    if (not isEditingThis) and PackManager.isRegionEnabled(pid, region.id) and isScopeActive(region.scope, index) then
                         for _, sym in ipairs(region.symbols) do
                             active[#active + 1] = {
                                 packId = pid,
@@ -1090,6 +1314,27 @@ function PackManager.importFromJson(rawJsonText, opts)
     if preview.conflictType == "overwrite_file" and not opts.allowOverwrite then
         return false, "packId '" .. preview.packId .. "' already exists (pass allowOverwrite=true to update)", preview
     end
+    -- B1 + B3: Re-read disk editing lock right before import/overwrite.
+    -- 1) If caller passes opts.editingSessionId, REQUIRE the matching lock to exist on disk (status=="ok")!
+    -- 2) If a lock exists for preview.packId, block all external imports without the matching editingSessionId!
+    local diskLock, lockErr, lockStatus = reloadEditingLockFromDisk()
+    if opts.editingSessionId ~= nil then
+        if lockStatus ~= "ok" or not diskLock then
+            return false, "editing lock missing or unreadable (" .. tostring(lockStatus) .. ": " .. tostring(lockErr) .. "); save cancelled", preview
+        end
+        if diskLock.sessionId ~= opts.editingSessionId
+            or (diskLock.packId ~= preview.packId and diskLock.targetPackId ~= preview.packId)
+        then
+            return false, "editing lock ownership mismatch on disk; save cancelled", preview
+        end
+    else
+        if preview.conflictType == "overwrite_file" and (lockStatus == "corrupted" or lockStatus == "io_error") then
+            return false, "cannot overwrite pack while editing_lock.json is " .. tostring(lockStatus), preview
+        end
+        if diskLock ~= nil and (diskLock.packId == preview.packId or diskLock.targetPackId == preview.packId) then
+            return false, "pack '" .. tostring(preview.packId) .. "' is currently locked for in-place editing; save or discard the edit session first", preview
+        end
+    end
     if preview.overFileBudget then
         return false, "importing pack exceeds max file count limit (" .. tostring(preview.projectedFiles) .. " > " .. tostring(Schema.LIMITS.MAX_PACK_FILES) .. ")", preview
     end
@@ -1180,6 +1425,13 @@ end
 -- and mandatory state binding cleanup (B2, B3, B4, I3).
 function PackManager.deleteFilePack(packId)
     ensureStatesLoaded(false)
+    local diskLock, _, lockStatus = reloadEditingLockFromDisk()
+    if lockStatus == "corrupted" or lockStatus == "io_error" then
+        return false, "cannot delete pack while editing_lock.json is " .. tostring(lockStatus)
+    end
+    if diskLock ~= nil and (diskLock.packId == packId or diskLock.targetPackId == packId) then
+        return false, "cannot delete pack '" .. tostring(packId) .. "' while a region is unlocked for editing"
+    end
     local entry = mergedById[packId]
     if not entry then
         return false, "unknown packId: " .. tostring(packId)
@@ -1239,6 +1491,7 @@ end
 -- Returns regions that have a world center point and match active mods (for on-map quick-toggle pins).
 function PackManager.getQuickToggleRegions(activatedInput)
     ensureStatesLoaded(false)
+    ensureEditingLockLoaded(false)
     local index = ModIndex.ensureIndex(activatedInput)
     local out = {}
 
@@ -1250,6 +1503,7 @@ function PackManager.getQuickToggleRegions(activatedInput)
             for _, reg in ipairs(entry.pack.regions) do
                 if reg.scope and reg.scope.center and isScopeActive(reg.scope, index) then
                     local rEnabled = PackManager.isRegionEnabled(pid, reg.id)
+                    local isEditingThis = (editingLock ~= nil and editingLock.packId == pid and editingLock.regionId == reg.id)
                     out[#out + 1] = {
                         packId = pid,
                         regionId = reg.id,
@@ -1259,6 +1513,7 @@ function PackManager.getQuickToggleRegions(activatedInput)
                         packEnabled = pEnabled,
                         regionEnabled = rEnabled,
                         active = pEnabled and rEnabled,
+                        editing = isEditingThis,
                         symbolCount = reg.symbolCount,
                     }
                 end

@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""
+Sync in-game drafted mod map big labels into data/mods.json and rebuild all generated files.
+
+Reads drafts written by CustomMapLabels' in-game Author Workbench:
+  - %USERPROFILE%/Zomboid/mod_storage/custommaplabels/draft_mod_labels.json (B42 ModStorage)
+  - %USERPROFILE%/Zomboid/Lua/CustomMapLabels/draft_mod_labels.json (legacy fallback)
+
+Merges safely into data/mods.json, runs tools/validate.py and tools/build.py,
+archives processed drafts under tools/.draft_archive/, and clears the draft queue
+idempotently so re-running never duplicates entries.
+
+Strictly kept under tools/ (NEVER inside src/ so it is never uploaded to Steam Workshop).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DATA_MODS_PATH = REPO_ROOT / "data" / "mods.json"
+VALIDATE_SCRIPT = REPO_ROOT / "tools" / "validate.py"
+BUILD_SCRIPT = REPO_ROOT / "tools" / "build.py"
+ARCHIVE_DIR = REPO_ROOT / "tools" / ".draft_archive"
+
+
+def normalize_mod_id(mod_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", mod_id or "").lower()
+
+
+def default_draft_paths() -> list[Path]:
+    home = Path.home()
+    return [
+        home / "Zomboid" / "mod_storage" / "custommaplabels" / "drafts",
+        home / "Zomboid" / "mod_storage" / "custommaplabels" / "draft_mod_labels.json",
+        home / "Zomboid" / "Lua" / "CustomMapLabels" / "draft_mod_labels.json",
+    ]
+
+
+def collect_draft_sources(draft_paths: list[Path]) -> list[tuple[Path, bool]]:
+    """Returns list of (file_path, is_independent_batch_file)."""
+    sources: list[tuple[Path, bool]] = []
+    for p in draft_paths:
+        if p.is_dir():
+            for child in sorted(p.glob("draft_*.json")):
+                if child.is_file():
+                    sources.append((child, True))
+        elif p.exists() and p.is_file():
+            sources.append((p, False))
+    return sources
+
+
+def parse_draft_file(path: Path) -> list[dict[str, Any]]:
+    raw = path.read_text(encoding="utf-8-sig").strip()
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [x for x in parsed if isinstance(x, dict)]
+        if isinstance(parsed, dict):
+            if isinstance(parsed.get("drafts"), list):
+                return [x for x in parsed["drafts"] if isinstance(x, dict)]
+            return [parsed]
+    except json.JSONDecodeError:
+        # Fallback: JSON Lines
+        records: list[dict[str, Any]] = []
+        for line in raw.splitlines():
+            t = line.strip().rstrip(",")
+            if t.startswith("{") and t.endswith("}"):
+                obj = json.loads(t)
+                if isinstance(obj, dict):
+                    records.append(obj)
+        if records:
+            return records
+        raise
+    return []
+
+
+def normalize_draft_record(rec: dict[str, Any]) -> dict[str, Any]:
+    logical_id = str(rec.get("id", "")).strip()
+    if not logical_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", logical_id):
+        raise ValueError(f"Invalid draft logical id: {logical_id!r}")
+
+    raw_mod_ids = rec.get("modIds")
+    if isinstance(raw_mod_ids, str):
+        raw_mod_ids = [raw_mod_ids]
+    if not isinstance(raw_mod_ids, list):
+        raise ValueError(f"Draft '{logical_id}' missing modIds list")
+    mod_ids = []
+    for mid in raw_mod_ids:
+        clean = str(mid).strip().lstrip("\\")
+        if clean and clean not in mod_ids:
+            mod_ids.append(clean)
+    if not mod_ids:
+        raise ValueError(f"Draft '{logical_id}' has empty modIds")
+
+    workshop_id = str(rec.get("workshopId", "") or "").strip()
+    if workshop_id and not re.fullmatch(r"[0-9]+", workshop_id):
+        raise ValueError(f"Draft '{logical_id}' has non-numeric workshopId: {workshop_id!r}")
+
+    lbl = rec.get("label")
+    if not isinstance(lbl, dict):
+        raise ValueError(f"Draft '{logical_id}' missing label object")
+
+    key = str(lbl.get("key", "")).strip()
+    if not key.startswith("MapLabel_"):
+        key = "MapLabel_" + key
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", key):
+        raise ValueError(f"Draft '{logical_id}' has invalid label key: {key!r}")
+
+    x = int(round(float(lbl["x"])))
+    y = int(round(float(lbl["y"])))
+    tpl_type = str(lbl.get("type", "Town")).strip() or "Town"
+    scale = float(lbl.get("scale", 3.0))
+    if scale <= 0 or scale > 50:
+        raise ValueError(f"Draft '{logical_id}' has invalid scale: {scale!r}")
+
+    text_obj = lbl.get("text") or {}
+    text_en = str(text_obj.get("en", "") or "").strip()
+    text_cn = str(text_obj.get("cn", "") or "").strip()
+    if not text_en and not text_cn:
+        raise ValueError(f"Draft '{logical_id}' label '{key}' has empty en/cn text")
+    if not text_en:
+        text_en = text_cn
+    if not text_cn:
+        text_cn = text_en
+
+    name_obj = rec.get("name") or {}
+    name_en = str(name_obj.get("en", "") or "").strip() or text_en
+    name_cn = str(name_obj.get("cn", "") or "").strip() or text_cn
+
+    clean_label: dict[str, Any] = {
+        "key": key,
+        "x": x,
+        "y": y,
+        "type": tpl_type,
+        "scale": round(scale, 4),
+        "text": {"en": text_en, "cn": text_cn},
+    }
+
+    return {
+        "id": logical_id,
+        "name": {"en": name_en, "cn": name_cn},
+        "workshopId": workshop_id,
+        "modIds": mod_ids,
+        "label": clean_label,
+    }
+
+
+def merge_drafts_into_mods(
+    mods: list[dict[str, Any]], drafts: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    merged = json.loads(json.dumps(mods, ensure_ascii=False))
+    stats = {
+        "mods_added": 0,
+        "mods_updated": 0,
+        "labels_added": 0,
+        "labels_updated": 0,
+    }
+
+    for raw_rec in drafts:
+        rec = normalize_draft_record(raw_rec)
+        target_mod = None
+
+        # Match by logical id -> normalized modId -> non-empty workshopId
+        for entry in merged:
+            if entry.get("id") == rec["id"]:
+                target_mod = entry
+                break
+        if target_mod is None:
+            rec_norms = {normalize_mod_id(m) for m in rec["modIds"]}
+            for entry in merged:
+                ent_norms = {normalize_mod_id(m) for m in entry.get("modIds", [])}
+                if rec_norms & ent_norms:
+                    target_mod = entry
+                    break
+        if target_mod is None and rec["workshopId"]:
+            # I4: Only match by workshopId when it uniquely identifies ONE logical mod entry!
+            wid_matches = [
+                entry for entry in merged if entry.get("workshopId") == rec["workshopId"]
+            ]
+            if len(wid_matches) == 1:
+                target_mod = wid_matches[0]
+
+        if target_mod is None:
+            new_entry: dict[str, Any] = {
+                "id": rec["id"],
+                "name": rec["name"],
+                "workshopId": rec["workshopId"],
+                "modIds": rec["modIds"],
+                "labels": [rec["label"]],
+            }
+            merged.append(new_entry)
+            stats["mods_added"] += 1
+            stats["labels_added"] += 1
+        else:
+            stats["mods_updated"] += 1
+            existing_mod_ids = target_mod.setdefault("modIds", [])
+            existing_norms = {normalize_mod_id(m) for m in existing_mod_ids}
+            for mid in rec["modIds"]:
+                if normalize_mod_id(mid) not in existing_norms:
+                    existing_mod_ids.append(mid)
+                    existing_norms.add(normalize_mod_id(mid))
+
+            if rec["workshopId"] and not target_mod.get("workshopId"):
+                target_mod["workshopId"] = rec["workshopId"]
+
+            labels = target_mod.setdefault("labels", [])
+            updated_label = False
+            for idx, existing_lbl in enumerate(labels):
+                if existing_lbl.get("key") == rec["label"]["key"]:
+                    # I4: Field-level update preserves existing custom styles (rotation, anchor, color, zoom, etc.)!
+                    merged_lbl = dict(existing_lbl)
+                    for field_key in ("key", "x", "y", "type", "scale", "text"):
+                        merged_lbl[field_key] = rec["label"][field_key]
+                    labels[idx] = merged_lbl
+                    stats["labels_updated"] += 1
+                    updated_label = True
+                    break
+            if not updated_label:
+                labels.append(rec["label"])
+                stats["labels_added"] += 1
+
+    return merged, stats
+
+
+def run_repo_tool(script_path: Path) -> None:
+    proc = subprocess.run(
+        [sys.executable, str(script_path)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+    )
+    if proc.stdout:
+        print(proc.stdout.rstrip())
+    if proc.returncode != 0:
+        if proc.stderr:
+            print(proc.stderr.rstrip(), file=sys.stderr)
+        raise RuntimeError(f"{script_path.name} failed with exit code {proc.returncode}")
+
+
+def sync_once(
+    draft_paths: list[Path],
+    mods_path: Path = DATA_MODS_PATH,
+    archive_dir: Path = ARCHIVE_DIR,
+    run_build: bool = True,
+    dry_run: bool = False,
+) -> dict[str, int] | None:
+    found_drafts: list[tuple[Path, bool, list[dict[str, Any]]]] = []
+    for p, is_independent in collect_draft_sources(draft_paths):
+        recs = parse_draft_file(p)
+        if recs:
+            found_drafts.append((p, is_independent, recs))
+
+    if not found_drafts:
+        return None
+
+    all_recs = [r for _, _, recs in found_drafts for r in recs]
+    original_mods_text = mods_path.read_text(encoding="utf-8")
+    original_mods = json.loads(original_mods_text)
+    merged_mods, stats = merge_drafts_into_mods(original_mods, all_recs)
+
+    if dry_run:
+        print(f"[DRY-RUN] Would merge {len(all_recs)} draft(s): {stats}")
+        return stats
+
+    new_mods_text = json.dumps(merged_mods, ensure_ascii=False, indent=2) + "\n"
+    mods_path.write_text(new_mods_text, encoding="utf-8")
+
+    if run_build:
+        try:
+            run_repo_tool(VALIDATE_SCRIPT)
+            run_repo_tool(BUILD_SCRIPT)
+        except Exception:
+            # Roll back data/mods.json cleanly if validate/build fails!
+            mods_path.write_text(original_mods_text, encoding="utf-8")
+            raise
+
+    # Archive processed drafts & retire source files safely (I4):
+    #   * Independent per-draft files (drafts/draft_*.json): atomically moved into archive_dir (ZERO race window!).
+    #   * Legacy single-file queue: re-reads and trims ONLY the processed prefix, preserving any concurrent tail!
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    archive_file = archive_dir / f"drafts_{ts}.json"
+    archive_file.write_text(
+        json.dumps(all_recs, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    for src_path, is_independent, processed_recs in found_drafts:
+        if is_independent:
+            dest = archive_dir / f"{ts}_{src_path.name}"
+            shutil.move(str(src_path), str(dest))
+            continue
+
+        try:
+            current_recs = parse_draft_file(src_path) if src_path.exists() else []
+        except Exception as exc:
+            print(
+                f"[WARN] Could not re-read {src_path} after build ({exc}); preserving file untouched.",
+                file=sys.stderr,
+            )
+            continue
+
+        n_proc = len(processed_recs)
+        if len(current_recs) >= n_proc and current_recs[:n_proc] == processed_recs:
+            remaining = current_recs[n_proc:]
+            if remaining:
+                lines = [json.dumps(r, ensure_ascii=True, separators=(",", ":")) for r in remaining]
+                src_path.write_text("[\n  " + ",\n  ".join(lines) + "\n]\n", encoding="utf-8")
+                print(f"[INFO] Preserved {len(remaining)} newly appended draft(s) in {src_path} for next sync.")
+            else:
+                src_path.write_text("[]\n", encoding="utf-8")
+        else:
+            print(
+                f"[WARN] {src_path} changed concurrently during build; preserving file untouched for idempotent retry.",
+                file=sys.stderr,
+            )
+
+    print(
+        f"[OK] Synced {len(all_recs)} draft(s): "
+        f"+{stats['mods_added']} new mod(s), ~{stats['mods_updated']} updated mod(s), "
+        f"+{stats['labels_added']} new label(s), ~{stats['labels_updated']} updated label(s)."
+    )
+    print(f"[OK] Archived drafts to {archive_file}")
+    return stats
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Sync in-game CML mod map label drafts into data/mods.json and rebuild."
+    )
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=None,
+        help="Explicit path to draft_mod_labels.json (overrides default Zomboid mod_storage lookup).",
+    )
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="Continuously watch draft_mod_labels.json and auto-sync & build whenever new drafts arrive.",
+    )
+    parser.add_argument(
+        "--interval",
+        type=float,
+        default=2.0,
+        help="Polling interval in seconds for --watch mode (default: 2.0).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview changes without writing data/mods.json or clearing drafts.",
+    )
+    args = parser.parse_args()
+
+    paths = [args.input] if args.input else default_draft_paths()
+
+    if not args.watch:
+        res = sync_once(paths, dry_run=args.dry_run)
+        if res is None:
+            print("[INFO] No pending drafts found in:")
+            for p in paths:
+                print(f"  - {p}")
+        return 0
+
+    print("[WATCH] Watching for in-game CML mod label drafts (Ctrl+C to stop):")
+    for p in paths:
+        print(f"  - {p}")
+    try:
+        while True:
+            try:
+                sync_once(paths, dry_run=args.dry_run)
+            except Exception as exc:
+                print(f"[ERROR] Sync failed (drafts preserved for retry): {exc}", file=sys.stderr)
+            time.sleep(max(0.5, args.interval))
+    except KeyboardInterrupt:
+        print("\n[WATCH] Stopped.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -14,18 +14,23 @@ local Storage = {}
 
 Storage.MOD_STORAGE_PACKS_DIR = "packs"
 Storage.MOD_STORAGE_STATES_FILE = "pack_states.json"
+Storage.MOD_STORAGE_EDITING_LOCK_FILE = "editing_lock.json"
 
 Storage.LEGACY_PACKS_DIR = "CustomMapLabels_Packs/packs"
 Storage.LEGACY_STATES_FILE = "CustomMapLabels_Packs/pack_states.json"
+Storage.LEGACY_EDITING_LOCK_FILE = "CustomMapLabels_Packs/editing_lock.json"
 
 local customBackend = nil
+local customEditingLockRaw = nil
 
 function Storage.setBackend(backend)
     customBackend = backend
+    customEditingLockRaw = nil
 end
 
 function Storage.resetBackend()
     customBackend = nil
+    customEditingLockRaw = nil
 end
 
 local WIN_RESERVED_STEMS = {
@@ -776,6 +781,515 @@ function Storage.saveStates(states)
         end
         if type(getFileReader) == "function" then
             return verifyStatesReadBack(encoded)
+        end
+        return true, nil
+    end
+
+    return false, "no file writer API available"
+end
+
+-- =========================================================================
+-- P3.5b: Dedicated Editing Lock Persistence (editing_lock.json)
+-- Kept separate from pack_states.json so large region baselines never bloat
+-- toggle states and existing pack_states.json parsers stay 100% compatible.
+-- =========================================================================
+
+local function readEditingLockRaw()
+    local maxChars = Schema.LIMITS.MAX_FILE_CHARS * 2
+    if customBackend then
+        if type(customBackend.readEditingLock) == "function" then
+            local ok, content, err = pcall(customBackend.readEditingLock)
+            if not ok then
+                return nil, "readEditingLock failed: " .. tostring(content)
+            end
+            return content, err
+        end
+        return customEditingLockRaw, nil
+    end
+
+    local ms = resolveModStorage()
+    if ms and ms.reader then
+        local knownToExist = false
+        if ms.exists then
+            local okEx, exists = pcall(function() return ms:exists(Storage.MOD_STORAGE_EDITING_LOCK_FILE) end)
+            if not okEx then
+                return nil, "ModStorage:exists(editing_lock) failed: " .. tostring(exists)
+            end
+            if not exists then
+                return nil, nil
+            end
+            knownToExist = true
+        end
+        local ok, reader = pcall(function()
+            return ms:reader(Storage.MOD_STORAGE_EDITING_LOCK_FILE)
+        end)
+        if not ok then
+            return nil, "ModStorage:reader(editing_lock) failed: " .. tostring(reader)
+        end
+        if not reader then
+            if knownToExist then
+                return nil, "ModStorage:reader(editing_lock) returned nil for existing file (IOException)"
+            end
+            return nil, nil
+        end
+        return readAllFromReader(reader, maxChars)
+    end
+
+    if type(getFileReader) == "function" then
+        local ok, reader = pcall(getFileReader, Storage.LEGACY_EDITING_LOCK_FILE, false)
+        if not ok then
+            return nil, "getFileReader(editing_lock) failed: " .. tostring(reader)
+        end
+        if not reader then
+            return nil, nil
+        end
+        return readAllFromReader(reader, maxChars)
+    end
+
+    return nil, nil
+end
+
+local function isEmptyJsonObject(tbl)
+    if type(tbl) ~= "table" or tbl == Json.null then
+        return true
+    end
+    for _ in pairs(tbl) do
+        return false
+    end
+    return true
+end
+
+local VALID_EDIT_PHASES = {
+    PREPARING = true,
+    EDITING = true,
+    SAVE_CLEANUP_PENDING = true,
+    DISCARD_CLEANUP_PENDING = true,
+    ROLLBACK_CLEANUP_PENDING = true,
+}
+
+local CLEANUP_PENDING_PHASES = {
+    SAVE_CLEANUP_PENDING = true,
+    DISCARD_CLEANUP_PENDING = true,
+    ROLLBACK_CLEANUP_PENDING = true,
+}
+
+local function isFiniteNum(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function validateEditingSymbolElement(s, label)
+    if type(s) ~= "table" or s == Json.null or Json.getContainerType(s) == "array" then
+        return false, label .. " must be an object"
+    end
+    if s.kind ~= "text" and s.kind ~= "texture" then
+        return false, label .. " has invalid kind"
+    end
+    if not isFiniteNum(s.x) or not isFiniteNum(s.y) then
+        return false, label .. " has invalid coordinates"
+    end
+    if s.scale ~= nil and (not isFiniteNum(s.scale) or s.scale <= 0 or s.scale > 50) then
+        return false, label .. " has invalid scale"
+    end
+    if s.kind == "text" then
+        if type(s.text) ~= "string" or s.text == "" then
+            return false, label .. " missing non-empty text"
+        end
+    else
+        if type(s.symbolId) ~= "string" or s.symbolId == "" then
+            return false, label .. " missing non-empty symbolId"
+        end
+    end
+    return true, nil
+end
+
+local function validateEditingSymbolArray(arr, name)
+    if type(arr) ~= "table" or arr == Json.null or Json.getContainerType(arr) == "object" then
+        return false, "editing_lock missing " .. name .. " array"
+    end
+    local count = 0
+    for k, v in pairs(arr) do
+        if type(k) ~= "number" or k < 1 or math.floor(k) ~= k then
+            return false, "editing_lock " .. name .. " must be a dense array"
+        end
+        count = count + 1
+    end
+    if count ~= #arr then
+        return false, "editing_lock " .. name .. " contains holes"
+    end
+    for i = 1, #arr do
+        local okEl, elErr = validateEditingSymbolElement(arr[i], name .. "[" .. tostring(i) .. "]")
+        if not okEl then
+            return false, elErr
+        end
+    end
+    return true, nil
+end
+
+local function validateFpsObject(tbl, name)
+    if type(tbl) ~= "table" or tbl == Json.null or Json.getContainerType(tbl) == "array" then
+        return false, "editing_lock missing valid " .. name .. " object"
+    end
+    for k, v in pairs(tbl) do
+        -- B4: counts MUST be positive integers (>= 1); count 0 is corrupted!
+        if type(k) ~= "string" or k == "" or type(v) ~= "number" or v < 1 or math.floor(v) ~= v then
+            return false, "editing_lock has invalid " .. name .. " entry"
+        end
+    end
+    return true, nil
+end
+
+local function validateEditingLockShape(decoded)
+    if type(decoded) ~= "table" or decoded == Json.null or Json.getContainerType(decoded) == "array" then
+        return nil, "editing_lock root must be a JSON object"
+    end
+    if isEmptyJsonObject(decoded) then
+        return nil, nil -- Cleared lock
+    end
+    if type(decoded.sessionId) ~= "string" or decoded.sessionId == "" then
+        return nil, "editing_lock missing valid sessionId"
+    end
+    if type(decoded.phase) ~= "string" or not VALID_EDIT_PHASES[decoded.phase] then
+        return nil, "editing_lock missing valid phase"
+    end
+    if type(decoded.saveContext) ~= "table" or decoded.saveContext == Json.null
+        or Json.getContainerType(decoded.saveContext) == "array"
+        or type(decoded.saveContext.saveName) ~= "string"
+        or type(decoded.saveContext.serverKey) ~= "string"
+        or type(decoded.saveContext.characterKey) ~= "string"
+    then
+        return nil, "editing_lock missing valid saveContext"
+    end
+    if type(decoded.packId) ~= "string" or decoded.packId == "" then
+        return nil, "editing_lock missing valid packId"
+    end
+    if type(decoded.targetPackId) ~= "string" or decoded.targetPackId == "" then
+        return nil, "editing_lock missing valid targetPackId"
+    end
+    if type(decoded.regionId) ~= "string" or decoded.regionId == "" then
+        return nil, "editing_lock missing valid regionId"
+    end
+    if decoded.source ~= "file" and decoded.source ~= "api" then
+        return nil, "editing_lock invalid source"
+    end
+    if decoded.source == "file" then
+        if type(decoded.sourceId) ~= "string" or decoded.sourceId == "" then
+            return nil, "editing_lock file source missing sourceId"
+        end
+        if type(decoded.rawSnapshot) ~= "string" or decoded.rawSnapshot == "" then
+            return nil, "editing_lock file source missing rawSnapshot"
+        end
+    end
+    if type(decoded.editBounds) ~= "table" or decoded.editBounds == Json.null
+        or not isFiniteNum(decoded.editBounds.x1)
+        or not isFiniteNum(decoded.editBounds.y1)
+        or not isFiniteNum(decoded.editBounds.x2)
+        or not isFiniteNum(decoded.editBounds.y2)
+        or decoded.editBounds.x1 > decoded.editBounds.x2
+        or decoded.editBounds.y1 > decoded.editBounds.y2
+    then
+        return nil, "editing_lock missing valid editBounds"
+    end
+    local okBase, baseErr = validateEditingSymbolArray(decoded.baselineSymbols, "baselineSymbols")
+    if not okBase then
+        return nil, baseErr
+    end
+    local okPres, presErr = validateEditingSymbolArray(decoded.preservedMissingSymbols, "preservedMissingSymbols")
+    if not okPres then
+        return nil, presErr
+    end
+    local okFps, fpsErr = validateFpsObject(decoded.preExistingFps, "preExistingFps")
+    if not okFps then
+        return nil, fpsErr
+    end
+    if decoded.outsidePersonalFps ~= nil then
+        local okOut, outErr = validateFpsObject(decoded.outsidePersonalFps, "outsidePersonalFps")
+        if not okOut then
+            return nil, outErr
+        end
+    end
+    if CLEANUP_PENDING_PHASES[decoded.phase] then
+        if type(decoded.cleanupTargets) ~= "table" or decoded.cleanupTargets == Json.null
+            or Json.getContainerType(decoded.cleanupTargets) == "object"
+        then
+            return nil, "editing_lock cleanup-pending phase requires cleanupTargets array"
+        end
+        for i = 1, #decoded.cleanupTargets do
+            if type(decoded.cleanupTargets[i]) ~= "string" or decoded.cleanupTargets[i] == "" then
+                return nil, "editing_lock cleanupTargets contains invalid entry"
+            end
+        end
+    elseif decoded.cleanupTargets ~= nil then
+        if type(decoded.cleanupTargets) ~= "table" or decoded.cleanupTargets == Json.null
+            or Json.getContainerType(decoded.cleanupTargets) == "object"
+        then
+            return nil, "editing_lock invalid cleanupTargets"
+        end
+    end
+    return decoded, nil
+end
+
+-- Returns (lockObjOrNil, errOrNil, statusKind)
+-- statusKind: "ok" (active lock) | "missing" (none / cleared) | "corrupted" | "io_error"
+function Storage.loadEditingLock()
+    local raw, readErr = readEditingLockRaw()
+    if readErr then
+        return nil, readErr, "io_error"
+    end
+    if not raw or raw == "" then
+        return nil, nil, "missing"
+    end
+    local decoded, decErr = Json.decode(raw, {
+        maxDepth = 20,
+        maxLength = Schema.LIMITS.MAX_FILE_CHARS * 2,
+    })
+    if not decoded then
+        return nil, "corrupted editing_lock.json: " .. tostring(decErr), "corrupted"
+    end
+    local valid, valErr = validateEditingLockShape(decoded)
+    if valErr then
+        return nil, "invalid editing_lock.json: " .. tostring(valErr), "corrupted"
+    end
+    if not valid then
+        return nil, nil, "missing"
+    end
+    return valid, nil, "ok"
+end
+
+local function verifyEditingLockReadBack(expectedEncoded)
+    local rb, rbErr = readEditingLockRaw()
+    if rbErr then
+        return false, "editing_lock write verification read-back failed: " .. tostring(rbErr)
+    end
+    if expectedEncoded == "{}" then
+        if rb == nil or rb == "" or Storage.normalizeNewlines(rb) == "{}" then
+            return true, nil
+        end
+        return false, "editing_lock clear verification failed (file still non-empty)"
+    end
+    if Storage.normalizeNewlines(rb) ~= expectedEncoded then
+        return false, "editing_lock write verification failed (read-back mismatch)"
+    end
+    return true, nil
+end
+
+local function serializeEditingLockDto(lockObj)
+    local eb = lockObj.editBounds or {}
+    local boundsDto = Json.object({
+        x1 = eb.x1 or 0,
+        y1 = eb.y1 or 0,
+        x2 = eb.x2 or 0,
+        y2 = eb.y2 or 0,
+    })
+
+    local function encodeNameObj(n)
+        if type(n) == "table" then
+            return Json.object({
+                en = tostring(n.en or n.cn or ""),
+                cn = tostring(n.cn or n.en or ""),
+            })
+        end
+        local s = tostring(n or "")
+        return Json.object({ en = s, cn = s })
+    end
+
+    local function encodeSymbolList(list)
+        local arr = Json.array()
+        if type(list) == "table" then
+            for i = 1, #list do
+                local s = list[i]
+                if type(s) == "table" then
+                    local symObj = Json.object({
+                        kind = tostring(s.kind or "text"),
+                        x = s.x or 0,
+                        y = s.y or 0,
+                        r = s.r or 0,
+                        g = s.g or 0,
+                        b = s.b or 0,
+                        a = (s.a ~= nil) and s.a or 1,
+                        hasColor = s.hasColor ~= false,
+                        scale = s.scale or 1.0,
+                        rotation = s.rotation or 0.0,
+                        anchorX = (s.anchorX ~= nil) and s.anchorX or 0.5,
+                        anchorY = (s.anchorY ~= nil) and s.anchorY or 0.5,
+                        matchPerspective = s.matchPerspective == true,
+                        applyZoom = s.applyZoom ~= false,
+                        minZoom = s.minZoom or 0.0,
+                        maxZoom = (s.maxZoom ~= nil) and s.maxZoom or 24.0,
+                    })
+                    if s.kind == "text" then
+                        symObj.text = tostring(s.text or "")
+                        symObj.layerID = tostring(s.layerID or "text-note")
+                    else
+                        symObj.symbolId = tostring(s.symbolId or "")
+                    end
+                    arr[#arr + 1] = symObj
+                end
+            end
+        end
+        return arr
+    end
+
+    local preFpsDto = Json.object({})
+    if type(lockObj.preExistingFps) == "table" then
+        for k, v in pairs(lockObj.preExistingFps) do
+            if type(k) == "string" and k ~= "" and type(v) == "number" and v >= 1 then
+                preFpsDto[k] = math.floor(v)
+            end
+        end
+    end
+
+    local outsideFpsDto = Json.object({})
+    if type(lockObj.outsidePersonalFps) == "table" then
+        for k, v in pairs(lockObj.outsidePersonalFps) do
+            if type(k) == "string" and k ~= "" and type(v) == "number" and v >= 1 then
+                outsideFpsDto[k] = math.floor(v)
+            end
+        end
+    end
+
+    local cleanupTargetsArr = Json.array()
+    if type(lockObj.cleanupTargets) == "table" then
+        for i = 1, #lockObj.cleanupTargets do
+            if type(lockObj.cleanupTargets[i]) == "string" and lockObj.cleanupTargets[i] ~= "" then
+                cleanupTargetsArr[#cleanupTargetsArr + 1] = lockObj.cleanupTargets[i]
+            end
+        end
+    end
+
+    local scope = lockObj.regionScope or {}
+    local modIdsArr = Json.array()
+    if type(scope.modIds) == "table" then
+        for i = 1, #scope.modIds do
+            if type(scope.modIds[i]) == "string" and scope.modIds[i] ~= "" then
+                modIdsArr[#modIdsArr + 1] = scope.modIds[i]
+            end
+        end
+    end
+    local scopeDto = Json.object({
+        type = (scope.type == "mod") and "mod" or "vanilla",
+        modIds = modIdsArr,
+    })
+    if type(scope.workshopId) == "string" and scope.workshopId ~= "" then
+        scopeDto.workshopId = scope.workshopId
+    end
+    if type(scope.center) == "table" and type(scope.center.x) == "number" and type(scope.center.y) == "number" then
+        scopeDto.center = Json.object({ x = scope.center.x, y = scope.center.y })
+    end
+
+    local ctx = lockObj.saveContext or {}
+    local saveCtxDto = Json.object({
+        saveName = tostring(ctx.saveName or ""),
+        serverKey = tostring(ctx.serverKey or ""),
+        characterKey = tostring(ctx.characterKey or ""),
+    })
+
+    return Json.object({
+        sessionId = tostring(lockObj.sessionId),
+        phase = tostring(lockObj.phase or "PREPARING"),
+        saveContext = saveCtxDto,
+        packId = tostring(lockObj.packId),
+        targetPackId = tostring(lockObj.targetPackId or lockObj.packId),
+        regionId = tostring(lockObj.regionId),
+        source = tostring(lockObj.source or "file"),
+        sourceId = tostring(lockObj.sourceId or ""),
+        version = tostring(lockObj.version or "1.0.0"),
+        rawSnapshot = tostring(lockObj.rawSnapshot or ""),
+        author = tostring(lockObj.author or ""),
+        packName = encodeNameObj(lockObj.packName),
+        regionName = encodeNameObj(lockObj.regionName),
+        regionScope = scopeDto,
+        editBounds = boundsDto,
+        baselineSymbols = encodeSymbolList(lockObj.baselineSymbols),
+        preservedMissingSymbols = encodeSymbolList(lockObj.preservedMissingSymbols),
+        preExistingFps = preFpsDto,
+        outsidePersonalFps = outsideFpsDto,
+        cleanupTargets = cleanupTargetsArr,
+    })
+end
+
+function Storage.saveEditingLock(lockObj)
+    local encoded
+    if lockObj == nil then
+        encoded = "{}"
+    else
+        if type(lockObj) ~= "table" then
+            return false, "editingLock must be a table or nil"
+        end
+        local valid, valErr = validateEditingLockShape(lockObj)
+        if not valid then
+            return false, valErr or "invalid editingLock object"
+        end
+        local dto = serializeEditingLockDto(lockObj)
+        local enc, encErr = Json.encode(dto)
+        if not enc then
+            return false, "failed to encode editingLock: " .. tostring(encErr)
+        end
+        if #enc > Schema.LIMITS.MAX_FILE_CHARS * 2 then
+            return false, "editingLock exceeds max size limit"
+        end
+        encoded = Storage.normalizeNewlines(enc)
+    end
+
+    if customBackend then
+        if type(customBackend.writeEditingLock) == "function" then
+            local ok, res, err = pcall(customBackend.writeEditingLock, encoded)
+            if not ok then
+                return false, "writeEditingLock failed: " .. tostring(res)
+            end
+            if res == false then
+                return false, err or "writeEditingLock returned false"
+            end
+            if type(customBackend.readEditingLock) == "function" and not customBackend.skipReadBack then
+                return verifyEditingLockReadBack(encoded)
+            end
+            return true, nil
+        end
+        customEditingLockRaw = (lockObj == nil) and nil or encoded
+        return true, nil
+    end
+
+    local ms = resolveModStorage()
+    if ms then
+        if lockObj == nil and ms.delete then
+            local okDel, deleted = pcall(function()
+                return ms:delete(Storage.MOD_STORAGE_EDITING_LOCK_FILE)
+            end)
+            if okDel and deleted == true then
+                if ms.reader then
+                    return verifyEditingLockReadBack("{}")
+                end
+                return true, nil
+            end
+        end
+        if ms.writer then
+            local ok, writer = pcall(function()
+                return ms:writer(Storage.MOD_STORAGE_EDITING_LOCK_FILE)
+            end)
+            if not ok then
+                return false, "ModStorage:writer(editing_lock) failed: " .. tostring(writer)
+            end
+            local wOk, wErr = writeAllToWriter(writer, encoded)
+            if not wOk then
+                return false, wErr
+            end
+            if ms.reader then
+                return verifyEditingLockReadBack(encoded)
+            end
+            return true, nil
+        end
+    end
+
+    if type(getFileWriter) == "function" then
+        local ok, writer = pcall(getFileWriter, Storage.LEGACY_EDITING_LOCK_FILE, true, false)
+        if not ok then
+            return false, "getFileWriter(editing_lock) failed: " .. tostring(writer)
+        end
+        local wOk, wErr = writeAllToWriter(writer, encoded)
+        if not wOk then
+            return false, wErr
+        end
+        if type(getFileReader) == "function" then
+            return verifyEditingLockReadBack(encoded)
         end
         return true, nil
     end

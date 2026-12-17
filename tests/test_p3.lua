@@ -403,6 +403,7 @@ local DebugTool = require("CML_DebugTool")
 local PackManagerUI = require("CML_PackManagerUI")
 local PackExporter = require("CML_PackExporter")
 local SelectionTool = require("CML_SelectionTool")
+local PackEditor = require("CML_PackEditor")
 local PacksBootstrap = require("CML_Packs_Bootstrap")
 
 local memFiles = {}
@@ -1782,6 +1783,583 @@ runTest("10. P3.5a.1 release gates: B1 consecutive region updates, B2 no silent 
     end
 end)
 
+-- =========================================================================
+-- Test 11: AMMS & MapSymbolsPlus Exact Icon Attribution + Manual Workshop ID Fallback
+-- =========================================================================
+
+runTest("11. AMMS / MapSymbolsPlus exact attribution + manual Workshop ID fallback", function()
+    local fakeDefLookup = function(sid)
+        -- Both AMMS and MapSymbolsPlus live under vanilla media/ui/LootableMaps/ (no mod directory segment!)
+        return {
+            getTexturePath = function()
+                return "media/ui/LootableMaps/" .. tostring(sid) .. ".png"
+            end,
+        }
+    end
+    local items = {
+        { kind = "texture", symbolId = "AmmSCar_1", x = 100, y = 100 },
+        { kind = "texture", symbolId = "AmmSTool_20", x = 110, y = 100 },
+        { kind = "texture", symbolId = "MGasStation", x = 120, y = 100 },
+        { kind = "texture", symbolId = "MSafehouse", x = 130, y = 100 },
+        { kind = "texture", symbolId = "MysteryMod_Icon99", x = 140, y = 100 },
+    }
+    local analysis = PackExporter.analyzeCustomIcons(items, {
+        getSymbolDefFn = fakeDefLookup,
+        activatedMods = {},
+    })
+    assertEq(#analysis.requiredIconMods, 2, "Attributed both AMMS and MapSymbolsPlus without mod folder segments")
+    assertEq(analysis.requiredIconMods[1].modId, "AMMS_Standalone", "AMMS attributed")
+    assertEq(analysis.requiredIconMods[1].workshopId, "3020323164", "AMMS Workshop ID")
+    assertEq(#analysis.requiredIconMods[1].symbolIds, 2, "AMMS matched 2 icons")
+    assertEq(analysis.requiredIconMods[2].modId, "MapSymbolsPlusDeonHand", "MapSymbolsPlus attributed")
+    assertEq(analysis.requiredIconMods[2].workshopId, "3399645148", "MapSymbolsPlus Workshop ID")
+    assertEq(#analysis.requiredIconMods[2].symbolIds, 2, "MapSymbolsPlus matched 2 icons")
+    assertEq(#analysis.unattributedIcons, 1, "Unknown icon remains unattributed")
+    assertEq(analysis.unattributedIcons[1], "MysteryMod_Icon99", "Unknown icon ID preserved")
+
+    -- Manual Workshop ID fallback in ExportPackWindow
+    PackManager.reset()
+    memFiles = {}
+    mapSymbols = {
+        makeSym("texture", 10680, 9850, { symId = "MysteryMod_Icon99" }),
+    }
+    local wm = makeMockWorldMap()
+    ISWorldMap_instance = wm
+    wm:createChildren()
+    local modal = SelectionTool.openFullMapExportModal(wm)
+    assertTrue(modal ~= nil, "Opened export modal for unknown icon test")
+    modal:writeBoxText(modal.extraIconWidBox, "not_numeric")
+    assertFalse(modal:onCopyJson(), "Non-numeric Extra Icon Workshop ID rejected")
+    assertTrue(modal.statusIsError, "Error status set on invalid Extra Icon Workshop ID")
+
+    modal:writeBoxText(modal.extraIconWidBox, "987654321")
+    clipboardVal = ""
+    assertTrue(modal:onCopyJson(), "Valid numeric Extra Icon Workshop ID accepted")
+    local exported = assert(Json.decode(clipboardVal))
+    assertTrue(exported.requiredIconMods ~= nil and #exported.requiredIconMods == 1, "Fallback Workshop mod recorded")
+    assertEq(exported.requiredIconMods[1].workshopId, "987654321", "Fallback Workshop ID matches")
+    assertEq(exported.requiredIconMods[1].symbolIds[1], "MysteryMod_Icon99", "Unattributed icon attached to fallback mod")
+    modal:close()
+end)
+
+-- =========================================================================
+-- Test 12: P3.5b Per-Region Lock / Unlock In-Place Editing Workflow
+-- =========================================================================
+
+runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & personal note protection", function()
+    local memEditLock = nil
+    Storage.setBackend({
+        kind = "mem_p35b",
+        listPacks = function()
+            local list = {}
+            for k, _ in pairs(memFiles) do list[#list + 1] = k end
+            table.sort(list)
+            return list
+        end,
+        readPack = function(fname) return memFiles[fname] end,
+        writePack = function(fname, content) memFiles[fname] = content; return true end,
+        deletePack = function(fname) memFiles[fname] = nil; return true end,
+        readStates = function() return memStates end,
+        writeStates = function(content) memStates = content; return true end,
+        readEditingLock = function() return memEditLock end,
+        writeEditingLock = function(content)
+            if content == "{}" then memEditLock = nil else memEditLock = content end
+            return true
+        end,
+    })
+    PackManager.reset()
+    memFiles = {}
+    memStates = nil
+    memEditLock = nil
+    mapSymbols = {}
+    Engine.resetSession()
+
+    -- Create a 2-region pack (r1 in Muldraugh + r2 in West Point) with 1 missing icon in r1
+    local initPack = {
+        schemaVersion = 1,
+        packId = "edit_pack",
+        name = { en = "Edit Pack", cn = "Edit Pack" },
+        author = "Tester",
+        version = "1.0.0",
+        regions = {
+            {
+                id = "r1",
+                name = { en = "Region 1", cn = "Region 1" },
+                scope = { type = "vanilla", modIds = Json.array(), center = { x = 10680, y = 9850 } },
+                symbols = {
+                    { id = "t1", kind = "text", text = "Gas Station", x = 10680, y = 9850, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
+                    { id = "t2", kind = "text", text = "Old Clinic", x = 10720, y = 9880, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
+                    { id = "i1", kind = "texture", symbolId = "House", x = 10690, y = 9860, scale = 1.0, r = 1, g = 0, b = 0, a = 1 },
+                    { id = "m1", kind = "texture", symbolId = "UninstalledIcon_XYZ", x = 10700, y = 9870, scale = 1.0, r = 1, g = 1, b = 1, a = 1 },
+                },
+            },
+            {
+                id = "r2",
+                name = { en = "Region 2", cn = "Region 2" },
+                scope = { type = "vanilla", modIds = Json.array(), center = { x = 11900, y = 6900 } },
+                symbols = {
+                    { id = "r2_1", kind = "text", text = "WP Preserve Me", x = 11905.25, y = 6905.75, layerID = "text-note", scale = 1.2, r = 0, g = 0, b = 0, a = 1 },
+                },
+            },
+        },
+    }
+    assertTrue(PackManager.importFromJson(assert(Json.encode(initPack)), { allowOverwrite = false }), "Imported edit_pack")
+    assertTrue(PackManager.setPackAndRegionEnabled("edit_pack", true, "r1", true), "Enabled r1")
+    assertTrue(PackManager.setRegionEnabled("edit_pack", "r2", true), "Enabled r2")
+
+    -- Add pre-existing personal note inside r1's editBounds!
+    local personalNote = makeSym("text", 10685, 9855, { tran = "My Personal Stash", user = true })
+    mapSymbols = { personalNote }
+    local wm = makeMockWorldMap()
+    ISWorldMap_instance = wm
+    wm:createChildren()
+
+    -- Unlock r1
+    local okU, errU, infoU = PackEditor.unlockRegion(wm, "edit_pack", "r1")
+    assertTrue(okU, "unlockRegion r1 succeeded: " .. tostring(errU))
+    assertEq(infoU.spawned, 3, "Spawned 3 defined symbols (2 text + 1 defined texture)")
+    assertEq(infoU.preservedMissing, 1, "Preserved 1 uninstalled icon safely instead of dropping")
+    assertTrue(memEditLock ~= nil, "editing_lock.json persisted to storage")
+    assertTrue(PackEditor.isEditing(), "PackEditor reports active editing")
+    assertTrue(PackManager.isRegionEditing("edit_pack", "r1"), "PackManager reports r1 editing")
+    assertFalse(PackManager.isRegionEditing("edit_pack", "r2"), "r2 is NOT editing")
+
+    -- Active read-only collector skips r1 while keeping r2!
+    local activeRo = PackManager.collectActiveSymbols({})
+    assertEq(#activeRo, 1, "Only r2 read-only symbol active while r1 is unlocked")
+    assertEq(activeRo[1].regionId, "r2", "Active read-only symbol belongs to r2")
+
+    -- Delete pack & SelectionTool blocked while editing
+    local delOk = PackManager.deleteFilePack("edit_pack")
+    assertFalse(delOk, "Cannot delete pack while region is unlocked for editing")
+    assertFalse(SelectionTool.start(wm), "SelectionTool.start blocked while editing")
+    assertEq(SelectionTool.openFullMapExportModal(wm), nil, "FullMapExport blocked while editing")
+
+    -- Simulate player edits with vanilla tools:
+    -- 1) Modify "Gas Station" -> "Gas Station v2" (same coord)
+    -- 2) Delete "Old Clinic"
+    -- 3) Add brand-new "Police Armory"
+    for i = #mapSymbols, 1, -1 do
+        local s = mapSymbols[i]
+        if s:isText() and s:getTranslatedText() == "Gas Station" then
+            s._tran = "Gas Station v2"
+        elseif s:isText() and s:getTranslatedText() == "Old Clinic" then
+            table.remove(mapSymbols, i)
+        end
+    end
+    symAPI:addTranslatedText("Police Armory", "text-note", 10750, 9900)
+
+    -- Compute diff before crash recovery
+    local diff1 = PackEditor.computeEditDiff(wm)
+    assertTrue(diff1.ok and diff1.complete, "computeEditDiff ok & complete")
+    assertEq(diff1.added, 1, "diff added = 1 (Police Armory)")
+    assertEq(diff1.modified, 1, "diff modified = 1 (Gas Station -> v2)")
+    assertEq(diff1.deleted, 1, "diff deleted = 1 (Old Clinic)")
+    assertEq(diff1.unchanged, 1, "diff unchanged = 1 (House)")
+    assertEq(diff1.preservedMissing, 1, "diff preservedMissing = 1 (UninstalledIcon_XYZ)")
+    assertEq(diff1.totalRegionSymbols, 4, "totalRegionSymbols = 3 draft + 1 preserved missing = 4 (personal note excluded!)")
+
+    -- Simulate game restart / crash recovery: reset PackManager + reload from storage!
+    PackManager.reset()
+    assertTrue(PackManager.reload(), "Reloaded after simulated game restart")
+    assertTrue(PackManager.isRegionEditing("edit_pack", "r1"), "editing_lock.json recovered across restart!")
+    local activeAfterRestart = PackManager.collectActiveSymbols({})
+    assertEq(#activeAfterRestart, 1, "Zero double-ghosting after restart: r1 stays suppressed!")
+
+    -- Save & Relock!
+    local okSave, errSave = PackEditor.saveAndRelock(wm)
+    assertTrue(okSave, "saveAndRelock succeeded: " .. tostring(errSave))
+    assertEq(memEditLock, nil, "editing_lock.json cleared after saveAndRelock")
+    assertFalse(PackEditor.isEditing(), "PackEditor no longer editing")
+
+    -- Verify saved pack file: version bumped 1.0.0 -> 1.0.1, r1 updated + missing icon preserved, r2 lossless, personal note NOT in pack!
+    local savedPack = assert(Json.decode(memFiles["edit_pack.json"]))
+    assertEq(savedPack.version, "1.0.1", "Patch version bumped to 1.0.1")
+    assertEq(#savedPack.regions, 2, "Both regions preserved")
+    assertEq(savedPack.regions[2].symbols[1].text, "WP Preserve Me", "Unmodified r2 preserved")
+    assertEq(savedPack.regions[2].symbols[1].x, 11905.25, "Unmodified r2 exact float preserved")
+
+    local sawGasV2, sawArmory, sawOldClinic, sawMissing, sawPersonalInPack = false, false, false, false, false
+    for _, s in ipairs(savedPack.regions[1].symbols) do
+        if s.text == "Gas Station v2" then sawGasV2 = true end
+        if s.text == "Police Armory" then sawArmory = true end
+        if s.text == "Old Clinic" then sawOldClinic = true end
+        if s.symbolId == "UninstalledIcon_XYZ" then sawMissing = true end
+        if s.text == "My Personal Stash" then sawPersonalInPack = true end
+    end
+    assertTrue(sawGasV2, "Modified Gas Station v2 saved")
+    assertTrue(sawArmory, "Added Police Armory saved")
+    assertFalse(sawOldClinic, "Deleted Old Clinic removed from pack")
+    assertTrue(sawMissing, "Uninstalled icon preserved safely on save!")
+    assertFalse(sawPersonalInPack, "Player personal note NEVER leaked into saved pack!")
+
+    -- Verify map symbols after relock: personalNote STILL ALIVE (userDefined=true), zero draft userDefined symbols left!
+    local userNotesLeft = {}
+    for _, s in ipairs(mapSymbols) do
+        if s:isUserDefined() then
+            userNotesLeft[#userNotesLeft + 1] = s:isText() and s:getTranslatedText() or s:getSymbolID()
+        end
+    end
+    assertEq(#userNotesLeft, 1, "Only 1 userDefined symbol remains on map")
+    assertEq(userNotesLeft[1], "My Personal Stash", "Player personal note 100% preserved after draft cleanup!")
+
+    -- Test Discard & Relock preserves personal notes and reverts draft changes
+    local okU2, errU2 = PackEditor.unlockRegion(wm, "edit_pack", "r1")
+    assertTrue(okU2, "Second unlock succeeded: " .. tostring(errU2))
+    symAPI:addTranslatedText("Throwaway Edit", "text-note", 10760, 9910)
+    local okDisc, errDisc = PackEditor.discardAndRelock(wm)
+    assertTrue(okDisc, "discardAndRelock succeeded: " .. tostring(errDisc))
+    assertEq(memEditLock, nil, "Lock cleared after discard")
+    local userAfterDiscard = {}
+    for _, s in ipairs(mapSymbols) do
+        if s:isUserDefined() then
+            userAfterDiscard[#userAfterDiscard + 1] = s:isText() and s:getTranslatedText() or s:getSymbolID()
+        end
+    end
+    assertEq(#userAfterDiscard, 1, "All draft symbols cleaned on discard")
+    assertEq(userAfterDiscard[1], "My Personal Stash", "Personal note preserved on discard")
+
+    -- Test stage-spawn rollback on mid-spawn failure!
+    local origAddTex = symAPI.addTexture
+    local function failTex() error("injected spawn failure") end
+    symAPI.addTexture = failTex
+    local okFailU = PackEditor.unlockRegion(wm, "edit_pack", "r1")
+    symAPI.addTexture = origAddTex
+    assertFalse(okFailU, "unlockRegion failed cleanly on injected texture spawn error")
+    assertEq(memEditLock, nil, "Lock rolled back cleanly on spawn failure")
+    local userAfterRollback = 0
+    for _, s in ipairs(mapSymbols) do
+        if s:isUserDefined() then userAfterRollback = userAfterRollback + 1 end
+    end
+    assertEq(userAfterRollback, 1, "Partially spawned text drafts rolled back; only personal note remains!")
+
+    -- Test API pack unlock -> saveAndRelock creates <packId>_local without mutating API pack
+    assertTrue(PackManager.registerPack({
+        schemaVersion = 1, packId = "api_edit_base", name = "API Edit", version = "2.0.0",
+        regions = { { id = "ar1", name = "AR1", scope = { type = "vanilla", modIds = Json.array(), center = { x = 3000, y = 3000 } }, symbols = { { id = "as1", kind = "text", text = "API Note", x = 3000, y = 3000 } } } },
+    }, "api_src"), "Registered API pack for P3.5b fork test")
+    local okApiU, errApiU = PackEditor.unlockRegion(wm, "api_edit_base", "ar1")
+    assertTrue(okApiU, "Unlocked API pack region: " .. tostring(errApiU))
+    symAPI:addTranslatedText("API Extra", "text-note", 3020, 3020)
+    local okApiSave, errApiSave, apiRes = PackEditor.saveAndRelock(wm)
+    assertTrue(okApiSave, "API fork saveAndRelock succeeded: " .. tostring(errApiSave))
+    assertEq(apiRes.targetPackId, "api_edit_base_local", "Saved into _local fork")
+    assertTrue(memFiles["api_edit_base_local.json"] ~= nil, "api_edit_base_local.json written on disk")
+    -- Trying to unlock API pack again while _local already exists fails closed cleanly
+    local okApiAgain = PackEditor.unlockRegion(wm, "api_edit_base", "ar1")
+    assertFalse(okApiAgain, "Refuses to unlock API pack when _local fork already exists")
+
+    -- =====================================================================
+    -- Codex Adversarial Regression Gates (B1, B2, B3, B4, I1, I2, I3, N1)
+    -- =====================================================================
+    local activeSaveName = "SaveA"
+    PackEditor.setSaveContextProvider(function()
+        return { saveName = activeSaveName, serverKey = "singleplayer", characterKey = "Hero1" }
+    end)
+
+    -- B1 (same-session): Editing personal note in-place NEVER leaks into pack & NEVER gets deleted!
+    local okB1Unlock = PackEditor.unlockRegion(wm, "edit_pack", "r1")
+    assertTrue(okB1Unlock, "B1 unlocked r1")
+    personalNote._tran = "private change"
+    local diffB1Same = PackEditor.computeEditDiff(wm)
+    assertTrue(diffB1Same.ok and not diffB1Same.personalConflict, "B1 same-session edited personal note recognized cleanly")
+    assertEq(diffB1Same.added, 0, "B1 edited personal note NOT counted as added pack draft")
+    local okB1Save, errB1Save = PackEditor.saveAndRelock(wm)
+    assertTrue(okB1Save, "B1 saveAndRelock succeeded: " .. tostring(errB1Save))
+    assertTrue(memFiles["edit_pack.json"]:find("private change", 1, true) == nil, "B1 personal edit NEVER leaked into JSON")
+    local sawPrivateAlive = false
+    for _, s in ipairs(mapSymbols) do
+        if s:isUserDefined() and s:isText() and s:getTranslatedText() == "private change" then sawPrivateAlive = true end
+    end
+    assertTrue(sawPrivateAlive, "B1 edited personal note STILL alive on map after saveAndRelock!")
+
+    -- B1 (cross-session): Modifying personal note after restart triggers personalConflict & blocks save/discard!
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "B1-cross unlocked r1")
+    PackEditor.resetSessionRefs() -- Simulate game restart
+    personalNote._tran = "cross session modified"
+    local diffB1Cross = PackEditor.computeEditDiff(wm)
+    assertTrue(diffB1Cross.ok and diffB1Cross.personalConflict == true, "B1 cross-session missing personal note sets personalConflict")
+    assertFalse(PackEditor.saveAndRelock(wm), "B1 cross-session personalConflict blocks saveAndRelock")
+    assertFalse(PackEditor.discardAndRelock(wm), "B1 cross-session personalConflict blocks discardAndRelock")
+    assertFalse(PackEditor.exportEditingJson(wm), "B1 cross-session personalConflict blocks exportEditingJson")
+    -- Restore original personal note text so we can test B2/B3/B4 cleanly
+    personalNote._tran = "private change"
+
+    -- B2 (cross-save): Switching to SaveB blocks computeEditDiff/save/discard and NEVER touches SaveB notes!
+    activeSaveName = "SaveB"
+    local diffB2Wrong = PackEditor.computeEditDiff(wm)
+    assertFalse(diffB2Wrong.ok, "B2 foreign save blocks computeEditDiff")
+    assertTrue(diffB2Wrong.contextMismatch == true, "B2 reports contextMismatch")
+    assertFalse(PackEditor.saveAndRelock(wm), "B2 foreign save blocks saveAndRelock")
+    assertFalse(PackEditor.discardAndRelock(wm), "B2 foreign save blocks discardAndRelock")
+    activeSaveName = "SaveA"
+
+    -- B3 (importFromJson blocked while pack locked): External import cannot overwrite locked pack!
+    local extImportOk = PackManager.importFromJson(memFiles["edit_pack.json"], { allowOverwrite = true })
+    assertFalse(extImportOk, "B3 external importFromJson blocked while edit_pack is locked for editing")
+
+    -- Clean up current lock for B2 crash-before-save test
+    assertTrue(PackEditor.discardAndRelock(wm), "Cleaned up lock after B1/B2/B3 checks")
+
+    -- B2 (crash-before-save): Unlocked in SaveA, crash before map_symbols.bin saved -> 0 drafts on map -> save blocked, discard works!
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "B2 crash test unlock")
+    -- Wipe spawned drafts from mapSymbols (simulating map_symbols.bin never saved!) while keeping personalNote
+    mapSymbols = { personalNote }
+    PackEditor.resetSessionRefs()
+    local diffCrash = PackEditor.computeEditDiff(wm)
+    assertTrue(diffCrash.ok and diffCrash.draftsUncommitted == true, "B2 detected uncommitted crash drafts")
+    assertFalse(PackEditor.saveAndRelock(wm), "B2 uncommitted crash blocks saveAndRelock (prevents wiping pack!)")
+    assertTrue(PackEditor.discardAndRelock(wm), "B2 discardAndRelock safely restores locked pack after crash")
+
+    -- B3 (missing preExistingFps / corrupted lock / concurrent disk lock):
+    local tampered = assert(Json.decode(memEditLock or "{}"))
+    -- First create a valid lock on disk, then strip preExistingFps -> MUST load as corrupted!
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "Unlock for B3 tamper test")
+    local validLockJson = memEditLock
+    local tamperedObj = assert(Json.decode(validLockJson))
+    tamperedObj.preExistingFps = nil
+    memEditLock = assert(Json.encode(tamperedObj))
+    local _, _, stTamper = Storage.loadEditingLock()
+    assertEq(stTamper, "corrupted", "B3 lock missing preExistingFps MUST fail closed as corrupted!")
+    assertFalse(PackEditor.unlockRegion(wm, "edit_pack", "r2"), "B3 corrupted lock blocks unlocking another region")
+    -- Restore valid lock & discard cleanly
+    memEditLock = validLockJson
+    assertTrue(PackEditor.discardAndRelock(wm), "Restored & discarded lock cleanly")
+
+    -- B3 (stale cached missing vs new disk lock):
+    assertEq(PackManager.getEditingLockStatus(true), "missing", "Cache is missing")
+    memEditLock = validLockJson -- Another session wrote a lock on disk!
+    assertFalse(PackEditor.unlockRegion(wm, "edit_pack", "r2"), "B3 re-reads disk and refuses to overwrite concurrent disk lock")
+    memEditLock = nil
+    PackManager.getEditingLockStatus(true)
+
+    -- B4 (Engine.sync failure aborts unlock cleanly with 0 drafts spawned):
+    local origSync = Engine.sync
+    Engine.sync = function() return false end
+    local okSyncFail = PackEditor.unlockRegion(wm, "edit_pack", "r1")
+    Engine.sync = origSync
+    assertFalse(okSyncFail, "B4 Engine.sync()==false aborts unlockRegion")
+    assertEq(memEditLock, nil, "B4 lock cleared cleanly when Engine.sync failed before spawn")
+    local userAfterSyncFail = 0
+    for _, s in ipairs(mapSymbols) do if s:isUserDefined() then userAfterSyncFail = userAfterSyncFail + 1 end end
+    assertEq(userAfterSyncFail, 1, "B4 zero drafts spawned when Engine.sync failed")
+
+    -- B4 (discard remove throw keeps lock in DISCARD_CLEANUP_PENDING; save blocked, retry discard cleans up!):
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "Unlock for B4 remove-throw test")
+    local origRm = symAPI.removeSymbolByIndex
+    local function failRm() error("simulated remove failure") end
+    symAPI.removeSymbolByIndex = failRm
+    local okDiscFail = PackEditor.discardAndRelock(wm)
+    symAPI.removeSymbolByIndex = origRm
+    assertFalse(okDiscFail, "B4 discardAndRelock returns false when removeSymbolByIndex throws")
+    assertTrue(memEditLock ~= nil, "B4 lock NOT cleared when draft removal failed!")
+    assertEq(PackManager.getEditingLockSummary().phase, "DISCARD_CLEANUP_PENDING", "B2 transitioned to DISCARD_CLEANUP_PENDING")
+    -- B2 repro #1: Clicking Save while in DISCARD_CLEANUP_PENDING MUST be rejected (never silently pretend saved!)
+    assertFalse(PackEditor.saveAndRelock(wm), "B2 saveAndRelock rejected while in DISCARD_CLEANUP_PENDING")
+    assertTrue(PackEditor.discardAndRelock(wm), "B4 retry discardAndRelock cleans drafts and releases lock")
+    assertEq(memEditLock, nil, "B4 lock cleared once cleanup truly succeeded")
+
+    -- =====================================================================
+    -- Round 2 Adversarial Gates (B1, B2, B3, B4, I1, I2, I3)
+    -- =====================================================================
+
+    -- B1: readEditingLock IO error before discard MUST NOT delete any drafts!
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "R2-B1 unlock")
+    local countBeforeIo = #mapSymbols
+    local failLockRead = false
+    Storage.setBackend({
+        kind = "mem_p35b_r2",
+        listPacks = function()
+            local list = {}
+            for k, _ in pairs(memFiles) do list[#list + 1] = k end
+            table.sort(list)
+            return list
+        end,
+        readPack = function(fname) return memFiles[fname] end,
+        writePack = function(fname, content) memFiles[fname] = content; return true end,
+        deletePack = function(fname) memFiles[fname] = nil; return true end,
+        readStates = function() return memStates end,
+        writeStates = function(content) memStates = content; return true end,
+        readEditingLock = function()
+            if failLockRead then return nil, "injected lock IO error" end
+            return memEditLock
+        end,
+        writeEditingLock = function(content)
+            if content == "{}" then memEditLock = nil else memEditLock = content end
+            return true
+        end,
+    })
+    failLockRead = true
+    assertFalse(PackEditor.discardAndRelock(wm), "R2-B1 discard rejected on lock IO error")
+    assertEq(#mapSymbols, countBeforeIo, "R2-B1 ZERO drafts deleted when lock read failed!")
+    failLockRead = false
+
+    -- B1: Another session replacing disk lock -> frozen session cannot discard/clear foreign lock!
+    local origLockStr = memEditLock
+    local foreignLock = assert(Json.decode(origLockStr))
+    foreignLock.sessionId = "foreign_session_999"
+    memEditLock = assert(Json.encode(foreignLock))
+    assertFalse(PackEditor.discardAndRelock(wm), "R2-B1 cannot discard foreign sessionId lock")
+    assertTrue(memEditLock:find("foreign_session_999", 1, true) ~= nil, "R2-B1 foreign lock untouched on disk!")
+    -- B1: Disappearing lock before importFromJson with editingSessionId MUST fail!
+    memEditLock = nil
+    assertFalse(PackManager.importFromJson(memFiles["edit_pack.json"], { allowOverwrite = true, editingSessionId = "cml_fake" }),
+        "R2-B1 importFromJson with editingSessionId fails when disk lock disappeared")
+    memEditLock = origLockStr
+    assertTrue(PackEditor.discardAndRelock(wm), "R2-B1 restored & discarded cleanly")
+
+    -- B2 repro #2: Save writes pack, cleanup throws -> player adds brand-new note -> retry Save cleans ONLY bound targets & PRESERVES new note!
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "R2-B2 unlock")
+    symAPI.removeSymbolByIndex = failRm
+    assertFalse(PackEditor.saveAndRelock(wm), "R2-B2 save returns false when cleanup fails")
+    symAPI.removeSymbolByIndex = origRm
+    assertEq(PackManager.getEditingLockSummary().phase, "SAVE_CLEANUP_PENDING", "R2-B2 lock is SAVE_CLEANUP_PENDING")
+    assertFalse(PackEditor.discardAndRelock(wm), "R2-B2 discard blocked while SAVE_CLEANUP_PENDING")
+    symAPI:addTranslatedText("Brand New Note After Save", "text-note", 10760, 9915)
+    assertTrue(PackEditor.saveAndRelock(wm), "R2-B2 retry save finishes cleanup")
+    local sawPostSaveNote = false
+    for i = #mapSymbols, 1, -1 do
+        local s = mapSymbols[i]
+        if s:isUserDefined() and s:isText() and s:getTranslatedText() == "Brand New Note After Save" then
+            sawPostSaveNote = true
+            table.remove(mapSymbols, i)
+        end
+    end
+    assertTrue(sawPostSaveNote, "R2-B2 new note added after SAVE_CLEANUP_PENDING was PRESERVED (not swept by cleanup!)")
+
+    -- B3: Outside personal note dragged INTO editBounds is protected, AND recreated personal note on same symAPI raises personalConflict!
+    local outsidePersonal = makeSym("text", 100, 100, { tran = "Outside Personal", user = true })
+    table.insert(mapSymbols, outsidePersonal)
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "R2-B3 unlock with outside personal note")
+    -- Drag outsidePersonal INTO r1 editBounds
+    outsidePersonal._x, outsidePersonal._y = 10695, 9865
+    local diffOutDrag = PackEditor.computeEditDiff(wm)
+    assertEq(diffOutDrag.added, 0, "R2-B3 outside personal note dragged into editBounds NOT counted as draft!")
+    -- Recreate personalNote object with modified text on SAME symAPI -> MUST trigger personalConflict even in liveSession!
+    local oldPersonalRef = personalNote
+    for i = 1, #mapSymbols do
+        if mapSymbols[i] == personalNote then
+            mapSymbols[i] = makeSym("text", 10685, 9855, { tran = "Recreated Personal Text", user = true })
+            break
+        end
+    end
+    local diffRecreated = PackEditor.computeEditDiff(wm)
+    assertTrue(diffRecreated.personalConflict == true, "R2-B3 recreated personal note triggers personalConflict EVEN in liveSession!")
+    assertFalse(PackEditor.saveAndRelock(wm), "R2-B3 recreated personal note blocks saveAndRelock")
+    -- Restore original personalNote & remove outsidePersonal
+    for i = #mapSymbols, 1, -1 do
+        if mapSymbols[i]:isText() and mapSymbols[i]:getTranslatedText() == "Recreated Personal Text" then
+            mapSymbols[i] = oldPersonalRef
+        elseif mapSymbols[i] == outsidePersonal then
+            table.remove(mapSymbols, i)
+        end
+    end
+    assertTrue(PackEditor.discardAndRelock(wm), "R2-B3 cleaned up")
+
+    -- B4: Corrupt baselineSymbols[1]=1 and preExistingFps count=0 MUST BOTH load as corrupted!
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "R2-B4 unlock")
+    local goodLockB4 = memEditLock
+    local badEl = assert(Json.decode(goodLockB4))
+    badEl.baselineSymbols[1] = 1
+    memEditLock = assert(Json.encode(badEl))
+    local _, _, stBadEl = Storage.loadEditingLock()
+    assertEq(stBadEl, "corrupted", "R2-B4 baselineSymbols[1]=1 rejected as corrupted!")
+
+    local badZero = assert(Json.decode(goodLockB4))
+    for k, _ in pairs(badZero.preExistingFps) do badZero.preExistingFps[k] = 0 end
+    memEditLock = assert(Json.encode(badZero))
+    local _, _, stBadZero = Storage.loadEditingLock()
+    assertEq(stBadZero, "corrupted", "R2-B4 preExistingFps count=0 rejected as corrupted!")
+
+    memEditLock = goodLockB4
+    assertTrue(PackEditor.discardAndRelock(wm), "R2-B4 restored & discarded cleanly")
+
+    -- I1 + I2 + I3: minZoom, OOB, illiterate/oversized text (both save & discard blocked!), content-bound discard sig, cross-session partial-deletion confirm!
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "Unlock for I1/I2/I3 tests")
+    local targetDraft = nil
+    for _, s in ipairs(mapSymbols) do
+        if s:isUserDefined() and s:isText() and s:getTranslatedText() == "Gas Station v2" then
+            targetDraft = s
+            break
+        end
+    end
+    assertTrue(targetDraft ~= nil, "Found spawned Gas Station v2 draft")
+    targetDraft._minZ = 11.0
+    local diffZoom = PackEditor.computeEditDiff(wm)
+    assertEq(diffZoom.modified, 1, "I1 minZoom-only change detected as modified=1")
+
+    -- Drag draft outside editBounds -> blocks saveAndRelock!
+    local origX = targetDraft._x
+    targetDraft._x = 100
+    local diffOob = PackEditor.computeEditDiff(wm)
+    assertTrue(diffOob.hasOutOfBoundsDraft == true, "I1 out-of-bounds moved draft detected")
+    assertFalse(PackEditor.saveAndRelock(wm), "I1 out-of-bounds draft blocks saveAndRelock")
+    targetDraft._x = origX
+
+    -- I2: Illiterate '???' AND >512-char oversized text block BOTH saveAndRelock AND discardAndRelock!
+    local origTran = targetDraft._tran
+    targetDraft._tran = "???"
+    assertTrue(PackEditor.computeEditDiff(wm).hasUntrackableDraft == true, "I2 illiterate '???' detected")
+    assertFalse(PackEditor.saveAndRelock(wm), "I2 illiterate '???' blocks saveAndRelock")
+    assertFalse(PackEditor.discardAndRelock(wm), "I2 illiterate '???' blocks discardAndRelock (no orphan draft!)")
+    targetDraft._tran = string.rep("A", 1025)
+    assertTrue(PackEditor.computeEditDiff(wm).hasUntrackableDraft == true, "I2 oversized 1025-char text detected")
+    assertFalse(PackEditor.saveAndRelock(wm), "I2 oversized text blocks saveAndRelock")
+    assertFalse(PackEditor.discardAndRelock(wm), "I2 oversized text blocks discardAndRelock")
+    targetDraft._tran = origTran
+
+    -- I1: Same-count text edit ("edited1" -> "edited2") MUST invalidate banner confirmDiscardSig!
+    local banner = PackEditor.syncBanner(wm)
+    assertTrue(banner ~= nil, "EditDraftBanner synced")
+    targetDraft._tran = "edited1"
+    assertFalse(banner:onDiscard(), "I1 first discard click arms confirmDiscardSig for edited1")
+    local sig1 = banner.confirmDiscardSig
+    targetDraft._tran = "edited2"
+    assertFalse(banner:onDiscard(), "I1 editing edited1->edited2 changes content sig and MUST re-arm (not delete)!")
+    assertTrue(banner.confirmDiscardSig ~= sig1, "I1 content-bound signature changed on same-count text edit")
+    assertTrue(banner:onDiscard(), "I1 confirming matching diff discards cleanly")
+    assertEq(memEditLock, nil, "Lock released after confirmed banner discard")
+
+    -- I3: Cross-session partial recovery (1 of 3 drafts left) blocks blind save without explicit confirmation!
+    assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "I3 unlock")
+    -- Remove 2 of the 3 spawned drafts before simulating restart
+    local removedDrafts = 0
+    for i = #mapSymbols, 1, -1 do
+        if mapSymbols[i]:isUserDefined() and mapSymbols[i] ~= personalNote and removedDrafts < 2 then
+            table.remove(mapSymbols, i)
+            removedDrafts = removedDrafts + 1
+        end
+    end
+    PackEditor.resetSessionRefs()
+    local diffPartial = PackEditor.computeEditDiff(wm)
+    assertTrue(diffPartial.ok and diffPartial.crossSessionDeletions == true, "I3 detected cross-session partial deletions")
+    assertFalse(PackEditor.saveAndRelock(wm), "I3 blind save blocked without cross-session deletion confirm")
+    assertTrue(PackEditor.discardAndRelock(wm), "I3 discard restores locked pack safely")
+
+    -- I3: Manual Extra Icon Workshop ID auto-clears when unattributedIcons set changes!
+    PackManager.reset()
+    memFiles = {}
+    local baseIconPack = {
+        schemaVersion = 1, packId = "base_icon_p", name = "BaseIcon", version = "1.0.0",
+        regions = { { id = "r_ico", name = "RIco", scope = { type = "vanilla", modIds = Json.array() }, symbols = { { id = "u1", kind = "texture", symbolId = "UninstalledIcon_XYZ", x = 500, y = 500 } } } },
+    }
+    assertTrue(PackManager.importFromJson(assert(Json.encode(baseIconPack)), { allowOverwrite = false }), "I3 imported base pack")
+    mapSymbols = { makeSym("texture", 10680, 9850, { symId = "UnknownPersonal_ABC" }) }
+    local modalI3 = SelectionTool.openFullMapExportModal(wm)
+    modalI3:writeBoxText(modalI3.extraIconWidBox, "12345")
+    modalI3:onToggleTargetMode() -- switch to update base_icon_p (merge_pack)
+    modalI3:onCycleSourceMode()  -- switch to pack_only (only UninstalledIcon_XYZ!)
+    assertEq(modalI3:readBoxText(modalI3.extraIconWidBox), "", "I3 stale manual Workshop ID auto-cleared when unattributed icon set changed!")
+    clipboardVal = ""
+    assertTrue(modalI3:onCopyJson(), "I3 copy JSON succeeds")
+    local expI3 = assert(Json.decode(clipboardVal))
+    assertEq(expI3.requiredIconMods, nil, "I3 UninstalledIcon_XYZ was NOT misattributed to stale 12345!")
+    modalI3:close()
+
+    PackEditor.setSaveContextProvider(nil)
+    PackEditor.resetSessionRefs()
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.5a.1 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.5b RUNTIME TESTS PASSED!")

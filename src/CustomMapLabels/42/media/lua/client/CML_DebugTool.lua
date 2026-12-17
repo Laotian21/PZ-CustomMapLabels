@@ -1,22 +1,188 @@
--- CustomMapLabels P1b -- Optional World Map Right-Click Coordinate Picker & Symbol Inspector
+-- CustomMapLabels v3.0 Core -- Optional World Map Right-Click Coordinate Picker, Symbol Inspector & Author Big-Label Workbench
+-- Strictly self-contained inside CustomMapLabels core (NEVER requires CustomMapLabels_Packs modules).
 -- Pure ASCII source code.
 
 local Options = require("CML_Options")
 local Engine = require("CML_Engine")
+local Registry = require("CML_Registry")
+local ModIndex = require("CML_ModIndex")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
 
-local DebugTool = {}
-DebugTool._installed = false
+local DebugTool = CML.DebugTool or {}
+DebugTool._installed = DebugTool._installed or false
+DebugTool.DRAFT_DIR = "drafts"
+DebugTool.DRAFT_FILENAME = "draft_mod_labels.json"
+DebugTool.LEGACY_DRAFT_PATH = "CustomMapLabels/draft_mod_labels.json"
+DebugTool.TEMPLATE_ORDER = { "Town", "POI", "Building", "Lake", "River" }
 
 local INSPECT_RADIUS = 350
+local HUGE = math.huge or (1 / 0)
+local draftFileSeq = 0
+
+local customDraftBackend = nil
+
+function DebugTool.setDraftStorageBackend(backend)
+    customDraftBackend = backend
+end
+
+function DebugTool.resetDraftStorageBackend()
+    customDraftBackend = nil
+end
+
+-- Runtime string encoding detection (Kahlua2 Java UTF-16 vs standard Lua 5.1 UTF-8)
+local IS_UTF16_STRING = false
+do
+    local ok, ch = pcall(string.char, 0x4E2D)
+    if ok and type(ch) == "string" and #ch == 1 and string.byte(ch, 1) == 0x4E2D then
+        IS_UTF16_STRING = true
+    end
+end
+
+local function isFinite(n)
+    return type(n) == "number" and n == n and n ~= HUGE and n ~= -HUGE
+end
+
+local function trimStr(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function tr(key, ...)
+    if type(getText) == "function" then
+        local ok, val = pcall(getText, key, ...)
+        if ok and type(val) == "string" then
+            return val
+        end
+    end
+    return key
+end
 
 local function copyToClipboard(text)
     if Clipboard and type(Clipboard.setClipboard) == "function" then
-        Clipboard.setClipboard(text)
+        pcall(Clipboard.setClipboard, text)
     end
-    print("[CustomMapLabels][Debug] Copied:\n" .. text)
+    print("[CustomMapLabels][Debug] Copied:\n" .. tostring(text))
+end
+
+-- Dual-runtime pure-ASCII JSON string escaper (encodes all non-ASCII code points as \uXXXX so
+-- Chinese text written by Kahlua2 / Lua 5.1 is 100% lossless across Windows code pages).
+function DebugTool.escapeJsonString(s)
+    if type(s) ~= "string" then
+        return '""'
+    end
+    local out = { '"' }
+    local len = #s
+    local i = 1
+    while i <= len do
+        local c = string.byte(s, i)
+        if c == 34 then
+            out[#out + 1] = '\\"'
+            i = i + 1
+        elseif c == 92 then
+            out[#out + 1] = "\\\\"
+            i = i + 1
+        elseif c == 8 then
+            out[#out + 1] = "\\b"
+            i = i + 1
+        elseif c == 12 then
+            out[#out + 1] = "\\f"
+            i = i + 1
+        elseif c == 10 then
+            out[#out + 1] = "\\n"
+            i = i + 1
+        elseif c == 13 then
+            out[#out + 1] = "\\r"
+            i = i + 1
+        elseif c == 9 then
+            out[#out + 1] = "\\t"
+            i = i + 1
+        elseif c < 32 then
+            out[#out + 1] = string.format("\\u%04x", c)
+            i = i + 1
+        elseif c < 128 then
+            out[#out + 1] = string.char(c)
+            i = i + 1
+        elseif IS_UTF16_STRING then
+            -- N2: Validate UTF-16 surrogate pairs so lone surrogates never produce invalid UTF-8 downstream!
+            if c >= 0xD800 and c <= 0xDBFF then
+                local lo = (i + 1 <= len) and string.byte(s, i + 1) or nil
+                if lo and lo >= 0xDC00 and lo <= 0xDFFF then
+                    out[#out + 1] = string.format("\\u%04x\\u%04x", c, lo)
+                    i = i + 2
+                else
+                    out[#out + 1] = "\\ufffd"
+                    i = i + 1
+                end
+            elseif c >= 0xDC00 and c <= 0xDFFF then
+                out[#out + 1] = "\\ufffd"
+                i = i + 1
+            else
+                out[#out + 1] = string.format("\\u%04x", c)
+                i = i + 1
+            end
+        else
+            -- Standard Lua 5.1 UTF-8 decoding -> \uXXXX (or surrogate pair for > U+FFFF)
+            local cp = nil
+            local step = 1
+            if c >= 0xC2 and c <= 0xDF and i + 1 <= len then
+                local b2 = string.byte(s, i + 1)
+                if b2 >= 0x80 and b2 <= 0xBF then
+                    cp = (c - 0xC0) * 64 + (b2 - 0x80)
+                    step = 2
+                end
+            elseif c >= 0xE0 and c <= 0xEF and i + 2 <= len then
+                local b2 = string.byte(s, i + 1)
+                local b3 = string.byte(s, i + 2)
+                if b2 >= 0x80 and b2 <= 0xBF and b3 >= 0x80 and b3 <= 0xBF then
+                    cp = (c - 0xE0) * 4096 + (b2 - 0x80) * 64 + (b3 - 0x80)
+                    step = 3
+                end
+            elseif c >= 0xF0 and c <= 0xF4 and i + 3 <= len then
+                local b2 = string.byte(s, i + 1)
+                local b3 = string.byte(s, i + 2)
+                local b4 = string.byte(s, i + 3)
+                if b2 >= 0x80 and b2 <= 0xBF and b3 >= 0x80 and b3 <= 0xBF and b4 >= 0x80 and b4 <= 0xBF then
+                    cp = (c - 0xF0) * 262144 + (b2 - 0x80) * 4096 + (b3 - 0x80) * 64 + (b4 - 0x80)
+                    step = 4
+                end
+            end
+            if cp then
+                if cp >= 0xD800 and cp <= 0xDFFF then
+                    out[#out + 1] = "\\ufffd"
+                elseif cp <= 0xFFFF then
+                    out[#out + 1] = string.format("\\u%04x", cp)
+                elseif cp <= 0x10FFFF then
+                    local u = cp - 0x10000
+                    local hi = 0xD800 + math.floor(u / 1024)
+                    local lo = 0xDC00 + (u % 1024)
+                    out[#out + 1] = string.format("\\u%04x\\u%04x", hi, lo)
+                else
+                    out[#out + 1] = "\\ufffd"
+                end
+            else
+                out[#out + 1] = "\\ufffd"
+            end
+            i = i + step
+        end
+    end
+    out[#out + 1] = '"'
+    return table.concat(out)
+end
+
+local function formatNumberCompact(n)
+    if not isFinite(n) then
+        return "0"
+    end
+    if math.floor(n) == n then
+        return tostring(math.floor(n))
+    end
+    local s = string.format("%.4f", n)
+    s = s:gsub("0+$", ""):gsub("%.$", "")
+    return s
 end
 
 function DebugTool.formatJsonSnippet(worldX, worldY, zoom)
@@ -36,6 +202,577 @@ function DebugTool.formatLuaSnippet(worldX, worldY)
         x, y
     )
 end
+
+function DebugTool.sanitizeLogicalId(raw)
+    local s = trimStr(raw):lower():gsub("[^a-z0-9]+", "_"):gsub("^_+", ""):gsub("_+$", "")
+    if s == "" then
+        return "new_map_mod"
+    end
+    if #s > 48 then
+        s = s:sub(1, 48):gsub("_+$", "")
+    end
+    return s
+end
+
+function DebugTool.suggestLabelKey(raw)
+    local base = trimStr(raw)
+    base = base:gsub("^MapLabel_", "")
+    local parts = {}
+    for word in base:gmatch("[A-Za-z0-9]+") do
+        parts[#parts + 1] = word:sub(1, 1):upper() .. word:sub(2)
+    end
+    local joined = table.concat(parts, "_")
+    if joined == "" then
+        joined = "NewLocation"
+    end
+    if #joined > 48 then
+        joined = joined:sub(1, 48)
+    end
+    return "MapLabel_" .. joined
+end
+
+local function safeCall(obj, methodName)
+    if obj == nil then
+        return false, nil
+    end
+    local ok, res = pcall(function()
+        local fn = obj[methodName]
+        if type(fn) ~= "function" then
+            error("missing method " .. tostring(methodName))
+        end
+        return fn(obj)
+    end)
+    if not ok then
+        return false, nil
+    end
+    return true, res
+end
+
+-- Discovers currently activated mods, highlighting uncataloged ([NEW]) mods first for quick authoring.
+function DebugTool.getActivatedModCandidates()
+    local catalogByNorm = {}
+    for _, me in ipairs(Registry.mods or {}) do
+        for _, mid in ipairs(me.modIds or {}) do
+            local norm = ModIndex.normalizeModId(mid)
+            if norm ~= "" then
+                catalogByNorm[norm] = me
+            end
+        end
+    end
+
+    local out = {}
+    local seen = {}
+    if type(getActivatedMods) ~= "function" then
+        return out
+    end
+    local okList, listObj = pcall(getActivatedMods)
+    if not okList or not listObj then
+        return out
+    end
+    local okSz, sz = safeCall(listObj, "size")
+    if not okSz or type(sz) ~= "number" then
+        return out
+    end
+
+    for i = 0, sz - 1 do
+        local okGet, rawId = pcall(function() return listObj:get(i) end)
+        if okGet and type(rawId) == "string" and rawId ~= "" then
+            local cleanId = Registry.trimLeadingSlash(rawId)
+            local norm = ModIndex.normalizeModId(cleanId)
+            if cleanId ~= "" and not seen[norm]
+                and norm ~= "custommaplabels" and norm ~= "custommaplabelspacks"
+            then
+                seen[norm] = true
+                local name = cleanId
+                local workshopId = ""
+                if type(getModInfoByID) == "function" then
+                    local okInfo, info = pcall(getModInfoByID, rawId)
+                    if not okInfo or not info then
+                        okInfo, info = pcall(getModInfoByID, cleanId)
+                    end
+                    if okInfo and info then
+                        local okN, n = safeCall(info, "getName")
+                        if okN and type(n) == "string" and n ~= "" then name = n end
+                        local okW, w = safeCall(info, "getWorkshopID")
+                        if okW and type(w) == "string" and w:find("^[0-9]+$") then workshopId = w end
+                    end
+                end
+                local existing = catalogByNorm[norm]
+                out[#out + 1] = {
+                    modId = cleanId,
+                    name = name,
+                    workshopId = (existing and existing.workshopId and existing.workshopId ~= "") and existing.workshopId or workshopId,
+                    isCataloged = existing ~= nil,
+                    logicalId = existing and existing.id or DebugTool.sanitizeLogicalId(cleanId),
+                }
+            end
+        end
+    end
+
+    table.sort(out, function(a, b)
+        if a.isCataloged ~= b.isCataloged then
+            return not a.isCataloged -- [NEW] uncataloged mods first
+        end
+        return a.modId:lower() < b.modId:lower()
+    end)
+    return out
+end
+
+-- =========================================================================
+-- Draft JSON Serialization & ModStorage Persistence (draft_mod_labels.json)
+-- =========================================================================
+
+local function encodeDraftSingleLine(rec)
+    local esc = DebugTool.escapeJsonString
+    local modIdsParts = {}
+    for i = 1, #rec.modIds do
+        modIdsParts[i] = esc(rec.modIds[i])
+    end
+    local lbl = rec.label
+    local parts = {
+        '{"id":', esc(rec.id),
+        ',"name":{"en":', esc(rec.name.en), ',"cn":', esc(rec.name.cn), '}',
+        ',"workshopId":', esc(rec.workshopId or ""),
+        ',"modIds":[', table.concat(modIdsParts, ","), ']',
+        ',"label":{"key":', esc(lbl.key),
+        ',"x":', tostring(lbl.x),
+        ',"y":', tostring(lbl.y),
+        ',"type":', esc(lbl.type),
+        ',"scale":', formatNumberCompact(lbl.scale),
+        ',"text":{"en":', esc(lbl.text.en), ',"cn":', esc(lbl.text.cn), '}}}',
+    }
+    return table.concat(parts)
+end
+
+function DebugTool.formatModEntryJson(rec)
+    local esc = DebugTool.escapeJsonString
+    local lbl = rec.label
+    local modIdsParts = {}
+    for i = 1, #rec.modIds do
+        modIdsParts[i] = esc(rec.modIds[i])
+    end
+    return table.concat({
+        "{\n",
+        '  "id": ', esc(rec.id), ",\n",
+        '  "name": { "en": ', esc(rec.name.en), ', "cn": ', esc(rec.name.cn), " },\n",
+        '  "workshopId": ', esc(rec.workshopId or ""), ",\n",
+        '  "modIds": [ ', table.concat(modIdsParts, ", "), " ],\n",
+        '  "labels": [\n',
+        "    {\n",
+        '      "key": ', esc(lbl.key), ",\n",
+        '      "x": ', tostring(lbl.x), ",\n",
+        '      "y": ', tostring(lbl.y), ",\n",
+        '      "type": ', esc(lbl.type), ",\n",
+        '      "scale": ', formatNumberCompact(lbl.scale), ",\n",
+        '      "text": { "en": ', esc(lbl.text.en), ', "cn": ', esc(lbl.text.cn), " }\n",
+        "    }\n",
+        "  ]\n",
+        "}",
+    })
+end
+
+local function normalizeDraftNewlines(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    return (s:gsub("\r\n", "\n"):gsub("\r", "\n"):gsub("\n+$", ""))
+end
+
+-- B5: Strictly distinguish missing file vs IOException (exists=true & reader=nil MUST fail closed as io_error!).
+local function readDraftFileRaw()
+    if customDraftBackend then
+        if type(customDraftBackend.read) == "function" then
+            local ok, content, err = pcall(customDraftBackend.read)
+            if not ok then return nil, tostring(content), "io_error" end
+            if err then return nil, tostring(err), "io_error" end
+            if content == nil then return nil, nil, "missing" end
+            return content, nil, "ok"
+        end
+        return nil, nil, "missing"
+    end
+
+    if type(getModStorage) == "function" then
+        local okMs, ms = pcall(getModStorage)
+        if okMs and ms and ms.reader then
+            local knownToExist = false
+            if ms.exists then
+                local okEx, ex = pcall(function() return ms:exists(DebugTool.DRAFT_FILENAME) end)
+                if not okEx then
+                    return nil, "ModStorage:exists(drafts) failed: " .. tostring(ex), "io_error"
+                end
+                if not ex then
+                    return nil, nil, "missing"
+                end
+                knownToExist = true
+            end
+            local okRd, reader = pcall(function() return ms:reader(DebugTool.DRAFT_FILENAME) end)
+            if not okRd then
+                return nil, "ModStorage:reader(drafts) failed: " .. tostring(reader), "io_error"
+            end
+            if not reader then
+                if knownToExist then
+                    return nil, "ModStorage:reader(drafts) returned nil for existing file (IOException)", "io_error"
+                end
+                return nil, nil, "missing"
+            end
+            local lines = {}
+            local okLoop, errLoop = pcall(function()
+                while true do
+                    local line = reader:readLine()
+                    if line == nil then break end
+                    lines[#lines + 1] = line
+                end
+            end)
+            pcall(function() if reader.close then reader:close() end end)
+            if not okLoop then
+                return nil, tostring(errLoop), "io_error"
+            end
+            return table.concat(lines, "\n"), nil, "ok"
+        end
+    end
+
+    if type(getFileReader) == "function" then
+        local okRd, reader = pcall(getFileReader, DebugTool.LEGACY_DRAFT_PATH, false)
+        if not okRd then
+            return nil, "getFileReader(drafts) failed: " .. tostring(reader), "io_error"
+        end
+        if not reader then
+            return nil, nil, "missing"
+        end
+        local lines = {}
+        local okLoop, errLoop = pcall(function()
+            while true do
+                local line = reader:readLine()
+                if line == nil then break end
+                lines[#lines + 1] = line
+            end
+        end)
+        pcall(function() if reader.close then reader:close() end end)
+        if not okLoop then
+            return nil, tostring(errLoop), "io_error"
+        end
+        return table.concat(lines, "\n"), nil, "ok"
+    end
+
+    return nil, nil, "missing"
+end
+
+local function writeDraftFileRaw(content)
+    local function verifyReadBack()
+        if customDraftBackend and (type(customDraftBackend.read) ~= "function" or customDraftBackend.skipReadBack) then
+            return true, nil
+        end
+        local rb, rbErr, rbKind = readDraftFileRaw()
+        if rbKind == "io_error" or rbErr then
+            return false, "draft write read-back failed: " .. tostring(rbErr)
+        end
+        if normalizeDraftNewlines(rb) ~= normalizeDraftNewlines(content) then
+            return false, "draft write verification failed (read-back mismatch)"
+        end
+        return true, nil
+    end
+
+    if customDraftBackend then
+        if type(customDraftBackend.write) ~= "function" then
+            return false, "draft backend has no write()"
+        end
+        local ok, res, err = pcall(customDraftBackend.write, content)
+        if not ok then return false, tostring(res) end
+        if res == false then return false, err or "write returned false" end
+        return verifyReadBack()
+    end
+
+    if type(getModStorage) == "function" then
+        local okMs, ms = pcall(getModStorage)
+        if okMs and ms and ms.writer then
+            local okWr, writer = pcall(function() return ms:writer(DebugTool.DRAFT_FILENAME) end)
+            if not okWr or not writer then
+                return false, "ModStorage:writer failed: " .. tostring(writer)
+            end
+            local okW, wErr = pcall(function() writer:write(content) end)
+            local okC, cErr = pcall(function() if writer.close then writer:close() end end)
+            if not okW then return false, tostring(wErr) end
+            if not okC then return false, tostring(cErr) end
+            if ms.reader then
+                return verifyReadBack()
+            end
+            return true, nil
+        end
+    end
+
+    if type(getFileWriter) == "function" then
+        local okWr, writer = pcall(getFileWriter, DebugTool.LEGACY_DRAFT_PATH, true, false)
+        if not okWr or not writer then
+            return false, "getFileWriter failed: " .. tostring(writer)
+        end
+        local okW, wErr = pcall(function() writer:write(content) end)
+        local okC, cErr = pcall(function() if writer.close then writer:close() end end)
+        if not okW then return false, tostring(wErr) end
+        if not okC then return false, tostring(cErr) end
+        if type(getFileReader) == "function" then
+            return verifyReadBack()
+        end
+        return true, nil
+    end
+
+    return false, "no file writer API available"
+end
+
+-- I4: Strict line validator for legacy single-file fallback - rejects ANY truncated/malformed line instead of silently dropping!
+local function extractExistingDraftLines(rawText)
+    local out = {}
+    if type(rawText) ~= "string" then
+        return out, nil
+    end
+    local stripped = trimStr(rawText)
+    if stripped == "" or stripped == "[]" then
+        return out, nil
+    end
+    for line in (rawText .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+        local t = trimStr(line)
+        if t ~= "" and t ~= "[" and t ~= "]" then
+            local clean = t:gsub(",$", "")
+            if clean:sub(1, 1) == "{" and clean:sub(-1) == "}" then
+                out[#out + 1] = clean
+            else
+                return nil, "existing draft file contains truncated or corrupted line; refusing to overwrite"
+            end
+        end
+    end
+    if #out == 0 then
+        return nil, "existing draft file is non-empty and unrecognized; refusing to overwrite"
+    end
+    return out, nil
+end
+
+-- I4: Write each draft to an independent unique file under ModStorage/drafts/draft_<ts>_<seq>.json
+-- so the game and Python watcher NEVER write to the same file concurrently!
+local function writeIndependentModStorageDraft(singleLineJson)
+    if customDraftBackend or type(getModStorage) ~= "function" then
+        return nil, nil -- Not applicable; caller falls back to legacy/custom single-file queue
+    end
+    local okMs, ms = pcall(getModStorage)
+    if not okMs or not ms or not ms.writer then
+        return nil, nil
+    end
+
+    draftFileSeq = draftFileSeq + 1
+    local ts = (type(getTimestampMs) == "function") and (select(2, pcall(getTimestampMs)) or 0) or math.floor((os.clock and os.clock() or 0) * 1000)
+    local relPath = DebugTool.DRAFT_DIR .. "/draft_" .. tostring(ts) .. "_" .. tostring(draftFileSeq) .. ".json"
+    if ms.exists then
+        local okEx, ex = pcall(function() return ms:exists(relPath) end)
+        if okEx and ex == true then
+            draftFileSeq = draftFileSeq + 1
+            relPath = DebugTool.DRAFT_DIR .. "/draft_" .. tostring(ts) .. "_" .. tostring(draftFileSeq) .. ".json"
+        end
+    end
+
+    local content = "[\n  " .. singleLineJson .. "\n]\n"
+    local okWr, writer = pcall(function() return ms:writer(relPath) end)
+    if not okWr or not writer then
+        return false, "ModStorage:writer(" .. relPath .. ") failed: " .. tostring(writer)
+    end
+    local okW, wErr = pcall(function() writer:write(content) end)
+    local okC, cErr = pcall(function() if writer.close then writer:close() end end)
+    if not okW then return false, tostring(wErr) end
+    if not okC then return false, tostring(cErr) end
+
+    if ms.reader then
+        local okRd, reader = pcall(function() return ms:reader(relPath) end)
+        if not okRd or not reader then
+            return false, "draft write read-back failed for " .. relPath
+        end
+        local rbLines = {}
+        local okLoop, errLoop = pcall(function()
+            while true do
+                local line = reader:readLine()
+                if line == nil then break end
+                rbLines[#rbLines + 1] = line
+            end
+        end)
+        pcall(function() if reader.close then reader:close() end end)
+        if not okLoop then
+            return false, "draft read-back error: " .. tostring(errLoop)
+        end
+        if normalizeDraftNewlines(table.concat(rbLines, "\n")) ~= normalizeDraftNewlines(content) then
+            return false, "draft write read-back mismatch for " .. relPath
+        end
+    end
+    return true, nil, relPath
+end
+
+function DebugTool.validateDraftInput(draft)
+    if type(draft) ~= "table" then
+        return nil, "draft input must be a table"
+    end
+    local logicalId = trimStr(draft.id)
+    if logicalId == "" or not logicalId:find("^[A-Za-z0-9_%-]+$") or #logicalId > 64 then
+        return nil, "Logical ID must be ASCII letters/digits/_/- (1..64 chars)"
+    end
+    local modId = Registry.trimLeadingSlash(trimStr(draft.modId))
+    if modId == "" then
+        return nil, "Mod ID is required"
+    end
+    local workshopId = trimStr(draft.workshopId or "")
+    if workshopId ~= "" and not workshopId:find("^[0-9]+$") then
+        return nil, "Workshop ID must be numeric digits only (or blank)"
+    end
+    local key = trimStr(draft.key)
+    if key == "" then
+        return nil, "Label Key is required"
+    end
+    if not key:find("^MapLabel_") then
+        key = "MapLabel_" .. key
+    end
+    if not key:find("^[A-Za-z0-9_%-]+$") or #key > 80 then
+        return nil, "Label Key must be ASCII letters/digits/_/-"
+    end
+    local xNum = tonumber(draft.x)
+    local yNum = tonumber(draft.y)
+    if not isFinite(xNum) or not isFinite(yNum) then
+        return nil, "World coordinates x and y must be valid numbers"
+    end
+    local tplType = trimStr(draft.type or "Town")
+    if not Registry.resolveTemplate(tplType) then
+        return nil, "Unknown template type: " .. tostring(tplType)
+    end
+    local tpl = Registry.resolveTemplate(tplType)
+    local scaleNum = tonumber(draft.scale)
+    if not isFinite(scaleNum) or scaleNum <= 0 or scaleNum > 50 then
+        scaleNum = (tpl and tpl.scale) or 3.0
+    end
+    local textCn = trimStr(draft.textCn or "")
+    local textEn = trimStr(draft.textEn or "")
+    if textCn == "" and textEn == "" then
+        return nil, "At least one of Chinese Name or English Name is required"
+    end
+    if textEn == "" then textEn = textCn end
+    if textCn == "" then textCn = textEn end
+
+    local modNameEn = trimStr(draft.modNameEn or "")
+    local modNameCn = trimStr(draft.modNameCn or "")
+    if modNameEn == "" then modNameEn = textEn end
+    if modNameCn == "" then modNameCn = textCn end
+
+    return {
+        id = logicalId,
+        name = { en = modNameEn, cn = modNameCn },
+        workshopId = workshopId,
+        modIds = { modId },
+        label = {
+            key = key,
+            x = math.floor(xNum + 0.5),
+            y = math.floor(yNum + 0.5),
+            type = tplType,
+            scale = scaleNum,
+            text = { en = textEn, cn = textCn },
+        },
+    }, nil
+end
+
+local function registerDraftLivePreview(rec, mapUI)
+    local existingIdx = Registry.modsById[rec.id]
+    local existing = existingIdx and Registry.mods[existingIdx] or nil
+
+    local mergedModIds = {}
+    local seenMod = {}
+    local function addModId(m)
+        local clean = Registry.trimLeadingSlash(m)
+        if clean ~= "" and not seenMod[clean] then
+            seenMod[clean] = true
+            mergedModIds[#mergedModIds + 1] = clean
+        end
+    end
+    if existing then
+        for _, m in ipairs(existing.modIds or {}) do addModId(m) end
+    end
+    for _, m in ipairs(rec.modIds or {}) do addModId(m) end
+
+    local mergedLabels = {}
+    local replaced = false
+    if existing then
+        for _, lbl in ipairs(existing.labels or {}) do
+            if lbl.key == rec.label.key then
+                mergedLabels[#mergedLabels + 1] = {
+                    key = rec.label.key,
+                    x = rec.label.x,
+                    y = rec.label.y,
+                    type = rec.label.type,
+                    scale = rec.label.scale,
+                }
+                replaced = true
+            else
+                mergedLabels[#mergedLabels + 1] = lbl
+            end
+        end
+    end
+    if not replaced then
+        mergedLabels[#mergedLabels + 1] = {
+            key = rec.label.key,
+            x = rec.label.x,
+            y = rec.label.y,
+            type = rec.label.type,
+            scale = rec.label.scale,
+        }
+    end
+
+    Registry.registerMod({
+        id = rec.id,
+        workshopId = (rec.workshopId ~= "" and rec.workshopId) or (existing and existing.workshopId) or "",
+        modIds = mergedModIds,
+        labels = mergedLabels,
+    })
+    Engine.setDraftTranslation(rec.label.key, rec.label.text.cn, rec.label.text.en)
+
+    local targetMap = mapUI or ISWorldMap_instance
+    if targetMap then
+        Engine.sync(targetMap)
+    end
+end
+
+-- Validates, persists to atomic ModStorage drafts/draft_<ts>_<seq>.json (or fallback queue),
+-- and renders live WYSIWYG preview on mapUI immediately!
+function DebugTool.saveModLabelDraft(draft, mapUI)
+    local rec, valErr = DebugTool.validateDraftInput(draft)
+    if not rec then
+        return false, valErr, nil
+    end
+
+    local singleLine = encodeDraftSingleLine(rec)
+
+    -- Prefer independent per-draft file under ModStorage/drafts/ (zero shared-file race with Python watcher!)
+    -- If legacy draft_mod_labels.json exists and fails to read (IOException), still fail closed cleanly (B5).
+    local prevRaw, readErr, readKind = readDraftFileRaw()
+    if readKind == "io_error" or readErr then
+        return false, "failed to read existing drafts: " .. tostring(readErr), nil
+    end
+
+    local indOk, indErr = writeIndependentModStorageDraft(singleLine)
+    if indOk == false then
+        return false, "failed to write draft file: " .. tostring(indErr), nil
+    end
+    if indOk == nil then
+        -- Custom test backend or legacy fallback (no ModStorage): append to single queue file with strict validation
+        local lines, parseErr = extractExistingDraftLines(prevRaw)
+        if not lines then
+            return false, parseErr, nil
+        end
+        lines[#lines + 1] = singleLine
+        local newContent = "[\n  " .. table.concat(lines, ",\n  ") .. "\n]\n"
+
+        local wOk, wErr = writeDraftFileRaw(newContent)
+        if not wOk then
+            return false, "failed to write draft file: " .. tostring(wErr), nil
+        end
+    end
+
+    registerDraftLivePreview(rec, mapUI)
+    return true, nil, rec
+end
+
+-- =========================================================================
+-- Symbol Inspector (Console)
+-- =========================================================================
 
 function DebugTool.inspectNearbySymbols(mapUI, worldX, worldY)
     if not mapUI or not mapUI.javaObject then
@@ -107,6 +844,580 @@ function DebugTool.inspectNearbySymbols(mapUI, worldX, worldY)
     end
 end
 
+-- =========================================================================
+-- In-Game Author Big-Label Workbench Window (CML_ModLabelDraftWindow)
+-- =========================================================================
+
+local function getCoreFontHeight(font)
+    local f = font or (UIFont and UIFont.Small)
+    if type(getTextManager) == "function" then
+        local ok, h = pcall(function()
+            local tm = getTextManager()
+            return tm and f and tm:getFontHeight(f) or nil
+        end)
+        if ok and type(h) == "number" and h > 0 then
+            return h
+        end
+    end
+    return 18
+end
+
+local function measureCoreTextW(font, text)
+    local s = tostring(text or "")
+    local f = font or (UIFont and UIFont.Small)
+    if type(getTextManager) == "function" then
+        local ok, w = pcall(function()
+            local tm = getTextManager()
+            return tm and f and tm:MeasureStringX(f, s) or nil
+        end)
+        if ok and type(w) == "number" and w >= 0 then
+            return w
+        end
+    end
+    return #s * 9
+end
+
+local function nowCoreMs()
+    if type(getTimestampMs) == "function" then
+        local ok, ms = pcall(getTimestampMs)
+        if ok and type(ms) == "number" then
+            return ms
+        end
+    end
+    return math.floor((os.clock and os.clock() or 0) * 1000)
+end
+
+local function layoutCoreButtonRows(specs, startX, startY, availW, btnH, gapX, gapY)
+    local placements = {}
+    local curX = startX
+    local curY = startY
+    local rows = 1
+    for i = 1, #specs do
+        local s = specs[i]
+        local w = s.w
+        if i > 1 and (curX + w > startX + availW) then
+            curX = startX
+            curY = curY + btnH + gapY
+            rows = rows + 1
+        end
+        placements[i] = { x = curX, y = curY, w = w, h = btnH }
+        curX = curX + w + gapX
+    end
+    -- Right-align last button on its row if requested and fits
+    if #specs > 0 and specs[#specs].alignRight then
+        local last = placements[#specs]
+        local rightX = startX + availW - last.w
+        if rightX >= last.x then
+            last.x = rightX
+        end
+    end
+    return placements, rows * btnH + (rows - 1) * gapY
+end
+
+local ModLabelDraftWindow = nil
+
+local function buildDraftWindowClass()
+    if ModLabelDraftWindow then
+        return ModLabelDraftWindow
+    end
+    if type(require) == "function" then
+        if not ISCollapsableWindow then pcall(require, "ISUI/ISCollapsableWindow") end
+        if not ISPanel then pcall(require, "ISUI/ISPanel") end
+        if not ISButton then pcall(require, "ISUI/ISButton") end
+        if not ISTextEntryBox then pcall(require, "ISUI/ISTextEntryBox") end
+        if not ISComboBox then pcall(require, "ISUI/ISComboBox") end
+    end
+    if not ISCollapsableWindow or not ISButton or not ISTextEntryBox then
+        return nil
+    end
+
+    ModLabelDraftWindow = ISCollapsableWindow:derive("CML_ModLabelDraftWindow")
+
+    local FIELD_DEFS = {
+        { key = "mod", labelKey = "UI_CML_Draft_Field_Mod" },
+        { key = "logicalId", labelKey = "UI_CML_Draft_Field_LogicalId" },
+        { key = "modId", labelKey = "UI_CML_Draft_Field_ModId" },
+        { key = "workshopId", labelKey = "UI_CML_Draft_Field_WorkshopId" },
+        { key = "key", labelKey = "UI_CML_Draft_Field_Key" },
+        { key = "typeScale", labelKey = "UI_CML_Draft_Field_TypeScale" },
+        { key = "textCn", labelKey = "UI_CML_Draft_Field_TextCn" },
+        { key = "textEn", labelKey = "UI_CML_Draft_Field_TextEn" },
+        { key = "coords", labelKey = "UI_CML_Draft_Field_Coords" },
+    }
+
+    function ModLabelDraftWindow:new(x, y, width, height, mapUI, worldX, worldY)
+        local o = ISCollapsableWindow:new(x, y, width, height)
+        setmetatable(o, self)
+        self.__index = self
+        o.mapUI = mapUI
+        o.initX = math.floor((worldX or 0) + 0.5)
+        o.initY = math.floor((worldY or 0) + 0.5)
+        o.candidates = DebugTool.getActivatedModCandidates()
+        o.selectedCandIdx = (#o.candidates > 0) and 1 or nil
+        o.tplIdx = 1
+        o.textBoxes = {}
+        o.rowY = {}
+        o.lastAutoCn = ""
+        o.lastAutoEn = ""
+        o.statusMsg = tr("UI_CML_Draft_Hint")
+        o.statusIsError = false
+        o.title = tr("UI_CML_Draft_WindowTitle")
+        o.resizable = false
+        o.moveWithMouse = true
+        o.backgroundColor = { r = 0.08, g = 0.09, b = 0.11, a = 0.96 }
+        o.borderColor = { r = 0.45, g = 0.58, b = 0.72, a = 0.92 }
+        return o
+    end
+
+    function ModLabelDraftWindow:readBox(box)
+        if not box then return "" end
+        if type(box.getInternalText) == "function" then
+            return tostring(box:getInternalText() or "")
+        end
+        if type(box.getText) == "function" then
+            return tostring(box:getText() or "")
+        end
+        return tostring(box.title or "")
+    end
+
+    function ModLabelDraftWindow:writeBox(box, val)
+        if not box then return end
+        local s = tostring(val or "")
+        if type(box.setText) == "function" then
+            pcall(function() box:setText(s) end)
+        else
+            box.title = s
+        end
+    end
+
+    function ModLabelDraftWindow:closeOwnedCombo()
+        local combo = self.modCombo
+        if combo and combo.expanded then
+            local owns = (combo.popup == nil) or (combo.popup.parentCombo == combo)
+            combo.expanded = false
+            if owns and type(combo.hidePopup) == "function" then
+                pcall(function() combo:hidePopup() end)
+            end
+            return owns
+        end
+        return false
+    end
+
+    function ModLabelDraftWindow:handleEscape()
+        if self:closeOwnedCombo() then
+            return true
+        end
+        if self.mapUI then
+            self.mapUI._cmlDraftEscCloseMs = nowCoreMs()
+        end
+        self:close()
+        return true
+    end
+
+    function ModLabelDraftWindow:attachBox(parent, x, y, w, h, initVal)
+        local box = ISTextEntryBox:new(tostring(initVal or ""), x, y, w, h)
+        box:initialise()
+        if box.instantiate then box:instantiate() end
+        local win = self
+        box.onOtherKey = function(entrySelf, key)
+            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+            if key == escCode then
+                if entrySelf.unfocus then pcall(function() entrySelf:unfocus() end) end
+                win:handleEscape()
+            end
+        end
+        parent:addChild(box)
+        self.textBoxes[#self.textBoxes + 1] = box
+        return box
+    end
+
+    -- I5: Track auto-filled CN/EN text so switching Mod A -> Mod B updates auto-filled fields cleanly
+    -- without leaking Mod A's name AND without clobbering genuine manual user edits!
+    function ModLabelDraftWindow:applyCandidate(idx)
+        local cand = idx and self.candidates and self.candidates[idx] or nil
+        if not cand then
+            return
+        end
+        self.selectedCandIdx = idx
+        local candName = cand.name or cand.modId
+        self:writeBox(self.logicalIdBox, cand.logicalId)
+        self:writeBox(self.modIdBox, cand.modId)
+        self:writeBox(self.workshopIdBox, cand.workshopId or "")
+        self:writeBox(self.keyBox, DebugTool.suggestLabelKey(candName))
+
+        local curEn = trimStr(self:readBox(self.textEnBox))
+        if curEn == "" or curEn == self.lastAutoEn then
+            self:writeBox(self.textEnBox, candName)
+        end
+        local curCn = trimStr(self:readBox(self.textCnBox))
+        if curCn == "" or curCn == self.lastAutoCn then
+            self:writeBox(self.textCnBox, candName)
+        end
+        self.lastAutoEn = candName
+        self.lastAutoCn = candName
+    end
+
+    function ModLabelDraftWindow:createChildren()
+        ISCollapsableWindow.createChildren(self)
+        local fontS = UIFont and UIFont.Small
+        local fontH = getCoreFontHeight(fontS)
+        local pad = 16
+        local rowH = math.max(26, fontH + 10)
+        local rowGap = rowH + 8
+        local btnH = math.max(28, fontH + 10)
+        local innerW = self.width - pad * 2
+
+        -- I5: Flow-wrap bottom buttons & reserve a fixed non-overlapping footer (status + buttons)
+        local saveW = math.max(130, math.ceil(measureCoreTextW(fontS, tr("UI_CML_Draft_Btn_SavePreview"))) + 22)
+        local copyW = math.max(110, math.ceil(measureCoreTextW(fontS, tr("UI_CML_Draft_Btn_CopyEntry"))) + 22)
+        local closeW = math.max(72, math.ceil(measureCoreTextW(fontS, tr("UI_CML_Draft_Btn_Close"))) + 22)
+        local btnSpecs = { { w = saveW }, { w = copyW }, { w = closeW, alignRight = true } }
+        local _, btnBlockH = layoutCoreButtonRows(btnSpecs, pad, 0, innerW, btnH, 8, 6)
+        local btnTopY = self.height - pad - btnBlockH
+        local btnPos = layoutCoreButtonRows(btnSpecs, pad, btnTopY, innerW, btnH, 8, 6)
+
+        local statusH = fontH + 8
+        local footerTopY = btnTopY - statusH - 10
+        local formTopY = self:titleBarHeight() + 8
+        local formViewH = math.max(96, footerTopY - formTopY - 4)
+        local estFormContentH = 6 + 9 * rowGap + 8
+        local scrollReserveW = (estFormContentH > formViewH) and 16 or 0
+
+        self.layoutPad = pad
+        self.layoutRowH = rowH
+        self.dividerY = footerTopY
+        self.statusY = footerTopY + 5
+
+        local formParent = self
+        local y = formTopY + 6
+        if ISPanel and type(ISPanel.new) == "function" then
+            local fp = ISPanel:new(0, formTopY, self.width, formViewH)
+            fp:initialise()
+            if fp.instantiate then fp:instantiate() end
+            fp.background = false
+            fp.borderColor = { r = 0, g = 0, b = 0, a = 0 }
+            local win = self
+            fp.prerender = function(pSelf)
+                ISPanel.prerender(pSelf)
+                if type(pSelf.setStencilRect) == "function" then
+                    pSelf:setStencilRect(0, 0, pSelf.width, pSelf.height)
+                end
+                local fH = getCoreFontHeight(fontS)
+                local offY = math.max(0, math.floor((rowH - fH) / 2))
+                for i = 1, #FIELD_DEFS do
+                    local d = FIELD_DEFS[i]
+                    local ry = win.rowY[d.key]
+                    if ry then
+                        pSelf:drawText(tr(d.labelKey), pad, ry + offY, 0.92, 0.93, 0.96, 1, fontS)
+                    end
+                end
+            end
+            fp.render = function(pSelf)
+                ISPanel.render(pSelf)
+                if type(pSelf.clearStencilRect) == "function" then
+                    pSelf:clearStencilRect()
+                end
+            end
+            fp.onMouseWheel = function(pSelf, del)
+                win:closeOwnedCombo()
+                if type(pSelf.getYScroll) == "function" and type(pSelf.setYScroll) == "function" then
+                    pSelf:setYScroll(pSelf:getYScroll() - del * 36)
+                end
+                return true
+            end
+            self:addChild(fp)
+            self.formScrollPanel = fp
+            formParent = fp
+            y = 6
+        end
+
+        local maxLblW = 0
+        for i = 1, #FIELD_DEFS do
+            local w = measureCoreTextW(fontS, tr(FIELD_DEFS[i].labelKey))
+            if w > maxLblW then maxLblW = w end
+        end
+        local contentW = self.width - pad * 2 - scrollReserveW
+        local labelW = math.min(math.ceil(maxLblW) + 18, math.floor(contentW * 0.44))
+        local fieldX = pad + labelW
+        local fieldW = math.max(150, contentW - labelW)
+        self.layoutLabelW = labelW
+
+        -- Row 1: Activated Mod dropdown (or cycle button)
+        self.rowY.mod = y
+        if ISComboBox and type(ISComboBox.new) == "function" then
+            local combo = ISComboBox:new(fieldX, y, fieldW, rowH, self, self.onModComboChanged)
+            combo:initialise()
+            if #self.candidates > 0 then
+                for i, c in ipairs(self.candidates) do
+                    local prefix = c.isCataloged and "" or "[NEW] "
+                    local label = prefix .. tostring(c.name) .. " (" .. tostring(c.modId) .. ")"
+                    if type(combo.addOptionWithData) == "function" then
+                        combo:addOptionWithData(label, i)
+                    elseif type(combo.addOption) == "function" then
+                        combo:addOption(label)
+                    end
+                end
+                if type(combo.setSelected) == "function" then
+                    combo:setSelected(1)
+                end
+            elseif type(combo.addOption) == "function" then
+                combo:addOption(tr("UI_CML_Draft_NoActiveMods"))
+            end
+            formParent:addChild(combo)
+            self.modCombo = combo
+        else
+            self.modCycleBtn = ISButton:new(fieldX, y, fieldW, rowH, tr("UI_CML_Draft_NoActiveMods"), self, self.onCycleMod)
+            self.modCycleBtn:initialise()
+            formParent:addChild(self.modCycleBtn)
+        end
+        y = y + rowGap
+
+        self.rowY.logicalId = y
+        self.logicalIdBox = self:attachBox(formParent, fieldX, y, fieldW, rowH, "new_map_mod")
+        y = y + rowGap
+
+        self.rowY.modId = y
+        self.modIdBox = self:attachBox(formParent, fieldX, y, fieldW, rowH, "")
+        y = y + rowGap
+
+        self.rowY.workshopId = y
+        self.workshopIdBox = self:attachBox(formParent, fieldX, y, fieldW, rowH, "")
+        y = y + rowGap
+
+        self.rowY.key = y
+        self.keyBox = self:attachBox(formParent, fieldX, y, fieldW, rowH, "MapLabel_NewLocation")
+        y = y + rowGap
+
+        -- Template button + Scale input
+        self.rowY.typeScale = y
+        local tplW = math.max(100, math.floor(fieldW * 0.48))
+        local scaleX = fieldX + tplW + 8
+        local scaleW = math.max(70, fieldW - tplW - 8)
+        self.tplBtn = ISButton:new(fieldX, y, tplW, rowH, DebugTool.TEMPLATE_ORDER[self.tplIdx], self, self.onCycleTemplate)
+        self.tplBtn:initialise()
+        formParent:addChild(self.tplBtn)
+        local defTpl = Registry.resolveTemplate(DebugTool.TEMPLATE_ORDER[self.tplIdx])
+        self.scaleBox = self:attachBox(formParent, scaleX, y, scaleW, rowH, formatNumberCompact(defTpl and defTpl.scale or 3.5))
+        y = y + rowGap
+
+        self.rowY.textCn = y
+        self.textCnBox = self:attachBox(formParent, fieldX, y, fieldW, rowH, "")
+        y = y + rowGap
+
+        self.rowY.textEn = y
+        self.textEnBox = self:attachBox(formParent, fieldX, y, fieldW, rowH, "")
+        y = y + rowGap
+
+        self.rowY.coords = y
+        local halfW = math.floor((fieldW - 8) / 2)
+        self.xBox = self:attachBox(formParent, fieldX, y, halfW, rowH, tostring(self.initX))
+        self.yBox = self:attachBox(formParent, fieldX + halfW + 8, y, fieldW - halfW - 8, rowH, tostring(self.initY))
+        y = y + rowGap + 8
+
+        if self.formScrollPanel then
+            self.formContentActualH = y
+            if y > formViewH then
+                if type(self.formScrollPanel.addScrollBars) == "function" then
+                    pcall(function() self.formScrollPanel:addScrollBars() end)
+                end
+                if type(self.formScrollPanel.setScrollChildren) == "function" then
+                    pcall(function() self.formScrollPanel:setScrollChildren(true) end)
+                end
+                if type(self.formScrollPanel.setScrollHeight) == "function" then
+                    pcall(function() self.formScrollPanel:setScrollHeight(y) end)
+                end
+            end
+        end
+
+        self.saveBtn = ISButton:new(btnPos[1].x, btnPos[1].y, btnPos[1].w, btnPos[1].h, tr("UI_CML_Draft_Btn_SavePreview"), self, self.onSaveDraft)
+        self.saveBtn:initialise()
+        self:addChild(self.saveBtn)
+
+        self.copyBtn = ISButton:new(btnPos[2].x, btnPos[2].y, btnPos[2].w, btnPos[2].h, tr("UI_CML_Draft_Btn_CopyEntry"), self, self.onCopyEntry)
+        self.copyBtn:initialise()
+        self:addChild(self.copyBtn)
+
+        self.closeBtn = ISButton:new(btnPos[3].x, btnPos[3].y, btnPos[3].w, btnPos[3].h, tr("UI_CML_Draft_Btn_Close"), self, self.close)
+        self.closeBtn:initialise()
+        self:addChild(self.closeBtn)
+
+        if self.selectedCandIdx then
+            self:applyCandidate(self.selectedCandIdx)
+            if self.modCycleBtn then
+                local c = self.candidates[self.selectedCandIdx]
+                self.modCycleBtn:setTitle((c.isCataloged and "" or "[NEW] ") .. tostring(c.name))
+            end
+        end
+    end
+
+    function ModLabelDraftWindow:onModComboChanged(combo)
+        if not combo or #self.candidates == 0 then return end
+        local idx = (type(combo.getSelected) == "function" and combo:getSelected()) or combo.selected or 1
+        if idx >= 1 and idx <= #self.candidates then
+            self:applyCandidate(idx)
+        end
+    end
+
+    function ModLabelDraftWindow:onCycleMod()
+        if #self.candidates == 0 then return end
+        local idx = ((self.selectedCandIdx or 0) % #self.candidates) + 1
+        self:applyCandidate(idx)
+        if self.modCycleBtn then
+            local c = self.candidates[idx]
+            self.modCycleBtn:setTitle((c.isCataloged and "" or "[NEW] ") .. tostring(c.name))
+        end
+    end
+
+    function ModLabelDraftWindow:onCycleTemplate()
+        self.tplIdx = (self.tplIdx % #DebugTool.TEMPLATE_ORDER) + 1
+        local tName = DebugTool.TEMPLATE_ORDER[self.tplIdx]
+        if self.tplBtn and self.tplBtn.setTitle then
+            self.tplBtn:setTitle(tName)
+        end
+        local tpl = Registry.resolveTemplate(tName)
+        if tpl and tpl.scale then
+            self:writeBox(self.scaleBox, formatNumberCompact(tpl.scale))
+        end
+    end
+
+    function ModLabelDraftWindow:collectDraftTable()
+        local cand = self.selectedCandIdx and self.candidates and self.candidates[self.selectedCandIdx] or nil
+        return {
+            id = self:readBox(self.logicalIdBox),
+            modId = self:readBox(self.modIdBox),
+            workshopId = self:readBox(self.workshopIdBox),
+            key = self:readBox(self.keyBox),
+            type = DebugTool.TEMPLATE_ORDER[self.tplIdx] or "Town",
+            scale = self:readBox(self.scaleBox),
+            textCn = self:readBox(self.textCnBox),
+            textEn = self:readBox(self.textEnBox),
+            modNameEn = (cand and cand.name) or self:readBox(self.textEnBox),
+            modNameCn = self:readBox(self.textCnBox),
+            x = self:readBox(self.xBox),
+            y = self:readBox(self.yBox),
+        }
+    end
+
+    function ModLabelDraftWindow:onSaveDraft()
+        local ok, err, rec = DebugTool.saveModLabelDraft(self:collectDraftTable(), self.mapUI)
+        if ok then
+            self.statusMsg = tr("UI_CML_Draft_SavedOk", tostring(rec.label.key))
+            self.statusIsError = false
+        else
+            self.statusMsg = tostring(err)
+            self.statusIsError = true
+        end
+    end
+
+    function ModLabelDraftWindow:onCopyEntry()
+        local rec, err = DebugTool.validateDraftInput(self:collectDraftTable())
+        if not rec then
+            self.statusMsg = tostring(err)
+            self.statusIsError = true
+            return
+        end
+        copyToClipboard(DebugTool.formatModEntryJson(rec))
+        self.statusMsg = tr("UI_CML_Draft_CopiedOk")
+        self.statusIsError = false
+    end
+
+    function ModLabelDraftWindow:render()
+        ISCollapsableWindow.render(self)
+        local fontS = UIFont and UIFont.Small
+        local fontH = getCoreFontHeight(fontS)
+        local pad = self.layoutPad or 16
+        local rowH = self.layoutRowH or math.max(26, fontH + 10)
+        local offY = math.max(0, math.floor((rowH - fontH) / 2))
+
+        if not self.formScrollPanel then
+            for i = 1, #FIELD_DEFS do
+                local d = FIELD_DEFS[i]
+                local ry = self.rowY[d.key]
+                if ry then
+                    self:drawText(tr(d.labelKey), pad, ry + offY, 0.92, 0.93, 0.96, 1, fontS)
+                end
+            end
+        end
+
+        if self.dividerY and self.drawRect then
+            self:drawRect(pad, self.dividerY, self.width - pad * 2, 1, 0.45, 0.55, 0.62, 0.72)
+        end
+
+        if self.statusMsg and self.statusMsg ~= "" then
+            local r = self.statusIsError and 1.0 or 0.72
+            local g = self.statusIsError and 0.45 or 0.95
+            local b = self.statusIsError and 0.45 or 0.76
+            self:drawText(self.statusMsg, pad, self.statusY or (self.height - 64), r, g, b, 1, fontS)
+        end
+    end
+
+    function ModLabelDraftWindow:close()
+        for _, box in ipairs(self.textBoxes or {}) do
+            if box and type(box.unfocus) == "function" then
+                pcall(function() box:unfocus() end)
+            end
+        end
+        self:closeOwnedCombo()
+        self:setVisible(false)
+        if self.removeFromUIManager then
+            self:removeFromUIManager()
+        end
+        if self.mapUI and self.mapUI._cmlDraftWindow == self then
+            self.mapUI._cmlDraftWindow = nil
+        end
+    end
+
+    return ModLabelDraftWindow
+end
+
+function DebugTool.openModLabelWorkbench(mapUI, worldX, worldY)
+    local targetMap = mapUI or ISWorldMap_instance
+    if targetMap and targetMap._cmlDraftWindow then
+        targetMap._cmlDraftWindow:close()
+    end
+    local Cls = buildDraftWindowClass()
+    if not Cls then
+        return nil
+    end
+    local fontH = getCoreFontHeight(UIFont and UIFont.Small)
+    local rowGap = math.max(26, fontH + 10) + 8
+    local sw = (getCore and getCore():getScreenWidth()) or (targetMap and targetMap.width) or 1280
+    local sh = (getCore and getCore():getScreenHeight()) or (targetMap and targetMap.height) or 720
+    local w = math.min(sw - 40, math.max(580, fontH * 32))
+    local h = math.min(sh - 40, math.max(410, math.max(24, fontH + 8) + 9 * rowGap + fontH * 2 + 86))
+    local x = math.max(16, math.floor((sw - w) / 2))
+    local y = math.max(16, math.floor((sh - h) / 2))
+    local win = Cls:new(x, y, w, h, targetMap, worldX, worldY)
+    win:initialise()
+    win:addToUIManager()
+    if win.bringToTop then win:bringToTop() end
+    if targetMap then
+        targetMap._cmlDraftWindow = win
+    end
+    return win
+end
+
+function DebugTool.hasOpenWorkbench(mapUI)
+    local target = mapUI or ISWorldMap_instance
+    return target ~= nil and target._cmlDraftWindow ~= nil and target._cmlDraftWindow:isVisible() == true
+end
+
+function DebugTool.handleEscapeKey(mapUI)
+    local target = mapUI or ISWorldMap_instance
+    if target and target._cmlDraftWindow and target._cmlDraftWindow:isVisible() then
+        return target._cmlDraftWindow:handleEscape()
+    end
+    return false
+end
+
+local function isRecentWorkbenchEsc(mapUI)
+    return mapUI ~= nil and mapUI._cmlDraftEscCloseMs ~= nil and (nowCoreMs() - mapUI._cmlDraftEscCloseMs) <= 120
+end
+
+-- =========================================================================
+-- World Map Right-Click Submenu & Layered ESC Hook (I5)
+-- =========================================================================
+
 function DebugTool.install()
     if CML._debugToolInstalled then
         return true
@@ -161,6 +1472,14 @@ function DebugTool.install()
         context:addSubMenu(rootOpt, sub)
 
         sub:addOption(
+            getText("UI_CML_Debug_AddModLabel"),
+            self,
+            function()
+                DebugTool.openModLabelWorkbench(self, worldX, worldY)
+            end
+        )
+
+        sub:addOption(
             getText("UI_CML_Debug_CopyJson", ix, iy, zoomStr),
             self,
             function()
@@ -213,6 +1532,63 @@ function DebugTool.install()
         end
 
         return true
+    end
+
+    if type(ISWorldMap.close) == "function" then
+        local origClose = ISWorldMap.close
+        function ISWorldMap:close(...)
+            if self._cmlDraftWindow then
+                self._cmlDraftWindow:close()
+            end
+            return origClose(self, ...)
+        end
+    end
+
+    -- I5: Layered ESC handling so pressing ESC (focused or unfocused) closes ONLY the Author Workbench, never ISWorldMap!
+    if type(ISWorldMap.isKeyConsumed) == "function" then
+        local origIsKeyConsumed = ISWorldMap.isKeyConsumed
+        function ISWorldMap:isKeyConsumed(key, ...)
+            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+            if key == escCode and (DebugTool.hasOpenWorkbench(self) or isRecentWorkbenchEsc(self)) then
+                return true
+            end
+            return origIsKeyConsumed(self, key, ...)
+        end
+    end
+
+    local hasOnKeyRelease = (type(ISWorldMap.onKeyRelease) == "function")
+    if type(ISWorldMap.onKeyPress) == "function" then
+        local origOnKeyPress = ISWorldMap.onKeyPress
+        function ISWorldMap:onKeyPress(key, ...)
+            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+            if key == escCode then
+                if DebugTool.hasOpenWorkbench(self) then
+                    if not hasOnKeyRelease then
+                        DebugTool.handleEscapeKey(self)
+                    end
+                    return true
+                elseif isRecentWorkbenchEsc(self) then
+                    return true
+                end
+            end
+            return origOnKeyPress(self, key, ...)
+        end
+    end
+
+    if hasOnKeyRelease then
+        local origOnKeyRelease = ISWorldMap.onKeyRelease
+        function ISWorldMap:onKeyRelease(key, ...)
+            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+            if key == escCode then
+                if DebugTool.hasOpenWorkbench(self) then
+                    DebugTool.handleEscapeKey(self)
+                    return true
+                elseif isRecentWorkbenchEsc(self) then
+                    return true
+                end
+            end
+            return origOnKeyRelease(self, key, ...)
+        end
     end
 
     CML._debugToolInstalled = true

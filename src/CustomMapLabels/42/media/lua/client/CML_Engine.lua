@@ -26,6 +26,7 @@ Engine._suppressedOriginals = {}      -- [canonicalKey] = array of captured orig
 Engine._pendingLeakedRestores = {}    -- array of { sym, api, origProps, baseFp } awaiting repair (B3)
 Engine._missingIconsByPack = {}       -- Optional diagnostics map populated by expansion providers
 Engine._renderDiagnostics = {}
+Engine._draftTranslations = {}        -- [key] = { en = str, cn = str } for instant in-game author draft preview
 Engine._syncProviders = {}            -- [id] = { beforeSync?, render?, resetSession? }
 Engine._reloadHooks = {}              -- [id] = function(mapUI) -> ok, err
 Engine._lastSyncStats = {
@@ -325,6 +326,54 @@ function Engine.getLastSyncStats()
         cleanupFailures = s.cleanupFailures,
         rollbackFailures = s.rollbackFailures,
     }
+end
+
+local function isChineseRuntimeLocale()
+    if Translator and type(Translator.getLanguage) == "function" then
+        local ok, lang = pcall(function()
+            local l = Translator.getLanguage()
+            return l and l:name() or ""
+        end)
+        if ok and type(lang) == "string" then
+            local up = lang:upper()
+            return up == "CN" or up == "ZH" or up == "CH"
+        end
+    end
+    return false
+end
+
+function Engine.setDraftTranslation(key, cnText, enText)
+    if type(key) ~= "string" or key == "" then
+        return false
+    end
+    local cn = (type(cnText) == "string" and cnText ~= "") and cnText or nil
+    local en = (type(enText) == "string" and enText ~= "") and enText or nil
+    if not cn and not en then
+        Engine._draftTranslations[key] = nil
+        return false
+    end
+    Engine._draftTranslations[key] = {
+        cn = cn or en,
+        en = en or cn,
+    }
+    Engine._dirty = true
+    return true
+end
+
+function Engine.getDraftDisplayText(key)
+    local rec = Engine._draftTranslations[key]
+    if not rec then
+        return nil
+    end
+    if isChineseRuntimeLocale() then
+        return rec.cn or rec.en
+    end
+    return rec.en or rec.cn
+end
+
+function Engine.clearDraftTranslations()
+    Engine._draftTranslations = {}
+    Engine._dirty = true
 end
 
 local function addRenderDiag(level, code, packId, uid, message)
@@ -649,7 +698,9 @@ function Engine.sync(mapUI)
         for _, rawLabel in ipairs(labels) do
             local full = Registry.buildLabelProps(rawLabel)
             if full and full.key and Options.isCategoryEnabled(full.category) then
-                if (not getTextOrNull) or getTextOrNull(full.key) then
+                local hasGameText = (not getTextOrNull) or (getTextOrNull(full.key) ~= nil)
+                local hasDraftText = (Engine.getDraftDisplayText(full.key) ~= nil)
+                if hasGameText or hasDraftText then
                     local dedupe = full.key .. "@" .. buildPositionKey(full.x, full.y)
                     if not seenPlacement[dedupe] then
                         seenPlacement[dedupe] = true
@@ -814,15 +865,24 @@ function Engine.sync(mapUI)
     local renderedPlacementsByKey = {} -- [canonicalKey] = array of { x, y }
 
     for _, data in ipairs(labelsToInsert) do
-        if SymbolTracker.isTrackableText(data.key) then
+        local useDraftDisplay = (getTextOrNull ~= nil) and (getTextOrNull(data.key) == nil)
+        local draftDisplayText = useDraftDisplay and Engine.getDraftDisplayText(data.key) or nil
+        local trackableText = draftDisplayText or data.key
+        if SymbolTracker.isTrackableText(trackableText) then
             local okTx, txErr, rbFailed = Engine._tracker:applyTransaction(symAPI, function(tx)
-                local sym = tx.createUntranslatedText(data.key, data.layerID or "text-place", data.x, data.y, {
+                local meta = {
                     packId = "__builtin__",
                     regionId = data.category or "POI",
                     symbolId = data.key,
                     uid = "__builtin__/" .. data.key,
                     kind = "text",
-                })
+                }
+                local sym
+                if draftDisplayText then
+                    sym = tx.createTranslatedText(draftDisplayText, data.layerID or "text-place", data.x, data.y, meta)
+                else
+                    sym = tx.createUntranslatedText(data.key, data.layerID or "text-place", data.x, data.y, meta)
+                end
                 if not sym then
                     return false, "failed to create built-in label"
                 end

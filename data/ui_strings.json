@@ -130,5 +130,77 @@
   "UI_CML_Debug_ForceSync": {
     "en": "Force Resync All CML Labels",
     "cn": "强制重载全部 CML 标签"
+  },
+  "UI_CML_Debug_AddModLabel": {
+    "en": "Add / Edit Mod Map Big Label...",
+    "cn": "添加 / 编辑模组地图大标签..."
+  },
+  "UI_CML_Draft_WindowTitle": {
+    "en": "CML Author Workbench - Mod Map Big Label",
+    "cn": "CML 作者工作台 - 模组地图大标签"
+  },
+  "UI_CML_Draft_Field_Mod": {
+    "en": "Activated Mod:",
+    "cn": "已激活模组："
+  },
+  "UI_CML_Draft_Field_LogicalId": {
+    "en": "Logical ID:",
+    "cn": "逻辑 ID："
+  },
+  "UI_CML_Draft_Field_ModId": {
+    "en": "Mod ID:",
+    "cn": "Mod ID："
+  },
+  "UI_CML_Draft_Field_WorkshopId": {
+    "en": "Workshop ID:",
+    "cn": "工坊 ID："
+  },
+  "UI_CML_Draft_Field_Key": {
+    "en": "Label Key:",
+    "cn": "标签 Key："
+  },
+  "UI_CML_Draft_Field_TypeScale": {
+    "en": "Template / Scale:",
+    "cn": "模板 / 缩放："
+  },
+  "UI_CML_Draft_Field_TextCn": {
+    "en": "Chinese Name:",
+    "cn": "中文地名："
+  },
+  "UI_CML_Draft_Field_TextEn": {
+    "en": "English Name:",
+    "cn": "英文地名："
+  },
+  "UI_CML_Draft_Field_Coords": {
+    "en": "World Coords:",
+    "cn": "世界坐标："
+  },
+  "UI_CML_Draft_NoActiveMods": {
+    "en": "(No extra activated mods found)",
+    "cn": "（未检测到其他已激活模组）"
+  },
+  "UI_CML_Draft_Btn_SavePreview": {
+    "en": "Save Draft & Preview",
+    "cn": "写入草稿并实时预览"
+  },
+  "UI_CML_Draft_Btn_CopyEntry": {
+    "en": "Copy JSON Entry",
+    "cn": "复制 JSON 条目"
+  },
+  "UI_CML_Draft_Btn_Close": {
+    "en": "Close",
+    "cn": "关闭"
+  },
+  "UI_CML_Draft_SavedOk": {
+    "en": "Saved draft '%1' & previewed live! Run tools/sync_drafts.bat to build.",
+    "cn": "已写入草稿「%1」并实时预览！双击仓库 tools/sync_drafts.bat 即可自动同步编译。"
+  },
+  "UI_CML_Draft_CopiedOk": {
+    "en": "Copied mod entry JSON to clipboard.",
+    "cn": "已将模组标签 JSON 条目复制到剪贴板。"
+  },
+  "UI_CML_Draft_Hint": {
+    "en": "Drafts are saved to mod_storage/custommaplabels/draft_mod_labels.json.",
+    "cn": "草稿将自动写入 mod_storage/custommaplabels/draft_mod_labels.json。"
   }
 }

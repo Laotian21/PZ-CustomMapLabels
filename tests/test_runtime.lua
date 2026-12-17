@@ -17,6 +17,12 @@ local function assertTrue(cond, msg)
     end
 end
 
+local function assertFalse(cond, msg)
+    if cond then
+        error(msg or "Expected false")
+    end
+end
+
 local function assertNear(actual, expected, eps, msg)
     if math.abs((actual or 0) - expected) > (eps or 1e-4) then
         error((msg or "Float assertion failed") .. " | expected=" .. tostring(expected) .. ", actual=" .. tostring(actual))
@@ -228,6 +234,11 @@ local symAPI = {
         table.insert(mapSymbols, s)
         return s
     end,
+    addTranslatedText = function(_, text, layerID, x, y)
+        local s = newSymbol(text, layerID, x, y)
+        table.insert(mapSymbols, s)
+        return s
+    end,
     initDefaultAnnotations = function()
         -- Seed vanilla hardcoded texts + a user-drawn note
         table.insert(mapSymbols, newSymbol("Kentucky State<br>Prison", "text-building", 7683, 11877))
@@ -423,9 +434,125 @@ ISWorldMap_instance:onRightMouseUp(123, 456)
 assertTrue(lastContextMenu ~= nil, "Debug picker must open context menu on map right-click")
 local sub = lastContextMenu.submenus[getText("UI_CML_Debug_MenuTitle")]
 assertEq(CustomMapLabels.openPackManager, nil, "Core-only mode must not expose expansion PackManagerUI")
-assertTrue(sub ~= nil and #sub.options == 4, "Core-only debug submenu must contain 4 actions")
-sub.options[1].fn() -- Click Copy JSON
+assertTrue(sub ~= nil and #sub.options == 5, "Core-only debug submenu must contain 5 actions (incl. Author Workbench)")
+sub.options[2].fn() -- Click Copy JSON
 assertTrue(clipboardText ~= nil and clipboardText:find('"x": 1230') ~= nil and clipboardText:find('"y": 4560') ~= nil,
     "Copy JSON must write rounded world coordinates to Clipboard")
 
-print("ALL 10 RUNTIME TESTS PASSED!")
+-- Test 11: Author Big-Label Workbench (pure-ASCII \uXXXX JSON persistence + instant live preview, zero expansion dependency)
+do
+    Options.controls.masterSwitch:setValue(true)
+    Options.panel:apply()
+    local savedDraftContent = nil
+    DebugTool.setDraftStorageBackend({
+        read = function() return savedDraftContent, nil end,
+        write = function(content) savedDraftContent = content; return true, nil end,
+    })
+
+    -- Pure-ASCII escaping preserves non-ASCII text losslessly via \uXXXX
+    local cnSample = (pcall(string.char, 0x4E2D) and string.char(0x65B0, 0x57CE)) or "\230\150\176\229\159\142"
+    local escCn = DebugTool.escapeJsonString(cnSample)
+    assertTrue(escCn == '"\\u65b0\\u57ce"', "escapeJsonString must encode Chinese as pure-ASCII \\uXXXX (got: " .. tostring(escCn) .. ")")
+
+    -- Candidate discovery highlights uncataloged [NEW] mods first
+    activeModsList = { "\\EchoCreek MilitaryBase", "\\BrandNewMapB42" }
+    local cands = DebugTool.getActivatedModCandidates()
+    assertTrue(#cands == 2, "Expected 2 activated mod candidates")
+    assertEq(cands[1].modId, "BrandNewMapB42", "Uncataloged [NEW] mod must be sorted first")
+    assertFalse(cands[1].isCataloged, "BrandNewMapB42 must be flagged isCataloged=false")
+    assertTrue(cands[2].isCataloged, "EchoCreek MilitaryBase must be flagged isCataloged=true")
+
+    -- Reject invalid workshopId
+    local badOk, badErr = DebugTool.saveModLabelDraft({
+        id = "brand_new_map", modId = "BrandNewMapB42", workshopId = "abc",
+        key = "BrandNewMap", x = 9794, y = 8731, type = "Town", scale = 3.0,
+        textCn = cnSample, textEn = "Brand New Map",
+    }, ISWorldMap_instance)
+    assertFalse(badOk, "Non-numeric workshopId must be rejected")
+    assertTrue(tostring(badErr):find("Workshop ID", 1, true) ~= nil, "Error must mention Workshop ID")
+
+    -- Valid draft persists to draft_mod_labels.json AND renders live preview on map immediately without restart!
+    local okDraft, errDraft, rec = DebugTool.saveModLabelDraft({
+        id = "brand_new_map", modId = "BrandNewMapB42", workshopId = "3999999999",
+        key = "BrandNewMap", x = 9794, y = 8731, type = "Town", scale = 3.2,
+        textCn = cnSample, textEn = "Brand New Map",
+    }, ISWorldMap_instance)
+    assertTrue(okDraft, "Valid author draft must save & preview: " .. tostring(errDraft))
+    assertEq(rec.label.key, "MapLabel_BrandNewMap", "Auto-prefixed MapLabel_ key")
+    assertTrue(savedDraftContent ~= nil and savedDraftContent:find("\\u65b0\\u57ce", 1, true) ~= nil,
+        "Saved draft JSON must contain lossless \\uXXXX Chinese text")
+    assertTrue(savedDraftContent:find('"workshopId":"3999999999"', 1, true) ~= nil, "Saved draft JSON must contain workshopId")
+
+    -- Verify live preview symbol appeared on symAPI via Engine.sync even though getTextOrNull returns nil!
+    local foundLive = false
+    for i = 0, symAPI:getSymbolCount() - 1 do
+        local s = symAPI:getSymbolByIndex(i)
+        if s and s:isText() and not s:isUserDefined()
+            and s:getWorldX() == 9794 and s:getWorldY() == 8731
+            and (s:getTranslatedText() == "Brand New Map" or s:getTranslatedText() == cnSample)
+        then
+            foundLive = true
+            break
+        end
+    end
+    assertTrue(foundLive, "Author draft must render live WYSIWYG preview immediately on world map!")
+
+    -- Appending a second draft preserves the first draft line in draft_mod_labels.json
+    local okDraft2 = DebugTool.saveModLabelDraft({
+        id = "brand_new_map", modId = "BrandNewMapB42", workshopId = "3999999999",
+        key = "MapLabel_BrandNewMap_Dock", x = 9850, y = 8800, type = "POI", scale = 0.6,
+        textCn = cnSample, textEn = "Dock",
+    }, ISWorldMap_instance)
+    assertTrue(okDraft2, "Second draft append must succeed")
+    assertTrue(savedDraftContent:find("MapLabel_BrandNewMap\"", 1, true) ~= nil
+        and savedDraftContent:find("MapLabel_BrandNewMap_Dock\"", 1, true) ~= nil,
+        "Appending second draft must preserve first draft entry in JSON array")
+
+    -- N2: Lone UTF-16 surrogate must NEVER emit invalid raw \ud800; must sanitize to \ufffd
+    local okHigh, loneHigh = pcall(string.char, 0xD800)
+    if okHigh and type(loneHigh) == "string" and #loneHigh == 1 then
+        local escLone = DebugTool.escapeJsonString(loneHigh)
+        assertEq(escLone, '"\\ufffd"', "N2 lone UTF-16 high surrogate sanitized to \\ufffd")
+    end
+
+    -- B5: ModStorage exists()=true + reader()=nil (IOException) MUST fail closed and NEVER overwrite existing drafts!
+    DebugTool.resetDraftStorageBackend()
+    local prevGetModStorage = getModStorage
+    local writeCalledOnIoErr = false
+    getModStorage = function()
+        return {
+            exists = function() return true end,
+            reader = function() return nil end,
+            writer = function()
+                writeCalledOnIoErr = true
+                return { write = function() end, close = function() end }
+            end,
+        }
+    end
+    local okIoFail, errIoFail = DebugTool.saveModLabelDraft({
+        id = "io_fail_mod", modId = "IoFailMod", workshopId = "",
+        key = "MapLabel_IoFail", x = 100, y = 200, type = "Town", scale = 3.0,
+        textCn = "IoFail", textEn = "IoFail",
+    }, ISWorldMap_instance)
+    getModStorage = prevGetModStorage
+    assertFalse(okIoFail, "B5 exists=true + reader=nil MUST reject saveModLabelDraft")
+    assertFalse(writeCalledOnIoErr, "B5 MUST NOT open writer when existing draft file failed to read!")
+    assertTrue(tostring(errIoFail):find("IOException", 1, true) ~= nil, "B5 error reports IOException")
+
+    -- B5 + I4: Partially corrupted file (1 valid line + 1 truncated tail) MUST refuse overwrite (no silent drop!)
+    DebugTool.setDraftStorageBackend({
+        read = function() return '[\n  {"id":"ok_one"},\n  {"id":"half_written\n', nil end,
+        write = function() error("must never overwrite partially corrupted file") end,
+    })
+    local okPartialFail = DebugTool.saveModLabelDraft({
+        id = "rb_fail", modId = "RbFail", workshopId = "",
+        key = "MapLabel_RbFail", x = 100, y = 200, type = "Town", scale = 3.0,
+        textCn = "RbFail", textEn = "RbFail",
+    }, ISWorldMap_instance)
+    assertFalse(okPartialFail, "I4 partially corrupted draft file rejected without silent tail drop")
+
+    DebugTool.resetDraftStorageBackend()
+    Engine.clearDraftTranslations()
+end
+
+print("ALL 11 RUNTIME TESTS PASSED!")

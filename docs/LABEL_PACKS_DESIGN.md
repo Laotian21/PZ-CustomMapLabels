@@ -181,7 +181,14 @@
    - 玩家直接使用 PZ 原版地图工具自由移动、修改文字/颜色/缩放、橡皮擦删除或补画新标记；
    - 世界地图顶部显示草稿提示条：`正在编辑《地区名》[保存增量更新并锁定] [导出更新 JSON] [放弃修改还原锁定]`；
    - 点击保存后自动对比基线算出 `+新增 / ~修改 / -删除`，写回本地包（内置包自动生成本地覆盖包）并立即清理临时 `userDefined = true` 符号、恢复 `锁定 [🔒]` 只读态，存档保持零残留。
-3. **跨会话防重影**：在 `pack_states.json` 持久记录 `editingLock = { packId, regionId }`，若玩家解锁编辑中途退出游戏，重进存档时不会叠加绘制只读副本，继续提示保存或放弃草稿。
+3. **跨会话防重影**：在独立的 `editing_lock.json`（与 `pack_states.json` 隔离）持久记录 `editingLock = { packId, regionId, editBounds, baselineSymbols, preservedMissingSymbols, preExistingFps, rawSnapshot }`，若玩家解锁编辑中途退出游戏，重进存档时不会叠加绘制只读副本，继续显示顶部草稿条提示保存或放弃草稿，且全过程严格保护玩家原有个人笔记不被误吸或误删。
+
+### 4. 主模组：游戏内作者大标签工作台 + 独立同步脚本（`tools/`）
+
+面向“新增模组地图大标签时不想手写 JSON / 不想手动跑命令”的维护者工作流：
+
+1. **主模组内置工作台（`CML_DebugTool.lua`，零拓展包依赖）**：开启调试坐标采集后，大地图右键菜单新增 **「添加 / 编辑模组地图大标签...」**，自动填入右键世界坐标，扫描已激活模组并置顶标注 `[NEW]` 未收录模组（自动反查 `modId` / `workshopId`），选模板与缩放后写入 `Zomboid/mod_storage/custommaplabels/draft_mod_labels.json`（纯 ASCII `\uXXXX` 无损编码中文），并通过 `CML_Engine` 草稿翻译兜底立即所见即所得预览。
+2. **独立外部同步工具（严格存放于仓库 `tools/`，绝不进入 `src/` 也不上传工坊）**：提供 `tools/sync_mod_drafts.py`、双击脚本 `tools/sync_drafts.bat` 与后台监听脚本 `tools/watch_drafts.bat`，自动将游戏内草稿幂等合并到 `data/mods.json` 并串联运行 `validate.py` 与 `build.py`（失败自动回滚、成功后归档清空草稿队列）。
 
 ---
 
@@ -194,7 +201,7 @@
 | **P2：游戏内标签包管理器 & 剪贴板导入 + 双模组拆分** | 拆分为单工坊双模组：`CustomMapLabels` 主模组保留核心地标、原版改写与调试采点工具；`CustomMapLabels_Packs` 可选拓展承载 `CML_PackManagerUI.lua`、剪贴板导入预览、缺失图标工坊溯源、地图城镇快捷胶囊及独立 `CML_Packs_Options.lua` 面板 | **已完成（v3-dev，Codex LGTM）** |
 | **P3：交互式框选导出工具** | 落在 `CustomMapLabels_Packs` 拓展：`CML_PackExporter.lua`（矩形/凹多边形布尔加减、自交/零面积拒绝、91 原版图标基线与路径归因、隐私/托管过滤、DTO 往返校验）+ `CML_SelectionTool.lua`（顶部选区浮条、空格漫游、等距画线、`renderOutline` 视野裁剪高亮、导出模态窗、聚焦 ESC 防连关与冻结快照覆盖确认）+ 大字体流式自适应 UI 与默认关闭纸图风格快捷图钉 | **已完成（v3-dev，Codex LGTM）** |
 | **P3.5a：全图导出、来源筛选与增量更新** | 吸收 B42.23 `canClientModify()` 与 `setPosition()` 细节；新增全图一键导出（支持按已知城镇/模组地图自动多地区分组）、3 种导出来源模式（仅自绘 / 合并目标包+自绘 / 仅目标包）、指定已有包/地区增量更新（无损保留其余地区、版本号自动递增、坐标容差 `1.25` 覆盖去重、原子基线防漂移与超限禁覆写） | **已完成（v3-dev，Codex LGTM）** |
-| **P3.5b：标记包锁定/解锁原地编辑** | 按地区「锁定 / 解锁编辑」开关、原版地图工具原生增删改、基线差量统计（`+新增 / ~修改 / -删除`）、保存自动回锁清草稿及跨会话防重影保护 | **已规划（紧接 P3.5a）** |
+| **P3.5b：标记包锁定/解锁原地编辑 + 作者工作台** | 按地区「锁定 / 解锁编辑」开关、独立 `editing_lock.json` 跨会话防重影、个人笔记多重集保护、未安装图标保留、基线差量统计（`+新增 / ~修改 / -删除`）、保存回锁与放弃还原；同时补齐 AMMS / MapSymbolsPlus 精确图标归因 + 未知图标手动工坊 ID 兜底，以及主模组作者大标签工作台与独立 `tools/` 同步批处理脚本 | **已完成（v3-dev）** |
 | **P4：进阶体验与联机扩展** | 地名搜索与 `transitionTo` 视角跳转侧边栏；场景预设切换条（探索/搜刮/纯净）；`WorldMapVisited` 迷雾解锁模式；B42 多人服主公共地标热下发 | 相互独立，可按需挑做 |
 
 ---

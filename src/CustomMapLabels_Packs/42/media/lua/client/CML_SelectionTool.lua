@@ -247,6 +247,7 @@ local EXPORT_LABEL_KEYS = {
     { key = "regionNameEn", textKey = "UI_CML_Export_Field_RegionNameEn" },
     { key = "author", textKey = "UI_CML_Export_Field_Author" },
     { key = "scope", textKey = "UI_CML_Export_Field_Scope" },
+    { key = "extraIconWid", textKey = "UI_CML_Export_Field_ExtraIconWid" },
 }
 
 local function computeExportModalMetrics(sw, sh, fullMapMode)
@@ -310,7 +311,7 @@ local function computeExportModalMetrics(sw, sh, fullMapMode)
     local optBlockH = useTickBox and (tickItemH * optCount + (optCount - 1) * 10 + 10) or (rowH * optCount + (optCount - 1) * 6 + 6)
 
     local estTitleH = math.max(24, fontH + 8)
-    local formContentH = 10 + 10 * rowGap + 4 + optBlockH + 10
+    local formContentH = 10 + 11 * rowGap + 4 + optBlockH + 10
     local summaryBlockH = lh * 3 + 8
     local statusBlockH = lh * 2 + 6
     local footerBlockH = 10 + summaryBlockH + statusBlockH + btnBlockH + pad
@@ -417,6 +418,7 @@ local function buildExportModalClass()
             end
         end
         o.iconAnalysis = Exporter.analyzeCustomIcons(initialScan and initialScan.items or {})
+        o.lastUnattributedKey = table.concat((o.iconAnalysis and o.iconAnalysis.unattributedIcons) or {}, ",")
         o.pendingOverwrite = nil -- Frozen { rawJson, expectedFilename, expectedOriginalRaw, formSig } (I5)
         o.statusMsg = ""
         o.statusIsError = false
@@ -631,6 +633,35 @@ local function buildExportModalClass()
         self:syncToggleTitles()
     end
 
+    -- I3: Filter out icons already attributed in basePack.requiredIconMods and bind extraIconWidBox strictly
+    -- to the current sorted unattributedIcons set (auto-clearing stale manual Workshop ID whenever the set changes!).
+    function ExportPackWindow:updateIconAnalysis(items, baseEntry)
+        local analysis = Exporter.analyzeCustomIcons(items or {})
+        if self.targetMode == "update" and baseEntry and baseEntry.pack and type(baseEntry.pack.requiredIconMods) == "table" then
+            local coveredByBase = {}
+            for _, rm in ipairs(baseEntry.pack.requiredIconMods) do
+                for _, sid in ipairs(rm.symbolIds or {}) do
+                    coveredByBase[sid] = true
+                end
+            end
+            local filteredUnattr = {}
+            for _, sid in ipairs(analysis.unattributedIcons or {}) do
+                if not coveredByBase[sid] then
+                    filteredUnattr[#filteredUnattr + 1] = sid
+                end
+            end
+            analysis.unattributedIcons = filteredUnattr
+        end
+        self.iconAnalysis = analysis
+        local nextKey = table.concat(analysis.unattributedIcons or {}, ",")
+        if nextKey ~= self.lastUnattributedKey then
+            self.lastUnattributedKey = nextKey
+            if self.extraIconWidBox then
+                self:writeBoxText(self.extraIconWidBox, "")
+            end
+        end
+    end
+
     function ExportPackWindow:recomputeEffectiveExport()
         local baseEntry = self:getSelectedBasePackEntry()
         local baseReg = self:getSelectedBaseRegion()
@@ -658,7 +689,7 @@ local function buildExportModalClass()
             })
             merged.incrementalBlocked = merged.overLimit == true
             self.scan = merged
-            self.iconAnalysis = Exporter.analyzeCustomIcons(merged.items)
+            self:updateIconAnalysis(merged.items, baseEntry)
             return
         end
 
@@ -670,7 +701,7 @@ local function buildExportModalClass()
                 matchedTotal = 0, exportedCount = 0, readErrorCount = 1,
                 customIcons = {}, center = self.suggestion and self.suggestion.center or { x = 10680, y = 9850 },
             }
-            self.iconAnalysis = { customIcons = {}, requiredIconMods = {}, unattributedIcons = {} }
+            self:updateIconAnalysis({}, nil)
             return
         end
 
@@ -692,7 +723,7 @@ local function buildExportModalClass()
                 merged.incrementalBlocked = true
             end
             self.scan = merged
-            self.iconAnalysis = Exporter.analyzeCustomIcons(merged.items)
+            self:updateIconAnalysis(merged.items, baseEntry)
             return
         end
 
@@ -708,7 +739,7 @@ local function buildExportModalClass()
                 copy.incrementalBlocked = true
             end
             self.scan = copy
-            self.iconAnalysis = Exporter.analyzeCustomIcons(ps.items or {})
+            self:updateIconAnalysis(ps.items or {}, baseEntry)
             return
         end
 
@@ -723,7 +754,7 @@ local function buildExportModalClass()
                 }
             )
         end
-        self.iconAnalysis = Exporter.analyzeCustomIcons(ps.items or {})
+        self:updateIconAnalysis(ps.items or {}, nil)
     end
 
     function ExportPackWindow:collectMeta()
@@ -755,6 +786,28 @@ local function buildExportModalClass()
             end
         end
 
+        local reqMods = {}
+        for _, rm in ipairs((self.iconAnalysis and self.iconAnalysis.requiredIconMods) or {}) do
+            reqMods[#reqMods + 1] = rm
+        end
+        local unattr = (self.iconAnalysis and self.iconAnalysis.unattributedIcons) or {}
+        local extraWid = self:readBoxText(self.extraIconWidBox):gsub("^%s+", ""):gsub("%s+$", "")
+        local extraWidErr = nil
+        if #unattr > 0 and extraWid ~= "" then
+            if extraWid:find("^[0-9]+$") then
+                local copyIds = {}
+                for i = 1, #unattr do copyIds[i] = unattr[i] end
+                reqMods[#reqMods + 1] = {
+                    modId = "Workshop_" .. extraWid,
+                    name = "Workshop Mod " .. extraWid,
+                    workshopId = extraWid,
+                    symbolIds = copyIds,
+                }
+            else
+                extraWidErr = tr("UI_CML_Export_ErrExtraIconWid")
+            end
+        end
+
         local baseEntry = self:getSelectedBasePackEntry()
         local baseReg = self:getSelectedBaseRegion()
         local meta = {
@@ -770,8 +823,9 @@ local function buildExportModalClass()
             modIds = modIds,
             workshopId = workshopId,
             center = self.scan and self.scan.center or self.suggestion.center,
-            requiredIconMods = self.iconAnalysis and self.iconAnalysis.requiredIconMods or {},
+            requiredIconMods = reqMods,
             applyRecommendedMinZoom = self.applyRecommendedMinZoom,
+            _extraIconWidErr = extraWidErr,
         }
 
         if self.targetMode == "update" and baseEntry and baseEntry.pack then
@@ -804,6 +858,7 @@ local function buildExportModalClass()
             tostring(self.autoGroupFullMap),
             tostring(self.includeShared),
             tostring(self.applyRecommendedMinZoom),
+            tostring(self:readBoxText(self.extraIconWidBox)),
             tostring(self.scan and self.scan.exportedCount or 0),
         }, "|")
     end
@@ -1107,7 +1162,12 @@ local function buildExportModalClass()
             self.modCycleBtn:initialise()
             formParent:addChild(self.modCycleBtn)
         end
-        y = modCtrlY + gap + 4
+        y = modCtrlY + gap
+
+        -- Optional manual Workshop ID fallback for unattributed custom icons
+        self.rowY["extraIconWid"] = y
+        self.extraIconWidBox = self:attachEntryBox(formParent, fieldX, y, fieldW, rowH, "")
+        y = y + gap + 4
 
         -- Option toggles: Native 2/3-row ISTickBox (fallback to stacked full-width buttons)
         if ISTickBox and type(ISTickBox.new) == "function" and type(ISTickBox.addOption) == "function" then
@@ -1320,6 +1380,10 @@ local function buildExportModalClass()
             and self.scan.complete == true
             and self.scan.exportedCount > 0
             and self.scan.incrementalBlocked ~= true
+        if self.extraIconWidBox and type(self.extraIconWidBox.setEditable) == "function" then
+            local hasUnattr = self.iconAnalysis and #(self.iconAnalysis.unattributedIcons or {}) > 0
+            pcall(function() self.extraIconWidBox:setEditable(hasUnattr == true) end)
+        end
         if self.copyJsonBtn then self.copyJsonBtn:setEnable(canExport) end
         if self.saveLocalBtn then self.saveLocalBtn:setEnable(canExport) end
     end
@@ -1571,6 +1635,11 @@ local function buildExportModalClass()
             return false
         end
         local meta = self:collectMeta()
+        if meta._extraIconWidErr then
+            self.statusMsg = meta._extraIconWidErr
+            self.statusIsError = true
+            return false
+        end
         local jsonStr, err = Exporter.exportToJson(self.scan.items, meta)
         if not jsonStr then
             self.statusMsg = tr("UI_CML_Export_ErrBuild", tostring(err))
@@ -1631,6 +1700,11 @@ local function buildExportModalClass()
 
         self:invalidateOverwriteConfirm()
         local meta = self:collectMeta()
+        if meta._extraIconWidErr then
+            self.statusMsg = meta._extraIconWidErr
+            self.statusIsError = true
+            return false
+        end
         local jsonStr, buildErr = Exporter.exportToJson(self.scan and self.scan.items or {}, meta)
         if not jsonStr then
             self.statusMsg = tr("UI_CML_Export_ErrBuild", tostring(buildErr))
@@ -1788,8 +1862,17 @@ local function buildExportModalClass()
             local customCount = self.iconAnalysis and #(self.iconAnalysis.customIcons or {}) or 0
             if customCount > 0 then
                 local attrCount = #(self.iconAnalysis.requiredIconMods or {})
-                local unattrCount = #(self.iconAnalysis.unattributedIcons or {})
-                drawLine(tr("UI_CML_Export_CustomIconsInfo", customCount, attrCount, unattrCount), 1.0, 0.85, 0.45, 1)
+                local unattrList = self.iconAnalysis.unattributedIcons or {}
+                local unattrCount = #unattrList
+                local infoLine = tr("UI_CML_Export_CustomIconsInfo", customCount, attrCount, unattrCount)
+                if unattrCount > 0 then
+                    local samples = {}
+                    for si = 1, math.min(3, unattrCount) do
+                        samples[si] = unattrList[si]
+                    end
+                    infoLine = infoLine .. " [" .. table.concat(samples, ", ") .. (unattrCount > 3 and "..." or "") .. "]"
+                end
+                drawLine(infoLine, 1.0, 0.85, 0.45, 1)
             end
         end
 
@@ -2004,6 +2087,9 @@ function SelectionTool.start(mapUI)
     if not mapUI then
         return false
     end
+    if CML.PackEditor and CML.PackEditor.isEditing() then
+        return false
+    end
     -- Cleanly deactivate any active vanilla symbol drawing tool so tools never fight (I2)
     if mapUI.symbolsUI and mapUI.symbolsUI.currentTool then
         if type(mapUI.symbolsUI.setCurrentTool) == "function" then
@@ -2171,6 +2257,9 @@ end
 function SelectionTool.openFullMapExportModal(mapUI)
     mapUI = mapUI or ISWorldMap_instance
     if not mapUI then
+        return nil
+    end
+    if CML.PackEditor and CML.PackEditor.isEditing() then
         return nil
     end
     -- Deactivate vanilla drawing tool & close PackManagerWindow cleanly

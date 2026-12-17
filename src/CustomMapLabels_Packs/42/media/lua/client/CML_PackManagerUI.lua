@@ -436,10 +436,15 @@ local function buildPackManagerClass()
 
         self.packBadgeColW = math.ceil(math.max(
             measureTextWidth(fontS, "[ON]"),
-            measureTextWidth(fontS, "[OFF]")
+            measureTextWidth(fontS, "[OFF]"),
+            measureTextWidth(fontS, "[EDIT]")
         )) + 14
         self.regionBadgeColW = self.packBadgeColW
         self.regionJumpBtnW = calcButtonWidth(tr("UI_CML_Btn_Jump"), 52, 18)
+        self.regionEditBtnW = math.max(
+            calcButtonWidth(tr("UI_CML_Btn_EditRegion"), 52, 18),
+            calcButtonWidth(tr("UI_CML_Btn_Editing"), 52, 18)
+        )
         self.regionJumpHitW = self.regionJumpBtnW + 22
 
         -- Left: Packs list
@@ -615,7 +620,7 @@ local function buildPackManagerClass()
         local enabled = PackManager.isPackEnabled(entry.packId)
         self.togglePackBtn:setTitle(enabled and tr("UI_CML_Btn_DisablePack") or tr("UI_CML_Btn_EnablePack"))
 
-        local canDelete = (entry.source == "file")
+        local canDelete = (entry.source == "file") and (not PackManager.isPackEditing(entry.packId))
         if self.deletePackBtn.setEnable then self.deletePackBtn:setEnable(canDelete) end
         if self.confirmDeletePackId == entry.packId then
             self.deletePackBtn:setTitle(tr("UI_CML_Btn_ConfirmDelete"))
@@ -713,17 +718,21 @@ local function buildPackManagerClass()
 
         local pOn = PackManager.isPackEnabled(data.packId)
         local rOn = PackManager.isRegionEnabled(data.packId, reg.id)
+        local isEditing = PackManager.isRegionEditing(data.packId, reg.id)
         local active = pOn and rOn
-        local badge = rOn and (pOn and "[ON]" or "[on]") or "[OFF]"
-        local br = active and 0.35 or (rOn and 0.9 or 0.6)
-        local bg = active and 0.95 or (rOn and 0.8 or 0.6)
-        local bb = active and 0.45 or (rOn and 0.35 or 0.6)
-        local textX = self.regionBadgeColW or 54
+        local badge = isEditing and "[EDIT]" or (rOn and (pOn and "[ON]" or "[on]") or "[OFF]")
+        local br = isEditing and 1.0 or (active and 0.35 or (rOn and 0.9 or 0.6))
+        local bg = isEditing and 0.80 or (active and 0.95 or (rOn and 0.8 or 0.6))
+        local bb = isEditing and 0.28 or (active and 0.45 or (rOn and 0.35 or 0.6))
+        local textX = self.regionBadgeColW or 58
         listSelf:drawText(badge, 8, textY, br, bg, bb, 1, fontS)
 
         local hasJump = (reg.scope and reg.scope.center ~= nil)
         local jumpW = self.regionJumpBtnW or 58
-        local rightReserve = hasJump and (jumpW + 28) or 20
+        local editW = self.regionEditBtnW or 58
+        local btnGap = 6
+        local rightPad = 18
+        local rightReserve = rightPad + editW + 10 + (hasJump and (jumpW + btnGap) or 0)
         local maxNameW = math.max(60, listW - textX - rightReserve)
 
         local rName = PackManagerUI.resolveLocalizedName(reg.name)
@@ -731,8 +740,23 @@ local function buildPackManagerClass()
         local fullRowText = truncateText(fontS, rName .. " (" .. tostring(reg.symbolCount) .. ", " .. scopeTag .. ")", maxNameW)
         listSelf:drawText(fullRowText, textX, textY, 1, 1, 1, 1, fontS)
 
+        local jx = listW - jumpW - rightPad
+        local ex = hasJump and (jx - btnGap - editW) or (listW - editW - rightPad)
+
+        -- Inline Edit / Unlock button per region row (P3.5b)
+        local editTxt = isEditing and tr("UI_CML_Btn_Editing") or tr("UI_CML_Btn_EditRegion")
+        local eTxtW = measureTextWidth(fontS, editTxt)
+        local eTxtX = ex + math.max(4, math.floor((editW - eTxtW) / 2))
+        if isEditing then
+            listSelf:drawRect(ex, y + 4, editW, h - 8, 0.78, 0.58, 0.38, 0.10)
+            listSelf:drawRectBorder(ex, y + 4, editW, h - 8, 0.95, 1.0, 0.80, 0.30)
+        else
+            listSelf:drawRect(ex, y + 4, editW, h - 8, 0.58, 0.36, 0.28, 0.14)
+            listSelf:drawRectBorder(ex, y + 4, editW, h - 8, 0.8, 0.86, 0.68, 0.32)
+        end
+        listSelf:drawText(editTxt, eTxtX, textY, 1.0, 0.96, 0.85, 1, fontS)
+
         if hasJump then
-            local jx = listW - jumpW - 18
             local jumpTxt = tr("UI_CML_Btn_Jump")
             local jTxtW = measureTextWidth(fontS, jumpTxt)
             local jTxtX = jx + math.max(4, math.floor((jumpW - jTxtW) / 2))
@@ -780,10 +804,43 @@ local function buildPackManagerClass()
             return
         end
         local reg = data.region
+        local listW = self.regionList:getWidth()
         local mx = self.regionList.getMouseX and self.regionList:getMouseX() or 0
-        local jumpThreshold = self.regionList:getWidth() - (self.regionJumpHitW or 78)
-        if reg.scope and reg.scope.center and mx >= jumpThreshold then
+        local hasJump = (reg.scope and reg.scope.center ~= nil)
+        local jumpW = self.regionJumpBtnW or 58
+        local editW = self.regionEditBtnW or 58
+        local rightPad = 18
+        local btnGap = 6
+        local jx = listW - jumpW - rightPad
+        local ex = hasJump and (jx - btnGap - editW) or (listW - editW - rightPad)
+
+        if hasJump and mx >= jx - 2 then
             self:jumpToWorldPos(reg.scope.center.x, reg.scope.center.y)
+            return
+        end
+
+        if mx >= ex - 2 and mx <= (ex + editW + 2) then
+            if PackManager.isRegionEditing(data.packId, reg.id) then
+                if reg.scope and reg.scope.center then
+                    self:jumpToWorldPos(reg.scope.center.x, reg.scope.center.y)
+                end
+                if CML.PackEditor then
+                    CML.PackEditor.syncBanner(self.worldMap)
+                end
+                self:close()
+                return
+            end
+            if CML.PackEditor and type(CML.PackEditor.unlockRegion) == "function" then
+                local ok, err = CML.PackEditor.unlockRegion(self.worldMap, data.packId, reg.id)
+                if not ok then
+                    self:setStatus(tostring(err), true)
+                end
+            end
+            return
+        end
+
+        if PackManager.isRegionEditing(data.packId, reg.id) then
+            self:setStatus(tr("UI_CML_Edit_StatusRowLocked"), false)
             return
         end
 
@@ -923,6 +980,10 @@ local function buildPackManagerClass()
         if self:isBlockedByModal() then
             return
         end
+        if CML.PackEditor and CML.PackEditor.isEditing() then
+            self:setStatus(tr("UI_CML_Edit_ErrAlreadyEditing"), true)
+            return
+        end
         if type(CML.startAreaExport) == "function" then
             CML.startAreaExport(self.worldMap)
         end
@@ -930,6 +991,10 @@ local function buildPackManagerClass()
 
     function PackManagerWindow:onStartExportFullMap()
         if self:isBlockedByModal() then
+            return
+        end
+        if CML.PackEditor and CML.PackEditor.isEditing() then
+            self:setStatus(tr("UI_CML_Edit_ErrAlreadyEditing"), true)
             return
         end
         if type(CML.openFullMapExport) == "function" then
@@ -1225,17 +1290,19 @@ local function getCachedQuickPins()
     local cached = {}
 
     for _, item in ipairs(regions) do
-        local rName = PackManagerUI.resolveLocalizedName(item.regionName)
-        local textW = math.ceil(measureTextWidth(fontS, rName))
-        local pillW = 8 + dotSize + 6 + textW + 9
-        cached[#cached + 1] = {
-            packId = item.packId,
-            regionId = item.regionId,
-            center = item.center,
-            active = item.active,
-            label = rName,
-            pillW = pillW,
-        }
+        if not item.editing then
+            local rName = PackManagerUI.resolveLocalizedName(item.regionName)
+            local textW = math.ceil(measureTextWidth(fontS, rName))
+            local pillW = 8 + dotSize + 6 + textW + 9
+            cached[#cached + 1] = {
+                packId = item.packId,
+                regionId = item.regionId,
+                center = item.center,
+                active = item.active,
+                label = rName,
+                pillW = pillW,
+            }
+        end
     end
 
     quickPinCache.revision = rev

@@ -862,6 +862,7 @@ end
 local VALID_EDIT_PHASES = {
     PREPARING = true,
     EDITING = true,
+    SAVING = true,
     SAVE_CLEANUP_PENDING = true,
     DISCARD_CLEANUP_PENDING = true,
     ROLLBACK_CLEANUP_PENDING = true,
@@ -877,6 +878,32 @@ local function isFiniteNum(v)
     return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
 
+local function isDenseArray(arr)
+    if type(arr) ~= "table" or arr == Json.null or Json.getContainerType(arr) == "object" then
+        return false
+    end
+    local count = 0
+    for k, _ in pairs(arr) do
+        if type(k) ~= "number" or k < 1 or math.floor(k) ~= k then
+            return false
+        end
+        count = count + 1
+    end
+    return count == #arr
+end
+
+local function validateStringArray(arr, name)
+    if not isDenseArray(arr) then
+        return false, "editing_lock " .. name .. " must be a dense string array"
+    end
+    for i = 1, #arr do
+        if type(arr[i]) ~= "string" or arr[i] == "" then
+            return false, "editing_lock " .. name .. "[" .. tostring(i) .. "] must be a non-empty string"
+        end
+    end
+    return true, nil
+end
+
 local function validateEditingSymbolElement(s, label)
     if type(s) ~= "table" or s == Json.null or Json.getContainerType(s) == "array" then
         return false, label .. " must be an object"
@@ -890,14 +917,78 @@ local function validateEditingSymbolElement(s, label)
     if s.scale ~= nil and (not isFiniteNum(s.scale) or s.scale <= 0 or s.scale > 50) then
         return false, label .. " has invalid scale"
     end
+    if s.rotation ~= nil and not isFiniteNum(s.rotation) then
+        return false, label .. " has invalid rotation"
+    end
+    if s.anchorX ~= nil and not isFiniteNum(s.anchorX) then
+        return false, label .. " has invalid anchorX"
+    end
+    if s.anchorY ~= nil and not isFiniteNum(s.anchorY) then
+        return false, label .. " has invalid anchorY"
+    end
+    if s.r ~= nil and (not isFiniteNum(s.r) or s.r < 0 or s.r > 1) then
+        return false, label .. " has invalid r"
+    end
+    if s.g ~= nil and (not isFiniteNum(s.g) or s.g < 0 or s.g > 1) then
+        return false, label .. " has invalid g"
+    end
+    if s.b ~= nil and (not isFiniteNum(s.b) or s.b < 0 or s.b > 1) then
+        return false, label .. " has invalid b"
+    end
+    if s.a ~= nil and (not isFiniteNum(s.a) or s.a < 0 or s.a > 1) then
+        return false, label .. " has invalid a"
+    end
+    if s.hasColor ~= nil and type(s.hasColor) ~= "boolean" then
+        return false, label .. " has invalid hasColor"
+    end
+    if s.matchPerspective ~= nil and type(s.matchPerspective) ~= "boolean" then
+        return false, label .. " has invalid matchPerspective"
+    end
+    if s.applyZoom ~= nil and type(s.applyZoom) ~= "boolean" then
+        return false, label .. " has invalid applyZoom"
+    end
+    if s.minZoom ~= nil and (not isFiniteNum(s.minZoom) or s.minZoom < 0 or s.minZoom > 32) then
+        return false, label .. " has invalid minZoom"
+    end
+    if s.maxZoom ~= nil and (not isFiniteNum(s.maxZoom) or s.maxZoom < 0 or s.maxZoom > 32) then
+        return false, label .. " has invalid maxZoom"
+    end
+    if s.minZoom ~= nil and s.maxZoom ~= nil and s.minZoom > s.maxZoom then
+        return false, label .. " has minZoom > maxZoom"
+    end
     if s.kind == "text" then
         if type(s.text) ~= "string" or s.text == "" then
             return false, label .. " missing non-empty text"
+        end
+        if s.layerID ~= nil and (type(s.layerID) ~= "string" or s.layerID == "") then
+            return false, label .. " has invalid layerID"
         end
     else
         if type(s.symbolId) ~= "string" or s.symbolId == "" then
             return false, label .. " missing non-empty symbolId"
         end
+    end
+    return true, nil
+end
+
+local function validatePendingSaveMeta(meta, expectedTargetPackId)
+    if type(meta) ~= "table" or meta == Json.null or Json.getContainerType(meta) == "array" then
+        return false, "editing_lock pendingSaveMeta must be an object"
+    end
+    if type(meta.targetPackId) ~= "string" or meta.targetPackId == "" then
+        return false, "editing_lock pendingSaveMeta missing valid targetPackId"
+    end
+    if expectedTargetPackId and meta.targetPackId ~= expectedTargetPackId then
+        return false, "editing_lock pendingSaveMeta targetPackId mismatch"
+    end
+    if type(meta.expectedVersion) ~= "string" or meta.expectedVersion == "" then
+        return false, "editing_lock pendingSaveMeta missing valid expectedVersion"
+    end
+    if type(meta.expectedJson) ~= "string" or meta.expectedJson == "" then
+        return false, "editing_lock pendingSaveMeta missing valid expectedJson"
+    end
+    if meta.expectedFilename ~= nil and type(meta.expectedFilename) ~= "string" then
+        return false, "editing_lock pendingSaveMeta invalid expectedFilename"
     end
     return true, nil
 end
@@ -1001,28 +1092,31 @@ local function validateEditingLockShape(decoded)
     if not okFps then
         return nil, fpsErr
     end
-    if decoded.outsidePersonalFps ~= nil then
-        local okOut, outErr = validateFpsObject(decoded.outsidePersonalFps, "outsidePersonalFps")
-        if not okOut then
-            return nil, outErr
-        end
+    -- I3: outsidePersonalFps is REQUIRED on all editing locks (cannot be omitted or nil)
+    local okOut, outErr = validateFpsObject(decoded.outsidePersonalFps, "outsidePersonalFps")
+    if not okOut then
+        return nil, outErr
     end
-    if CLEANUP_PENDING_PHASES[decoded.phase] then
-        if type(decoded.cleanupTargets) ~= "table" or decoded.cleanupTargets == Json.null
-            or Json.getContainerType(decoded.cleanupTargets) == "object"
-        then
-            return nil, "editing_lock cleanup-pending phase requires cleanupTargets array"
-        end
-        for i = 1, #decoded.cleanupTargets do
-            if type(decoded.cleanupTargets[i]) ~= "string" or decoded.cleanupTargets[i] == "" then
-                return nil, "editing_lock cleanupTargets contains invalid entry"
-            end
+    if CLEANUP_PENDING_PHASES[decoded.phase] or decoded.phase == "SAVING" then
+        local okTargets, targetsErr = validateStringArray(decoded.cleanupTargets, "cleanupTargets")
+        if not okTargets then
+            return nil, targetsErr
         end
     elseif decoded.cleanupTargets ~= nil then
-        if type(decoded.cleanupTargets) ~= "table" or decoded.cleanupTargets == Json.null
-            or Json.getContainerType(decoded.cleanupTargets) == "object"
-        then
-            return nil, "editing_lock invalid cleanupTargets"
+        local okTargets, targetsErr = validateStringArray(decoded.cleanupTargets, "cleanupTargets")
+        if not okTargets then
+            return nil, targetsErr
+        end
+    end
+    if decoded.phase == "SAVING" then
+        local okMeta, metaErr = validatePendingSaveMeta(decoded.pendingSaveMeta, decoded.targetPackId)
+        if not okMeta then
+            return nil, metaErr
+        end
+    elseif decoded.pendingSaveMeta ~= nil then
+        local okMeta, metaErr = validatePendingSaveMeta(decoded.pendingSaveMeta, decoded.targetPackId)
+        if not okMeta then
+            return nil, metaErr
         end
     end
     return decoded, nil
@@ -1040,7 +1134,7 @@ function Storage.loadEditingLock()
     end
     local decoded, decErr = Json.decode(raw, {
         maxDepth = 20,
-        maxLength = Schema.LIMITS.MAX_FILE_CHARS * 2,
+        maxLength = Schema.LIMITS.MAX_FILE_CHARS * 4,
     })
     if not decoded then
         return nil, "corrupted editing_lock.json: " .. tostring(decErr), "corrupted"
@@ -1183,7 +1277,7 @@ local function serializeEditingLockDto(lockObj)
         characterKey = tostring(ctx.characterKey or ""),
     })
 
-    return Json.object({
+    local dto = Json.object({
         sessionId = tostring(lockObj.sessionId),
         phase = tostring(lockObj.phase or "PREPARING"),
         saveContext = saveCtxDto,
@@ -1205,6 +1299,15 @@ local function serializeEditingLockDto(lockObj)
         outsidePersonalFps = outsideFpsDto,
         cleanupTargets = cleanupTargetsArr,
     })
+    if type(lockObj.pendingSaveMeta) == "table" then
+        dto.pendingSaveMeta = Json.object({
+            targetPackId = tostring(lockObj.pendingSaveMeta.targetPackId or ""),
+            expectedVersion = tostring(lockObj.pendingSaveMeta.expectedVersion or ""),
+            expectedJson = tostring(lockObj.pendingSaveMeta.expectedJson or ""),
+            expectedFilename = tostring(lockObj.pendingSaveMeta.expectedFilename or ""),
+        })
+    end
+    return dto
 end
 
 function Storage.saveEditingLock(lockObj)
@@ -1224,7 +1327,7 @@ function Storage.saveEditingLock(lockObj)
         if not enc then
             return false, "failed to encode editingLock: " .. tostring(encErr)
         end
-        if #enc > Schema.LIMITS.MAX_FILE_CHARS * 2 then
+        if #enc > Schema.LIMITS.MAX_FILE_CHARS * 4 then
             return false, "editingLock exceeds max size limit"
         end
         encoded = Storage.normalizeNewlines(enc)

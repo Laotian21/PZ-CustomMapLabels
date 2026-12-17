@@ -261,6 +261,16 @@ class SyncModDraftsTests(unittest.TestCase):
             self.assertEqual(len(remaining), 1)
             self.assertEqual(remaining[0]["id"], "concurrent_2")
 
+    @staticmethod
+    def _write_ready_draft(drafts_dir: Path, stem: str, records: list[dict]) -> tuple[Path, Path]:
+        json_path = drafts_dir / f"{stem}.json"
+        ready_path = drafts_dir / f"{stem}.ready"
+        payload = json.dumps(records, ensure_ascii=True) + "\n"
+        json_path.write_text(payload, encoding="utf-8")
+        norm_len = len(payload.replace("\r\n", "\n").replace("\r", "\n").strip().encode("utf-8"))
+        ready_path.write_text(f"ready:{norm_len}\n", encoding="utf-8")
+        return json_path, ready_path
+
     def test_i4_independent_draft_files_zero_write_race(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
@@ -284,13 +294,22 @@ class SyncModDraftsTests(unittest.TestCase):
                 "modIds": ["Ind2"],
                 "label": {"key": "MapLabel_Ind2", "x": 3, "y": 4, "type": "Town", "scale": 3, "text": {"en": "Ind2", "cn": "Ind2"}},
             }
-            (drafts_dir / "draft_1000_1.json").write_text(json.dumps([d1]), encoding="utf-8")
+            self._write_ready_draft(drafts_dir, "draft_1000_1", [d1])
 
             orig_run_tool = sync_mod_drafts.run_repo_tool
+            saw_claimed_during_build = {"ok": False}
 
             def fake_run_tool(_script):
-                # New draft arrives in its OWN file during build -> zero race!
-                (drafts_dir / "draft_1001_2.json").write_text(json.dumps([d2]), encoding="utf-8")
+                # During build, draft_1000_1 is ALREADY atomically claimed on source volume in drafts/.claiming/!
+                claim_dir = drafts_dir / ".claiming"
+                if (
+                    not (drafts_dir / "draft_1000_1.json").exists()
+                    and not (drafts_dir / "draft_1000_1.ready").exists()
+                    and len(list(claim_dir.glob("*_draft_1000_1.json"))) == 1
+                ):
+                    saw_claimed_during_build["ok"] = True
+                # New draft arrives in its OWN file + .ready during build -> zero race!
+                self._write_ready_draft(drafts_dir, "draft_1001_2", [d2])
 
             sync_mod_drafts.run_repo_tool = fake_run_tool
             try:
@@ -300,9 +319,13 @@ class SyncModDraftsTests(unittest.TestCase):
             finally:
                 sync_mod_drafts.run_repo_tool = orig_run_tool
 
+            self.assertTrue(saw_claimed_during_build["ok"])
             self.assertEqual(stats1["mods_added"], 1)
             self.assertFalse((drafts_dir / "draft_1000_1.json").exists())
+            self.assertFalse((drafts_dir / "draft_1000_1.ready").exists())
+            self.assertEqual(list((drafts_dir / ".claiming").glob("*")), [])
             self.assertTrue((drafts_dir / "draft_1001_2.json").exists())
+            self.assertTrue((drafts_dir / "draft_1001_2.ready").exists())
 
             # Next tick processes draft_1001_2.json cleanly
             stats2 = sync_mod_drafts.sync_once(
@@ -310,8 +333,68 @@ class SyncModDraftsTests(unittest.TestCase):
             )
             self.assertEqual(stats2["mods_added"], 1)
             self.assertFalse((drafts_dir / "draft_1001_2.json").exists())
+            self.assertFalse((drafts_dir / "draft_1001_2.ready").exists())
             updated = json.loads(mods_file.read_text(encoding="utf-8"))
             self.assertEqual({m["id"] for m in updated}, {"existing_town", "ind_1", "ind_2"})
+
+    def test_r3_i4_ignores_unready_draft_and_restores_claimed_on_build_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            drafts_dir = tmp_dir / "drafts"
+            drafts_dir.mkdir()
+            mods_file = tmp_dir / "mods.json"
+            archive_dir = tmp_dir / "archive"
+            orig_mods_text = json.dumps(self.base_mods)
+            mods_file.write_text(orig_mods_text, encoding="utf-8")
+
+            d1 = {
+                "id": "unready_1",
+                "name": {"en": "U1", "cn": "U1"},
+                "workshopId": "",
+                "modIds": ["Unready1"],
+                "label": {"key": "MapLabel_U1", "x": 10, "y": 20, "type": "Town", "scale": 3, "text": {"en": "U1", "cn": "U1"}},
+            }
+            # 1) Missing .ready marker -> MUST NOT be consumed!
+            json_path = drafts_dir / "draft_2000_1.json"
+            json_path.write_text(json.dumps([d1]), encoding="utf-8")
+            self.assertIsNone(
+                sync_mod_drafts.sync_once([drafts_dir], mods_path=mods_file, archive_dir=archive_dir, run_build=False)
+            )
+            self.assertTrue(json_path.exists())
+
+            # 2) Mismatched .ready byte length -> MUST NOT be consumed!
+            ready_path = drafts_dir / "draft_2000_1.ready"
+            ready_path.write_text("ready:99999\n", encoding="utf-8")
+            self.assertIsNone(
+                sync_mod_drafts.sync_once([drafts_dir], mods_path=mods_file, archive_dir=archive_dir, run_build=False)
+            )
+            self.assertTrue(json_path.exists())
+
+            # 3) Valid .ready marker, but validate/build throws -> MUST restore both .json and .ready cleanly!
+            self._write_ready_draft(drafts_dir, "draft_2000_1", [d1])
+            orig_run_tool = sync_mod_drafts.run_repo_tool
+
+            def boom_tool(_script):
+                raise RuntimeError("simulated validate failure")
+
+            sync_mod_drafts.run_repo_tool = boom_tool
+            try:
+                with self.assertRaises(RuntimeError):
+                    sync_mod_drafts.sync_once([drafts_dir], mods_path=mods_file, archive_dir=archive_dir, run_build=True)
+            finally:
+                sync_mod_drafts.run_repo_tool = orig_run_tool
+
+            self.assertEqual(mods_file.read_text(encoding="utf-8"), orig_mods_text)
+            self.assertTrue(json_path.exists())
+            self.assertTrue(ready_path.exists())
+            self.assertEqual(list((drafts_dir / ".claiming").glob("*")), [])
+
+            # 4) Retry succeeds cleanly and archives via atomic temp write!
+            stats_ok = sync_mod_drafts.sync_once([drafts_dir], mods_path=mods_file, archive_dir=archive_dir, run_build=False)
+            self.assertEqual(stats_ok["mods_added"], 1)
+            self.assertFalse(json_path.exists())
+            self.assertFalse(ready_path.exists())
+            self.assertEqual(len(list(archive_dir.glob("*_draft_2000_1.json"))), 1)
 
 
 if __name__ == "__main__":

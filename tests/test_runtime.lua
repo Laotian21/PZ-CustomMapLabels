@@ -551,6 +551,73 @@ do
     }, ISWorldMap_instance)
     assertFalse(okPartialFail, "I4 partially corrupted draft file rejected without silent tail drop")
 
+    -- R3-I4: Independent ModStorage drafts write .json, verify read-back, AND emit companion .ready marker with exact byte length!
+    DebugTool.resetDraftStorageBackend()
+    local msFiles = {}
+    local corruptJsonReadBack = false
+    getModStorage = function()
+        return {
+            exists = function(_, rel) return msFiles[rel] ~= nil end,
+            writer = function(_, rel)
+                local buf = {}
+                return {
+                    write = function(_, s) buf[#buf + 1] = tostring(s) end,
+                    close = function() msFiles[rel] = table.concat(buf) end,
+                }
+            end,
+            reader = function(_, rel)
+                local raw = msFiles[rel]
+                if raw == nil then return nil end
+                if corruptJsonReadBack and rel:sub(-5) == ".json" then
+                    raw = "CORRUPTED_READBACK"
+                end
+                local lines = {}
+                for line in (raw .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+                    lines[#lines + 1] = line
+                end
+                if #lines > 0 and lines[#lines] == "" then table.remove(lines) end
+                local idx = 0
+                return {
+                    readLine = function()
+                        idx = idx + 1
+                        return lines[idx]
+                    end,
+                    close = function() end,
+                }
+            end,
+        }
+    end
+    corruptJsonReadBack = true
+    local okBadRb = DebugTool.saveModLabelDraft({
+        id = "bad_rb_mod", modId = "BadRbMod", workshopId = "",
+        key = "MapLabel_BadRb", x = 100, y = 200, type = "Town", scale = 3.0,
+        textCn = "BadRb", textEn = "BadRb",
+    }, ISWorldMap_instance)
+    assertFalse(okBadRb, "R3-I4 failed .json read-back must abort draft write")
+    local readyCountAfterFail = 0
+    for k, _ in pairs(msFiles) do
+        if k:sub(-6) == ".ready" then readyCountAfterFail = readyCountAfterFail + 1 end
+    end
+    assertEq(readyCountAfterFail, 0, "R3-I4 MUST NOT write .ready marker when .json read-back failed!")
+
+    msFiles = {}
+    corruptJsonReadBack = false
+    local okInd, errInd = DebugTool.saveModLabelDraft({
+        id = "ready_mod", modId = "ReadyMod", workshopId = "12345",
+        key = "MapLabel_ReadyMod", x = 333, y = 444, type = "Town", scale = 3.0,
+        textCn = "ReadyMod", textEn = "ReadyMod",
+    }, ISWorldMap_instance)
+    getModStorage = prevGetModStorage
+    assertTrue(okInd, "R3-I4 independent ModStorage draft with .ready marker succeeded: " .. tostring(errInd))
+    local foundJsonPath, foundReadyPath = nil, nil
+    for k, _ in pairs(msFiles) do
+        if k:sub(-5) == ".json" then foundJsonPath = k end
+        if k:sub(-6) == ".ready" then foundReadyPath = k end
+    end
+    assertTrue(foundJsonPath ~= nil and foundReadyPath ~= nil, "R3-I4 wrote both .json and companion .ready files")
+    local expectedNorm = msFiles[foundJsonPath]:gsub("\r\n", "\n"):gsub("\r", "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+    assertEq(msFiles[foundReadyPath], "ready:" .. tostring(#expectedNorm) .. "\n", "R3-I4 .ready marker records exact normalized payload length")
+
     DebugTool.resetDraftStorageBackend()
     Engine.clearDraftTranslations()
 end

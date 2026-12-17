@@ -47,17 +47,94 @@ def default_draft_paths() -> list[Path]:
     ]
 
 
+def _normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def is_independent_draft_ready(json_path: Path) -> bool:
+    """Verify companion .ready marker exists and matches normalized payload length (I4)."""
+    ready_path = json_path.with_suffix(".ready")
+    if not ready_path.exists() or not ready_path.is_file():
+        return False
+    try:
+        marker = ready_path.read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return False
+    if not marker.startswith("ready:"):
+        return False
+    expected_len_str = marker[len("ready:"):].strip()
+    if not expected_len_str.isdigit():
+        return False
+    try:
+        payload_text = json_path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return False
+    norm = _normalize_newlines(payload_text)
+    return len(norm.encode("utf-8")) == int(expected_len_str)
+
+
 def collect_draft_sources(draft_paths: list[Path]) -> list[tuple[Path, bool]]:
-    """Returns list of (file_path, is_independent_batch_file)."""
+    """Returns list of (file_path, is_independent_batch_file).
+    Independent draft_*.json files in drafts/ are only returned once their companion .ready marker is valid.
+    """
     sources: list[tuple[Path, bool]] = []
     for p in draft_paths:
         if p.is_dir():
             for child in sorted(p.glob("draft_*.json")):
-                if child.is_file():
+                if child.is_file() and is_independent_draft_ready(child):
                     sources.append((child, True))
         elif p.exists() and p.is_file():
             sources.append((p, False))
     return sources
+
+
+def _atomic_write_text(dest: Path, text: str) -> None:
+    """Write via same-directory temp file + os.replace so cross-volume archives are crash-safe."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.parent / f".{dest.name}.{os.getpid()}.tmp"
+    with tmp.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(str(tmp), str(dest))
+
+
+def _claim_independent_draft(src_json: Path) -> tuple[Path, Path, Path, Path] | None:
+    """Atomically claim a ready independent draft on the SAME volume via os.replace into drafts/.claiming/."""
+    src_ready = src_json.with_suffix(".ready")
+    claim_dir = src_json.parent / ".claiming"
+    claim_dir.mkdir(parents=True, exist_ok=True)
+    tag = f"{os.getpid()}_{int(time.time() * 1000)}"
+    claimed_ready = claim_dir / f"{tag}_{src_ready.name}"
+    claimed_json = claim_dir / f"{tag}_{src_json.name}"
+    try:
+        # Claim .ready FIRST via atomic same-volume os.replace so no concurrent scanner touches src_json!
+        os.replace(str(src_ready), str(claimed_ready))
+    except FileNotFoundError:
+        return None
+    try:
+        os.replace(str(src_json), str(claimed_json))
+    except Exception:
+        # Restore .ready if claiming .json failed
+        try:
+            if claimed_ready.exists() and not src_ready.exists():
+                os.replace(str(claimed_ready), str(src_ready))
+        except OSError:
+            pass
+        raise
+    return (src_json, src_ready, claimed_json, claimed_ready)
+
+
+def _release_claimed_drafts(claimed_list: list[tuple[Path, Path, Path, Path]]) -> None:
+    """Restore claimed independent drafts back to drafts/ on rollback (payload first, then .ready!)."""
+    for src_json, src_ready, claimed_json, claimed_ready in reversed(claimed_list):
+        try:
+            if claimed_json.exists() and not src_json.exists():
+                os.replace(str(claimed_json), str(src_json))
+            if claimed_ready.exists() and not src_ready.exists():
+                os.replace(str(claimed_ready), str(src_ready))
+        except OSError as exc:
+            print(f"[WARN] Failed to restore claimed draft {src_json}: {exc}", file=sys.stderr)
 
 
 def parse_draft_file(path: Path) -> list[dict[str, Any]]:
@@ -257,50 +334,78 @@ def sync_once(
     run_build: bool = True,
     dry_run: bool = False,
 ) -> dict[str, int] | None:
-    found_drafts: list[tuple[Path, bool, list[dict[str, Any]]]] = []
-    for p, is_independent in collect_draft_sources(draft_paths):
-        recs = parse_draft_file(p)
-        if recs:
-            found_drafts.append((p, is_independent, recs))
-
-    if not found_drafts:
+    discovered = collect_draft_sources(draft_paths)
+    if not discovered:
         return None
 
-    all_recs = [r for _, _, recs in found_drafts for r in recs]
-    original_mods_text = mods_path.read_text(encoding="utf-8")
-    original_mods = json.loads(original_mods_text)
-    merged_mods, stats = merge_drafts_into_mods(original_mods, all_recs)
+    found_drafts: list[tuple[Path, bool, list[dict[str, Any]], tuple[Path, Path, Path, Path] | None]] = []
+    claimed_independent: list[tuple[Path, Path, Path, Path]] = []
 
-    if dry_run:
-        print(f"[DRY-RUN] Would merge {len(all_recs)} draft(s): {stats}")
-        return stats
+    try:
+        for p, is_independent in discovered:
+            if is_independent and not dry_run:
+                claimed = _claim_independent_draft(p)
+                if claimed is None:
+                    continue
+                claimed_independent.append(claimed)
+                read_path = claimed[2]
+            else:
+                claimed = None
+                read_path = p
 
-    new_mods_text = json.dumps(merged_mods, ensure_ascii=False, indent=2) + "\n"
-    mods_path.write_text(new_mods_text, encoding="utf-8")
+            recs = parse_draft_file(read_path)
+            if recs:
+                found_drafts.append((p, is_independent, recs, claimed))
+            elif claimed is not None:
+                # Empty ready draft file - retire cleanly after claim
+                claimed[2].unlink(missing_ok=True)
+                claimed[3].unlink(missing_ok=True)
+                claimed_independent.remove(claimed)
 
-    if run_build:
-        try:
-            run_repo_tool(VALIDATE_SCRIPT)
-            run_repo_tool(BUILD_SCRIPT)
-        except Exception:
-            # Roll back data/mods.json cleanly if validate/build fails!
-            mods_path.write_text(original_mods_text, encoding="utf-8")
-            raise
+        if not found_drafts:
+            return None
+
+        all_recs = [r for _, _, recs, _ in found_drafts for r in recs]
+        original_mods_text = mods_path.read_text(encoding="utf-8")
+        original_mods = json.loads(original_mods_text)
+        merged_mods, stats = merge_drafts_into_mods(original_mods, all_recs)
+
+        if dry_run:
+            print(f"[DRY-RUN] Would merge {len(all_recs)} draft(s): {stats}")
+            return stats
+
+        new_mods_text = json.dumps(merged_mods, ensure_ascii=False, indent=2) + "\n"
+        mods_path.write_text(new_mods_text, encoding="utf-8")
+
+        if run_build:
+            try:
+                run_repo_tool(VALIDATE_SCRIPT)
+                run_repo_tool(BUILD_SCRIPT)
+            except Exception:
+                # Roll back data/mods.json cleanly if validate/build fails!
+                mods_path.write_text(original_mods_text, encoding="utf-8")
+                raise
+    except Exception:
+        if claimed_independent:
+            _release_claimed_drafts(claimed_independent)
+        raise
 
     # Archive processed drafts & retire source files safely (I4):
-    #   * Independent per-draft files (drafts/draft_*.json): atomically moved into archive_dir (ZERO race window!).
+    #   * Independent per-draft files: already atomically claimed on source volume; write crash-safe
+    #     archive copy into archive_dir via temp+os.replace, THEN unlink source-volume .claiming/ files!
     #   * Legacy single-file queue: re-reads and trims ONLY the processed prefix, preserving any concurrent tail!
     archive_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     archive_file = archive_dir / f"drafts_{ts}.json"
-    archive_file.write_text(
-        json.dumps(all_recs, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    for src_path, is_independent, processed_recs in found_drafts:
-        if is_independent:
+    _atomic_write_text(archive_file, json.dumps(all_recs, ensure_ascii=False, indent=2) + "\n")
+
+    for src_path, is_independent, processed_recs, claimed in found_drafts:
+        if is_independent and claimed is not None:
+            _, _, claimed_json, claimed_ready = claimed
             dest = archive_dir / f"{ts}_{src_path.name}"
-            shutil.move(str(src_path), str(dest))
+            _atomic_write_text(dest, claimed_json.read_text(encoding="utf-8"))
+            claimed_json.unlink(missing_ok=True)
+            claimed_ready.unlink(missing_ok=True)
             continue
 
         try:

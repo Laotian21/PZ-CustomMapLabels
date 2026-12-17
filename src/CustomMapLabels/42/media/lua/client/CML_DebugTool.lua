@@ -545,8 +545,9 @@ local function extractExistingDraftLines(rawText)
     return out, nil
 end
 
--- I4: Write each draft to an independent unique file under ModStorage/drafts/draft_<ts>_<seq>.json
--- so the game and Python watcher NEVER write to the same file concurrently!
+-- I4: Write each draft to an independent unique file under ModStorage/drafts/draft_<ts>_<seq>.json,
+-- verify full read-back BEFORE writing the companion .ready marker so Python NEVER consumes a draft
+-- while Lua is still writing or verifying it!
 local function writeIndependentModStorageDraft(singleLineJson)
     if customDraftBackend or type(getModStorage) ~= "function" then
         return nil, nil -- Not applicable; caller falls back to legacy/custom single-file queue
@@ -556,18 +557,28 @@ local function writeIndependentModStorageDraft(singleLineJson)
         return nil, nil
     end
 
-    draftFileSeq = draftFileSeq + 1
     local ts = (type(getTimestampMs) == "function") and (select(2, pcall(getTimestampMs)) or 0) or math.floor((os.clock and os.clock() or 0) * 1000)
-    local relPath = DebugTool.DRAFT_DIR .. "/draft_" .. tostring(ts) .. "_" .. tostring(draftFileSeq) .. ".json"
-    if ms.exists then
-        local okEx, ex = pcall(function() return ms:exists(relPath) end)
-        if okEx and ex == true then
-            draftFileSeq = draftFileSeq + 1
-            relPath = DebugTool.DRAFT_DIR .. "/draft_" .. tostring(ts) .. "_" .. tostring(draftFileSeq) .. ".json"
+    local basePath, relPath, readyPath
+    for _ = 1, 64 do
+        draftFileSeq = draftFileSeq + 1
+        basePath = DebugTool.DRAFT_DIR .. "/draft_" .. tostring(ts) .. "_" .. tostring(draftFileSeq)
+        relPath = basePath .. ".json"
+        readyPath = basePath .. ".ready"
+        local existsAny = false
+        if ms.exists then
+            local okE1, e1 = pcall(function() return ms:exists(relPath) end)
+            local okE2, e2 = pcall(function() return ms:exists(readyPath) end)
+            if (okE1 and e1 == true) or (okE2 and e2 == true) then
+                existsAny = true
+            end
+        end
+        if not existsAny then
+            break
         end
     end
 
     local content = "[\n  " .. singleLineJson .. "\n]\n"
+    local normalizedContent = normalizeDraftNewlines(content)
     local okWr, writer = pcall(function() return ms:writer(relPath) end)
     if not okWr or not writer then
         return false, "ModStorage:writer(" .. relPath .. ") failed: " .. tostring(writer)
@@ -594,8 +605,41 @@ local function writeIndependentModStorageDraft(singleLineJson)
         if not okLoop then
             return false, "draft read-back error: " .. tostring(errLoop)
         end
-        if normalizeDraftNewlines(table.concat(rbLines, "\n")) ~= normalizeDraftNewlines(content) then
+        if normalizeDraftNewlines(table.concat(rbLines, "\n")) ~= normalizedContent then
             return false, "draft write read-back mismatch for " .. relPath
+        end
+    end
+
+    -- Write companion .ready marker ONLY AFTER payload write and read-back verification succeeded!
+    local readyPayload = "ready:" .. tostring(#normalizedContent) .. "\n"
+    local okRWr, rWriter = pcall(function() return ms:writer(readyPath) end)
+    if not okRWr or not rWriter then
+        return false, "ModStorage:writer(" .. readyPath .. ") failed: " .. tostring(rWriter)
+    end
+    local okRW, rwErr = pcall(function() rWriter:write(readyPayload) end)
+    local okRC, rcErr = pcall(function() if rWriter.close then rWriter:close() end end)
+    if not okRW then return false, tostring(rwErr) end
+    if not okRC then return false, tostring(rcErr) end
+
+    if ms.reader then
+        local okRRd, rReader = pcall(function() return ms:reader(readyPath) end)
+        if not okRRd or not rReader then
+            return false, "draft ready-marker read-back failed for " .. readyPath
+        end
+        local rLines = {}
+        local okRLoop, errRLoop = pcall(function()
+            while true do
+                local line = rReader:readLine()
+                if line == nil then break end
+                rLines[#rLines + 1] = line
+            end
+        end)
+        pcall(function() if rReader.close then rReader:close() end end)
+        if not okRLoop then
+            return false, "draft ready-marker read-back error: " .. tostring(errRLoop)
+        end
+        if normalizeDraftNewlines(table.concat(rLines, "\n")) ~= normalizeDraftNewlines(readyPayload) then
+            return false, "draft ready-marker read-back mismatch for " .. readyPath
         end
     end
     return true, nil, relPath

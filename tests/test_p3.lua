@@ -2246,15 +2246,18 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     local diffRecreated = PackEditor.computeEditDiff(wm)
     assertTrue(diffRecreated.personalConflict == true, "R2-B3 recreated personal note triggers personalConflict EVEN in liveSession!")
     assertFalse(PackEditor.saveAndRelock(wm), "R2-B3 recreated personal note blocks saveAndRelock")
-    -- Restore original personalNote & remove outsidePersonal
+    -- Restore original personalNote (keep outsidePersonal on map until after discard so R3-B1 reconciliation stays clean!)
     for i = #mapSymbols, 1, -1 do
         if mapSymbols[i]:isText() and mapSymbols[i]:getTranslatedText() == "Recreated Personal Text" then
             mapSymbols[i] = oldPersonalRef
-        elseif mapSymbols[i] == outsidePersonal then
-            table.remove(mapSymbols, i)
         end
     end
     assertTrue(PackEditor.discardAndRelock(wm), "R2-B3 cleaned up")
+    for i = #mapSymbols, 1, -1 do
+        if mapSymbols[i] == outsidePersonal then
+            table.remove(mapSymbols, i)
+        end
+    end
 
     -- B4: Corrupt baselineSymbols[1]=1 and preExistingFps count=0 MUST BOTH load as corrupted!
     assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "R2-B4 unlock")
@@ -2355,6 +2358,216 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     local expI3 = assert(Json.decode(clipboardVal))
     assertEq(expI3.requiredIconMods, nil, "I3 UninstalledIcon_XYZ was NOT misattributed to stale 12345!")
     modalI3:close()
+
+    -- =====================================================================
+    -- Round 3 Adversarial Gates (B1, B2, B3, I1, I2, I3)
+    -- =====================================================================
+    do
+        -- Reset clean pack for R3 tests
+        PackManager.reset()
+        memFiles = {}
+        memStates = nil
+        memEditLock = nil
+        local r3FailLockWrite = false
+        local r3FailLockWritePhase = nil
+        Storage.setBackend({
+            kind = "mem_p35b_r3",
+            listPacks = function()
+                local list = {}
+                for k, _ in pairs(memFiles) do list[#list + 1] = k end
+                table.sort(list)
+                return list
+            end,
+            readPack = function(fname) return memFiles[fname] end,
+            writePack = function(fname, content) memFiles[fname] = content; return true end,
+            deletePack = function(fname) memFiles[fname] = nil; return true end,
+            readStates = function() return memStates end,
+            writeStates = function(content) memStates = content; return true end,
+            readEditingLock = function() return memEditLock end,
+            writeEditingLock = function(content)
+                if r3FailLockWrite then
+                    return false, "injected lock write failure"
+                end
+                if r3FailLockWritePhase and content:find('"phase":"' .. r3FailLockWritePhase .. '"', 1, true) then
+                    return false, "injected phase write failure: " .. r3FailLockWritePhase
+                end
+                if content == "{}" then memEditLock = nil else memEditLock = content end
+                return true
+            end,
+        })
+
+        local r3Pack = {
+            schemaVersion = 1,
+            packId = "r3_pack",
+            name = { en = "R3 Pack", cn = "R3 Pack" },
+            author = "R3Tester",
+            version = "1.0.0",
+            regions = {
+                {
+                    id = "r1",
+                    name = { en = "R3 Region", cn = "R3 Region" },
+                    scope = { type = "vanilla", modIds = Json.array(), center = { x = 10700, y = 9880 } },
+                    symbols = {
+                        { id = "s1", kind = "text", text = "Gas Station", x = 10680, y = 9850, layerID = "text-note", scale = 1.0, r = 0.8, g = 0.1, b = 0.1, a = 1.0 },
+                        { id = "s2", kind = "text", text = "Old Clinic", x = 10720, y = 9900, layerID = "text-note", scale = 1.0, r = 0.1, g = 0.5, b = 0.1, a = 1.0 },
+                    },
+                },
+            },
+        }
+        assertTrue(PackManager.importFromJson(assert(Json.encode(r3Pack)), { allowOverwrite = false }), "R3 base pack imported")
+
+        -- R3-B1: Outside personal note dragged INTO editBounds before restart MUST trigger personalConflict!
+        local otherPrivate = makeSym("text", 100, 100, { tran = "OTHER_PRIVATE", user = true })
+        mapSymbols = { otherPrivate }
+        assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "R3-B1 unlock with outside personal note")
+        otherPrivate._x, otherPrivate._y = 10700, 9875 -- drag into editBounds
+        PackEditor.resetSessionRefs() -- simulate restart (cross-session)
+        local diffR3B1 = PackEditor.computeEditDiff(wm)
+        assertTrue(diffR3B1.ok and diffR3B1.missingPersonalCount == 1 and diffR3B1.personalConflict == true,
+            "R3-B1 outside personal note dragged inside + restart raises missingPersonalCount=1 & personalConflict=true")
+        assertFalse(PackEditor.saveAndRelock(wm), "R3-B1 save blocked (protects OTHER_PRIVATE)")
+        assertFalse(PackEditor.discardAndRelock(wm), "R3-B1 discard blocked (protects OTHER_PRIVATE)")
+        -- Move OTHER_PRIVATE back outside -> reconciliation succeeds and discard cleans cleanly
+        otherPrivate._x, otherPrivate._y = 100, 100
+        assertTrue(PackEditor.discardAndRelock(wm), "R3-B1 discard succeeds once OTHER_PRIVATE reconciled")
+        local stillHasOther = false
+        for _, s in ipairs(mapSymbols) do
+            if s == otherPrivate then stillHasOther = true end
+        end
+        assertTrue(stillHasOther, "R3-B1 OTHER_PRIVATE preserved on map!")
+
+        -- R3-B2: Partial cleanup deletes Gas Station, fails on Old Clinic -> player redraws IDENTICAL Gas Station -> retry preserves redrawn note!
+        mapSymbols = {}
+        assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "R3-B2 unlock")
+        local origRmR3 = symAPI.removeSymbolByIndex
+        symAPI.removeSymbolByIndex = function(self, idx)
+            local s = mapSymbols[idx + 1]
+            if s and s:isText() and s:getTranslatedText() == "Old Clinic" then
+                error("injected Old Clinic remove failure")
+            end
+            return origRmR3(self, idx)
+        end
+        assertFalse(PackEditor.saveAndRelock(wm), "R3-B2 save returns false on partial cleanup failure")
+        symAPI.removeSymbolByIndex = origRmR3
+        local lockAfterPartial = PackManager.getEditingLockStrict()
+        assertEq(lockAfterPartial.phase, "SAVE_CLEANUP_PENDING", "R3-B2 lock is SAVE_CLEANUP_PENDING")
+        assertEq(#lockAfterPartial.cleanupTargets, 1, "R3-B2 cleanupTargets shrunk on disk to ONLY 1 remaining unremoved symbol!")
+        assertTrue(lockAfterPartial.cleanupTargets[1]:find("Old Clinic", 1, true) ~= nil, "R3-B2 remaining cleanupTarget is Old Clinic only")
+        -- Player redraws an IDENTICAL Gas Station (same x, y, text, color, style)
+        local redrawnGas = makeSym("text", 10680, 9850, { tran = "Gas Station", user = true, r = 0.8, g = 0.1, b = 0.1, a = 1.0 })
+        table.insert(mapSymbols, redrawnGas)
+        assertTrue(PackEditor.saveAndRelock(wm), "R3-B2 retry save succeeds")
+        local redrawnSurvived = false
+        local oldClinicLeft = false
+        for _, s in ipairs(mapSymbols) do
+            if s == redrawnGas then redrawnSurvived = true end
+            if s:isUserDefined() and s:isText() and s:getTranslatedText() == "Old Clinic" then oldClinicLeft = true end
+        end
+        assertTrue(redrawnSurvived, "R3-B2 newly redrawn identical Gas Station SURVIVED retry cleanup!")
+        assertFalse(oldClinicLeft, "R3-B2 Old Clinic draft was cleanly removed!")
+
+        -- R3-I1: setRGBA throws partway through spawn + rollback remove throws -> residual actual-state fingerprint matches & cleans cleanly!
+        mapSymbols = {}
+        local origAddText = symAPI.addTranslatedText
+        local injectedOnce = false
+        symAPI.addTranslatedText = function(self, txt, layer, x, y)
+            local s = origAddText(self, txt, layer, x, y)
+            if not injectedOnce and txt == "Gas Station" then
+                injectedOnce = true
+                local origSetRGBA = s.setRGBA
+                s.setRGBA = function()
+                    s.setRGBA = origSetRGBA
+                    error("injected setRGBA boom")
+                end
+            end
+            return s
+        end
+        symAPI.removeSymbolByIndex = function() error("injected rollback remove boom") end
+        local okSpawnI1, errSpawnI1 = PackEditor.unlockRegion(wm, "r3_pack", "r1")
+        symAPI.addTranslatedText = origAddText
+        symAPI.removeSymbolByIndex = origRmR3
+        assertFalse(okSpawnI1, "R3-I1 unlock failed on setRGBA throw: " .. tostring(errSpawnI1))
+        local lockI1 = PackManager.getEditingLockStrict()
+        assertEq(lockI1.phase, "ROLLBACK_CLEANUP_PENDING", "R3-I1 transitioned to ROLLBACK_CLEANUP_PENDING")
+        assertEq(#lockI1.cleanupTargets, 1, "R3-I1 recorded 1 actual residual target")
+        assertTrue(PackEditor.discardAndRelock(wm), "R3-I1 discard cleanly removes actual-state residual symbol")
+        local userLeftI1 = 0
+        for _, s in ipairs(mapSymbols) do
+            if s:isUserDefined() then userLeftI1 = userLeftI1 + 1 end
+        end
+        assertEq(userLeftI1, 0, "R3-I1 ZERO orphan user symbols left after rollback discard!")
+        assertEq(memEditLock, nil, "R3-I1 editing lock cleared cleanly")
+
+        -- R3-B3: Rollback write lock failure leaves lock in PREPARING -> cross-session discard MUST NOT rescan and delete new personal note!
+        mapSymbols = {}
+        local origAddTextB3 = symAPI.addTranslatedText
+        symAPI.addTranslatedText = function(self, txt, layer, x, y)
+            local s = origAddTextB3(self, txt, layer, x, y)
+            s.setRGBA = function() error("injected B3 spawn fail") end
+            return s
+        end
+        symAPI.removeSymbolByIndex = function() error("injected B3 rollback remove fail") end
+        r3FailLockWritePhase = "ROLLBACK_CLEANUP_PENDING"
+        local okB3, errB3 = PackEditor.unlockRegion(wm, "r3_pack", "r1")
+        symAPI.addTranslatedText = origAddTextB3
+        symAPI.removeSymbolByIndex = origRmR3
+        r3FailLockWritePhase = nil
+        assertFalse(okB3, "R3-B3 unlock failed")
+        assertTrue(tostring(errB3):find("ROLLBACK_CLEANUP_PENDING", 1, true) ~= nil, "R3-B3 error explicitly reports rollback lock write failure")
+        local lockB3 = PackManager.getEditingLockStrict()
+        assertEq(lockB3.phase, "PREPARING", "R3-B3 lock remained in PREPARING on disk")
+        local newPersonalB3 = makeSym("text", 10710, 9890, { tran = "New Personal During Preparing", user = true })
+        table.insert(mapSymbols, newPersonalB3)
+        -- Simulate restart (no live cleanupRefSet) -> discard MUST refuse blind rescan!
+        PackEditor.resetSessionRefs()
+        assertFalse(PackEditor.discardAndRelock(wm), "R3-B3 cross-session PREPARING discard blocked without trusted cleanupTargets!")
+        local survivedB3 = false
+        for _, s in ipairs(mapSymbols) do
+            if s == newPersonalB3 then survivedB3 = true end
+        end
+        assertTrue(survivedB3, "R3-B3 new personal note NOT deleted when PREPARING lock lacked trusted cleanupTargets!")
+        memEditLock = nil
+        mapSymbols = {}
+
+        -- R3-I2: Pack writes OK, but SAVE_CLEANUP_PENDING lock write fails -> lock stays SAVING -> retry save resumes WITHOUT ErrBasePackStale!
+        assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "R3-I2 unlock")
+        r3FailLockWritePhase = "SAVE_CLEANUP_PENDING"
+        local okI2Fail, errI2Fail = PackEditor.saveAndRelock(wm)
+        r3FailLockWritePhase = nil
+        assertFalse(okI2Fail, "R3-I2 save reported failure when SAVE_CLEANUP_PENDING write failed: " .. tostring(errI2Fail))
+        local lockI2 = PackManager.getEditingLockStrict()
+        assertEq(lockI2.phase, "SAVING", "R3-I2 lock remained in SAVING with WAL pendingSaveMeta")
+        assertTrue(lockI2.pendingSaveMeta ~= nil and lockI2.pendingSaveMeta.expectedVersion == "1.0.2",
+            "R3-I2 WAL recorded expectedVersion 1.0.2")
+        assertFalse(PackEditor.discardAndRelock(wm), "R3-I2 discard blocked because pack already landed on disk")
+        local okI2Resume, errI2Resume, resI2 = PackEditor.saveAndRelock(wm)
+        assertTrue(okI2Resume, "R3-I2 retry save seamlessly resumed from SAVING without ErrBasePackStale: " .. tostring(errI2Resume))
+        assertTrue(resI2 and resI2.resumedSave == true, "R3-I2 flagged resumedSave=true")
+        assertEq(memEditLock, nil, "R3-I2 lock cleared after resumed save cleanup")
+        local userLeftI2 = 0
+        for _, s in ipairs(mapSymbols) do
+            if s:isUserDefined() then userLeftI2 = userLeftI2 + 1 end
+        end
+        assertEq(userLeftI2, 0, "R3-I2 all drafts cleaned after resumed save")
+
+        -- R3-I3: Invalid symbol style field (rotation="invalid") AND missing outsidePersonalFps MUST BOTH fail strict schema validation!
+        assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "R3-I3 unlock")
+        local goodR3Lock = memEditLock
+        local badRot = assert(Json.decode(goodR3Lock))
+        badRot.baselineSymbols[1].rotation = "invalid"
+        memEditLock = assert(Json.encode(badRot))
+        local _, _, stBadRot = Storage.loadEditingLock()
+        assertEq(stBadRot, "corrupted", "R3-I3 string rotation rejected as corrupted!")
+
+        local missingOut = assert(Json.decode(goodR3Lock))
+        missingOut.outsidePersonalFps = nil
+        memEditLock = assert(Json.encode(missingOut))
+        local _, _, stMissingOut = Storage.loadEditingLock()
+        assertEq(stMissingOut, "corrupted", "R3-I3 missing outsidePersonalFps rejected as corrupted!")
+
+        memEditLock = goodR3Lock
+        assertTrue(PackEditor.discardAndRelock(wm), "R3-I3 restored & discarded cleanly")
+    end
 
     PackEditor.setSaveContextProvider(nil)
     PackEditor.resetSessionRefs()

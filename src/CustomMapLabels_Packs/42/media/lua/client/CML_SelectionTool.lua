@@ -481,9 +481,12 @@ local function buildExportModalClass()
             local mark = self.applyRecommendedMinZoom and "[x] " or "[ ] "
             self.minZoomBtn:setTitle(mark .. tr("UI_CML_Export_OptMinZoom"))
         end
-        local hasItems = self.scan and self.scan.exportedCount > 0
-        if self.copyJsonBtn then self.copyJsonBtn:setEnable(hasItems) end
-        if self.saveLocalBtn then self.saveLocalBtn:setEnable(hasItems) end
+        local canExport = self.scan ~= nil
+            and self.scan.ok == true
+            and self.scan.complete == true
+            and self.scan.exportedCount > 0
+        if self.copyJsonBtn then self.copyJsonBtn:setEnable(canExport) end
+        if self.saveLocalBtn then self.saveLocalBtn:setEnable(canExport) end
     end
 
     function ExportPackWindow:onToggleScope()
@@ -511,14 +514,62 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:onToggleIncludeShared()
-        self.includeShared = not self.includeShared
-        local symAPI = Engine._resolveMapSymbolsAPI(self.mapUI)
-        if symAPI and self.session then
-            self.scan = Exporter.scanSymbols(symAPI, self.session.ops, { includeShared = self.includeShared })
-            self.iconAnalysis = Exporter.analyzeCustomIcons(self.scan.items)
-        end
+        local nextShared = not self.includeShared
+        self.includeShared = nextShared
         self:invalidateOverwriteConfirm()
+
+        -- B1: Atomically replace snapshot on toggle; if symAPI/scan fails, CLEAR old snapshot immediately
+        -- so disabling shared export can NEVER leak previously scanned shared symbols!
+        local symAPI = Engine._resolveMapSymbolsAPI(self.mapUI)
+        if not symAPI or not self.session then
+            self.scan = {
+                ok = false,
+                complete = false,
+                err = "symbols API unavailable",
+                items = {},
+                textCount = 0,
+                textureCount = 0,
+                matchedTotal = 0,
+                exportedCount = 0,
+                readErrorCount = 1,
+                customIcons = {},
+                center = self.suggestion and self.suggestion.center or { x = 10680, y = 9850 },
+            }
+            self.iconAnalysis = { customIcons = {}, requiredIconMods = {}, unattributedIcons = {} }
+            self.statusMsg = tr("UI_CML_Export_ErrScanFailed", "symbols API unavailable")
+            self.statusIsError = true
+            self:syncToggleTitles()
+            return false
+        end
+
+        local nextScan = Exporter.scanSymbols(symAPI, self.session.ops, { includeShared = nextShared })
+        if not nextScan.ok or not nextScan.complete then
+            self.scan = {
+                ok = false,
+                complete = false,
+                err = nextScan.err or "incomplete scan",
+                items = {},
+                textCount = 0,
+                textureCount = 0,
+                matchedTotal = nextScan.matchedTotal or 0,
+                exportedCount = 0,
+                readErrorCount = nextScan.readErrorCount or 1,
+                customIcons = {},
+                center = nextScan.center,
+            }
+            self.iconAnalysis = { customIcons = {}, requiredIconMods = {}, unattributedIcons = {} }
+            self.statusMsg = tr("UI_CML_Export_ErrIncomplete", tostring(nextScan.readErrorCount or 1))
+            self.statusIsError = true
+            self:syncToggleTitles()
+            return false
+        end
+
+        self.scan = nextScan
+        self.iconAnalysis = Exporter.analyzeCustomIcons(nextScan.items)
+        self.statusMsg = ""
+        self.statusIsError = false
         self:syncToggleTitles()
+        return true
     end
 
     function ExportPackWindow:onToggleMinZoom()
@@ -527,11 +578,16 @@ local function buildExportModalClass()
         self:syncToggleTitles()
     end
 
-    -- Pure JSON export -> Clipboard (I4: never blocked by local storage/budget/conflict!)
+    -- Pure JSON export -> Clipboard (I4: never blocked by local storage/budget/conflict; B1/B2: requires complete scan!)
     function ExportPackWindow:onCopyJson()
         self:unfocusAllTextBoxes()
+        if not self.scan or not self.scan.ok or not self.scan.complete then
+            self.statusMsg = tr("UI_CML_Export_ErrIncomplete", tostring(self.scan and self.scan.readErrorCount or 1))
+            self.statusIsError = true
+            return false
+        end
         local meta = self:collectMeta()
-        local jsonStr, err = Exporter.exportToJson(self.scan and self.scan.items or {}, meta)
+        local jsonStr, err = Exporter.exportToJson(self.scan.items, meta)
         if not jsonStr then
             self.statusMsg = tr("UI_CML_Export_ErrBuild", tostring(err))
             self.statusIsError = true
@@ -547,9 +603,15 @@ local function buildExportModalClass()
         return false
     end
 
-    -- Local Save -> Pure JSON -> previewJsonImport -> Frozen Overwrite Confirm (I4 & I5)
+    -- Local Save -> Pure JSON -> previewJsonImport -> Frozen Overwrite Confirm (I4, I5, B1, B2)
     function ExportPackWindow:onSaveLocal()
         self:unfocusAllTextBoxes()
+        if not self.scan or not self.scan.ok or not self.scan.complete then
+            self:invalidateOverwriteConfirm()
+            self.statusMsg = tr("UI_CML_Export_ErrIncomplete", tostring(self.scan and self.scan.readErrorCount or 1))
+            self.statusIsError = true
+            return false
+        end
         local formSig = self:computeFormSignature()
 
         -- Second click on confirmed overwrite: reuse FROZEN rawJson + expectedFilename + expectedOriginalRaw!
@@ -666,6 +728,13 @@ local function buildExportModalClass()
             local line1 = tr("UI_CML_Export_SummaryCounts", sc.textCount, sc.textureCount, sc.exportedCount)
             self:drawText(line1, pad, y, 0.78, 0.96, 0.82, 1, UIFont.Small)
             y = y + lh
+            if not sc.ok or not sc.complete then
+                self:drawText(
+                    tr("UI_CML_Export_ErrIncomplete", tostring(sc.readErrorCount or 1)),
+                    pad, y, 1.0, 0.4, 0.4, 1, UIFont.Small
+                )
+                y = y + lh
+            end
             if sc.truncated then
                 self:drawText(
                     tr("UI_CML_Export_TruncatedWarn", sc.matchedTotal, sc.exportedCount),
@@ -772,8 +841,9 @@ local function buildToolbarClass()
         if self.closePolyBtn then self.closePolyBtn:setEnable(#(s.penVertices or {}) >= 3) end
         if self.undoBtn then self.undoBtn:setEnable(#(s.penVertices or {}) > 0 or #(s.ops or {}) > 0) end
         if self.clearBtn then self.clearBtn:setEnable(#(s.penVertices or {}) > 0 or #(s.ops or {}) > 0) end
-        local scan = s.cachedScan
-        if self.exportBtn then self.exportBtn:setEnable(scan ~= nil and scan.exportedCount > 0) end
+        -- I2: Allow opening Export Modal whenever a valid selection area exists (#ops > 0),
+        -- even if default non-shared scan matched 0 symbols (e.g. player only drew shared notes!).
+        if self.exportBtn then self.exportBtn:setEnable(#(s.ops or {}) > 0) end
     end
 
     function SelectionToolbar:render()
@@ -953,10 +1023,15 @@ function SelectionTool.openExportModal(mapUI)
     if not s or not s.active then
         return nil
     end
-    -- B4: Always re-scan fresh right before opening Export Modal (pure-Lua frozen snapshot)
-    local freshScan = refreshScanIfNeeded(mapUI, s, true)
-    if not freshScan or freshScan.exportedCount == 0 then
+    if #(s.ops or {}) == 0 then
         setSessionStatus(s, tr("UI_CML_Export_ErrEmpty"), true)
+        return nil
+    end
+    -- B4 & I2: Always re-scan fresh right before opening Export Modal (allow opening even with 0 non-shared matches
+    -- so users who only drew shared notes can toggle "Include My Shared Notes" inside the modal!).
+    local freshScan = refreshScanIfNeeded(mapUI, s, true)
+    if not freshScan then
+        setSessionStatus(s, tr("UI_CML_Export_ErrScanFailed", "symbols API unavailable"), true)
         return nil
     end
     local ModalCls = buildExportModalClass()
@@ -1098,21 +1173,33 @@ function SelectionTool.render(mapUI)
         end
     end
 
-    -- 4. Highlight matched symbols via live index + fingerprint verification (B4: NEVER retain Java refs!)
+    -- 4. Highlight matched symbols via viewport culling + live index & fingerprint verification (B4, Nit 2)
     local scan = refreshScanIfNeeded(mapUI, s, false)
     if scan and #scan.items > 0 then
         local symAPI, symCount = getLiveSymCount(mapUI)
         if symAPI then
+            local viewW = mapUI.width or 1920
+            local viewH = mapUI.height or 1080
+            local margin = 120
             local stale = false
             for i = 1, #scan.items do
                 local item = scan.items[i]
-                if item.index >= 0 and item.index < symCount then
-                    local okS, sym = pcall(function() return symAPI:getSymbolByIndex(item.index) end)
-                    if okS and sym then
-                        local fp, okFp = SymbolTracker.buildFingerprint(sym, { expectedUserDefined = true })
-                        if okFp and item.fp and fp == item.fp then
-                            if type(sym.renderOutline) == "function" then
-                                pcall(function() sym:renderOutline(0.2, 0.95, 0.55, 1.0, 2.0) end)
+                local sx = mapAPI:worldToUIX(item.x, item.y)
+                local sy = mapAPI:worldToUIY(item.x, item.y)
+                local onScreen = type(sx) == "number" and type(sy) == "number"
+                    and sx >= -margin and sx <= (viewW + margin)
+                    and sy >= -margin and sy <= (viewH + margin)
+                if onScreen then
+                    if item.index >= 0 and item.index < symCount then
+                        local okS, sym = pcall(function() return symAPI:getSymbolByIndex(item.index) end)
+                        if okS and sym then
+                            local fp, okFp = SymbolTracker.buildFingerprint(sym)
+                            if okFp and item.fp and fp == item.fp then
+                                if type(sym.renderOutline) == "function" then
+                                    pcall(function() sym:renderOutline(0.2, 0.95, 0.55, 1.0, 2.0) end)
+                                end
+                            else
+                                stale = true
                             end
                         else
                             stale = true
@@ -1120,8 +1207,6 @@ function SelectionTool.render(mapUI)
                     else
                         stale = true
                     end
-                else
-                    stale = true
                 end
             end
             if stale then
@@ -1317,6 +1402,29 @@ function SelectionTool.onWorldMapRightMouseUp(mapUI)
     return wasConsumed or true
 end
 
+local function isBoundMapToggleKey(key)
+    if type(getCore) ~= "function" or not KeybindId then
+        return false
+    end
+    local okCore, core = pcall(getCore)
+    if not okCore or not core or type(core.isKey) ~= "function" then
+        return false
+    end
+    if KeybindId.MAP then
+        local okM, hitM = pcall(function() return core:isKey(KeybindId.MAP, key) end)
+        if okM and hitM == true then
+            return true
+        end
+    end
+    if KeybindId.TOGGLE_UI then
+        local okU, hitU = pcall(function() return core:isKey(KeybindId.TOGGLE_UI, key) end)
+        if okU and hitU == true then
+            return true
+        end
+    end
+    return false
+end
+
 function SelectionTool.isKeyConsumed(mapUI, key)
     local s = getSession(mapUI)
     if not s or not s.active then
@@ -1330,7 +1438,8 @@ function SelectionTool.isKeyConsumed(mapUI, key)
     local sCode = (Keyboard and Keyboard.KEY_S) or 31
 
     if SelectionTool.isExportModalOpen(mapUI) then
-        return key == escCode or key == cCode or key == sCode or key == spaceCode
+        -- I4: Also consume actual bound Map / Toggle UI keys (e.g. M) so pressing M never closes map & loses form!
+        return key == escCode or key == cCode or key == sCode or key == spaceCode or isBoundMapToggleKey(key)
     end
     return key == escCode or key == spaceCode or key == retCode or key == backCode
 end

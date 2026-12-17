@@ -346,5 +346,13 @@
   "UI_CML_Export_ErrBuild": {
     "en": "Export validation failed: %1",
     "cn": "导出校验失败：%1"
+  },
+  "UI_CML_Export_ErrScanFailed": {
+    "en": "Map symbol scan failed: %1",
+    "cn": "地图符号扫描失败：%1"
+  },
+  "UI_CML_Export_ErrIncomplete": {
+    "en": "Scan incomplete (%1 read error(s)); re-scan before exporting or overwriting.",
+    "cn": "扫描不完整（发生 %1 处读取异常），已禁止导出/覆盖，请重新扫描。"
   }
 }

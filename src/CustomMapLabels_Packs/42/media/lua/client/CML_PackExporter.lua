@@ -70,19 +70,13 @@ Exporter.VANILLA_TOWNS = {
     { id = "dixie", labelKey = "MapLabel_Dixie", en = "Dixie", x = 11500, y = 8800 },
 }
 
--- Optional well-known icon mod signatures (only matched if the mod is ALSO activated or texturePath matches).
+-- Verified icon mod signatures (ONLY Workshop IDs verified against Steam; matched ONLY via explicit texturePath directory segments, NEVER by symbolId substring!).
 Exporter.KNOWN_ICON_MODS = {
     {
         modId = "ExtraMapSymbols",
         workshopId = "2701170568",
         name = "Extra Map Symbols",
-        pathTokens = { "extramapsymbols", "ems_" },
-    },
-    {
-        modId = "MoreMapSymbols",
-        workshopId = "2850935956",
-        name = "More Map Symbols",
-        pathTokens = { "moremapsymbols" },
+        pathSegments = { "extramapsymbols" },
     },
 }
 
@@ -387,16 +381,28 @@ local function recordSkip(reasons, key)
     reasons[key] = (reasons[key] or 0) + 1
 end
 
+local READ_ERROR_REASONS = {
+    enum_error = true,
+    coord_error = true,
+    user_getter_error = true,
+    shared_getter_error = true,
+    shared_unknown = true,
+    kind_getter_error = true,
+}
+
 local function isSharedExportAllowed(sym, includeShared)
+    -- B1: Require isShared() to exist and return a real boolean; fail closed otherwise!
+    if sym.isShared == nil then
+        return false, "shared_unknown"
+    end
     local okShared, sharedVal = safeCall(sym, "isShared")
     if not okShared then
-        -- Missing isShared on older/minimal mocks means not shared; throwing getter fails closed!
-        if sym.isShared == nil then
-            return true, nil
-        end
         return false, "shared_getter_error"
     end
-    if sharedVal ~= true then
+    if type(sharedVal) ~= "boolean" then
+        return false, "shared_unknown"
+    end
+    if sharedVal == false then
         return true, nil
     end
     if not includeShared then
@@ -546,13 +552,13 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
         if not okSid or type(symId) ~= "string" or symId == "" then
             return nil, "missing_symbol_id"
         end
-        if #symId > Schema.LIMITS.MAX_ID_LENGTH then
+        if #symId > Schema.LIMITS.MAX_NAME_LENGTH then
             return nil, "symbol_id_too_long"
         end
         snap.symbolId = symId
     end
 
-    local fp, okFp = SymbolTracker.buildFingerprint(sym, { expectedUserDefined = true })
+    local fp, okFp = SymbolTracker.buildFingerprint(sym)
     snap.fp = okFp and fp or nil
     return snap, nil
 end
@@ -575,6 +581,13 @@ local function compareSnapshots(a, b)
     if al ~= bl then return al < bl end
     if a.scale ~= b.scale then return a.scale < b.scale end
     if a.rotation ~= b.rotation then return a.rotation < b.rotation end
+    if a.anchorX ~= b.anchorX then return a.anchorX < b.anchorX end
+    if a.anchorY ~= b.anchorY then return a.anchorY < b.anchorY end
+    if a.minZoom ~= b.minZoom then return a.minZoom < b.minZoom end
+    if a.maxZoom ~= b.maxZoom then return a.maxZoom < b.maxZoom end
+    if (a.matchPerspective == true) ~= (b.matchPerspective == true) then return not a.matchPerspective end
+    if (a.applyZoom ~= false) ~= (b.applyZoom ~= false) then return not a.applyZoom end
+    if (a.hasColor ~= false) ~= (b.hasColor ~= false) then return not a.hasColor end
     if a.r ~= b.r then return a.r < b.r end
     if a.g ~= b.g then return a.g < b.g end
     if a.b ~= b.b then return a.b < b.b end
@@ -622,10 +635,13 @@ function Exporter.computeSelectionCenter(ops, items)
 end
 
 -- Scans symAPI within `ops`, returning pure-Lua snapshots (NEVER stores Java references!).
+-- Tracks `complete` & `readErrorCount` separately from normal business filters so partial/errored scans
+-- can NEVER silently overwrite an existing pack (P3.1 B2).
 function Exporter.scanSymbols(symAPI, ops, opts)
     opts = opts or {}
     local result = {
         ok = true,
+        complete = true,
         err = nil,
         items = {},
         textCount = 0,
@@ -633,6 +649,7 @@ function Exporter.scanSymbols(symAPI, ops, opts)
         matchedTotal = 0,
         exportedCount = 0,
         truncated = false,
+        readErrorCount = 0,
         skippedCount = 0,
         skippedByReason = {},
         customIcons = {},
@@ -641,6 +658,7 @@ function Exporter.scanSymbols(symAPI, ops, opts)
 
     if not symAPI then
         result.ok = false
+        result.complete = false
         result.err = "symbols API unavailable"
         return result
     end
@@ -651,6 +669,7 @@ function Exporter.scanSymbols(symAPI, ops, opts)
     local okCount, total = safeCall(symAPI, "getSymbolCount")
     if not okCount or type(total) ~= "number" or total < 0 then
         result.ok = false
+        result.complete = false
         result.err = "failed to read symbol count"
         return result
     end
@@ -659,18 +678,29 @@ function Exporter.scanSymbols(symAPI, ops, opts)
     for i = 0, total - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
         if not okSym or not sym then
+            result.readErrorCount = result.readErrorCount + 1
+            result.complete = false
             result.skippedCount = result.skippedCount + 1
             recordSkip(result.skippedByReason, "enum_error")
         else
             local okX, wx = safeCall(sym, "getWorldX")
             local okY, wy = safeCall(sym, "getWorldY")
-            if okX and okY and isFinite(wx) and isFinite(wy) and Exporter.containsPoint(ops, wx, wy) then
+            if not okX or not okY or not isFinite(wx) or not isFinite(wy) then
+                result.readErrorCount = result.readErrorCount + 1
+                result.complete = false
+                result.skippedCount = result.skippedCount + 1
+                recordSkip(result.skippedByReason, "coord_error")
+            elseif Exporter.containsPoint(ops, wx, wy) then
                 local snap, skipReason = Exporter.extractSymbolSnapshot(symAPI, sym, i, opts)
                 if snap then
                     matched[#matched + 1] = snap
                 else
                     result.skippedCount = result.skippedCount + 1
                     recordSkip(result.skippedByReason, skipReason or "filtered")
+                    if READ_ERROR_REASONS[skipReason] then
+                        result.readErrorCount = result.readErrorCount + 1
+                        result.complete = false
+                    end
                 end
             end
         end
@@ -776,7 +806,16 @@ local function collectActivatedModMetadata(overrideList)
     return out
 end
 
--- Detects non-vanilla icons and attributes them ONLY from verified texturePath / active-mod matches (never fabricates IDs).
+local function texturePathHasSegment(texPath, seg)
+    if type(texPath) ~= "string" or texPath == "" or type(seg) ~= "string" or seg == "" then
+        return false
+    end
+    local norm = "/" .. texPath:gsub("\\", "/"):lower() .. "/"
+    return norm:find("/" .. seg:lower() .. "/", 1, true) ~= nil
+end
+
+-- Detects non-vanilla icons and attributes them ONLY from verified texturePath directory segments
+-- and activated mod metadata (NEVER matches by symbolId substring and NEVER fabricates Workshop IDs) (P3.1 B3).
 function Exporter.analyzeCustomIcons(items, opts)
     opts = opts or {}
     local getDef = type(opts.getSymbolDefFn) == "function" and opts.getSymbolDefFn or defaultGetSymbolDef
@@ -810,37 +849,37 @@ function Exporter.analyzeCustomIcons(items, opts)
         if def then
             local okP, p = safeCall(def, "getTexturePath")
             if okP and type(p) == "string" then
-                texPath = p:lower()
+                texPath = p
             end
         end
-        local sidLower = sid:lower()
         local matchedMod = nil
 
-        -- Strategy 1: Known icon mod signature (only if that mod is activated OR texturePath explicitly names it)
-        for _, known in ipairs(Exporter.KNOWN_ICON_MODS) do
-            local activeRec = activeByNorm[ModIndex.normalizeModId(known.modId)]
-            local pathHit = false
-            for _, tok in ipairs(known.pathTokens or {}) do
-                if texPath:find(tok, 1, true) or sidLower:find(tok, 1, true) then
-                    pathHit = true
+        -- Strategy 1: Verified texturePath directory segment matches a known verified icon mod
+        if texPath ~= "" then
+            for _, known in ipairs(Exporter.KNOWN_ICON_MODS) do
+                local segHit = false
+                for _, seg in ipairs(known.pathSegments or {}) do
+                    if texturePathHasSegment(texPath, seg) then
+                        segHit = true
+                        break
+                    end
+                end
+                if segHit then
+                    local activeRec = activeByNorm[ModIndex.normalizeModId(known.modId)]
+                    matchedMod = {
+                        modId = activeRec and activeRec.modId or known.modId,
+                        workshopId = (activeRec and activeRec.workshopId ~= "") and activeRec.workshopId or known.workshopId,
+                        name = (activeRec and activeRec.name ~= "") and activeRec.name or known.name,
+                    }
                     break
                 end
             end
-            if pathHit then
-                matchedMod = {
-                    modId = activeRec and activeRec.modId or known.modId,
-                    workshopId = (activeRec and activeRec.workshopId ~= "") and activeRec.workshopId or known.workshopId,
-                    name = (activeRec and activeRec.name ~= "") and activeRec.name or known.name,
-                }
-                break
-            end
         end
 
-        -- Strategy 2: Match texturePath directory/filename tokens against currently activated mods
+        -- Strategy 2: Verified texturePath directory segment matches an activated mod's modId
         if not matchedMod and texPath ~= "" then
             for _, m in ipairs(activeMods) do
-                local lowId = m.modId:lower()
-                if #lowId >= 4 and texPath:find(lowId, 1, true) then
+                if #m.modId >= 4 and texturePathHasSegment(texPath, m.modId) then
                     matchedMod = m
                     break
                 end

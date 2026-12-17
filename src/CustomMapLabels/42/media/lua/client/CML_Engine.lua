@@ -98,9 +98,11 @@ function Engine.hasActiveTrackedState()
     return Engine._tracker:getCount() > 0 or countMapEntries(Engine._rewritesBySymbol) > 0
 end
 
--- Read-only export exclusion check (P3a B1):
--- Returns true if `sym` is currently managed by CML (tracked symbol or pending leaked restore),
+-- Read-only export exclusion check (P3a B1 + P3.1 I3):
+-- Returns true if `sym` is currently managed by CML (tracked symbol or verified pending leaked restore),
 -- or if inspecting its identity fails (fail-closed so broken/managed symbols are never exported).
+-- Checks exact api + wrapper + fullFp + expectedUserDefined + non-shared so PooledObject reuse
+-- never mis-excludes a newly drawn player symbol.
 function Engine.isExportExcluded(symAPI, sym)
     if symAPI == nil or sym == nil then
         return true
@@ -109,14 +111,24 @@ function Engine.isExportExcluded(symAPI, sym)
         return true
     end
     if #Engine._pendingLeakedRestores > 0 then
-        local fp, okFp = SymbolTracker.buildFingerprint(sym, { expectedUserDefined = true })
+        local fp, okFp = SymbolTracker.buildFingerprint(sym)
         if not okFp then
             return true
         end
+        local okUser, curUser = safeCall(sym, "isUserDefined")
+        if not okUser or type(curUser) ~= "boolean" then
+            return true
+        end
+        local okShared, curShared = safeCall(sym, "isShared")
+        local isNonShared = (okShared and curShared == false)
         for i = 1, #Engine._pendingLeakedRestores do
             local rec = Engine._pendingLeakedRestores[i]
-            if rec and rec.api == symAPI then
-                if rec.sym == sym or (rec.baseFp and fp == rec.baseFp) then
+            if rec and rec.api == symAPI and rec.sym == sym then
+                if isNonShared
+                    and rec.fullFp ~= nil
+                    and fp == rec.fullFp
+                    and (rec.expectedUserDefined == nil or curUser == rec.expectedUserDefined)
+                then
                     return true
                 end
             end

@@ -118,7 +118,9 @@ function DebugTool.install()
     local origOnRightMouseUp = ISWorldMap.onRightMouseUp
     function ISWorldMap:onRightMouseUp(x, y, ...)
         if type(CML.shouldBlockMapRightClick) == "function" and CML.shouldBlockMapRightClick(self) then
-            return true
+            -- Delegate to origOnRightMouseUp so inner selection hooks (if installed before DebugTool)
+            -- still process Pen right-click undo, while DebugTool never opens its context menu (P3.1 I1).
+            return origOnRightMouseUp(self, x, y, ...) or true
         end
         local isPrivileged = (getDebug and getDebug())
             or (isClient and isClient() and getAccessLevel and getAccessLevel() == "admin")

@@ -26,7 +26,8 @@ end
 -- =========================================================================
 
 UIFont = { Small = "Small", Medium = "Medium", Large = "Large" }
-Keyboard = { KEY_ESCAPE = 1, KEY_BACK = 14, KEY_RETURN = 28, KEY_S = 31, KEY_C = 46, KEY_SPACE = 57 }
+Keyboard = { KEY_ESCAPE = 1, KEY_BACK = 14, KEY_RETURN = 28, KEY_S = 31, KEY_C = 46, KEY_M = 50, KEY_SPACE = 57 }
+KeybindId = { MAP = "MAP", TOGGLE_UI = "TOGGLE_UI" }
 TextManager = {
     getFontHeight = function() return 16 end,
     MeasureStringX = function(_, _, s) return #(s or "") * 7 end,
@@ -38,7 +39,16 @@ Events = {
     OnGameStart = { Add = function() end },
     OnMainMenuEnter = { Add = function() end },
 }
-function getCore() return { getScreenWidth = function() return 1280 end, getScreenHeight = function() return 720 end } end
+function getCore()
+    return {
+        getScreenWidth = function() return 1280 end,
+        getScreenHeight = function() return 720 end,
+        isKey = function(_, bindId, key)
+            if bindId == KeybindId.MAP then return key == Keyboard.KEY_M end
+            return false
+        end,
+    }
+end
 function getText(k, ...) return k end
 function getTextOrNull(k)
     if k == "MapLabel_Muldraugh" then return "Muldraugh_CN" end
@@ -478,12 +488,25 @@ runTest("2. P3a extraction: filters CML/leaked/vanilla/illiterate/foreign-shared
     local beforeCount = #mapSymbols
     local opAll = assert(PackExporter.makeRectOp("add", 10600, 9800, 10800, 10000))
 
-    -- Phase A: With pending leaked restore present -> leakedRestore MUST be excluded by Engine.isExportExcluded (B1)!
-    table.insert(Engine._pendingLeakedRestores, { sym = leakedRestore, api = symAPI, baseFp = "any" })
+    -- Phase A: With REAL pending leaked restore record (fullFp + expectedUserDefined) -> excluded (B1/I3)!
+    local SymbolTracker = require("CML_SymbolTracker")
+    local leakFp, leakOk = SymbolTracker.buildFingerprint(leakedRestore)
+    assertTrue(leakOk and leakFp ~= nil, "leakedRestore fingerprint built")
+    table.insert(Engine._pendingLeakedRestores, {
+        sym = leakedRestore,
+        api = symAPI,
+        fullFp = leakFp,
+        expectedUserDefined = true,
+    })
     mockIsClient = true
     local scanWithLeaked = PackExporter.scanSymbols(symAPI, { opAll }, { includeShared = false })
     assertTrue(scanWithLeaked.ok, "scanWithLeaked ok")
-    assertEq(scanWithLeaked.exportedCount, 4, "B1 leaked restore + all bad symbols excluded -> exactly 4 clean symbols")
+    assertEq(scanWithLeaked.exportedCount, 4, "B1/I3 real leaked restore excluded -> exactly 4 clean symbols")
+
+    -- I3 PooledObject reuse test: same wrapper `leakedRestore` recycled with NEW player text -> NOT mis-excluded!
+    leakedRestore:setUntranslatedText("Fresh Player Base Note")
+    local scanAfterRecycle = PackExporter.scanSymbols(symAPI, { opAll }, { includeShared = false })
+    assertEq(scanAfterRecycle.exportedCount, 5, "I3 recycled PooledObject with different fullFp is NOT mis-excluded!")
     Engine._pendingLeakedRestores = {}
 
     -- Remove leakedRestore placeholder from map so Phase B checks clean skip reasons
@@ -762,6 +785,179 @@ runTest("5. P3c export modal: textbox ESC debounce, full ESC stack, pure copy, f
     assertTrue(mapClosedByEsc, "ESC #3 closed WorldMap")
 end)
 
+-- =========================================================================
+-- Test 6: P3.1 Release-Gate Suite (B1, B2, B3, I1, I2, I3, I4)
+-- =========================================================================
+
+runTest("6. P3.1 gates: B1 shared-toggle fail-closed, B2 incomplete scan blocks overwrite, B3 no substring attribution, I1-I4", function()
+    installMemoryBackend()
+    PackManager.reset()
+    Engine.resetSession()
+    memFiles = {}
+    memStates = nil
+
+    -- --- B3: No unverified workshopId & NO symbolId substring false-attribution ("items_custom" contains "ems_") ---
+    do
+        for _, km in ipairs(PackExporter.KNOWN_ICON_MODS) do
+            assertFalse(km.workshopId == "2850935956", "B3 unverified Boots Expanded ID removed")
+        end
+        mockActiveMods = {}
+        local resB3 = PackExporter.analyzeCustomIcons({
+            { kind = "texture", symbolId = "items_custom" },
+        })
+        assertEq(#resB3.requiredIconMods, 0, "B3 'items_custom' NOT mis-attributed to ExtraMapSymbols via substring!")
+        assertEq(#resB3.unattributedIcons, 1, "B3 'items_custom' stays unattributed")
+        assertEq(resB3.unattributedIcons[1], "items_custom", "B3 exact unattributed ID")
+    end
+
+    -- --- B1: Missing / non-boolean isShared() fails closed; failed rescan on uncheck clears snapshot (zero shared leak!) ---
+    do
+        local badSharedSym = makeSym("text", 10680, 9850, { tran = "Ambiguous Shared" })
+        badSharedSym.isShared = function() return "not_a_bool" end
+        mapSymbols = { badSharedSym }
+        local op = assert(PackExporter.makeRectOp("add", 10600, 9800, 10800, 10000))
+        local scBad = PackExporter.scanSymbols(symAPI, { op }, { includeShared = false })
+        assertEq(scBad.exportedCount, 0, "B1 non-boolean isShared rejected fail-closed")
+        assertFalse(scBad.complete, "B1 non-boolean isShared marks scan incomplete")
+        assertEq(scBad.skippedByReason.shared_unknown, 1, "B1 recorded as shared_unknown")
+
+        -- Now test toggle Include Shared ON -> API disappears -> toggle Include Shared OFF -> Copy JSON MUST fail!
+        mockIsClient = true
+        mapSymbols = {
+            makeSym("text", 10680, 9850, { tran = "Private Note", shared = false }),
+            makeSym("text", 10685, 9855, { tran = "My Shared Secret", shared = true, localAuthor = true }),
+        }
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        SelectionTool.start(wm)
+        wm._mx, wm._my = 50, 70; wm:onMouseDown(50, 70)
+        wm._mx, wm._my = 80, 100; wm:onMouseMove(30, 30); wm:onMouseUp(80, 100)
+
+        local modal = SelectionTool.openExportModal(wm)
+        assertTrue(modal ~= nil, "B1 modal opened")
+        assertTrue(modal:onToggleIncludeShared(), "B1 toggle shared ON scanned 2 symbols")
+        assertEq(modal.scan.exportedCount, 2, "B1 both private + shared scanned")
+
+        -- Simulate mapAPI temporarily unavailable -> toggle shared OFF!
+        local savedJavaObj = wm.javaObject
+        wm.javaObject = nil
+        assertFalse(modal:onToggleIncludeShared(), "B1 toggle shared OFF reports scan failure")
+        assertEq(modal.scan.exportedCount, 0, "B1 old snapshot cleared immediately")
+        assertFalse(modal.copyJsonBtn.enabled, "B1 Copy JSON button disabled")
+        assertFalse(modal.saveLocalBtn.enabled, "B1 Save Local button disabled")
+        clipboardVal = ""
+        assertFalse(modal:onCopyJson(), "B1 Copy JSON refused (zero shared note leak!)")
+        assertEq(clipboardVal, "", "B1 clipboard untouched")
+        wm.javaObject = savedJavaObj
+        modal:close()
+        SelectionTool.stop(wm)
+        mockIsClient = false
+    end
+
+    -- --- B2: Enumeration throw marks scan incomplete and blocks overwriting existing 2-symbol pack! ---
+    do
+        mapSymbols = {
+            makeSym("text", 10680, 9850, { tran = "Keep One" }),
+            makeSym("text", 10685, 9855, { tran = "Keep Two" }),
+        }
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        SelectionTool.start(wm)
+        wm._mx, wm._my = 50, 70; wm:onMouseDown(50, 70)
+        wm._mx, wm._my = 80, 100; wm:onMouseMove(30, 30); wm:onMouseUp(80, 100)
+
+        local modal = SelectionTool.openExportModal(wm)
+        modal.packIdBox:setText("b2_guard_pack")
+        assertTrue(modal:onSaveLocal(), "B2 initial 2-symbol pack saved")
+        assertTrue(memFiles["b2_guard_pack.json"]:find("Keep Two", 1, true) ~= nil, "B2 Keep Two stored on disk")
+        modal:close()
+
+        -- Inject getSymbolByIndex throw on index 1 -> scan MUST have complete=false and refuse overwrite!
+        local origGetByIdx = symAPI.getSymbolByIndex
+        symAPI.getSymbolByIndex = function(selfApi, idx)
+            if idx == 1 then error("simulated enum error") end
+            return origGetByIdx(selfApi, idx)
+        end
+        local modal2 = SelectionTool.openExportModal(wm)
+        assertTrue(modal2 ~= nil, "B2 modal2 opened")
+        assertFalse(modal2.scan.complete, "B2 scan marked incomplete")
+        assertTrue(modal2.scan.readErrorCount >= 1, "B2 readErrorCount >= 1")
+        modal2.packIdBox:setText("b2_guard_pack")
+        assertFalse(modal2:onSaveLocal(), "B2 incomplete scan refused to overwrite existing pack!")
+        assertTrue(memFiles["b2_guard_pack.json"]:find("Keep Two", 1, true) ~= nil, "B2 original Keep Two preserved on disk!")
+        symAPI.getSymbolByIndex = origGetByIdx
+        modal2:close()
+        SelectionTool.stop(wm)
+    end
+
+    -- --- I2 + I4: Selection with ONLY local shared note CAN open Export Modal + M keybind consumed! ---
+    do
+        mockIsClient = true
+        mapSymbols = {
+            makeSym("text", 10680, 9850, { tran = "Only Shared Note", shared = true, localAuthor = true }),
+        }
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        SelectionTool.start(wm)
+        wm._mx, wm._my = 50, 70; wm:onMouseDown(50, 70)
+        wm._mx, wm._my = 80, 100; wm:onMouseMove(30, 30); wm:onMouseUp(80, 100)
+
+        assertEq(wm._cmlSelectionSession.cachedScan.exportedCount, 0, "I2 default scan excludes shared -> 0")
+        assertTrue(wm._cmlSelectionSession.toolbar.exportBtn.enabled, "I2 Export button STILL enabled because #ops > 0")
+        local modal = SelectionTool.openExportModal(wm)
+        assertTrue(modal ~= nil, "I2 Export Modal opens with 0 default matches")
+        assertFalse(modal.copyJsonBtn.enabled, "I2 Copy disabled until user includes shared")
+        assertTrue(wm:isKeyConsumed(Keyboard.KEY_M), "I4 bound MAP key (M) consumed while Export Modal is open!")
+
+        assertTrue(modal:onToggleIncludeShared(), "I2 user ticks Include My Shared Notes")
+        assertEq(modal.scan.exportedCount, 1, "I2 local shared note now scanned")
+        assertTrue(modal.copyJsonBtn.enabled, "I2 Copy button enabled after scanning shared note")
+        modal:close()
+        SelectionTool.stop(wm)
+        mockIsClient = false
+    end
+
+    -- --- I1: Reverse hook install order (Bootstrap inner, DebugTool outer) -> Pen right-click STILL undoes ONCE! ---
+    do
+        local savedRmu = ISWorldMap.onRightMouseUp
+        local savedDebugFlag = CustomMapLabels._debugToolInstalled
+        local savedPacksFlag = CustomMapLabels._packsHooksInstalled
+        ISWorldMap.onRightMouseUp = function() return false end
+        CustomMapLabels._packsHooksInstalled = false
+        CustomMapLabels._debugToolInstalled = false
+
+        -- Install Bootstrap FIRST (inner), then DebugTool SECOND (outer)!
+        PacksBootstrap.installHooks()
+        DebugTool.install()
+
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        SelectionTool.start(wm)
+        SelectionTool.setMode(wm, "pen")
+        wm:onMouseDown(10, 10)
+        wm:onMouseDown(40, 10)
+        wm:onMouseDown(40, 40)
+        assertEq(#wm._cmlSelectionSession.penVertices, 3, "I1 3 vertices placed")
+
+        mockIsDebug = true
+        debugMenuOpened = false
+        wm:onRightMouseDown(40, 40)
+        wm:onRightMouseUp(40, 40)
+        assertEq(#wm._cmlSelectionSession.penVertices, 2, "I1 reverse load order STILL undid exactly 1 vertex (3 -> 2)!")
+        assertFalse(debugMenuOpened, "I1 DebugTool context menu NOT opened in reverse load order!")
+        mockIsDebug = false
+
+        SelectionTool.stop(wm)
+        ISWorldMap.onRightMouseUp = savedRmu
+        CustomMapLabels._debugToolInstalled = savedDebugFlag
+        CustomMapLabels._packsHooksInstalled = savedPacksFlag
+    end
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.1 RUNTIME TESTS PASSED!")

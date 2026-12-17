@@ -85,5 +85,7 @@
     "UI_CML_Export_OverwriteConfirmHint": "Will overwrite %1. Click 'Confirm Overwrite?' to proceed.",
     "UI_CML_Export_OverwriteEnabledWarn": "Will overwrite ENABLED pack %1 (may overlap your hand-drawn notes). Click again to confirm.",
     "UI_CML_Export_ErrEmpty": "Select at least one player-drawn symbol before exporting.",
-    "UI_CML_Export_ErrBuild": "Export validation failed: %1"
+    "UI_CML_Export_ErrBuild": "Export validation failed: %1",
+    "UI_CML_Export_ErrScanFailed": "Map symbol scan failed: %1",
+    "UI_CML_Export_ErrIncomplete": "Scan incomplete (%1 read error(s)); re-scan before exporting or overwriting."
 }

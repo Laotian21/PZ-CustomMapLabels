@@ -85,5 +85,7 @@
     "UI_CML_Export_OverwriteConfirmHint": "将覆盖已有本地文件 %1，请再次点击「再次点击确认覆盖」。",
     "UI_CML_Export_OverwriteEnabledWarn": "注意：%1 当前已启用，覆盖后可能与原手绘标记重叠显示；再次点击确认。",
     "UI_CML_Export_ErrEmpty": "请先在地图上框选至少 1 个手绘文字或图标后再导出。",
-    "UI_CML_Export_ErrBuild": "导出校验失败：%1"
+    "UI_CML_Export_ErrBuild": "导出校验失败：%1",
+    "UI_CML_Export_ErrScanFailed": "地图符号扫描失败：%1",
+    "UI_CML_Export_ErrIncomplete": "扫描不完整（发生 %1 处读取异常），已禁止导出/覆盖，请重新扫描。"
 }

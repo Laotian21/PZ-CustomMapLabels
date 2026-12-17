@@ -559,15 +559,19 @@ function Engine.sync(mapUI)
     end
 
     -- Notify optional expansion providers before syncing (e.g. lazy first-load of external packs)
+    Engine._renderDiagnostics = {}
+    local providerErrors = 0
     local providerIds = sortedKeys(Engine._syncProviders)
     for _, pid in ipairs(providerIds) do
         local provider = Engine._syncProviders[pid]
         if provider and type(provider.beforeSync) == "function" then
-            pcall(provider.beforeSync, mapUI, symAPI)
+            local okBefore, beforeErr = pcall(provider.beforeSync, mapUI, symAPI)
+            if not okBefore then
+                providerErrors = providerErrors + 1
+                addRenderDiag("error", "SYNC_PROVIDER_BEFORE_FAILED", pid, "", tostring(beforeErr))
+            end
         end
     end
-
-    Engine._renderDiagnostics = {}
 
     local masterOn = Options.get("masterSwitch") == true
     local modLabelsOn = masterOn and (Options.get("enableModLabels") == true)
@@ -913,6 +917,7 @@ function Engine.sync(mapUI)
         if provider and type(provider.render) == "function" then
             local okProv, provErr = pcall(provider.render, providerCtx)
             if not okProv then
+                providerErrors = providerErrors + 1
                 addRenderDiag("error", "SYNC_PROVIDER_FAILED", pid, "", tostring(provErr))
             end
         end
@@ -926,7 +931,7 @@ function Engine.sync(mapUI)
     Engine._lastSyncStats = syncStats
 
     Engine._dirty = false
-    return rollbackFailures == 0 and rewriteEnumComplete and rewriteEnumErrors == 0
+    return rollbackFailures == 0 and rewriteEnumComplete and rewriteEnumErrors == 0 and providerErrors == 0
 end
 
 function Engine.markDirty(syncNowIfReady)

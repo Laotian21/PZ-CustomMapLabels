@@ -9,7 +9,7 @@
 在 v3.0 地图名称标签框架基础上，将 `CustomMapLabels` 进一步演进为 **「社区矢量标注包生态（Vector Label Packs）」**，覆盖完整闭环：
 
 1. **作者 / 高玩侧**：在游戏世界地图上通过 **矩形框选 / 多边形钢笔工具 / 按模组自动圈选** 提取自己手绘的文字与图标标记，一键导出为轻量 JSON 标签包或剪贴板分享口令；
-2. **玩家侧**：既可通过工坊子模组、也可将 `.json` 文件直接放入 `Zomboid/Lua/CustomMapLabels/packs/` 或从剪贴板导入，默认关闭、按包/按城镇（子区域）自由勾选并**即时热加载**；
+2. **玩家侧**：通过同一创意工坊内的可选拓展模组 `CustomMapLabels_Packs`（前置 `require=\CustomMapLabels`），既可挂载工坊子模组、也可将 `.json` 文件直接放入 `Zomboid/mod_storage/custommaplabels_packs/packs/`（兼容回退 `Zomboid/Lua/CustomMapLabels_Packs/packs/`）或从剪贴板导入，默认关闭、按包/按城镇（子区域）自由勾选并**即时热加载**；
 3. **地图交互侧**：支持大地图城镇快捷开关图标、地名搜索与丝滑镜头跳转、场景模式一键切换，以及可选的探索/迷雾解锁模式。
 
 ---
@@ -124,7 +124,7 @@
   - `scope.type == "mod"`：`modIds` 必填非空；按 `精确 modId → 去前导反斜杠 → 无歧义标准化` 严格匹配（`workshopId` 仅作元数据与诊断提示，避免同工坊多子模组误激活）；
   - `scope.type == "vanilla"`：玩家在管理器中按原版城镇/片区独立勾选启用；
   - 外部文件包首次导入**强制默认关闭**（作者无法通过 JSON `defaultEnabled` 绕过用户选择）。
-- **用户开关状态持久化**：经由 `CML_Storage.lua` 保存在 `pack_states.json`（优先 `ModStorage`，兼容回退 `Zomboid/Lua/CustomMapLabels/pack_states.json`），跨存档保持偏好，取消勾选或卸载地图即刻清理。
+- **用户开关状态持久化**：经由 `CML_Storage.lua` 保存在 `pack_states.json`（优先 B42 `ModStorage`：`Zomboid/mod_storage/custommaplabels_packs/pack_states.json`，兼容回退 `Zomboid/Lua/CustomMapLabels_Packs/pack_states.json`），跨存档保持偏好，取消勾选或卸载地图即刻清理。
 
 ---
 
@@ -149,7 +149,7 @@
 |---|---|---|
 | **P1a：底层数据、存储与生命周期底座** | 纯 Lua 双运行时 JSON 编解码（`CML_Json.lua`）；Schema v1 校验（`CML_PackSchema.lua`）；`ModStorage` 优先/旧版回退存储层（`CML_Storage.lua`）；原子快照热重载包管理器（`CML_PackManager.lua`）；防对象池复用所有权追踪器（`CML_SymbolTracker.lua`）+ 真 Kahlua2 双运行时测试 | **已完成（v3-dev）** |
 | **P1b：引擎渲染接入与热重载联调** | `CML_Engine.lua` 接入 `CML_SymbolTracker`、明文与 `texture` 符号渲染、`MapSymbolDefinitions` 缺失图标按包汇总保护；修正 v3.0 启发式清理与重写按实例恢复；统一 Options 与 DebugTool 热重载入口（`Engine.reloadAll`）与全局防重装哨兵 | **已完成（v3-dev，Codex LGTM）** |
-| **P2：游戏内标签包管理器 & 剪贴板导入** | 世界地图内 `CML_PackManagerUI.lua` 弹窗（按包/按地区即时热开关、默认关闭、一键重载、地区视角定位、缺失图标工坊链接复制、本地包二次确认删除）；剪贴板导入预览弹窗；大地图城镇中心快捷开关胶囊按钮（可选开关） | **已完成（v3-dev，待评审与实机存档测试）** |
+| **P2：游戏内标签包管理器 & 剪贴板导入 + 双模组拆分** | 拆分为单工坊双模组：`CustomMapLabels` 主模组保留核心地标、原版改写与调试采点工具；`CustomMapLabels_Packs` 可选拓展承载 `CML_PackManagerUI.lua`、剪贴板导入预览、缺失图标工坊溯源、地图城镇快捷胶囊及独立 `CML_Packs_Options.lua` 面板 | **已完成（v3-dev，Codex LGTM）** |
 | **P3：交互式框选导出工具** | 矩形框选（含 Shift/Alt 加减选）+ 多边形钢笔工具 + `renderOutline` 实时高亮 + 按模组 cell 自动归属与一键导出 | 依赖 P1b、P2 |
 | **P4：进阶体验与联机扩展** | 地名搜索与 `transitionTo` 视角跳转侧边栏；场景预设切换条（探索/搜刮/纯净）；`WorldMapVisited` 迷雾解锁模式；B42 多人服主公共地标热下发 | 相互独立，可按需挑做 |
 
@@ -158,6 +158,6 @@
 ## 七、已知边界与风险控制
 
 1. **大量符号渲染性能**：单个大城标注包若超过 300~500 个符号，应为 `symbols` 合理设置 `minZoom`（如 `11.0+`），避免全图缩小时同时绘制过多图标拖慢帧率；可在导入/导出面板提供「一键套用推荐缩放阈值」选项。
-2. **剪贴板超大包处理**：几百个符号的紧凑 JSON 约 20~60 KB，`Clipboard` 可轻松承载；若单包达数千个符号，优先走 `Zomboid/Lua/CustomMapLabels/packs/*.json` 文件导入导出更稳妥。
+2. **剪贴板超大包处理**：几百个符号的紧凑 JSON 约 20~60 KB，`Clipboard` 可轻松承载；若单包达数千个符号，优先走 `Zomboid/mod_storage/custommaplabels_packs/packs/*.json` 文件导入导出更稳妥。
 3. **非标图标 Mod 缺失**：加载阶段必须经过 `MapSymbolDefinitions.getInstance():getSymbolById(id)` 检查，不可假设所有玩家都装了同一套图标 Mod。
 4. **多人联机安全**：普通玩家导入的外部包仅写入本地客户端地图显示，不影响服务器；服主公告地标需校验管理员权限后由服务端下发。

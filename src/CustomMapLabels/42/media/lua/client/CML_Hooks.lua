@@ -1,11 +1,10 @@
--- CustomMapLabels P1b.1 -- Zero-Flicker ISWorldMap Lifecycle Hooks
+-- CustomMapLabels v3.0 Core -- Zero-Flicker ISWorldMap Lifecycle Hooks
 -- Uses global sentinels on CustomMapLabels to prevent duplicate wrapping or event registration.
 -- Avoids unconditional invalidation on idempotent initDataAndStyle() calls, and uses anchor
 -- liveness checks in debug-mode prerender to reliably recover after reinitDefaultAnnotations().
 -- Pure ASCII source code.
 
 local Engine = require("CML_Engine")
-local PackManagerUI = require("CML_PackManagerUI")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -87,76 +86,6 @@ function Hooks.install()
                 end
             end
             return result
-        end
-    end
-
-    -- 4. Hook createChildren / render / onMouseDown / close for P2 Pack Manager button & quick-toggle pins
-    if type(ISWorldMap.createChildren) == "function" then
-        local origCreateChildren = ISWorldMap.createChildren
-        function ISWorldMap:createChildren(...)
-            local result = origCreateChildren(self, ...)
-            PackManagerUI.attachToWorldMap(self)
-            return result
-        end
-    end
-
-    if type(ISWorldMap.render) == "function" then
-        local origRender = ISWorldMap.render
-        function ISWorldMap:render(...)
-            local result = origRender(self, ...)
-            if isInGameSession() then
-                PackManagerUI.renderQuickPins(self)
-            end
-            return result
-        end
-    end
-
-    if type(ISWorldMap.onMouseDown) == "function" then
-        local origOnMouseDown = ISWorldMap.onMouseDown
-        function ISWorldMap:onMouseDown(x, y, ...)
-            if isInGameSession() and PackManagerUI.onWorldMapMouseDown(self, x, y) then
-                return true
-            end
-            return origOnMouseDown(self, x, y, ...)
-        end
-    end
-
-    if type(ISWorldMap.close) == "function" then
-        local origClose = ISWorldMap.close
-        function ISWorldMap:close(...)
-            PackManagerUI.closeForWorldMap(self)
-            return origClose(self, ...)
-        end
-    end
-
-    -- I1: Real B42 fires BOTH onKeyPress and onKeyRelease for a single ESC tap!
-    -- Block underlying map on onKeyPress without closing yet, then close ONE layer on onKeyRelease.
-    local hasOnKeyRelease = (type(ISWorldMap.onKeyRelease) == "function")
-    if type(ISWorldMap.onKeyPress) == "function" then
-        local origOnKeyPress = ISWorldMap.onKeyPress
-        function ISWorldMap:onKeyPress(key, ...)
-            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
-            if isInGameSession() and key == escCode then
-                if hasOnKeyRelease then
-                    if PackManagerUI.hasOpenWindow(self) then
-                        return true
-                    end
-                elseif PackManagerUI.handleEscapeKey(self) then
-                    return true
-                end
-            end
-            return origOnKeyPress(self, key, ...)
-        end
-    end
-
-    if hasOnKeyRelease then
-        local origOnKeyRelease = ISWorldMap.onKeyRelease
-        function ISWorldMap:onKeyRelease(key, ...)
-            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
-            if isInGameSession() and key == escCode and PackManagerUI.handleEscapeKey(self) then
-                return true
-            end
-            return origOnKeyRelease(self, key, ...)
         end
     end
 

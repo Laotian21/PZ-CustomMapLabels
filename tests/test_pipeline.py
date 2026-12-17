@@ -83,6 +83,42 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("id=CustomMapLabels", mod_info)
         self.assertIn("modversion=3.0.0", mod_info)
 
+        packs_root = REPO_ROOT / "src" / "CustomMapLabels_Packs"
+        packs_info_path = packs_root / "42" / "mod.info"
+        self.assertTrue(packs_info_path.exists(), "Expansion 42/mod.info must exist")
+        packs_info = packs_info_path.read_text(encoding="utf-8")
+        self.assertIn("id=CustomMapLabels_Packs", packs_info)
+        self.assertIn("require=\\CustomMapLabels", packs_info)
+        self.assertIn("modversion=3.0.0", packs_info)
+
+        packs_translate = packs_root / "42" / "media" / "lua" / "shared" / "Translate"
+        for lang in ("CN", "EN"):
+            p = packs_translate / lang / "UI.json"
+            self.assertTrue(p.exists(), f"Missing expansion translation {p}")
+            parsed = json.loads(p.read_text(encoding="utf-8"))
+            self.assertIsInstance(parsed, dict)
+            self.assertGreater(len(parsed), 0)
+
+    def test_core_mod_has_no_expansion_requires(self) -> None:
+        core_lua_dir = REPO_ROOT / "src" / "CustomMapLabels" / "42" / "media" / "lua" / "client"
+        forbidden = (
+            "CML_Json",
+            "CML_PackSchema",
+            "CML_Storage",
+            "CML_PackManager",
+            "CML_PackManagerUI",
+            "CML_Packs_Options",
+            "CML_Packs_Bootstrap",
+        )
+        for lua_file in sorted(core_lua_dir.glob("*.lua")):
+            text = lua_file.read_text(encoding="utf-8")
+            for mod_name in forbidden:
+                self.assertNotIn(
+                    f'require("{mod_name}")',
+                    text,
+                    f"Core file {lua_file.name} must not require expansion module {mod_name}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

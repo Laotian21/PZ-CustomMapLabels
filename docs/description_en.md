@@ -117,4 +117,5 @@ Special thanks to 无聊的栀子 for contributing extensive map coordinates.
 Requires Project Zomboid Build 42+ (JSON translation format). Compatible with all map mods.
 
 Workshop ID: 3559737194
-Mod ID: CustomMapLabels
+Mod ID: CustomMapLabels (Core mod: built-in mod map & vanilla labels)
+Mod ID: CustomMapLabels_Packs (Optional addon, requires CustomMapLabels: community vector label packs, in-game manager & clipboard import, on-map quick toggles)

@@ -3,7 +3,7 @@
 -- and standard Lua 5.1 (UTF-8 byte strings).
 
 if package and package.path then
-    package.path = "src/CustomMapLabels/42/media/lua/client/?.lua;" .. package.path
+    package.path = "src/CustomMapLabels/42/media/lua/client/?.lua;src/CustomMapLabels_Packs/42/media/lua/client/?.lua;" .. package.path
 end
 
 local Json = require("CML_Json")
@@ -436,7 +436,7 @@ runTest("6. Storage: ModStorage, Java List mid-enumeration error (I2), read-back
     _G.getModStorage = nil
     _G.listFilesInZomboidLuaDirectory = function() return { "legacy.json" } end
     _G.getFileReader = function(p)
-        if p == "CustomMapLabels/packs/legacy.json" then return makeMockReader('{"legacy":1}') end
+        if p == "CustomMapLabels_Packs/packs/legacy.json" then return makeMockReader('{"legacy":1}') end
         return nil
     end
     _G.getFileWriter = function() return nil end

@@ -3,7 +3,7 @@
 -- file pack deletion, PackManagerUI window interactions, Jump transitionTo, and on-map quick-toggle pins.
 
 if package and package.path then
-    package.path = "src/CustomMapLabels/42/media/lua/client/?.lua;" .. package.path
+    package.path = "src/CustomMapLabels/42/media/lua/client/?.lua;src/CustomMapLabels_Packs/42/media/lua/client/?.lua;" .. package.path
 end
 
 local passed = 0
@@ -252,7 +252,9 @@ local Storage = require("CML_Storage")
 local PackManager = require("CML_PackManager")
 local Engine = require("CML_Engine")
 local Hooks = require("CML_Hooks")
+local PacksOptions = require("CML_Packs_Options")
 local PackManagerUI = require("CML_PackManagerUI")
+local PacksBootstrap = require("CML_Packs_Bootstrap")
 
 local memFiles = {}
 local memStates = nil

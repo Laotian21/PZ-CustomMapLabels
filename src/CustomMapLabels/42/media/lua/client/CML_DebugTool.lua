@@ -3,7 +3,6 @@
 
 local Options = require("CML_Options")
 local Engine = require("CML_Engine")
-local PackManagerUI = require("CML_PackManagerUI")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -188,13 +187,15 @@ function DebugTool.install()
             end
         )
 
-        sub:addOption(
-            getText("UI_CML_Packs_Title"),
-            self,
-            function()
-                PackManagerUI.open(self)
-            end
-        )
+        if type(CML.openPackManager) == "function" then
+            sub:addOption(
+                getText("UI_CML_Packs_Title"),
+                self,
+                function()
+                    CML.openPackManager(self)
+                end
+            )
+        end
 
         return true
     end

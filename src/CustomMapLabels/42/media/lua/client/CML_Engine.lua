@@ -1,18 +1,16 @@
--- CustomMapLabels P1b.1 -- Synchronization & Vector Pack Rendering Engine
+-- CustomMapLabels v3.0 Core -- Synchronization & Built-in Label Rendering Engine
 -- Features:
 --   * Managed ownership & PooledObject-safe cleanup via CML_SymbolTracker
 --   * Cleanup failure guard (never duplicates symbols when removeSymbolByIndex fails)
 --   * In-place per-instance vanilla rewrites via setUntranslatedText() (zero userDefined save pollution)
 --   * Spatially matched, post-render, retryable suppression of overlapping third-party hardcoded texts
---   * External & API vector label pack rendering (plain translated text + texture icons)
---   * MapSymbolDefinitions missing-icon protection with per-pack deduplicated diagnostics
+--   * Lightweight extension seams (registerSyncProvider / registerReloadHook) for optional addons
 --   * Unified hot-reload entry point (Engine.reloadAll / CML.reloadAll)
 -- Pure ASCII source code.
 
 local Registry = require("CML_Registry")
 local Options = require("CML_Options")
 local ModIndex = require("CML_ModIndex")
-local PackManager = require("CML_PackManager")
 local SymbolTracker = require("CML_SymbolTracker")
 
 CustomMapLabels = CustomMapLabels or {}
@@ -21,15 +19,15 @@ local CML = CustomMapLabels
 local Engine = {}
 Engine.SUPPRESS_RADIUS = 150 -- Max world-tile distance to consider a third-party text overlapping our label
 Engine._dirty = true
-Engine._packsLoadedOnce = false
 Engine._tracker = SymbolTracker.new()
 Engine._rewritesBySymbol = {}         -- [sym] = { api, originalText, rewriteKey, fingerprint }
 Engine._rewriteFallbackByKeyPos = {}  -- [rewriteKey .. "@" .. posKey] = originalText
 Engine._suppressedOriginals = {}      -- [canonicalKey] = array of captured original symbol props
 Engine._pendingLeakedRestores = {}    -- array of { sym, api, origProps, baseFp } awaiting repair (B3)
-Engine._missingIconsByPack = {}       -- [packId] = array of missing symbolIds
-Engine._loggedMissingDigest = ""
+Engine._missingIconsByPack = {}       -- Optional diagnostics map populated by expansion providers
 Engine._renderDiagnostics = {}
+Engine._syncProviders = {}            -- [id] = { beforeSync?, render?, resetSession? }
+Engine._reloadHooks = {}              -- [id] = function(mapUI) -> ok, err
 Engine._lastSyncStats = {
     builtinRendered = 0,
     packTextRendered = 0,
@@ -144,17 +142,64 @@ function Engine.onAnnotationsReinitialized()
     Engine._dirty = true
 end
 
+local function sortedKeys(tbl)
+    local out = {}
+    for k, _ in pairs(tbl) do
+        out[#out + 1] = k
+    end
+    table.sort(out)
+    return out
+end
+
+function Engine.registerSyncProvider(id, provider)
+    if type(id) ~= "string" or id == "" or type(provider) ~= "table" then
+        return false
+    end
+    Engine._syncProviders[id] = provider
+    Engine._dirty = true
+    return true
+end
+
+function Engine.unregisterSyncProvider(id)
+    if type(id) ~= "string" then
+        return false
+    end
+    Engine._syncProviders[id] = nil
+    Engine._dirty = true
+    return true
+end
+
+function Engine.registerReloadHook(id, fn)
+    if type(id) ~= "string" or id == "" or type(fn) ~= "function" then
+        return false
+    end
+    Engine._reloadHooks[id] = fn
+    return true
+end
+
+function Engine.unregisterReloadHook(id)
+    if type(id) ~= "string" then
+        return false
+    end
+    Engine._reloadHooks[id] = nil
+    return true
+end
+
 function Engine.resetSession()
     Engine._dirty = true
-    Engine._packsLoadedOnce = false
     Engine._tracker:invalidate()
     Engine._rewritesBySymbol = {}
     Engine._rewriteFallbackByKeyPos = {}
     Engine._suppressedOriginals = {}
     Engine._pendingLeakedRestores = {}
     Engine._missingIconsByPack = {}
-    Engine._loggedMissingDigest = ""
     Engine._renderDiagnostics = {}
+    for _, pid in ipairs(sortedKeys(Engine._syncProviders)) do
+        local provider = Engine._syncProviders[pid]
+        if provider and type(provider.resetSession) == "function" then
+            pcall(provider.resetSession)
+        end
+    end
 end
 
 function Engine.buildActivatedModsIndex()
@@ -181,6 +226,10 @@ function Engine.isTextureSymbolDefined(symbolId)
         return inst:getSymbolById(symbolId)
     end)
     return ok and def ~= nil
+end
+
+function Engine.setMissingIcons(missingByPack)
+    Engine._missingIconsByPack = type(missingByPack) == "table" and missingByPack or {}
 end
 
 function Engine.getMissingIcons()
@@ -233,6 +282,8 @@ local function addRenderDiag(level, code, packId, uid, message)
     }
 end
 
+Engine.addRenderDiagnostic = addRenderDiag
+
 -- Exception-isolated property capture (I2): returns (props, nil) or (nil, err).
 local function captureSymbolPropsSafe(sym)
     local ok, res = pcall(function()
@@ -274,6 +325,8 @@ local function applySymbolProps(sym, props)
         sym:setUserDefined(props.userDefined == true)
     end
 end
+
+Engine.applySymbolProps = applySymbolProps
 
 function Engine._resolveMapSymbolsAPI(mapUI)
     local target = mapUI or ISWorldMap_instance
@@ -498,29 +551,6 @@ local function isWithinSuppressionRadius(sx, sy, placements)
     return false
 end
 
-local function logMissingIconsIfChanged(missingByPack)
-    local packIds = {}
-    for pid, _ in pairs(missingByPack) do
-        packIds[#packIds + 1] = pid
-    end
-    table.sort(packIds)
-
-    local digestParts = {}
-    for _, pid in ipairs(packIds) do
-        local list = missingByPack[pid]
-        table.sort(list)
-        digestParts[#digestParts + 1] = pid .. "=" .. table.concat(list, ",")
-    end
-    local digest = table.concat(digestParts, ";")
-
-    if digest ~= Engine._loggedMissingDigest then
-        Engine._loggedMissingDigest = digest
-        if digest ~= "" then
-            print("[CustomMapLabels] Missing texture symbol definitions (skipped icons): " .. digest)
-        end
-    end
-end
-
 function Engine.sync(mapUI)
     local symAPI = Engine._resolveMapSymbolsAPI(mapUI)
     if not symAPI then
@@ -528,10 +558,13 @@ function Engine.sync(mapUI)
         return false
     end
 
-    -- First sync in a session discovers external packs once (default-off for newly seen files)
-    if not Engine._packsLoadedOnce then
-        Engine._packsLoadedOnce = true
-        PackManager.reload()
+    -- Notify optional expansion providers before syncing (e.g. lazy first-load of external packs)
+    local providerIds = sortedKeys(Engine._syncProviders)
+    for _, pid in ipairs(providerIds) do
+        local provider = Engine._syncProviders[pid]
+        if provider and type(provider.beforeSync) == "function" then
+            pcall(provider.beforeSync, mapUI, symAPI)
+        end
     end
 
     Engine._renderDiagnostics = {}
@@ -848,127 +881,49 @@ function Engine.sync(mapUI)
         end
     end
 
-    -- Step 6: Render enabled Vector Label Packs (plain translated text + texture icons)
-    local missingByPack = {}
-    local missingSets = {}
-    local packTextRendered = 0
-    local packTextureRendered = 0
-    local packIconsMissing = 0
-    local packSymbolsFailed = 0
+    -- Step 6: Run registered expansion sync providers (e.g. CustomMapLabels_Packs vector packs)
+    local syncStats = {
+        builtinRendered = builtinRendered,
+        packTextRendered = 0,
+        packTextureRendered = 0,
+        packIconsMissing = 0,
+        packSymbolsFailed = 0,
+        cleanupFailures = 0,
+        rollbackFailures = rollbackFailures,
+    }
+    Engine._missingIconsByPack = {}
 
-    if masterOn then
-        local activePackItems = PackManager._collectActiveSymbolsInternal(activatedIndex)
-        for _, item in ipairs(activePackItems) do
-            local s = item.symbol
-            local meta = {
-                packId = item.packId,
-                regionId = item.regionId,
-                symbolId = s.id,
-                uid = item.uid,
-                kind = s.kind,
-            }
+    local providerCtx = {
+        mapUI = mapUI,
+        symAPI = symAPI,
+        tracker = Engine._tracker,
+        activatedIndex = activatedIndex,
+        masterOn = masterOn,
+        scaleMultiplier = scaleMultiplier,
+        colorMode = colorMode,
+        stats = syncStats,
+        applySymbolProps = Engine.applySymbolProps,
+        isTextureSymbolDefined = Engine.isTextureSymbolDefined,
+        addRenderDiag = addRenderDiag,
+        setMissingIcons = Engine.setMissingIcons,
+    }
 
-            if s.kind == "texture" then
-                if not Engine.isTextureSymbolDefined(s.symbolId) then
-                    packIconsMissing = packIconsMissing + 1
-                    missingSets[item.packId] = missingSets[item.packId] or {}
-                    if not missingSets[item.packId][s.symbolId] then
-                        missingSets[item.packId][s.symbolId] = true
-                        missingByPack[item.packId] = missingByPack[item.packId] or {}
-                        table.insert(missingByPack[item.packId], s.symbolId)
-                    end
-                else
-                    local okTx, txErr, rbFailed = Engine._tracker:applyTransaction(symAPI, function(tx)
-                        local sym = tx.createTexture(s.symbolId, s.x, s.y, meta)
-                        if not sym then
-                            return false, "createTexture failed"
-                        end
-                        applySymbolProps(sym, {
-                            r = s.r,
-                            g = s.g,
-                            b = s.b,
-                            a = s.a,
-                            scale = (s.scale or 1.0) * scaleMultiplier,
-                            rotation = s.rotation or 0.0,
-                            anchorX = s.anchorX or 0.5,
-                            anchorY = s.anchorY or 0.5,
-                            matchPerspective = s.matchPerspective == true,
-                            applyZoom = s.applyZoom ~= false,
-                            minZoom = s.minZoom or 0.0,
-                            maxZoom = s.maxZoom or 24.0,
-                        })
-                        tx.finalize(sym)
-                        return true
-                    end)
-                    rollbackFailures = rollbackFailures + (rbFailed or 0)
-                    if okTx then
-                        packTextureRendered = packTextureRendered + 1
-                    else
-                        packSymbolsFailed = packSymbolsFailed + 1
-                        addRenderDiag("warning", "PACK_TEXTURE_RENDER_FAILED", item.packId, item.uid, txErr)
-                    end
-                end
-            elseif s.kind == "text" then
-                if not SymbolTracker.isTrackableText(s.text) then
-                    packSymbolsFailed = packSymbolsFailed + 1
-                    addRenderDiag("warning", "UNTRACKABLE_TEXT_SKIPPED", item.packId, item.uid, "text is untrackable (empty or masked '?')")
-                else
-                    local okTx, txErr, rbFailed = Engine._tracker:applyTransaction(symAPI, function(tx)
-                        local sym = tx.createTranslatedText(s.text, s.layerID or "text-note", s.x, s.y, meta)
-                        if not sym then
-                            return false, "createTranslatedText failed"
-                        end
-                        local r, g, b, a
-                        if colorMode == 2 or not s.hasColor then
-                            r, g, b, a = 0.0, 0.0, 0.0, 0.0
-                        else
-                            r, g, b, a = s.r, s.g, s.b, s.a
-                        end
-                        applySymbolProps(sym, {
-                            r = r,
-                            g = g,
-                            b = b,
-                            a = a,
-                            scale = (s.scale or 1.0) * scaleMultiplier,
-                            rotation = s.rotation or 0.0,
-                            anchorX = s.anchorX or 0.5,
-                            anchorY = s.anchorY or 0.5,
-                            matchPerspective = s.matchPerspective == true,
-                            applyZoom = s.applyZoom ~= false,
-                            minZoom = s.minZoom or 0.0,
-                            maxZoom = s.maxZoom or 24.0,
-                        })
-                        tx.finalize(sym)
-                        return true
-                    end)
-                    rollbackFailures = rollbackFailures + (rbFailed or 0)
-                    if okTx then
-                        packTextRendered = packTextRendered + 1
-                    else
-                        packSymbolsFailed = packSymbolsFailed + 1
-                        addRenderDiag("warning", "PACK_TEXT_RENDER_FAILED", item.packId, item.uid, txErr)
-                    end
-                end
+    for _, pid in ipairs(providerIds) do
+        local provider = Engine._syncProviders[pid]
+        if provider and type(provider.render) == "function" then
+            local okProv, provErr = pcall(provider.render, providerCtx)
+            if not okProv then
+                addRenderDiag("error", "SYNC_PROVIDER_FAILED", pid, "", tostring(provErr))
             end
         end
     end
 
+    rollbackFailures = syncStats.rollbackFailures or rollbackFailures
     if rollbackFailures > 0 then
         addRenderDiag("error", "ROLLBACK_FAILED", "", "", tostring(rollbackFailures) .. " rollback removal(s) failed")
     end
 
-    Engine._missingIconsByPack = missingByPack
-    logMissingIconsIfChanged(missingByPack)
-
-    Engine._lastSyncStats = {
-        builtinRendered = builtinRendered,
-        packTextRendered = packTextRendered,
-        packTextureRendered = packTextureRendered,
-        packIconsMissing = packIconsMissing,
-        packSymbolsFailed = packSymbolsFailed,
-        cleanupFailures = 0,
-        rollbackFailures = rollbackFailures,
-    }
+    Engine._lastSyncStats = syncStats
 
     Engine._dirty = false
     return rollbackFailures == 0 and rewriteEnumComplete and rewriteEnumErrors == 0
@@ -981,10 +936,24 @@ function Engine.markDirty(syncNowIfReady)
     end
 end
 
--- Unified hot-reload entry point used by ModOptions Force Refresh, DebugTool Force Sync, and API.
+-- Unified hot-reload entry point used by ModOptions Force Refresh, DebugTool Force Sync, and addons.
 function Engine.reloadAll(mapUI)
-    Engine._packsLoadedOnce = true
-    local reloadOk, reloadErr = PackManager.reload()
+    local reloadOk = true
+    local reloadErr = nil
+    for _, hid in ipairs(sortedKeys(Engine._reloadHooks)) do
+        local hookFn = Engine._reloadHooks[hid]
+        if type(hookFn) == "function" then
+            local okCall, hOk, hErr = pcall(hookFn, mapUI)
+            if not okCall then
+                reloadOk = false
+                reloadErr = reloadErr or tostring(hOk)
+            elseif hOk == false then
+                reloadOk = false
+                reloadErr = reloadErr or tostring(hErr or "reload hook failed")
+            end
+        end
+    end
+
     Engine._dirty = true
 
     local target = mapUI or ISWorldMap_instance

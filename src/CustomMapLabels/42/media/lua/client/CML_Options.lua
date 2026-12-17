@@ -13,7 +13,6 @@ Options.DEFAULTS = {
     enableModLabels = true,
     enableVanillaRewrite = true,
     enableVanillaExtra = false,
-    enableQuickTogglePins = true,
     scaleMultiplier = 1.0,
     colorMode = 1, -- 1 = CML Classic Colors, 2 = Inherit Map Layer Style
     debugCoordPicker = false,
@@ -90,10 +89,6 @@ end
 
 function Options.isDebugPickerEnabled()
     return Options.get("debugCoordPicker") == true
-end
-
-function Options.areQuickTogglePinsEnabled()
-    return Options.get("enableQuickTogglePins") == true
 end
 
 local function onApplyOptions()
@@ -186,13 +181,6 @@ function Options.init()
     colorCombo:addItem("UI_CML_ColorMode_CML", true)
     colorCombo:addItem("UI_CML_ColorMode_LayerDefault", false)
     Options.controls.colorMode = colorCombo
-
-    Options.controls.enableQuickTogglePins = panel:addTickBox(
-        "enableQuickTogglePins",
-        "UI_CML_EnableQuickPins_Text",
-        Options.DEFAULTS.enableQuickTogglePins,
-        "UI_CML_EnableQuickPins_Tooltip"
-    )
 
     panel:addSeparator()
 

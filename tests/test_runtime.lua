@@ -422,7 +422,8 @@ symbolClickHandled = false
 ISWorldMap_instance:onRightMouseUp(123, 456)
 assertTrue(lastContextMenu ~= nil, "Debug picker must open context menu on map right-click")
 local sub = lastContextMenu.submenus[getText("UI_CML_Debug_MenuTitle")]
-assertTrue(sub ~= nil and #sub.options == 5, "Debug submenu must contain 5 actions")
+assertEq(CustomMapLabels.openPackManager, nil, "Core-only mode must not expose expansion PackManagerUI")
+assertTrue(sub ~= nil and #sub.options == 4, "Core-only debug submenu must contain 4 actions")
 sub.options[1].fn() -- Click Copy JSON
 assertTrue(clipboardText ~= nil and clipboardText:find('"x": 1230') ~= nil and clipboardText:find('"y": 4560') ~= nil,
     "Copy JSON must write rounded world coordinates to Clipboard")

@@ -3,7 +3,7 @@
 -- reversible per-instance vanilla rewrites, active-only suppression, unified reloadAll, and Hooks.
 
 if package and package.path then
-    package.path = "src/CustomMapLabels/42/media/lua/client/?.lua;" .. package.path
+    package.path = "src/CustomMapLabels/42/media/lua/client/?.lua;src/CustomMapLabels_Packs/42/media/lua/client/?.lua;" .. package.path
 end
 
 local passed = 0
@@ -308,6 +308,7 @@ local Options = require("CML_Options")
 local Engine = require("CML_Engine")
 local Hooks = require("CML_Hooks")
 local DebugTool = require("CML_DebugTool")
+local PacksBootstrap = require("CML_Packs_Bootstrap")
 
 local memFiles = {}
 local memStates = nil
@@ -462,7 +463,7 @@ runTest("2. P1b missing icon protection (MapSymbolDefinitions) & broken addTextu
         end
     end
     -- Reset logged digest once, then run 3 consecutive identical syncs
-    Engine._loggedMissingDigest = ""
+    PacksBootstrap.resetMissingIconLogDigest()
     Engine.sync(ISWorldMap_instance)
     Engine.sync(ISWorldMap_instance)
     Engine.sync(ISWorldMap_instance)

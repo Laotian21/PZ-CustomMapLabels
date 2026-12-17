@@ -127,6 +127,7 @@ def validate_all() -> tuple[list[str], dict[str, Any]]:
         ("vanilla_extra.json", "vanilla_extra"),
         ("vanilla_rewrites.json", "vanilla_rewrites"),
         ("ui_strings.json", "ui_strings"),
+        ("ui_strings_packs.json", "ui_strings_packs"),
     ):
         try:
             data[dkey] = load_json(fname)
@@ -297,16 +298,31 @@ def validate_all() -> tuple[list[str], dict[str, Any]]:
                 else:
                     key_translations[key] = (en, cn, ctx)
 
-    # Validate ui_strings.json
-    ui_strings = data["ui_strings"]
-    if not isinstance(ui_strings, dict) or not ui_strings:
-        errors.append("ui_strings.json: must be a non-empty object")
-    else:
-        for k, v in ui_strings.items():
-            if not UI_KEY_PATTERN.match(k):
-                errors.append(f"ui_strings.json: key {k!r} must match ^UI_CML_[A-Za-z0-9_]+$")
-            if not isinstance(v, dict) or not isinstance(v.get("en"), str) or not v["en"].strip() or not isinstance(v.get("cn"), str) or not v["cn"].strip():
-                errors.append(f"ui_strings.json[{k}]: missing or empty en/cn translation")
+    # Validate ui_strings.json (core) and ui_strings_packs.json (expansion)
+    seen_ui_keys: dict[str, str] = {}
+    for fname, dkey in (
+        ("ui_strings.json", "ui_strings"),
+        ("ui_strings_packs.json", "ui_strings_packs"),
+    ):
+        ui_map = data[dkey]
+        if not isinstance(ui_map, dict) or not ui_map:
+            errors.append(f"{fname}: must be a non-empty object")
+        else:
+            for k, v in ui_map.items():
+                if not UI_KEY_PATTERN.match(k):
+                    errors.append(f"{fname}: key {k!r} must match ^UI_CML_[A-Za-z0-9_]+$")
+                if k in seen_ui_keys:
+                    errors.append(f"{fname}: duplicate UI key {k!r} already defined in {seen_ui_keys[k]}")
+                else:
+                    seen_ui_keys[k] = fname
+                if (
+                    not isinstance(v, dict)
+                    or not isinstance(v.get("en"), str)
+                    or not v["en"].strip()
+                    or not isinstance(v.get("cn"), str)
+                    or not v["cn"].strip()
+                ):
+                    errors.append(f"{fname}[{k}]: missing or empty en/cn translation")
 
     return errors, data
 
@@ -324,11 +340,12 @@ def main() -> int:
     mod_label_count = sum(len(m["labels"]) for m in data["mods"])
     van_label_count = sum(len(g["labels"]) for g in data["vanilla_extra"])
     rw_count = len(data["vanilla_rewrites"])
-    ui_count = len(data["ui_strings"])
+    ui_core_count = len(data["ui_strings"])
+    ui_packs_count = len(data["ui_strings_packs"])
     print(
         f"Validation PASSED: {len(data['templates'])} templates, {mod_count} mods ({mod_id_count} modIds, "
         f"{mod_label_count} labels), {van_label_count} vanilla extra labels, {rw_count} vanilla rewrites, "
-        f"{ui_count} UI strings."
+        f"{ui_core_count} core UI strings, {ui_packs_count} packs UI strings."
     )
     return 0
 

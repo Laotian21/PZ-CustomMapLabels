@@ -1,0 +1,186 @@
+{
+  "UI_CML_Packs_OptionsTitle": {
+    "en": "Custom Map Labels: Packs",
+    "cn": "自定义地图标签：拓展包"
+  },
+  "UI_CML_Packs_OptionsSection": {
+    "en": "Label Packs & Map Overlay",
+    "cn": "标注包与大地图交互"
+  },
+  "UI_CML_Packs_ReloadTooltip": {
+    "en": "Rescan mod storage packs/ and re-sync all active label packs immediately.",
+    "cn": "立即重新扫描 mod_storage 下的 packs/ 目录并热重载全部标注包。"
+  },
+  "UI_CML_EnableQuickPins_Text": {
+    "en": "Show On-Map Quick-Toggle Buttons",
+    "cn": "在大地图显示城镇快捷开关按钮"
+  },
+  "UI_CML_EnableQuickPins_Tooltip": {
+    "en": "Displays compact toggle buttons at region centers on the world map to turn community label pack regions on/off with one click.",
+    "cn": "在世界地图的城镇/地区中心显示轻量快捷按钮，一键展开或收起社区标签包标注。"
+  },
+  "UI_CML_Packs_Title": {
+    "en": "CML Label Packs Manager",
+    "cn": "CML 标签包管理器"
+  },
+  "UI_CML_Packs_EmptyHint": {
+    "en": "No label packs loaded yet. Click 'Import Clipboard' or drop .json files into your mod storage packs/ folder.",
+    "cn": "当前尚未加载任何标签包。可点击「从剪贴板导入」或将 .json 放入 mod_storage 的 packs/ 目录后点重新加载。"
+  },
+  "UI_CML_Btn_ReloadPacks": {
+    "en": "Reload Packs",
+    "cn": "重新扫描重载"
+  },
+  "UI_CML_Btn_ImportClipboard": {
+    "en": "Import Clipboard",
+    "cn": "从剪贴板导入"
+  },
+  "UI_CML_Btn_Close": {
+    "en": "Close",
+    "cn": "关闭"
+  },
+  "UI_CML_Btn_Cancel": {
+    "en": "Cancel",
+    "cn": "取消"
+  },
+  "UI_CML_Btn_EnablePack": {
+    "en": "Enable Pack",
+    "cn": "启用此标签包"
+  },
+  "UI_CML_Btn_DisablePack": {
+    "en": "Disable Pack",
+    "cn": "停用此标签包"
+  },
+  "UI_CML_Btn_DeletePack": {
+    "en": "Delete File",
+    "cn": "删除本地包"
+  },
+  "UI_CML_Btn_ConfirmDelete": {
+    "en": "Confirm Delete?",
+    "cn": "再次点击确认删除"
+  },
+  "UI_CML_Btn_CopyWorkshop": {
+    "en": "Copy Workshop URL",
+    "cn": "复制工坊链接"
+  },
+  "UI_CML_Btn_Jump": {
+    "en": "Jump",
+    "cn": "定位"
+  },
+  "UI_CML_Tag_File": {
+    "en": "File",
+    "cn": "外部包"
+  },
+  "UI_CML_Tag_API": {
+    "en": "Mod API",
+    "cn": "模组包"
+  },
+  "UI_CML_Tag_Vanilla": {
+    "en": "Vanilla",
+    "cn": "原版"
+  },
+  "UI_CML_Tag_Mod": {
+    "en": "Mod",
+    "cn": "模组地图"
+  },
+  "UI_CML_Unit_Symbols": {
+    "en": "symbols",
+    "cn": "个符号"
+  },
+  "UI_CML_MissingIcons_Header": {
+    "en": "Warning: %1 missing icon(s) skipped:",
+    "cn": "提示：缺失 %1 个扩展图标（已自动跳过防崩溃）："
+  },
+  "UI_CML_MissingIcons_UnknownMod": {
+    "en": "Unattributed icon(s)",
+    "cn": "未标注来源图标"
+  },
+  "UI_CML_MissingIcons_None": {
+    "en": "All icon definitions in this pack are installed.",
+    "cn": "此标签包所需图标已全部就绪。"
+  },
+  "UI_CML_Import_Title": {
+    "en": "Preview & Import Label Pack",
+    "cn": "标签包导入预览"
+  },
+  "UI_CML_Import_Confirm": {
+    "en": "Confirm Import",
+    "cn": "确认导入"
+  },
+  "UI_CML_Import_Invalid": {
+    "en": "Invalid Label Pack JSON",
+    "cn": "无效的标签包 JSON"
+  },
+  "UI_CML_Import_Meta": {
+    "en": "Author: %1 | Version: %2",
+    "cn": "作者：%1 | 版本：%2"
+  },
+  "UI_CML_Import_Counts": {
+    "en": "Regions: %1 | Text: %2 | Icons: %3 (Total: %4)",
+    "cn": "地区：%1 个 | 文字：%2 | 图标：%3（合计 %4）"
+  },
+  "UI_CML_Import_DefaultOffHint": {
+    "en": "Imported packs start disabled by default for safety. Enable them in the manager list.",
+    "cn": "为防误干扰，导入后的外部包默认关闭，请在管理器中按需勾选启用。"
+  },
+  "UI_CML_Import_OverwriteWarn": {
+    "en": "Notice: will overwrite existing file %1",
+    "cn": "注意：将覆盖已有本地文件 %1"
+  },
+  "UI_CML_Import_ApiConflict": {
+    "en": "Blocked: this packId is already owned by an installed Mod API pack.",
+    "cn": "已拦截：此 packId 已被已安装的模组 API 包占用，无法覆盖。"
+  },
+  "UI_CML_Import_OverBudget": {
+    "en": "Blocked: importing this pack exceeds the global symbol safety budget.",
+    "cn": "已拦截：导入此包将超出全局符号安全预算。"
+  },
+  "UI_CML_Status_CopiedUrl": {
+    "en": "Steam Workshop URL copied to clipboard.",
+    "cn": "已将 Steam 创意工坊链接复制到剪贴板。"
+  },
+  "UI_CML_Status_ImportOk": {
+    "en": "Imported %1 (disabled by default; toggle in list to show).",
+    "cn": "已成功导入 %1（默认关闭，请在列表中勾选启用）。"
+  },
+  "UI_CML_Status_ImportFail": {
+    "en": "Import failed: %1",
+    "cn": "导入失败：%1"
+  },
+  "UI_CML_Status_PackEnabled": {
+    "en": "Pack enabled.",
+    "cn": "已启用该标签包。"
+  },
+  "UI_CML_Status_PackDisabled": {
+    "en": "Pack disabled.",
+    "cn": "已停用该标签包。"
+  },
+  "UI_CML_Status_Jumped": {
+    "en": "Moved map view to region center.",
+    "cn": "已将大地图视角定位至该地区中心。"
+  },
+  "UI_CML_Status_ReloadOk": {
+    "en": "Reloaded: %1 pack(s) available.",
+    "cn": "热重载完成：共加载 %1 个标签包。"
+  },
+  "UI_CML_Status_ReloadWarn": {
+    "en": "Reload completed with warnings: %1",
+    "cn": "热重载完成（存在告警）：%1"
+  },
+  "UI_CML_Status_ClipboardInvalid": {
+    "en": "Clipboard is not a valid CML pack: %1",
+    "cn": "剪贴板不是有效的标签包：%1"
+  },
+  "UI_CML_Status_ConfirmDeleteHint": {
+    "en": "Click 'Confirm Delete?' again to permanently remove this local pack file.",
+    "cn": "请再次点击「再次点击确认删除」以永久移除此本地标签包文件。"
+  },
+  "UI_CML_Status_Deleted": {
+    "en": "Local pack file deleted.",
+    "cn": "已删除本地标签包文件。"
+  },
+  "UI_CML_Status_DiagCount": {
+    "en": "Diagnostics (%1): %2",
+    "cn": "诊断提示 (%1)：%2"
+  }
+}

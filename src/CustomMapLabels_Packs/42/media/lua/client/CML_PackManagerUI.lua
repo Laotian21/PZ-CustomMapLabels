@@ -2,6 +2,7 @@
 -- Pure ASCII source code. All user-facing Chinese/English labels come from Translate/{CN,EN}/UI.json via getText().
 
 local Options = require("CML_Options")
+local PacksOptions = require("CML_Packs_Options")
 local PackManager = require("CML_PackManager")
 local Engine = require("CML_Engine")
 
@@ -1020,7 +1021,7 @@ function PackManagerUI.renderQuickPins(mapUI)
     mapUI._cmlQuickPinRects = {}
     mapUI._cmlMouseOverPin = nil
 
-    if Options.get("masterSwitch") ~= true or not Options.areQuickTogglePinsEnabled() then
+    if Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
         return
     end
     local mapAPI = mapUI.mapAPI

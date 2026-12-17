@@ -1,0 +1,309 @@
+-- CustomMapLabels_Packs -- Expansion Bootstrap
+-- Registers the vector label pack sync provider and hot-reload hook with CustomMapLabels core Engine,
+-- and installs the optional ISWorldMap UI / quick-pin / modal ESC lifecycle hooks.
+-- Pure ASCII source code.
+
+local Engine = require("CML_Engine")
+local SymbolTracker = require("CML_SymbolTracker")
+local PackManager = require("CML_PackManager")
+local PacksOptions = require("CML_Packs_Options")
+local PackManagerUI = require("CML_PackManagerUI")
+
+CustomMapLabels = CustomMapLabels or {}
+local CML = CustomMapLabels
+
+local Bootstrap = CML.PacksBootstrap or {}
+
+local PROVIDER_ID = "vector_packs"
+local packsLoadedOnce = false
+local loggedMissingDigest = ""
+
+local function isInGameSession()
+    if MainScreen and MainScreen.instance then
+        return MainScreen.instance.inGame == true
+    end
+    return true
+end
+
+local function logMissingIconsIfChanged(missingByPack)
+    local packIds = {}
+    for pid, _ in pairs(missingByPack) do
+        packIds[#packIds + 1] = pid
+    end
+    table.sort(packIds)
+
+    local digestParts = {}
+    for _, pid in ipairs(packIds) do
+        local list = missingByPack[pid]
+        table.sort(list)
+        digestParts[#digestParts + 1] = pid .. "=" .. table.concat(list, ",")
+    end
+    local digest = table.concat(digestParts, ";")
+
+    if digest ~= loggedMissingDigest then
+        loggedMissingDigest = digest
+        if digest ~= "" then
+            print("[CustomMapLabels] Missing texture symbol definitions (skipped icons): " .. digest)
+        end
+    end
+end
+
+local vectorPacksProvider = {
+    resetSession = function()
+        packsLoadedOnce = false
+        loggedMissingDigest = ""
+    end,
+
+    beforeSync = function()
+        if not packsLoadedOnce then
+            packsLoadedOnce = true
+            PackManager.reload()
+        end
+    end,
+
+    render = function(ctx)
+        local missingByPack = {}
+        local missingSets = {}
+        local packTextRendered = 0
+        local packTextureRendered = 0
+        local packIconsMissing = 0
+        local packSymbolsFailed = 0
+        local rollbackFailures = ctx.stats.rollbackFailures or 0
+
+        if ctx.masterOn then
+            local activePackItems = PackManager._collectActiveSymbolsInternal(ctx.activatedIndex)
+            for _, item in ipairs(activePackItems) do
+                local s = item.symbol
+                local meta = {
+                    packId = item.packId,
+                    regionId = item.regionId,
+                    symbolId = s.id,
+                    uid = item.uid,
+                    kind = s.kind,
+                }
+
+                if s.kind == "texture" then
+                    if not ctx.isTextureSymbolDefined(s.symbolId) then
+                        packIconsMissing = packIconsMissing + 1
+                        missingSets[item.packId] = missingSets[item.packId] or {}
+                        if not missingSets[item.packId][s.symbolId] then
+                            missingSets[item.packId][s.symbolId] = true
+                            missingByPack[item.packId] = missingByPack[item.packId] or {}
+                            table.insert(missingByPack[item.packId], s.symbolId)
+                        end
+                    else
+                        local okTx, txErr, rbFailed = ctx.tracker:applyTransaction(ctx.symAPI, function(tx)
+                            local sym = tx.createTexture(s.symbolId, s.x, s.y, meta)
+                            if not sym then
+                                return false, "createTexture failed"
+                            end
+                            ctx.applySymbolProps(sym, {
+                                r = s.r,
+                                g = s.g,
+                                b = s.b,
+                                a = s.a,
+                                scale = (s.scale or 1.0) * ctx.scaleMultiplier,
+                                rotation = s.rotation or 0.0,
+                                anchorX = s.anchorX or 0.5,
+                                anchorY = s.anchorY or 0.5,
+                                matchPerspective = s.matchPerspective == true,
+                                applyZoom = s.applyZoom ~= false,
+                                minZoom = s.minZoom or 0.0,
+                                maxZoom = s.maxZoom or 24.0,
+                            })
+                            tx.finalize(sym)
+                            return true
+                        end)
+                        rollbackFailures = rollbackFailures + (rbFailed or 0)
+                        if okTx then
+                            packTextureRendered = packTextureRendered + 1
+                        else
+                            packSymbolsFailed = packSymbolsFailed + 1
+                            ctx.addRenderDiag("warning", "PACK_TEXTURE_RENDER_FAILED", item.packId, item.uid, txErr)
+                        end
+                    end
+                elseif s.kind == "text" then
+                    if not SymbolTracker.isTrackableText(s.text) then
+                        packSymbolsFailed = packSymbolsFailed + 1
+                        ctx.addRenderDiag(
+                            "warning",
+                            "UNTRACKABLE_TEXT_SKIPPED",
+                            item.packId,
+                            item.uid,
+                            "text is untrackable (empty or masked '?')"
+                        )
+                    else
+                        local okTx, txErr, rbFailed = ctx.tracker:applyTransaction(ctx.symAPI, function(tx)
+                            local sym = tx.createTranslatedText(s.text, s.layerID or "text-note", s.x, s.y, meta)
+                            if not sym then
+                                return false, "createTranslatedText failed"
+                            end
+                            local r, g, b, a
+                            if ctx.colorMode == 2 or not s.hasColor then
+                                r, g, b, a = 0.0, 0.0, 0.0, 0.0
+                            else
+                                r, g, b, a = s.r, s.g, s.b, s.a
+                            end
+                            ctx.applySymbolProps(sym, {
+                                r = r,
+                                g = g,
+                                b = b,
+                                a = a,
+                                scale = (s.scale or 1.0) * ctx.scaleMultiplier,
+                                rotation = s.rotation or 0.0,
+                                anchorX = s.anchorX or 0.5,
+                                anchorY = s.anchorY or 0.5,
+                                matchPerspective = s.matchPerspective == true,
+                                applyZoom = s.applyZoom ~= false,
+                                minZoom = s.minZoom or 0.0,
+                                maxZoom = s.maxZoom or 24.0,
+                            })
+                            tx.finalize(sym)
+                            return true
+                        end)
+                        rollbackFailures = rollbackFailures + (rbFailed or 0)
+                        if okTx then
+                            packTextRendered = packTextRendered + 1
+                        else
+                            packSymbolsFailed = packSymbolsFailed + 1
+                            ctx.addRenderDiag("warning", "PACK_TEXT_RENDER_FAILED", item.packId, item.uid, txErr)
+                        end
+                    end
+                end
+            end
+        end
+
+        ctx.stats.packTextRendered = (ctx.stats.packTextRendered or 0) + packTextRendered
+        ctx.stats.packTextureRendered = (ctx.stats.packTextureRendered or 0) + packTextureRendered
+        ctx.stats.packIconsMissing = (ctx.stats.packIconsMissing or 0) + packIconsMissing
+        ctx.stats.packSymbolsFailed = (ctx.stats.packSymbolsFailed or 0) + packSymbolsFailed
+        ctx.stats.rollbackFailures = rollbackFailures
+
+        ctx.setMissingIcons(missingByPack)
+        logMissingIconsIfChanged(missingByPack)
+    end,
+}
+
+function Bootstrap.resetMissingIconLogDigest()
+    loggedMissingDigest = ""
+end
+
+function Bootstrap.registerEngineIntegration()
+    Engine.registerSyncProvider(PROVIDER_ID, vectorPacksProvider)
+    Engine.registerReloadHook(PROVIDER_ID, function()
+        packsLoadedOnce = true
+        return PackManager.reload()
+    end)
+    return true
+end
+
+function Bootstrap.installHooks()
+    if CML._packsHooksInstalled then
+        return true
+    end
+    if not ISWorldMap then
+        return false
+    end
+
+    if type(ISWorldMap.createChildren) == "function" then
+        local origCreateChildren = ISWorldMap.createChildren
+        function ISWorldMap:createChildren(...)
+            local result = origCreateChildren(self, ...)
+            PackManagerUI.attachToWorldMap(self)
+            return result
+        end
+    end
+
+    if type(ISWorldMap.render) == "function" then
+        local origRender = ISWorldMap.render
+        function ISWorldMap:render(...)
+            local result = origRender(self, ...)
+            if isInGameSession() then
+                PackManagerUI.renderQuickPins(self)
+            end
+            return result
+        end
+    end
+
+    if type(ISWorldMap.onMouseDown) == "function" then
+        local origOnMouseDown = ISWorldMap.onMouseDown
+        function ISWorldMap:onMouseDown(x, y, ...)
+            if isInGameSession() and PackManagerUI.onWorldMapMouseDown(self, x, y) then
+                return true
+            end
+            return origOnMouseDown(self, x, y, ...)
+        end
+    end
+
+    if type(ISWorldMap.close) == "function" then
+        local origClose = ISWorldMap.close
+        function ISWorldMap:close(...)
+            PackManagerUI.closeForWorldMap(self)
+            return origClose(self, ...)
+        end
+    end
+
+    -- Real B42 fires BOTH onKeyPress and onKeyRelease for a single ESC tap:
+    -- block underlying map on onKeyPress without closing yet, then close ONE layer on onKeyRelease.
+    local hasOnKeyRelease = (type(ISWorldMap.onKeyRelease) == "function")
+    if type(ISWorldMap.onKeyPress) == "function" then
+        local origOnKeyPress = ISWorldMap.onKeyPress
+        function ISWorldMap:onKeyPress(key, ...)
+            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+            if isInGameSession() and key == escCode then
+                if hasOnKeyRelease then
+                    if PackManagerUI.hasOpenWindow(self) then
+                        return true
+                    end
+                elseif PackManagerUI.handleEscapeKey(self) then
+                    return true
+                end
+            end
+            return origOnKeyPress(self, key, ...)
+        end
+    end
+
+    if hasOnKeyRelease then
+        local origOnKeyRelease = ISWorldMap.onKeyRelease
+        function ISWorldMap:onKeyRelease(key, ...)
+            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+            if isInGameSession() and key == escCode and PackManagerUI.handleEscapeKey(self) then
+                return true
+            end
+            return origOnKeyRelease(self, key, ...)
+        end
+    end
+
+    CML._packsHooksInstalled = true
+    Bootstrap._hooksInstalled = true
+    return true
+end
+
+function Bootstrap.install()
+    Bootstrap.registerEngineIntegration()
+    return Bootstrap.installHooks()
+end
+
+local function onSessionReset()
+    Bootstrap.install()
+    PackManagerUI.invalidateQuickPinCache()
+end
+
+CML.PacksBootstrap = Bootstrap
+
+Bootstrap.install()
+
+if Events and not CML._packsEventsRegistered then
+    if Events.OnGameBoot then
+        Events.OnGameBoot.Add(Bootstrap.install)
+    end
+    if Events.OnGameStart then
+        Events.OnGameStart.Add(onSessionReset)
+    end
+    if Events.OnMainMenuEnter then
+        Events.OnMainMenuEnter.Add(onSessionReset)
+    end
+    CML._packsEventsRegistered = true
+end
+
+return Bootstrap

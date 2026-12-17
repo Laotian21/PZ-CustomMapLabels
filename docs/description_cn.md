@@ -117,4 +117,5 @@
 仅支持 Project Zomboid Build 42+（JSON 翻译格式），理论上与所有地图模组兼容。
 
 Workshop ID: 3559737194
-Mod ID: CustomMapLabels
+Mod ID: CustomMapLabels (主模组，核心地图地标)
+Mod ID: CustomMapLabels_Packs (可选拓展包，需前置 CustomMapLabels：支持社区矢量标注包、游戏内管理与剪贴板导入预览、城镇快捷开关)

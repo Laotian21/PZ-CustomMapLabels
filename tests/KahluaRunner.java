@@ -14,10 +14,14 @@ import java.nio.charset.StandardCharsets;
 public class KahluaRunner {
     public static void main(String[] args) throws Exception {
         if (args.length < 2) {
-            System.err.println("Usage: KahluaRunner <luaClientDir> <testScript>");
+            System.err.println("Usage: KahluaRunner <luaClientDirs(path-sep)> <testScript>");
             System.exit(2);
         }
-        final File clientDir = new File(args[0]).getAbsoluteFile();
+        String[] rawDirs = args[0].split(java.util.regex.Pattern.quote(File.pathSeparator));
+        final File[] clientDirs = new File[rawDirs.length];
+        for (int i = 0; i < rawDirs.length; i++) {
+            clientDirs[i] = new File(rawDirs[i]).getAbsoluteFile();
+        }
         final File testFile = new File(args[1]).getAbsoluteFile();
 
         Class<?> platformCls = Class.forName("se.krka.kahlua.j2se.J2SEPlatform");
@@ -58,12 +62,21 @@ public class KahluaRunner {
                         push.invoke(callFrame, cached);
                         return 1;
                     }
-                    File target = new File(clientDir, modName.replace('.', '/') + ".lua");
-                    if (!target.exists()) {
-                        target = new File(clientDir, modName + ".lua");
+                    File target = null;
+                    for (File dir : clientDirs) {
+                        File cand = new File(dir, modName.replace('.', '/') + ".lua");
+                        if (cand.exists()) {
+                            target = cand;
+                            break;
+                        }
+                        cand = new File(dir, modName + ".lua");
+                        if (cand.exists()) {
+                            target = cand;
+                            break;
+                        }
                     }
-                    if (!target.exists()) {
-                        throw new RuntimeException("require(): module not found: " + modName + " (" + target + ")");
+                    if (target == null) {
+                        throw new RuntimeException("require(): module not found: " + modName + " in " + args[0]);
                     }
                     try (InputStreamReader reader = new InputStreamReader(new FileInputStream(target), StandardCharsets.UTF_8)) {
                         Object closure = loadis.invoke(null, reader, target.getName(), env);

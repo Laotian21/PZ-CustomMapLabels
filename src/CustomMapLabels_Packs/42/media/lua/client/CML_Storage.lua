@@ -15,8 +15,8 @@ local Storage = {}
 Storage.MOD_STORAGE_PACKS_DIR = "packs"
 Storage.MOD_STORAGE_STATES_FILE = "pack_states.json"
 
-Storage.LEGACY_PACKS_DIR = "CustomMapLabels/packs"
-Storage.LEGACY_STATES_FILE = "CustomMapLabels/pack_states.json"
+Storage.LEGACY_PACKS_DIR = "CustomMapLabels_Packs/packs"
+Storage.LEGACY_STATES_FILE = "CustomMapLabels_Packs/pack_states.json"
 
 local customBackend = nil
 

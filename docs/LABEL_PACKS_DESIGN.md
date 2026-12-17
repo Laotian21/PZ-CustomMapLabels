@@ -150,7 +150,7 @@
 | **P1a：底层数据、存储与生命周期底座** | 纯 Lua 双运行时 JSON 编解码（`CML_Json.lua`）；Schema v1 校验（`CML_PackSchema.lua`）；`ModStorage` 优先/旧版回退存储层（`CML_Storage.lua`）；原子快照热重载包管理器（`CML_PackManager.lua`）；防对象池复用所有权追踪器（`CML_SymbolTracker.lua`）+ 真 Kahlua2 双运行时测试 | **已完成（v3-dev）** |
 | **P1b：引擎渲染接入与热重载联调** | `CML_Engine.lua` 接入 `CML_SymbolTracker`、明文与 `texture` 符号渲染、`MapSymbolDefinitions` 缺失图标按包汇总保护；修正 v3.0 启发式清理与重写按实例恢复；统一 Options 与 DebugTool 热重载入口（`Engine.reloadAll`）与全局防重装哨兵 | **已完成（v3-dev，Codex LGTM）** |
 | **P2：游戏内标签包管理器 & 剪贴板导入 + 双模组拆分** | 拆分为单工坊双模组：`CustomMapLabels` 主模组保留核心地标、原版改写与调试采点工具；`CustomMapLabels_Packs` 可选拓展承载 `CML_PackManagerUI.lua`、剪贴板导入预览、缺失图标工坊溯源、地图城镇快捷胶囊及独立 `CML_Packs_Options.lua` 面板 | **已完成（v3-dev，Codex LGTM）** |
-| **P3：交互式框选导出工具** | 矩形框选（含 Shift/Alt 加减选）+ 多边形钢笔工具 + `renderOutline` 实时高亮 + 按模组 cell 自动归属与一键导出 | 依赖 P1b、P2 |
+| **P3：交互式框选导出工具** | 落在 `CustomMapLabels_Packs` 拓展：`CML_PackExporter.lua`（矩形/凹多边形布尔加减、自交/零面积拒绝、91 原版图标基线与路径归因、隐私/托管过滤、DTO 往返校验）+ `CML_SelectionTool.lua`（顶部选区浮条、空格漫游、等距画线、`renderOutline` 视野裁剪高亮、导出模态窗、聚焦 ESC 防连关与冻结快照覆盖确认） | **已完成（v3-dev，Codex LGTM）** |
 | **P4：进阶体验与联机扩展** | 地名搜索与 `transitionTo` 视角跳转侧边栏；场景预设切换条（探索/搜刮/纯净）；`WorldMapVisited` 迷雾解锁模式；B42 多人服主公共地标热下发 | 相互独立，可按需挑做 |
 
 ---

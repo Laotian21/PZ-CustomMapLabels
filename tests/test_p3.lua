@@ -279,6 +279,7 @@ local function makeSym(kind, x, y, extra)
     function s:setUserDefined(v) self._user = v == true end
     function s:isShared() return self._shared end
     function s:isAuthorLocalPlayer() return self._localAuthor end
+    function s:canClientModify() return self._localAuthor end
     function s:getLayerID() return self._layerID end
     function s:getUntranslatedText() return self._untran end
     function s:setUntranslatedText(t) self._untran = t; self._tran = t end
@@ -1262,6 +1263,525 @@ runTest("8. Adaptive large-font layout: 800x600 flow-wrap & scroll, truncated wa
     ISComboBox = prevComboBox
 end)
 
+-- =========================================================================
+-- Test 9: P3.5a Whole-Map Export, Auto-Group, Tolerance Merge, Incremental Update & canClientModify
+-- =========================================================================
+
+runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, incremental multi-region preserve, canClientModify", function()
+    installMemoryBackend()
+    PackManager.reset()
+    Engine.resetSession()
+    memFiles = {}
+    memStates = nil
+
+    -- 1. canClientModify() fail-closed & exclusion in MP shared mode (B42.23)
+    do
+        mockIsClient = true
+        local editableShared = makeSym("text", 10680, 9850, { tran = "My Editable Shared", shared = true, localAuthor = true })
+        editableShared.canClientModify = function() return true end
+        local lockedShared = makeSym("text", 10690, 9860, { tran = "Readonly Shared", shared = true, localAuthor = true })
+        lockedShared.canClientModify = function() return false end
+        local brokenShared = makeSym("text", 10700, 9870, { tran = "Broken Shared", shared = true, localAuthor = true })
+        brokenShared.canClientModify = function() error("canClientModify boom") end
+
+        mapSymbols = { editableShared, lockedShared }
+        local scOk = PackExporter.scanSymbols(symAPI, nil, { fullMap = true, includeShared = true })
+        assertTrue(scOk.ok and scOk.complete, "fullMap scan complete with valid canClientModify")
+        assertEq(scOk.exportedCount, 1, "only editableShared exported")
+        assertEq(scOk.items[1].text, "My Editable Shared", "correct editable shared text kept")
+        assertEq(scOk.skippedByReason.foreign_shared_excluded, 1, "non-modifiable shared excluded")
+
+        mapSymbols = { editableShared, brokenShared }
+        local scErr = PackExporter.scanSymbols(symAPI, nil, { fullMap = true, includeShared = true })
+        assertFalse(scErr.complete, "throwing canClientModify marks scan incomplete")
+        assertEq(scErr.readErrorCount, 1, "canClientModify error counted")
+        mockIsClient = false
+    end
+
+    -- 2. Whole-map scan + Auto-group by known vanilla towns / active mod maps / misc_region
+    do
+        -- Muldraugh (10680, 9850), Riverside (6350, 5350), far wilderness (1000, 1000)
+        mapSymbols = {
+            makeSym("text", 10680, 9850, { tran = "Muldraugh Gas" }),
+            makeSym("texture", 10695, 9860, { symId = "House" }),
+            makeSym("text", 6360, 5360, { tran = "Riverside School" }),
+            makeSym("text", 1000, 1000, { tran = "Deep Forest Cabin" }),
+        }
+        local fullScan = PackExporter.scanSymbols(symAPI, nil, { fullMap = true, includeShared = false })
+        assertTrue(fullScan.ok and fullScan.complete, "full-map scan succeeds without selection ops")
+        assertEq(fullScan.exportedCount, 4, "all 4 symbols captured across entire map")
+
+        local groups = PackExporter.groupItemsByKnownRegions(fullScan.items, Engine.buildActivatedModsIndex())
+        assertEq(#groups, 3, "auto-grouped into 3 regions (muldraugh, riverside, misc_region)")
+        local byId = {}
+        for _, g in ipairs(groups) do byId[g.id] = g end
+        assertEq(#byId.muldraugh.items, 2, "muldraugh got 2 items")
+        assertEq(#byId.riverside.items, 1, "riverside got 1 item")
+        assertEq(#byId.misc_region.items, 1, "wilderness fell back to misc_region")
+
+        local jsonStr, err, dto = PackExporter.exportToJson(fullScan.items, {
+            packId = "kentucky_full",
+            packNameEn = "Kentucky Full",
+            packNameCn = "Kentucky Full",
+            multiRegions = groups,
+        })
+        assertTrue(jsonStr ~= nil and err == nil, "multi-region full-map JSON built & validated: " .. tostring(err))
+        assertEq(#dto.regions, 3, "DTO contains all 3 auto-grouped regions")
+    end
+
+    -- 3. Tolerance merge (EPSILON = 1.25) + Incremental update preserving unmodified regions + version bump!
+    do
+        local basePack = {
+            schemaVersion = 1,
+            packId = "multi_town_guide",
+            name = { en = "Multi Town", cn = "Multi Town" },
+            author = "Mapper",
+            version = "1.2.3",
+            requiredIconMods = {
+                { modId = "ExtraMapSymbols", workshopId = "2701170568", name = "Extra Map Symbols", symbolIds = { "ems_keep_in_r2" } },
+            },
+            regions = {
+                {
+                    id = "muldraugh",
+                    name = { en = "Muldraugh", cn = "Muldraugh" },
+                    scope = { type = "vanilla", modIds = Json.array(), center = { x = 10680, y = 9850 } },
+                    symbols = {
+                        { id = "t1", kind = "text", text = "Old Warehouse", x = 10680, y = 9850, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
+                        { id = "t2", kind = "text", text = "Far South Depot", x = 10680, y = 10200, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
+                        { id = "i1", kind = "texture", symbolId = "House", x = 10690, y = 9855, scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
+                    },
+                },
+                {
+                    id = "west_point",
+                    name = { en = "West Point", cn = "West Point" },
+                    scope = { type = "vanilla", modIds = Json.array(), center = { x = 11900, y = 6900 } },
+                    symbols = {
+                        { id = "wp1", kind = "text", text = "WP Gun Store", x = 11905, y = 6910, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
+                        { id = "wp2", kind = "texture", symbolId = "ems_keep_in_r2", x = 11910, y = 6915, scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
+                    },
+                },
+            },
+        }
+        local rawBase = assert(Json.encode(basePack))
+        assertTrue(PackManager.importFromJson(rawBase, { allowOverwrite = false }), "imported 2-region base pack")
+
+        -- Player drew 2 notes in Muldraugh:
+        --   (10680.6, 9850.4) -> within 1.25 of "Old Warehouse" (REPLACES it!)
+        --   (10710, 9860)     -> brand new note (ADDS it!)
+        mapSymbols = {
+            makeSym("text", 10680.6, 9850.4, { tran = "Updated Warehouse v2" }),
+            makeSym("text", 10710, 9860, { tran = "New Clinic" }),
+        }
+
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+
+        -- Standalone Full-Map Export Modal (WITHOUT entering Selection Mode: s.active == false!)
+        local modal = SelectionTool.openFullMapExportModal(wm)
+        assertTrue(modal ~= nil and modal.fullMapMode == true, "standalone full-map export modal opened")
+        assertFalse(SelectionTool.isActive(wm), "selection mode stays inactive for standalone full-map modal")
+        assertTrue(SelectionTool.isExportModalOpen(wm), "isExportModalOpen true in standalone mode")
+
+        -- Standalone modal MUST block wheel, map drag, and M/C keys!
+        mapWheelZoomed = false
+        mapPanDragged = false
+        assertTrue(wm:onMouseWheel(1), "standalone modal blocks wheel zoom")
+        assertFalse(mapWheelZoomed, "map did NOT zoom behind standalone modal")
+        assertTrue(wm:onMouseDown(200, 200), "standalone modal blocks map drag")
+        assertFalse(mapPanDragged, "map did NOT drag behind standalone modal")
+        assertTrue(wm:isKeyConsumed(Keyboard.KEY_M), "standalone modal consumes M key")
+
+        -- Switch target to Update Existing Pack -> auto-selects multi_town_guide & merge_pack & bumps version to 1.2.4!
+        modal:onToggleTargetMode()
+        assertEq(modal.targetMode, "update", "switched to update existing pack")
+        assertEq(modal.sourceMode, "merge_pack", "defaulted to merge_pack mode")
+        assertEq(modal.exportVersion, "1.2.4", "patch version auto-bumped 1.2.3 -> 1.2.4")
+        assertEq(modal.scan.baseCount, 3, "base region had 3 symbols")
+        assertEq(modal.scan.replacedCount, 1, "1 old symbol replaced within 1.25 tolerance")
+        assertEq(modal.scan.addedCount, 1, "1 new symbol added")
+        assertEq(modal.scan.keptCount, 2, "2 untouched base symbols kept")
+        assertEq(modal.scan.exportedCount, 4, "merged region total = 4")
+
+        -- Copy JSON and verify BOTH muldraugh (updated) AND west_point (preserved untouched + icon mod kept!)
+        clipboardVal = ""
+        assertTrue(modal:onCopyJson(), "incremental merged JSON copied")
+        local parsed = assert(Json.decode(clipboardVal))
+        assertEq(parsed.version, "1.2.4", "exported version is 1.2.4")
+        assertEq(#parsed.regions, 2, "unmodified west_point region preserved!")
+        assertEq(parsed.regions[1].id, "muldraugh", "region 1 is muldraugh")
+        assertEq(#parsed.regions[1].symbols, 4, "muldraugh updated to 4 symbols")
+        assertEq(parsed.regions[2].id, "west_point", "region 2 west_point preserved intact")
+        assertEq(#parsed.regions[2].symbols, 2, "west_point kept its 2 symbols")
+        assertTrue(parsed.requiredIconMods ~= nil and #parsed.requiredIconMods == 1, "west_point icon mod attribution preserved")
+
+        -- Cycle source mode to pack_only -> exports pure base pack even if mapSymbols were empty
+        modal:onCycleSourceMode()
+        assertEq(modal.sourceMode, "pack_only", "switched to pack_only mode")
+        assertEq(modal.scan.exportedCount, 3, "pack_only exports original 3 muldraugh symbols without player notes")
+
+        -- Focused textbox ESC + same-tap onKeyRelease(ESC) in standalone mode MUST NOT close ISWorldMap!
+        mockClockMs = 9000
+        mapClosedByEsc = false
+        modal.authorBox:focus()
+        modal.authorBox:onOtherKey(Keyboard.KEY_ESCAPE)
+        assertFalse(SelectionTool.isExportModalOpen(wm), "standalone modal closed by textbox ESC")
+        wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+        assertFalse(mapClosedByEsc, "debounced same-tap ESC did NOT close ISWorldMap in standalone mode!")
+
+        -- API built-in base pack defaults packId to <packId>_local to avoid api_conflict!
+        assertTrue(PackManager.registerPack({
+            schemaVersion = 1,
+            packId = "builtin_mod_pack",
+            name = { en = "Builtin Pack", cn = "Builtin Pack" },
+            version = "2.0.0",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = { { id = "s1", kind = "text", text = "BuiltIn", x = 100, y = 100 } } } },
+        }, "api_mod"), "registered API built-in pack")
+        local modal2 = SelectionTool.openFullMapExportModal(wm)
+        modal2:onToggleTargetMode()
+        -- Find builtin_mod_pack index
+        for idx, ent in ipairs(modal2.existingPacks) do
+            if ent.packId == "builtin_mod_pack" then
+                modal2.selectedBasePackIdx = idx
+                modal2.selectedBaseRegionIdx = 1
+                modal2:applySelectedBasePackToForm()
+                break
+            end
+        end
+        assertEq(modal2:readBoxText(modal2.packIdBox), "builtin_mod_pack_local", "API base pack defaulted packId to _local copy")
+        assertEq(modal2.exportVersion, "2.0.1", "API base pack bumped version to 2.0.1")
+        modal2:close()
+    end
+end)
+
+-- =========================================================================
+-- Test 10: P3.5a.1 Release Gates (B1-B3, I1-I3, N1-N2 Adversarial Repros)
+-- =========================================================================
+
+runTest("10. P3.5a.1 release gates: B1 consecutive region updates, B2 no silent truncate, B3 unactivated mod scope, I1-I3, N1-N2", function()
+    installMemoryBackend()
+    PackManager.reset()
+    Engine.resetSession()
+    memFiles = {}
+    memStates = nil
+
+    -- --- B1 + I1 + I2 + N2: Consecutive region updates keep first save, lossless unmodified region, CML btn locked, long region ID truncated ---
+    do
+        local longRegionId = "west_point_" .. string.rep("x", 45)
+        local basePack = {
+            schemaVersion = 1,
+            packId = "consec_pack",
+            name = { en = "Consecutive Pack", cn = "Consecutive Pack" },
+            author = "Tester",
+            version = "1.2.3",
+            defaultEnabled = true,
+            regions = {
+                {
+                    id = "muldraugh",
+                    name = { en = "Muldraugh", cn = "Muldraugh" },
+                    defaultEnabled = true,
+                    scope = { type = "vanilla", modIds = Json.array(), center = { x = 10680, y = 9850 } },
+                    symbols = {
+                        { id = "m1", kind = "text", text = "Old Warehouse", x = 10680, y = 9850, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
+                    },
+                },
+                {
+                    id = longRegionId,
+                    name = { en = "West Point Long", cn = "West Point Long" },
+                    defaultEnabled = true,
+                    scope = { type = "vanilla", modIds = Json.array(), center = { x = 11905.12345, y = 6910.54321 } },
+                    symbols = {
+                        { id = "wp1", kind = "text", text = "WP Precision", x = 11905.12345, y = 6910.54321, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
+                    },
+                },
+            },
+        }
+        assertTrue(PackManager.importFromJson(assert(Json.encode(basePack)), { allowOverwrite = false }), "B1 base imported")
+
+        mapSymbols = {
+            makeSym("text", 10680.5, 9850.2, { tran = "Updated Warehouse v2" }),
+            makeSym("text", 11920, 6920, { tran = "New WP Cafe" }),
+        }
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+
+        local modal = SelectionTool.openFullMapExportModal(wm)
+        assertTrue(modal ~= nil, "B1 full-map modal opened")
+
+        -- I2: Cannot reopen PackManagerWindow while standalone ExportPackWindow is open & CML btn disabled!
+        assertEq(PackManagerUI.open(wm), nil, "I2 PackManagerUI.open blocked while ExportPackWindow open")
+        PackManagerUI.syncButtonPosition(wm)
+        if wm._cmlPacksBtn then
+            assertFalse(wm._cmlPacksBtn.enabled, "I2 CML map button disabled while ExportPackWindow open")
+        end
+
+        -- Step 1: Update region 1 (muldraugh) and confirm overwrite save
+        modal:onToggleTargetMode()
+        assertEq(modal.exportVersion, "1.2.4", "B1 version 1.2.4 before save #1")
+        assertFalse(modal:onSaveLocal(), "B1 save #1 arms overwrite confirm")
+        assertTrue(modal:onSaveLocal(), "B1 save #1 succeeded")
+
+        -- I1: Verify unmodified region 2 preserved exact float precision AND defaultEnabled!
+        local afterSave1 = assert(Json.decode(memFiles["consec_pack.json"]))
+        assertEq(afterSave1.defaultEnabled, true, "I1 pack defaultEnabled preserved")
+        assertEq(afterSave1.regions[2].defaultEnabled, true, "I1 unmodified region defaultEnabled preserved")
+        assertEq(afterSave1.regions[2].symbols[1].x, 11905.12345, "I1 unmodified region exact float x preserved")
+
+        -- Step 2: Switch to region 2 in the SAME modal -> must see bumped version 1.2.5 and KEEP muldraugh's Updated Warehouse v2!
+        modal:onCycleTargetRegion()
+        assertEq(modal.exportVersion, "1.2.5", "B1 version auto-bumped to 1.2.5 after save #1")
+        -- N2: Long region ID truncated on button title with full tooltip
+        assertTrue(#modal.targetRegionBtn.title < #longRegionId + 6, "N2 long region button title truncated")
+        assertTrue(tostring(modal.targetRegionBtn.tooltip):find(longRegionId, 1, true) ~= nil, "N2 full region ID preserved in tooltip")
+
+        assertFalse(modal:onSaveLocal(), "B1 save #2 arms overwrite confirm")
+        assertTrue(modal:onSaveLocal(), "B1 save #2 succeeded")
+
+        local afterSave2 = assert(Json.decode(memFiles["consec_pack.json"]))
+        assertEq(afterSave2.version, "1.2.5", "B1 final version is 1.2.5")
+        local sawUpdatedMuldraugh = false
+        for _, s in ipairs(afterSave2.regions[1].symbols) do
+            if s.text == "Updated Warehouse v2" then sawUpdatedMuldraugh = true end
+        end
+        assertTrue(sawUpdatedMuldraugh, "B1 consecutive save #2 PRESERVED save #1 update to muldraugh!")
+
+        -- B1 external disk drift check: mutate disk file externally -> first click MUST reject stale base!
+        memFiles["consec_pack.json"] = assert(Json.encode({
+            schemaVersion = 1, packId = "consec_pack", name = "External Edit", version = "9.9.9",
+            regions = { { id = "muldraugh", name = "M", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        assertFalse(modal:onSaveLocal(), "B1 stale base rejected when disk changed externally")
+        assertTrue(modal.statusIsError, "B1 error status shown on stale base pack")
+        assertEq(modal.pendingOverwrite, nil, "B1 overwrite NOT armed on stale base pack")
+        modal:close()
+    end
+
+    -- --- B2: Incremental merge exceeding 2000 symbols MUST NOT silently drop existing base symbols! ---
+    do
+        PackManager.reset()
+        memFiles = {}
+        local bigSyms = {}
+        for i = 1, 2000 do
+            bigSyms[i] = {
+                id = "o_" .. tostring(i), kind = "text", text = "O" .. tostring(i),
+                x = 12000 + (i % 100), y = 12000 + math.floor(i / 100),
+                layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1,
+            }
+        end
+        local bigPack = {
+            schemaVersion = 1, packId = "big_2000_pack", name = "Big 2000", version = "1.0.0",
+            regions = { { id = "r_big", name = "Big", scope = { type = "vanilla", modIds = Json.array(), center = { x = 12050, y = 12010 } }, symbols = bigSyms } },
+        }
+        assertTrue(PackManager.importFromJson(assert(Json.encode(bigPack)), { allowOverwrite = false }), "B2 imported 2000-sym base pack")
+
+        -- 1 brand-new player note sorting BEFORE all 2000 existing notes (x=100, y=100)
+        mapSymbols = { makeSym("text", 100, 100, { tran = "New Top Note" }) }
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        local modal = SelectionTool.openFullMapExportModal(wm)
+        modal:onToggleTargetMode()
+        assertTrue(modal.scan.overLimit == true, "B2 detected 2001 > 2000 overLimit")
+        assertTrue(modal.scan.incrementalBlocked == true, "B2 incremental overwrite blocked")
+        assertFalse(modal.saveLocalBtn.enabled, "B2 Save button disabled")
+        assertFalse(modal.copyJsonBtn.enabled, "B2 Copy button disabled")
+        assertFalse(modal:onSaveLocal(), "B2 onSaveLocal refused to truncate & overwrite base symbols")
+        assertFalse(modal:onCopyJson(), "B2 onCopyJson refused to emit truncated incremental pack")
+
+        -- Upstream truncated playerScan (>2000 player symbols) also preserves truncated & blocks incremental update!
+        modal.playerScan.truncated = true
+        modal.playerScan.items = {
+            { kind = "text", text = "Only 1", x = 100, y = 100, layerID = "text-note", scale = 1, rotation = 0, anchorX = 0.5, anchorY = 0.5, minZoom = 0, maxZoom = 24, r = 0, g = 0, b = 0, a = 1, hasColor = true },
+        }
+        modal.existingPacks[1].pack.regions[1].symbols = { bigSyms[1] }
+        modal:recomputeEffectiveExport()
+        assertTrue(modal.scan.truncated == true, "B2 upstream playerScan.truncated preserved after merge")
+        assertTrue(modal.scan.incrementalBlocked == true, "B2 upstream truncation blocks incremental overwrite")
+        modal:close()
+    end
+
+    -- --- B3: Unactivated mod map region keeps exact original modIds & workshopId (NEVER bound to active mod #1!) ---
+    do
+        PackManager.reset()
+        memFiles = {}
+        local unactivePack = {
+            schemaVersion = 1, packId = "unactive_mod_pack", name = "Unactive Mod", version = "1.0.0",
+            regions = {
+                {
+                    id = "mystery_map",
+                    name = { en = "Mystery Map", cn = "Mystery Map" },
+                    scope = { type = "mod", modIds = { "NotInstalledMod", "NotInstalledAlias" }, workshopId = "12345", center = { x = 5000, y = 5000 } },
+                    symbols = { { id = "s1", kind = "text", text = "KeepMe", x = 5000, y = 5000, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 } },
+                },
+            },
+        }
+        assertTrue(PackManager.importFromJson(assert(Json.encode(unactivePack)), { allowOverwrite = false }), "B3 imported unactivated mod pack")
+
+        mapSymbols = {}
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        local modal = SelectionTool.openFullMapExportModal(wm)
+        modal:onToggleTargetMode()
+        modal:onCycleSourceMode() -- pack_only
+        assertEq(modal.selectedModIdx, nil, "B3 selectedModIdx explicitly nil when base mod not activated")
+        clipboardVal = ""
+        assertTrue(modal:onCopyJson(), "B3 pack_only clone succeeded")
+        local cloned = assert(Json.decode(clipboardVal))
+        assertEq(cloned.regions[1].scope.modIds[1], "NotInstalledMod", "B3 original modId #1 preserved!")
+        assertEq(cloned.regions[1].scope.modIds[2], "NotInstalledAlias", "B3 original modId alias #2 preserved!")
+        assertEq(cloned.regions[1].scope.workshopId, "12345", "B3 original workshopId preserved!")
+        modal:close()
+    end
+
+    -- --- I3: Missing canClientModify() on MP shared symbol fails closed (complete=false) ---
+    do
+        mockIsClient = true
+        local noCanMod = makeSym("text", 10680, 9850, { tran = "Missing canClientModify", shared = true, localAuthor = true })
+        noCanMod.canClientModify = nil
+        mapSymbols = { noCanMod }
+        local sc = PackExporter.scanSymbols(symAPI, nil, { fullMap = true, includeShared = true })
+        assertFalse(sc.complete, "I3 missing canClientModify marks scan incomplete")
+        assertEq(sc.exportedCount, 0, "I3 missing canClientModify symbol NOT exported")
+        assertEq(sc.skippedByReason.can_modify_getter_error, 1, "I3 recorded can_modify_getter_error")
+        mockIsClient = false
+    end
+
+    -- --- N1: applySymbolProps invokes setPosition(x, y) when x/y provided ---
+    do
+        local posCalls = 0
+        local mockSym = makeSym("text", 100, 200, { tran = "PosTest" })
+        mockSym.setPosition = function(self, nx, ny)
+            posCalls = posCalls + 1
+            self._x, self._y = nx, ny
+        end
+        Engine.applySymbolProps(mockSym, {
+            x = 321, y = 654,
+            r = 0, g = 0, b = 0, a = 1,
+            scale = 1, rotation = 0, anchorX = 0.5, anchorY = 0.5,
+            matchPerspective = false, applyZoom = true, minZoom = 0, maxZoom = 24,
+        })
+        assertEq(posCalls, 1, "N1 setPosition called once")
+        assertEq(mockSym._x, 321, "N1 updated x")
+        assertEq(mockSym._y, 654, "N1 updated y")
+    end
+
+    -- --- P3.5a.2 gates: B1 A/B snapshot mismatch, B2 API->_local consecutive saves, I1 region rename, I2 trailing newlines, N1 combo noSelectionText ---
+    do
+        -- B1: Disk mutated to B before modal opens, then PackManager.reload() loads B -> modal still holds A's rawSnapshot -> MUST reject!
+        PackManager.reset()
+        memFiles = {}
+        local packA = assert(Json.encode({
+            schemaVersion = 1, packId = "ab_pack", name = "AB", version = "1.0.0",
+            regions = {
+                { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = { { id = "s1", kind = "text", text = "A_R1", x = 100, y = 100 } } },
+                { id = "r2", name = "R2", scope = { type = "vanilla", modIds = Json.array() }, symbols = { { id = "s2", kind = "text", text = "WP Gun Store", x = 200, y = 200 } } },
+            },
+        }))
+        assertTrue(PackManager.importFromJson(packA, { allowOverwrite = false }), "P3.5a.2 B1 loaded A")
+        -- External actor replaces disk file with B BEFORE modal opens (without reload yet)
+        local packB = assert(Json.encode({
+            schemaVersion = 1, packId = "ab_pack", name = "AB", version = "1.0.1",
+            regions = {
+                { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = { { id = "s1", kind = "text", text = "A_R1", x = 100, y = 100 } } },
+                { id = "r2", name = "R2", scope = { type = "vanilla", modIds = Json.array() }, symbols = { { id = "s2", kind = "text", text = "EXTERNAL_B", x = 200, y = 200 } } },
+            },
+        }))
+        memFiles["ab_pack.json"] = packB
+
+        mapSymbols = { makeSym("text", 150, 150, { tran = "New Note" }) }
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        local modal = SelectionTool.openFullMapExportModal(wm)
+        modal:onToggleTargetMode()
+        -- Now PackManager reloads B -> both disk & cache are B, while modal holds atomic A!
+        PackManager.reload()
+        assertFalse(modal:onSaveLocal(), "P3.5a.2 B1 rejected overwrite when modal held A but disk/cache became B")
+        assertTrue(modal.statusIsError, "P3.5a.2 B1 showed stale base error")
+        assertTrue(memFiles["ab_pack.json"]:find("EXTERNAL_B", 1, true) ~= nil, "P3.5a.2 B1 EXTERNAL_B NOT overwritten!")
+        modal:close()
+
+        -- I2: File with trailing CRLF/LF reloads cleanly and saves WITHOUT false stale error!
+        PackManager.reset()
+        memFiles = { ["nl_pack.json"] = packA .. "\r\n\n" }
+        assertTrue(PackManager.reload(), "P3.5a.2 I2 reloaded pack with trailing newlines")
+        local modalNl = SelectionTool.openFullMapExportModal(wm)
+        modalNl:onToggleTargetMode()
+        assertFalse(modalNl:onSaveLocal(), "P3.5a.2 I2 first click arms overwrite confirm (NOT stale error)")
+        assertFalse(modalNl.statusIsError, "P3.5a.2 I2 no false stale error on trailing newlines")
+        assertTrue(modalNl.pendingOverwrite ~= nil, "P3.5a.2 I2 overwrite armed cleanly")
+        assertTrue(modalNl:onSaveLocal(), "P3.5a.2 I2 confirmed save succeeded")
+        modalNl:close()
+
+        -- B2 + I1: API base pack saved as _local, rename region 2 -> consecutive saves keep region 1 & rebind to renamed region!
+        PackManager.reset()
+        memFiles = {}
+        assertTrue(PackManager.registerPack({
+            schemaVersion = 1, packId = "api_multi", name = "API Multi", version = "1.2.3",
+            regions = {
+                { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = { { id = "s1", kind = "text", text = "Old Warehouse", x = 100, y = 100 } } },
+                { id = "r2", name = "R2", scope = { type = "vanilla", modIds = Json.array() }, symbols = { { id = "s2", kind = "text", text = "Orig R2", x = 200, y = 200 } } },
+            },
+        }, "api_src"), "P3.5a.2 B2 registered 2-region API pack")
+        mapSymbols = { makeSym("text", 100.3, 100.2, { tran = "Updated Warehouse v2" }) }
+
+        local modalApi = SelectionTool.openFullMapExportModal(wm)
+        modalApi:onToggleTargetMode()
+        assertEq(modalApi:readBoxText(modalApi.packIdBox), "api_multi_local", "P3.5a.2 B2 defaulted to _local")
+        -- Save #1 creates api_multi_local.json (no overwrite confirm needed for brand-new file!)
+        assertTrue(modalApi:onSaveLocal(), "P3.5a.2 B2 save #1 created api_multi_local.json")
+        -- Modal MUST now be rebound to api_multi_local (version 1.2.4 -> next 1.2.5)!
+        assertEq(modalApi:getSelectedBasePackEntry().packId, "api_multi_local", "P3.5a.2 B2 rebound to saved _local pack")
+        assertEq(modalApi.exportVersion, "1.2.5", "P3.5a.2 B2 bumped version to 1.2.5 for save #2")
+
+        -- Switch to region 2, rename regionId -> "renamed_r2", and save #2!
+        modalApi:onCycleTargetRegion()
+        modalApi:writeBoxText(modalApi.regionIdBox, "renamed_r2")
+        assertFalse(modalApi:onSaveLocal(), "P3.5a.2 B2 save #2 arms overwrite")
+        assertTrue(modalApi:onSaveLocal(), "P3.5a.2 B2 save #2 succeeded")
+
+        local savedLocal = assert(Json.decode(memFiles["api_multi_local.json"]))
+        assertEq(savedLocal.version, "1.2.5", "P3.5a.2 B2 version is 1.2.5")
+        assertEq(savedLocal.regions[1].symbols[1].text, "Updated Warehouse v2", "P3.5a.2 B2 region 1 update PRESERVED after save #2!")
+        assertEq(savedLocal.regions[2].id, "renamed_r2", "P3.5a.2 I1 renamed_r2 saved")
+        assertEq(modalApi:getSelectedBaseRegion().id, "renamed_r2", "P3.5a.2 I1 rebound to renamed_r2 (NOT r1!)")
+        clipboardVal = ""
+        assertTrue(modalApi:onCopyJson(), "P3.5a.2 I1 copy JSON after rename succeeds with zero duplicate-id ErrBuild")
+        modalApi:close()
+
+        -- N1: Unactivated mod map clears ISComboBox default selected=1 to 0 and sets noSelectionText!
+        local prevCombo = ISComboBox
+        ISComboBox = {}
+        ISComboBox.__index = ISComboBox
+        function ISComboBox:new(x, y, w, h, target, onChange)
+            return setmetatable({ x = x, y = y, width = w, height = h, target = target, onChange = onChange, options = {}, selected = 1, noSelectionText = "" }, self)
+        end
+        function ISComboBox:initialise() end
+        function ISComboBox:addOption(t) self.options[#self.options + 1] = { text = t }; self.selected = 1 end
+        function ISComboBox:addOptionWithData(t, d) self.options[#self.options + 1] = { text = t, data = d }; self.selected = 1 end
+        function ISComboBox:clear() self.options = {} end
+        function ISComboBox:setSelected(i) self.selected = i end
+        function ISComboBox:getSelected() return self.selected end
+        function ISComboBox:setEnabled(en) self.disabled = not en end
+
+        PackManager.reset()
+        memFiles = {}
+        assertTrue(PackManager.importFromJson(assert(Json.encode({
+            schemaVersion = 1, packId = "n1_unactive", name = "N1", version = "1.0.0",
+            regions = { { id = "m_u", name = "MU", scope = { type = "mod", modIds = { "MissingModX" }, workshopId = "999" }, symbols = { { id = "s1", kind = "text", text = "X", x = 10, y = 10 } } } },
+        })), { allowOverwrite = false }), "P3.5a.2 N1 imported unactivated mod pack")
+
+        local modalN1 = SelectionTool.openFullMapExportModal(wm)
+        modalN1:onToggleTargetMode()
+        assertEq(modalN1.modCombo.selected, 0, "P3.5a.2 N1 modCombo selected cleared to 0 (not wrong active mod #1)")
+        assertEq(modalN1.modCombo.noSelectionText, "MissingModX", "P3.5a.2 N1 noSelectionText displays original modId")
+        modalN1:close()
+        ISComboBox = prevCombo
+    end
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.3 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.5a.1 RUNTIME TESTS PASSED!")

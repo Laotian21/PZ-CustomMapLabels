@@ -374,5 +374,77 @@
   "UI_CML_Export_ErrIncomplete": {
     "en": "Scan incomplete (%1 read error(s)); re-scan before exporting or overwriting.",
     "cn": "扫描不完整（发生 %1 处读取异常），已禁止导出/覆盖，请重新扫描。"
+  },
+  "UI_CML_Btn_ExportFullMap": {
+    "en": "Export Full Map...",
+    "cn": "导出全图标记..."
+  },
+  "UI_CML_Export_FullMapModalTitle": {
+    "en": "Export Whole-Map Annotations as Label Pack",
+    "cn": "导出全图地图标注为标签包"
+  },
+  "UI_CML_Export_Field_Target": {
+    "en": "Update Target:",
+    "cn": "导出目标："
+  },
+  "UI_CML_Export_Field_Source": {
+    "en": "Symbol Source:",
+    "cn": "导出来源："
+  },
+  "UI_CML_Export_TargetNew": {
+    "en": "New Pack",
+    "cn": "新建标签包"
+  },
+  "UI_CML_Export_TargetUpdate": {
+    "en": "Update Pack",
+    "cn": "增量更新已有包"
+  },
+  "UI_CML_Export_NoExistingPacks": {
+    "en": "(No existing packs)",
+    "cn": "（暂无已有标签包）"
+  },
+  "UI_CML_Export_SourcePlayerOnly": {
+    "en": "Player-Drawn Only",
+    "cn": "仅玩家自绘标记"
+  },
+  "UI_CML_Export_SourceMergePack": {
+    "en": "Merge Base Pack + Player-Drawn",
+    "cn": "合并目标包 + 玩家新画标记"
+  },
+  "UI_CML_Export_SourcePackOnly": {
+    "en": "Base Pack Only (Clone/Split)",
+    "cn": "仅导出目标包标记"
+  },
+  "UI_CML_Export_OptAutoGroup": {
+    "en": "Auto-group full-map notes by known towns/mod maps",
+    "cn": "按已知城镇/模组地图自动分组为多地区"
+  },
+  "UI_CML_Export_OtherAreas": {
+    "en": "Other Areas",
+    "cn": "其他区域"
+  },
+  "UI_CML_Export_MergeSummary": {
+    "en": "Incremental merge: base %1 | +%2 added | ~%3 replaced | total %4",
+    "cn": "增量合并：原包 %1 | 新增 +%2 | 覆盖 ~%3 | 合计 %4"
+  },
+  "UI_CML_Export_KeepRegionsHint": {
+    "en": "Preserves %1 other unmodified region(s) in target pack (v%2).",
+    "cn": "将自动保留目标包内其余 %1 个未修改地区（版本 v%2）。"
+  },
+  "UI_CML_Export_AutoGroupSummary": {
+    "en": "Auto-grouped into %1 region(s) across full map.",
+    "cn": "全图标记已自动分组为 %1 个独立地区。"
+  },
+  "UI_CML_Export_ApiBaseHint": {
+    "en": "Base pack is a built-in mod pack; defaulted packId to local copy to avoid conflict.",
+    "cn": "目标为内置模组包，已自动生成本地更新副本 ID 以免冲突。"
+  },
+  "UI_CML_Export_ErrBasePackStale": {
+    "en": "Target pack changed on disk since this window opened; re-select or reopen to avoid losing updates.",
+    "cn": "目标标签包自打开本窗口以来已在磁盘发生变动，请重新选择或重开窗口以避免覆盖丢失数据。"
+  },
+  "UI_CML_Export_ErrIncrementalOverLimit": {
+    "en": "Incremental update exceeds 2000-symbol pack limit or source scan was truncated; overwrite disabled to protect existing notes.",
+    "cn": "增量合并后超过 2000 符号上限或上游扫描已截断，已禁止覆写以防丢失已有标记。"
   }
 }

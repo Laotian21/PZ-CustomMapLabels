@@ -379,6 +379,7 @@ local function buildPackManagerClass()
         local reloadW = calcButtonWidth(tr("UI_CML_Btn_ReloadPacks"), 92, 20)
         local importW = calcButtonWidth(tr("UI_CML_Btn_ImportClipboard"), 100, 20)
         local exportW = calcButtonWidth(tr("UI_CML_Btn_ExportArea"), 92, 20)
+        local fullMapW = calcButtonWidth(tr("UI_CML_Btn_ExportFullMap"), 100, 20)
         local pinsW = math.max(
             calcButtonWidth(tr("UI_CML_Btn_QuickPinsOn"), 96, 20),
             calcButtonWidth(tr("UI_CML_Btn_QuickPinsOff"), 96, 20)
@@ -391,6 +392,7 @@ local function buildPackManagerClass()
                 { w = reloadW },
                 { w = importW },
                 { w = exportW },
+                { w = fullMapW },
                 { w = pinsW },
                 { w = closeW, alignRight = true },
             },
@@ -409,15 +411,19 @@ local function buildPackManagerClass()
         self.exportAreaBtn:initialise()
         self:addChild(self.exportAreaBtn)
 
+        self.exportFullMapBtn = ISButton:new(topPos[4].x, topPos[4].y, topPos[4].w, topPos[4].h, tr("UI_CML_Btn_ExportFullMap"), self, self.onStartExportFullMap)
+        self.exportFullMapBtn:initialise()
+        self:addChild(self.exportFullMapBtn)
+
         local pinsInitTitle = PacksOptions.areQuickTogglePinsEnabled() and tr("UI_CML_Btn_QuickPinsOn") or tr("UI_CML_Btn_QuickPinsOff")
-        self.quickPinsBtn = ISButton:new(topPos[4].x, topPos[4].y, topPos[4].w, topPos[4].h, pinsInitTitle, self, self.onToggleQuickPins)
+        self.quickPinsBtn = ISButton:new(topPos[5].x, topPos[5].y, topPos[5].w, topPos[5].h, pinsInitTitle, self, self.onToggleQuickPins)
         if self.quickPinsBtn.setTooltip then
             self.quickPinsBtn:setTooltip(tr("UI_CML_EnableQuickPins_Tooltip"))
         end
         self.quickPinsBtn:initialise()
         self:addChild(self.quickPinsBtn)
 
-        self.closeBtn = ISButton:new(topPos[5].x, topPos[5].y, topPos[5].w, topPos[5].h, tr("UI_CML_Btn_Close"), self, self.close)
+        self.closeBtn = ISButton:new(topPos[6].x, topPos[6].y, topPos[6].w, topPos[6].h, tr("UI_CML_Btn_Close"), self, self.close)
         self.closeBtn:initialise()
         self:addChild(self.closeBtn)
 
@@ -922,6 +928,15 @@ local function buildPackManagerClass()
         end
     end
 
+    function PackManagerWindow:onStartExportFullMap()
+        if self:isBlockedByModal() then
+            return
+        end
+        if type(CML.openFullMapExport) == "function" then
+            CML.openFullMapExport(self.worldMap)
+        end
+    end
+
     function PackManagerWindow:render()
         ISCollapsableWindow.render(self)
 
@@ -1031,6 +1046,10 @@ end
 
 function PackManagerUI.open(worldMap)
     local targetMap = worldMap or ISWorldMap_instance
+    -- I2: Never allow opening PackManagerWindow while ExportPackWindow modal is open!
+    if CML.SelectionTool and CML.SelectionTool.isExportModalOpen(targetMap) then
+        return nil
+    end
     if targetMap and targetMap._cmlPackManagerWin then
         if targetMap._cmlPackManagerWin:isVisible() then
             targetMap._cmlPackManagerWin:close()
@@ -1046,15 +1065,16 @@ function PackManagerUI.open(worldMap)
     local sw = (getCore and getCore():getScreenWidth()) or (targetMap and targetMap.width) or 1280
     local sh = (getCore and getCore():getScreenHeight()) or (targetMap and targetMap.height) or 720
     local fontH = getFontHeight(UIFont and UIFont.Small)
-    local topNeedW = calcButtonWidth(tr("UI_CML_Btn_ReloadPacks"), 100, 22)
-        + calcButtonWidth(tr("UI_CML_Btn_ImportClipboard"), 110, 22)
-        + calcButtonWidth(tr("UI_CML_Btn_ExportArea"), 100, 22)
+    local topNeedW = calcButtonWidth(tr("UI_CML_Btn_ReloadPacks"), 92, 20)
+        + calcButtonWidth(tr("UI_CML_Btn_ImportClipboard"), 100, 20)
+        + calcButtonWidth(tr("UI_CML_Btn_ExportArea"), 92, 20)
+        + calcButtonWidth(tr("UI_CML_Btn_ExportFullMap"), 100, 20)
         + math.max(
-            calcButtonWidth(tr("UI_CML_Btn_QuickPinsOn"), 104, 22),
-            calcButtonWidth(tr("UI_CML_Btn_QuickPinsOff"), 104, 22)
+            calcButtonWidth(tr("UI_CML_Btn_QuickPinsOn"), 96, 20),
+            calcButtonWidth(tr("UI_CML_Btn_QuickPinsOff"), 96, 20)
         )
-        + calcButtonWidth(tr("UI_CML_Btn_Close"), 72, 22)
-        + 68
+        + calcButtonWidth(tr("UI_CML_Btn_Close"), 68, 20)
+        + 80
     local w = math.min(sw - 40, math.max(760, topNeedW))
     local h = math.min(sh - 40, math.max(500, fontH * 19 + 160))
     local x = math.max(12, math.floor((sw - w) / 2))
@@ -1119,6 +1139,10 @@ function PackManagerUI.syncButtonPosition(mapUI)
     if btn.y ~= desiredY and btn.setY then
         btn:setY(desiredY)
     end
+    if btn.setEnable then
+        local locked = CML.SelectionTool and CML.SelectionTool.isExportModalOpen(mapUI)
+        btn:setEnable(not locked)
+    end
 end
 
 function PackManagerUI.isPreviewModalOpen(mapUI)
@@ -1158,7 +1182,7 @@ function PackManagerUI.handleEscapeKey(mapUI)
 end
 
 local function isUiOverlayBlockingMap(mapUI)
-    if CML.SelectionTool and CML.SelectionTool.isActive(mapUI) then
+    if CML.SelectionTool and (CML.SelectionTool.isActive(mapUI) or CML.SelectionTool.isExportModalOpen(mapUI)) then
         return true
     end
     if PackManagerUI.isPreviewModalOpen(mapUI) then
@@ -1288,7 +1312,7 @@ function PackManagerUI.renderQuickPins(mapUI)
         clearQuickPinHoverState(mapUI)
         return
     end
-    if CML.SelectionTool and CML.SelectionTool.isActive(mapUI) then
+    if CML.SelectionTool and (CML.SelectionTool.isActive(mapUI) or CML.SelectionTool.isExportModalOpen(mapUI)) then
         clearQuickPinHoverState(mapUI)
         return
     end

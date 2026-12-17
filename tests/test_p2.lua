@@ -1301,9 +1301,9 @@ runTest("7. UI polish gates: B1 no ModOptions:save, B2 overwrite banner visible,
         ISWorldMap_instance = wm
         wm:createChildren()
 
-        -- I1: PackManagerWindow at 800x600 with 28px font -> ZERO button overlaps under vanilla ISButton min-width rule!
+        -- I1: PackManagerWindow at 800x600 with 28px font -> ZERO button overlaps across all 6 top buttons!
         local win = PackManagerUI.open(wm)
-        local topBtns = { win.reloadBtn, win.importBtn, win.exportAreaBtn, win.quickPinsBtn, win.closeBtn }
+        local topBtns = { win.reloadBtn, win.importBtn, win.exportAreaBtn, win.exportFullMapBtn, win.quickPinsBtn, win.closeBtn }
         for i = 1, #topBtns do
             for j = i + 1, #topBtns do
                 assertFalse(rectsOverlap(topBtns[i], topBtns[j]), "I1 top toolbar btns " .. i .. " and " .. j .. " do NOT overlap at 800x600")

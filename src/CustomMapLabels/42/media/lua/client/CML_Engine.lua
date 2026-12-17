@@ -376,6 +376,9 @@ local function applySymbolProps(sym, props)
     sym:setApplyZoom(props.applyZoom)
     sym:setMinZoom(props.minZoom)
     sym:setMaxZoom(props.maxZoom)
+    if props.x ~= nil and props.y ~= nil and type(sym.setPosition) == "function" then
+        sym:setPosition(props.x, props.y)
+    end
     if props.userDefined ~= nil and type(sym.setUserDefined) == "function" then
         sym:setUserDefined(props.userDefined == true)
     end
@@ -835,6 +838,8 @@ function Engine.sync(mapUI)
                 end
 
                 applySymbolProps(sym, {
+                    x = data.x,
+                    y = data.y,
                     r = r,
                     g = g,
                     b = b,

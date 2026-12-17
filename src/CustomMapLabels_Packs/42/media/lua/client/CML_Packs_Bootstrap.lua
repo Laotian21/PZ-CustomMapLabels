@@ -100,6 +100,8 @@ local vectorPacksProvider = {
                                 return false, "createTexture failed"
                             end
                             ctx.applySymbolProps(sym, {
+                                x = s.x,
+                                y = s.y,
                                 r = s.r,
                                 g = s.g,
                                 b = s.b,
@@ -147,6 +149,8 @@ local vectorPacksProvider = {
                                 r, g, b, a = s.r, s.g, s.b, s.a
                             end
                             ctx.applySymbolProps(sym, {
+                                x = s.x,
+                                y = s.y,
                                 r = r,
                                 g = g,
                                 b = b,

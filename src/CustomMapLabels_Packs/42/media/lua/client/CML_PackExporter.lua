@@ -27,6 +27,8 @@ Exporter.MOD_SCOPE_RADIUS = 1200
 Exporter.VANILLA_TOWN_RADIUS = 1800
 Exporter.RECOMMENDED_MIN_ZOOM = 11.0
 Exporter.DENSE_SYMBOL_THRESHOLD = 200
+Exporter.MERGE_EPSILON = 1.25
+Exporter.AUTO_GROUP_RADIUS = 1800
 
 -- Canonical Build 42 vanilla MapSymbolDefinitions baseline (91 unique symbolIds from shared/Definitions/MapSymbolDefinitions.lua).
 Exporter.VANILLA_BASELINE_VERSION = "B42"
@@ -400,13 +402,21 @@ local function isSharedExportAllowed(sym, includeShared)
     if not includeShared then
         return false, "shared_excluded", false
     end
-    -- When user opts into shared notes in multiplayer, restrict strictly to local player's own shared notes (I3).
+    -- When user opts into shared notes in multiplayer, restrict strictly to local player's own editable shared notes (I3, B42.23).
     if type(isClient) == "function" and isClient() then
         local okAuthor, isLocal = safeCall(sym, "isAuthorLocalPlayer")
         if not okAuthor or type(isLocal) ~= "boolean" then
             return false, "author_getter_error", true
         end
         if isLocal ~= true then
+            return false, "foreign_shared_excluded", false
+        end
+        -- I3: Fail closed even when canClientModify is missing or returns non-boolean on MP client!
+        local okCan, canMod = safeCall(sym, "canClientModify")
+        if not okCan or type(canMod) ~= "boolean" then
+            return false, "can_modify_getter_error", true
+        end
+        if canMod ~= true then
             return false, "foreign_shared_excluded", false
         end
     end
@@ -665,7 +675,8 @@ function Exporter.scanSymbols(symAPI, ops, opts)
         result.err = "symbols API unavailable"
         return result
     end
-    if type(ops) ~= "table" or #ops == 0 then
+    local fullMap = (opts.fullMap == true)
+    if not fullMap and (type(ops) ~= "table" or #ops == 0) then
         return result
     end
 
@@ -693,7 +704,7 @@ function Exporter.scanSymbols(symAPI, ops, opts)
                 result.complete = false
                 result.skippedCount = result.skippedCount + 1
                 recordSkip(result.skippedByReason, "coord_error")
-            elseif Exporter.containsPoint(ops, wx, wy) then
+            elseif fullMap or Exporter.containsPoint(ops, wx, wy) then
                 local snap, skipReason, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, opts)
                 if snap then
                     matched[#matched + 1] = snap
@@ -1041,6 +1052,315 @@ function Exporter.suggestScopeFromCenter(cx, cy, activatedInput)
 end
 
 -- =========================================================================
+-- 3b. P3.5a Incremental Merge, Version Bump & Auto Multi-Region Grouping
+-- =========================================================================
+
+function Exporter.bumpPatchVersion(versionStr)
+    local s = type(versionStr) == "string" and (versionStr:gsub("^%s+", ""):gsub("%s+$", "")) or ""
+    local maj, min, pat, suffix = s:match("^(%d+)%.(%d+)%.(%d+)(.*)$")
+    if maj and min and pat then
+        return tostring(maj) .. "." .. tostring(min) .. "." .. tostring(tonumber(pat) + 1) .. (suffix or "")
+    end
+    local maj2, min2 = s:match("^(%d+)%.(%d+)$")
+    if maj2 and min2 then
+        return tostring(maj2) .. "." .. tostring(min2) .. ".1"
+    end
+    return "1.0.1"
+end
+
+-- Normalizes an existing validated PackSchema symbol into an Exporter snapshot table (pure copy).
+function Exporter.packSymbolToSnapshot(sym, index)
+    if type(sym) ~= "table" then
+        return nil
+    end
+    if sym.kind ~= "text" and sym.kind ~= "texture" then
+        return nil
+    end
+    if not isFinite(sym.x) or not isFinite(sym.y) then
+        return nil
+    end
+    local hasColor = (sym.r ~= nil or sym.g ~= nil or sym.b ~= nil or sym.a ~= nil)
+    if sym.hasColor == false then
+        hasColor = false
+    end
+    local snap = {
+        index = index or 0,
+        kind = sym.kind,
+        x = roundNumber(sym.x, 2),
+        y = roundNumber(sym.y, 2),
+        r = hasColor and roundNumber(sym.r or 0, 4) or 0,
+        g = hasColor and roundNumber(sym.g or 0, 4) or 0,
+        b = hasColor and roundNumber(sym.b or 0, 4) or 0,
+        a = hasColor and roundNumber(sym.a ~= nil and sym.a or 1, 4) or 1,
+        hasColor = hasColor,
+        scale = (isFinite(sym.scale) and sym.scale > 0) and roundNumber(sym.scale, 4) or 1.0,
+        rotation = isFinite(sym.rotation) and roundNumber(sym.rotation, 3) or 0.0,
+        anchorX = isFinite(sym.anchorX) and roundNumber(sym.anchorX, 4) or 0.5,
+        anchorY = isFinite(sym.anchorY) and roundNumber(sym.anchorY, 4) or 0.5,
+        matchPerspective = sym.matchPerspective == true,
+        applyZoom = sym.applyZoom ~= false,
+        minZoom = isFinite(sym.minZoom) and roundNumber(sym.minZoom, 2) or 0.0,
+        maxZoom = isFinite(sym.maxZoom) and roundNumber(sym.maxZoom, 2) or 24.0,
+    }
+    if snap.kind == "text" then
+        if type(sym.text) ~= "string" or sym.text == "" then
+            return nil
+        end
+        snap.text = sym.text
+        snap.layerID = (type(sym.layerID) == "string" and sym.layerID ~= "") and sym.layerID or "text-note"
+    else
+        if type(sym.symbolId) ~= "string" or sym.symbolId == "" then
+            return nil
+        end
+        snap.symbolId = sym.symbolId
+    end
+    return snap
+end
+
+local function isSameMergeKind(a, b)
+    if a.kind ~= b.kind then
+        return false
+    end
+    if a.kind == "texture" then
+        return a.symbolId == b.symbolId
+    end
+    local la = (type(a.layerID) == "string" and a.layerID ~= "") and a.layerID or "text-note"
+    local lb = (type(b.layerID) == "string" and b.layerID ~= "") and b.layerID or "text-note"
+    return la == lb
+end
+
+-- Merges base region symbols with player-drawn items using EPSILON coordinate tolerance (player wins on match).
+-- When `opts.ops` is provided (partial selection), base symbols OUTSIDE `ops` are kept untouched,
+-- and only base symbols inside `ops` are eligible for tolerance replacement.
+function Exporter.mergeSymbols(baseRegionSymbols, playerItems, opts)
+    opts = opts or {}
+    local eps = (isFinite(opts.epsilon) and opts.epsilon >= 0) and opts.epsilon or Exporter.MERGE_EPSILON
+    local epsSq = eps * eps
+    local ops = (type(opts.ops) == "table" and #opts.ops > 0) and opts.ops or nil
+
+    local baseSnaps = {}
+    local baseEligible = {}
+    for i = 1, #(baseRegionSymbols or {}) do
+        local snap = Exporter.packSymbolToSnapshot(baseRegionSymbols[i], i)
+        if snap then
+            local idx = #baseSnaps + 1
+            baseSnaps[idx] = snap
+            baseEligible[idx] = (not ops) or Exporter.containsPoint(ops, snap.x, snap.y)
+        end
+    end
+
+    local replaced = {}
+    local merged = {}
+    local addedCount = 0
+    local replacedCount = 0
+
+    for i = 1, #(playerItems or {}) do
+        local p = playerItems[i]
+        local bestIdx = nil
+        local bestD2 = epsSq + 1e-9
+        for j = 1, #baseSnaps do
+            if not replaced[j] and baseEligible[j] and isSameMergeKind(baseSnaps[j], p) then
+                local dx = baseSnaps[j].x - p.x
+                local dy = baseSnaps[j].y - p.y
+                local d2 = dx * dx + dy * dy
+                if d2 <= epsSq and d2 < bestD2 then
+                    bestD2 = d2
+                    bestIdx = j
+                end
+            end
+        end
+        if bestIdx then
+            replaced[bestIdx] = true
+            replacedCount = replacedCount + 1
+        else
+            addedCount = addedCount + 1
+        end
+        merged[#merged + 1] = p
+    end
+
+    local keptCount = 0
+    for j = 1, #baseSnaps do
+        if not replaced[j] then
+            keptCount = keptCount + 1
+            merged[#merged + 1] = baseSnaps[j]
+        end
+    end
+
+    table.sort(merged, compareSnapshots)
+    local maxAllowed = opts.maxSymbols or Schema.LIMITS.MAX_SYMBOLS_PER_PACK
+    local allowTruncate = (opts.allowTruncate ~= false)
+    local overLimit = (#merged > maxAllowed)
+    local truncated = overLimit and allowTruncate
+    local limit = truncated and maxAllowed or #merged
+
+    local items = {}
+    local textCount = 0
+    local textureCount = 0
+    local customSet = {}
+    local customIcons = {}
+    for i = 1, limit do
+        local it = merged[i]
+        items[i] = it
+        if it.kind == "text" then
+            textCount = textCount + 1
+        else
+            textureCount = textureCount + 1
+            if not Exporter.VANILLA_SYMBOL_IDS[it.symbolId] and not customSet[it.symbolId] then
+                customSet[it.symbolId] = true
+                customIcons[#customIcons + 1] = it.symbolId
+            end
+        end
+    end
+    table.sort(customIcons)
+
+    return {
+        ok = true,
+        complete = true,
+        items = items,
+        textCount = textCount,
+        textureCount = textureCount,
+        baseCount = #baseSnaps,
+        keptCount = keptCount,
+        addedCount = addedCount,
+        replacedCount = replacedCount,
+        matchedTotal = #merged,
+        exportedCount = #items,
+        overLimit = overLimit,
+        truncated = overLimit,
+        readErrorCount = 0,
+        customIcons = customIcons,
+        center = Exporter.computeSelectionCenter(ops, items),
+    }
+end
+
+-- Auto-groups whole-map items into multiple known mod-map / vanilla-town regions (plus fallback "misc_region").
+function Exporter.groupItemsByKnownRegions(items, activatedInput, opts)
+    opts = opts or {}
+    local index = ModIndex.ensureIndex(activatedInput)
+    local maxR = (isFinite(opts.radius) and opts.radius > 0) and opts.radius or Exporter.AUTO_GROUP_RADIUS
+    local maxRSq = maxR * maxR
+    local otherEn = (type(opts.otherAreasNameEn) == "string" and opts.otherAreasNameEn ~= "") and opts.otherAreasNameEn or "Other Areas"
+    local otherCn = (type(opts.otherAreasNameCn) == "string" and opts.otherAreasNameCn ~= "") and opts.otherAreasNameCn or otherEn
+
+    local activeModAnchors = {}
+    for _, modEntry in ipairs(Registry.mods or {}) do
+        if ModIndex.isAnyActivated(modEntry.modIds, index) then
+            for _, lbl in ipairs(modEntry.labels or {}) do
+                if isFinite(lbl.x) and isFinite(lbl.y) then
+                    activeModAnchors[#activeModAnchors + 1] = {
+                        modEntry = modEntry,
+                        label = lbl,
+                        x = lbl.x,
+                        y = lbl.y,
+                    }
+                end
+            end
+        end
+    end
+
+    local buckets = {}
+    local bucketList = {}
+    local function getOrCreateBucket(id, initFn)
+        local b = buckets[id]
+        if not b then
+            b = initFn()
+            buckets[id] = b
+            bucketList[#bucketList + 1] = b
+        end
+        return b
+    end
+
+    for i = 1, #(items or {}) do
+        local it = items[i]
+        local bestMod = nil
+        local bestModD2 = maxRSq
+        for j = 1, #activeModAnchors do
+            local a = activeModAnchors[j]
+            local dx = it.x - a.x
+            local dy = it.y - a.y
+            local d2 = dx * dx + dy * dy
+            if d2 <= bestModD2 then
+                bestModD2 = d2
+                bestMod = a
+            end
+        end
+
+        if bestMod then
+            local me = bestMod.modEntry
+            local rid = sanitizeAsciiId(me.id, "mod_region")
+            local b = getOrCreateBucket(rid, function()
+                local display = lookupLabelDisplayName(bestMod.label and bestMod.label.key or nil, me.id)
+                local modIdsCopy = {}
+                for k = 1, #(me.modIds or {}) do modIdsCopy[k] = me.modIds[k] end
+                return {
+                    id = rid,
+                    nameEn = me.id,
+                    nameCn = display,
+                    scopeType = "mod",
+                    modIds = modIdsCopy,
+                    workshopId = me.workshopId or "",
+                    items = {},
+                }
+            end)
+            b.items[#b.items + 1] = it
+        else
+            local bestTown = nil
+            local bestTownD2 = maxRSq
+            for _, town in ipairs(Exporter.VANILLA_TOWNS) do
+                local dx = it.x - town.x
+                local dy = it.y - town.y
+                local d2 = dx * dx + dy * dy
+                if d2 <= bestTownD2 then
+                    bestTownD2 = d2
+                    bestTown = town
+                end
+            end
+            if bestTown then
+                local b = getOrCreateBucket(bestTown.id, function()
+                    local loc = lookupLabelDisplayName(bestTown.labelKey, bestTown.en)
+                    return {
+                        id = bestTown.id,
+                        nameEn = bestTown.en,
+                        nameCn = loc,
+                        scopeType = "vanilla",
+                        modIds = {},
+                        workshopId = "",
+                        items = {},
+                    }
+                end)
+                b.items[#b.items + 1] = it
+            else
+                local b = getOrCreateBucket("misc_region", function()
+                    return {
+                        id = "misc_region",
+                        nameEn = otherEn,
+                        nameCn = otherCn,
+                        scopeType = "vanilla",
+                        modIds = {},
+                        workshopId = "",
+                        items = {},
+                    }
+                end)
+                b.items[#b.items + 1] = it
+            end
+        end
+    end
+
+    table.sort(bucketList, function(a, b)
+        if a.id == "misc_region" and b.id ~= "misc_region" then return false end
+        if b.id == "misc_region" and a.id ~= "misc_region" then return true end
+        return a.id < b.id
+    end)
+
+    for i = 1, #bucketList do
+        local b = bucketList[i]
+        table.sort(b.items, compareSnapshots)
+        b.center = Exporter.computeSelectionCenter(nil, b.items)
+    end
+    return bucketList
+end
+
+-- =========================================================================
 -- 4. Clean Schema v1 DTO Builder & Pure Round-Trip JSON Exporter (I4)
 -- =========================================================================
 
@@ -1051,79 +1371,11 @@ local function trimStr(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- Builds a PURE Schema v1 DTO (never includes Schema.validatePack runtime fields like regionsById/symbolCount!).
-function Exporter.buildPackDto(items, meta)
-    meta = meta or {}
-    if type(items) ~= "table" or #items == 0 then
-        return nil, "no symbols selected for export"
-    end
-
-    local packId = trimStr(meta.packId)
-    if packId == "" then
-        return nil, "packId is required"
-    end
-    local regionId = trimStr(meta.regionId)
-    if regionId == "" then
-        return nil, "regionId is required"
-    end
-
-    local packNameEn = trimStr(meta.packNameEn)
-    local packNameCn = trimStr(meta.packNameCn)
-    if packNameEn == "" and packNameCn == "" then
-        packNameEn = packId
-        packNameCn = packId
-    elseif packNameEn == "" then
-        packNameEn = packNameCn
-    elseif packNameCn == "" then
-        packNameCn = packNameEn
-    end
-
-    local regionNameEn = trimStr(meta.regionNameEn)
-    local regionNameCn = trimStr(meta.regionNameCn)
-    if regionNameEn == "" and regionNameCn == "" then
-        regionNameEn = regionId
-        regionNameCn = regionId
-    elseif regionNameEn == "" then
-        regionNameEn = regionNameCn
-    elseif regionNameCn == "" then
-        regionNameCn = regionNameEn
-    end
-
-    local scopeType = meta.scopeType == "mod" and "mod" or "vanilla"
-    local modIdsArr = Json.array()
-    if scopeType == "mod" then
-        for _, rawMid in ipairs(meta.modIds or {}) do
-            local cleanMid = trimStr(rawMid):gsub("^\\+", "")
-            if cleanMid ~= "" then
-                modIdsArr[#modIdsArr + 1] = cleanMid
-            end
-        end
-        if #modIdsArr == 0 then
-            return nil, "mod scope requires at least one non-empty modId"
-        end
-    end
-
-    local center = meta.center or Exporter.computeSelectionCenter(nil, items)
-    local scopeObj = Json.object({
-        type = scopeType,
-        modIds = modIdsArr,
-        center = Json.object({
-            x = roundNumber(center.x or 0, 2),
-            y = roundNumber(center.y or 0, 2),
-        }),
-    })
-    local wid = trimStr(meta.workshopId)
-    if scopeType == "mod" and wid ~= "" then
-        scopeObj.workshopId = wid
-    end
-
-    local applyRecMinZoom = meta.applyRecommendedMinZoom == true
-    local recMinZoom = tonumber(meta.recommendedMinZoom) or Exporter.RECOMMENDED_MIN_ZOOM
-
+local function buildSymbolsArrayDto(items, applyRecMinZoom, recMinZoom)
     local symbolsArr = Json.array()
     local textIdx = 0
     local iconIdx = 0
-    for i = 1, #items do
+    for i = 1, #(items or {}) do
         local it = items[i]
         local minZ = it.minZoom or 0.0
         local maxZ = it.maxZoom or 24.0
@@ -1172,6 +1424,320 @@ function Exporter.buildPackDto(items, meta)
 
         symbolsArr[#symbolsArr + 1] = symDto
     end
+    return symbolsArr
+end
+
+-- I1: Lossless Schema DTO deep-clone for unmodified regions (preserves exact floats & defaultEnabled, strips runtime fields).
+local function cloneExistingSymbolDto(s, idx)
+    if type(s) ~= "table" or (s.kind ~= "text" and s.kind ~= "texture") then
+        return nil
+    end
+    local dto = Json.object({
+        id = (type(s.id) == "string" and s.id ~= "") and s.id or string.format("sym_%03d", idx or 1),
+        kind = s.kind,
+        x = s.x,
+        y = s.y,
+    })
+    if s.kind == "text" then
+        dto.text = s.text
+        if type(s.layerID) == "string" and s.layerID ~= "" and s.layerID ~= "text-note" then
+            dto.layerID = s.layerID
+        end
+    else
+        dto.symbolId = s.symbolId
+    end
+    if s.scale ~= nil then dto.scale = s.scale end
+    if s.rotation ~= nil and s.rotation ~= 0 then dto.rotation = s.rotation end
+    if s.anchorX ~= nil and s.anchorX ~= 0.5 then dto.anchorX = s.anchorX end
+    if s.anchorY ~= nil and s.anchorY ~= 0.5 then dto.anchorY = s.anchorY end
+    if s.matchPerspective == true then dto.matchPerspective = true end
+    if s.applyZoom == false then dto.applyZoom = false end
+    if s.minZoom ~= nil and s.minZoom > 0 then dto.minZoom = s.minZoom end
+    if s.maxZoom ~= nil and s.maxZoom < 24.0 then dto.maxZoom = s.maxZoom end
+    local keepColor = (s.hasColor ~= false) and (s.r ~= nil or s.g ~= nil or s.b ~= nil or s.a ~= nil)
+    if keepColor then
+        dto.r = s.r
+        dto.g = s.g
+        dto.b = s.b
+        if s.a ~= nil and s.a ~= 1 then
+            dto.a = s.a
+        end
+    end
+    return dto
+end
+
+local function cloneExistingRegionDto(reg)
+    local nameEn = (type(reg.name) == "table" and trimStr(reg.name.en)) or (type(reg.name) == "string" and trimStr(reg.name)) or reg.id
+    local nameCn = (type(reg.name) == "table" and trimStr(reg.name.cn)) or nameEn
+    if nameEn == "" then nameEn = reg.id end
+    if nameCn == "" then nameCn = nameEn end
+
+    local scopeType = (reg.scope and reg.scope.type == "mod") and "mod" or "vanilla"
+    local modIdsArr = Json.array()
+    if scopeType == "mod" and reg.scope and reg.scope.modIds then
+        for _, m in ipairs(reg.scope.modIds) do
+            modIdsArr[#modIdsArr + 1] = m
+        end
+    end
+    local scopeObj = Json.object({
+        type = scopeType,
+        modIds = modIdsArr,
+    })
+    if reg.scope and reg.scope.center and isFinite(reg.scope.center.x) and isFinite(reg.scope.center.y) then
+        scopeObj.center = Json.object({
+            x = reg.scope.center.x,
+            y = reg.scope.center.y,
+        })
+    end
+    if scopeType == "mod" and reg.scope and type(reg.scope.workshopId) == "string" and reg.scope.workshopId ~= "" then
+        scopeObj.workshopId = reg.scope.workshopId
+    end
+
+    local symArr = Json.array()
+    for i = 1, #(reg.symbols or {}) do
+        local dto = cloneExistingSymbolDto(reg.symbols[i], i)
+        if dto then
+            symArr[#symArr + 1] = dto
+        end
+    end
+
+    local regDto = Json.object({
+        id = reg.id,
+        name = Json.object({ en = nameEn, cn = nameCn }),
+        scope = scopeObj,
+        symbols = symArr,
+    })
+    if type(reg.defaultEnabled) == "boolean" then
+        regDto.defaultEnabled = reg.defaultEnabled
+    end
+    return regDto, #symArr
+end
+
+local function buildSingleRegionDto(regionId, nameEn, nameCn, scopeType, modIds, workshopId, center, items, applyRecMinZoom, recMinZoom)
+    local rid = trimStr(regionId)
+    if rid == "" then
+        return nil, "regionId is required"
+    end
+    local rEn = trimStr(nameEn)
+    local rCn = trimStr(nameCn)
+    if rEn == "" and rCn == "" then
+        rEn, rCn = rid, rid
+    elseif rEn == "" then
+        rEn = rCn
+    elseif rCn == "" then
+        rCn = rEn
+    end
+
+    local st = (scopeType == "mod") and "mod" or "vanilla"
+    local modIdsArr = Json.array()
+    if st == "mod" then
+        for _, rawMid in ipairs(modIds or {}) do
+            local cleanMid = trimStr(rawMid):gsub("^\\+", "")
+            if cleanMid ~= "" then
+                modIdsArr[#modIdsArr + 1] = cleanMid
+            end
+        end
+        if #modIdsArr == 0 then
+            return nil, "mod scope requires at least one non-empty modId"
+        end
+    end
+
+    local ctr = center or Exporter.computeSelectionCenter(nil, items)
+    local scopeObj = Json.object({
+        type = st,
+        modIds = modIdsArr,
+        center = Json.object({
+            x = roundNumber(ctr.x or 0, 2),
+            y = roundNumber(ctr.y or 0, 2),
+        }),
+    })
+    local wid = trimStr(workshopId)
+    if st == "mod" and wid ~= "" then
+        scopeObj.workshopId = wid
+    end
+
+    local symbolsArr = buildSymbolsArrayDto(items, applyRecMinZoom, recMinZoom)
+    return Json.object({
+        id = rid,
+        name = Json.object({ en = rEn, cn = rCn }),
+        scope = scopeObj,
+        symbols = symbolsArr,
+    }), nil
+end
+
+local function mergeRequiredIconModsForRegions(regionsArr, baseReqMods, extraReqMods)
+    local usedIcons = {}
+    for i = 1, #regionsArr do
+        local syms = regionsArr[i].symbols or {}
+        for j = 1, #syms do
+            local s = syms[j]
+            if s.kind == "texture" and s.symbolId and not Exporter.VANILLA_SYMBOL_IDS[s.symbolId] then
+                usedIcons[s.symbolId] = true
+            end
+        end
+    end
+
+    local byModId = {}
+    local function ingest(list)
+        if type(list) ~= "table" then return end
+        for _, rm in ipairs(list) do
+            if type(rm) == "table" and type(rm.modId) == "string" and rm.modId ~= "" then
+                for _, sid in ipairs(rm.symbolIds or {}) do
+                    if usedIcons[sid] then
+                        local b = byModId[rm.modId]
+                        if not b then
+                            b = {
+                                modId = rm.modId,
+                                name = (type(rm.name) == "string" and rm.name ~= "") and rm.name or rm.modId,
+                                workshopId = (type(rm.workshopId) == "string") and rm.workshopId or "",
+                                symbolSet = {},
+                                symbolIds = {},
+                            }
+                            byModId[rm.modId] = b
+                        elseif b.workshopId == "" and type(rm.workshopId) == "string" and rm.workshopId ~= "" then
+                            b.workshopId = rm.workshopId
+                        end
+                        if not b.symbolSet[sid] then
+                            b.symbolSet[sid] = true
+                            b.symbolIds[#b.symbolIds + 1] = sid
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    ingest(extraReqMods)
+    ingest(baseReqMods)
+
+    local sortedMods = {}
+    for _, b in pairs(byModId) do
+        table.sort(b.symbolIds)
+        sortedMods[#sortedMods + 1] = b
+    end
+    table.sort(sortedMods, function(a, b) return a.modId < b.modId end)
+
+    local reqArr = Json.array()
+    for _, b in ipairs(sortedMods) do
+        local sids = Json.array()
+        for _, sid in ipairs(b.symbolIds) do
+            sids[#sids + 1] = sid
+        end
+        if #sids > 0 then
+            local entry = Json.object({
+                modId = b.modId,
+                name = b.name,
+                symbolIds = sids,
+            })
+            if b.workshopId ~= "" then
+                entry.workshopId = b.workshopId
+            end
+            reqArr[#reqArr + 1] = entry
+        end
+    end
+    return reqArr
+end
+
+-- Builds a PURE Schema v1 DTO (never includes Schema.validatePack runtime fields like regionsById/symbolCount!).
+-- Supports single-region export, whole-map multi-region grouping (`meta.multiRegions`),
+-- and incremental update into an existing pack (`meta.basePack` + `meta.targetRegionId`) preserving all other regions!
+function Exporter.buildPackDto(items, meta)
+    meta = meta or {}
+    local packId = trimStr(meta.packId)
+    if packId == "" then
+        return nil, "packId is required"
+    end
+
+    local packNameEn = trimStr(meta.packNameEn)
+    local packNameCn = trimStr(meta.packNameCn)
+    if packNameEn == "" and packNameCn == "" then
+        packNameEn = packId
+        packNameCn = packId
+    elseif packNameEn == "" then
+        packNameEn = packNameCn
+    elseif packNameCn == "" then
+        packNameCn = packNameEn
+    end
+
+    local applyRecMinZoom = meta.applyRecommendedMinZoom == true
+    local recMinZoom = tonumber(meta.recommendedMinZoom) or Exporter.RECOMMENDED_MIN_ZOOM
+    local regionsArr = Json.array()
+    local totalSymbols = 0
+
+    if type(meta.multiRegions) == "table" and #meta.multiRegions > 0 then
+        for i = 1, #meta.multiRegions do
+            local gr = meta.multiRegions[i]
+            if type(gr.items) == "table" and #gr.items > 0 then
+                local regDto, regErr = buildSingleRegionDto(
+                    gr.id, gr.nameEn, gr.nameCn,
+                    gr.scopeType, gr.modIds, gr.workshopId, gr.center,
+                    gr.items, applyRecMinZoom, recMinZoom
+                )
+                if not regDto then
+                    return nil, regErr
+                end
+                regionsArr[#regionsArr + 1] = regDto
+                totalSymbols = totalSymbols + #regDto.symbols
+            end
+        end
+        if #regionsArr == 0 then
+            return nil, "no symbols selected for export"
+        end
+    else
+        if type(items) ~= "table" or #items == 0 then
+            return nil, "no symbols selected for export"
+        end
+        local newRegDto, regErr = buildSingleRegionDto(
+            meta.regionId, meta.regionNameEn, meta.regionNameCn,
+            meta.scopeType, meta.modIds, meta.workshopId, meta.center,
+            items, applyRecMinZoom, recMinZoom
+        )
+        if not newRegDto then
+            return nil, regErr
+        end
+
+        if type(meta.basePack) == "table" and type(meta.basePack.regions) == "table" then
+            local targetRid = trimStr(meta.targetRegionId)
+            if targetRid == "" then
+                targetRid = newRegDto.id
+            end
+            local replacedTarget = false
+            local seenRegionIds = {}
+            for _, origReg in ipairs(meta.basePack.regions) do
+                if origReg.id == targetRid then
+                    if not replacedTarget then
+                        if seenRegionIds[newRegDto.id] then
+                            return nil, "duplicate region id in incremental update: " .. tostring(newRegDto.id)
+                        end
+                        seenRegionIds[newRegDto.id] = true
+                        regionsArr[#regionsArr + 1] = newRegDto
+                        totalSymbols = totalSymbols + #newRegDto.symbols
+                        replacedTarget = true
+                    end
+                else
+                    if origReg.id == newRegDto.id then
+                        return nil, "region id collides with another region in base pack: " .. tostring(newRegDto.id)
+                    end
+                    seenRegionIds[origReg.id] = true
+                    local cloned, cnt = cloneExistingRegionDto(origReg)
+                    regionsArr[#regionsArr + 1] = cloned
+                    totalSymbols = totalSymbols + cnt
+                end
+            end
+            if not replacedTarget then
+                regionsArr[#regionsArr + 1] = newRegDto
+                totalSymbols = totalSymbols + #newRegDto.symbols
+            end
+        else
+            regionsArr[#regionsArr + 1] = newRegDto
+            totalSymbols = totalSymbols + #newRegDto.symbols
+        end
+    end
+
+    if totalSymbols > Schema.LIMITS.MAX_SYMBOLS_PER_PACK then
+        return nil, "total symbols across all regions exceed limit ("
+            .. tostring(totalSymbols) .. " > " .. tostring(Schema.LIMITS.MAX_SYMBOLS_PER_PACK) .. ")"
+    end
 
     local dto = Json.object({
         schemaVersion = Schema.SUPPORTED_VERSION,
@@ -1179,41 +1745,16 @@ function Exporter.buildPackDto(items, meta)
         name = Json.object({ en = packNameEn, cn = packNameCn }),
         author = trimStr(meta.author),
         version = trimStr(meta.version) ~= "" and trimStr(meta.version) or "1.0.0",
-        regions = Json.array({
-            Json.object({
-                id = regionId,
-                name = Json.object({ en = regionNameEn, cn = regionNameCn }),
-                scope = scopeObj,
-                symbols = symbolsArr,
-            }),
-        }),
+        regions = regionsArr,
     })
+    if type(meta.basePack) == "table" and type(meta.basePack.defaultEnabled) == "boolean" then
+        dto.defaultEnabled = meta.basePack.defaultEnabled
+    end
 
-    local reqMods = meta.requiredIconMods
-    if type(reqMods) == "table" and #reqMods > 0 then
-        local reqArr = Json.array()
-        for _, rm in ipairs(reqMods) do
-            if type(rm) == "table" and type(rm.modId) == "string" and rm.modId ~= "" then
-                local sids = Json.array()
-                for _, sid in ipairs(rm.symbolIds or {}) do
-                    sids[#sids + 1] = sid
-                end
-                if #sids > 0 then
-                    local entry = Json.object({
-                        modId = rm.modId,
-                        name = rm.name or rm.modId,
-                        symbolIds = sids,
-                    })
-                    if type(rm.workshopId) == "string" and rm.workshopId ~= "" then
-                        entry.workshopId = rm.workshopId
-                    end
-                    reqArr[#reqArr + 1] = entry
-                end
-            end
-        end
-        if #reqArr > 0 then
-            dto.requiredIconMods = reqArr
-        end
+    local baseReq = (type(meta.basePack) == "table") and meta.basePack.requiredIconMods or nil
+    local reqArr = mergeRequiredIconModsForRegions(regionsArr, baseReq, meta.requiredIconMods)
+    if #reqArr > 0 then
+        dto.requiredIconMods = reqArr
     end
 
     return dto, nil

@@ -553,6 +553,7 @@ function PackManager.getPacks()
                 sourceId = entry.sourceId,
                 enabled = PackManager.isPackEnabled(pid),
                 pack = deepCopy(entry.pack),
+                rawText = entry.rawText,
             }
         end
     end

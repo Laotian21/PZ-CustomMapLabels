@@ -9,11 +9,12 @@ local PacksOptions = {}
 PacksOptions.MOD_OPTIONS_ID = "CustomMapLabels_Packs"
 
 PacksOptions.DEFAULTS = {
-    enableQuickTogglePins = true,
+    enableQuickTogglePins = false,
 }
 
 PacksOptions.panel = nil
 PacksOptions.controls = {}
+PacksOptions._overrides = {}
 PacksOptions._initialized = false
 
 local function readControlValue(control, fallback)
@@ -37,11 +38,40 @@ local function readControlValue(control, fallback)
 end
 
 function PacksOptions.get(id)
-    return readControlValue(PacksOptions.controls[id], PacksOptions.DEFAULTS[id])
+    local ctrl = PacksOptions.controls[id]
+    if ctrl ~= nil then
+        return readControlValue(ctrl, PacksOptions.DEFAULTS[id])
+    end
+    if PacksOptions._overrides[id] ~= nil then
+        return PacksOptions._overrides[id]
+    end
+    return PacksOptions.DEFAULTS[id]
 end
 
 function PacksOptions.areQuickTogglePinsEnabled()
     return PacksOptions.get("enableQuickTogglePins") == true
+end
+
+-- Runtime & ModOptions tickbox sync. Never calls global PZAPI.ModOptions:save() because
+-- vanilla ModOptions.lua rewrites unrelated mods' OtherOptions lines without newlines!
+function PacksOptions.setQuickTogglePinsEnabled(enabled)
+    local val = enabled == true
+    local ctrl = PacksOptions.controls.enableQuickTogglePins
+    if type(ctrl) == "table" then
+        if type(ctrl.setValue) == "function" then
+            local ok, err = pcall(ctrl.setValue, ctrl, val)
+            if not ok then
+                return false, tostring(err)
+            end
+        else
+            ctrl.value = val
+        end
+    end
+    PacksOptions._overrides.enableQuickTogglePins = val
+    if CML.PackManagerUI and CML.PackManagerUI.invalidateQuickPinCache then
+        CML.PackManagerUI.invalidateQuickPinCache()
+    end
+    return true, nil
 end
 
 local function onApplyOptions()
@@ -75,10 +105,15 @@ function PacksOptions.init()
 
     panel:addTitle("UI_CML_Packs_OptionsSection")
 
+    local initialQuickPins = PacksOptions.DEFAULTS.enableQuickTogglePins
+    if PacksOptions._overrides.enableQuickTogglePins ~= nil then
+        initialQuickPins = PacksOptions._overrides.enableQuickTogglePins == true
+    end
+
     PacksOptions.controls.enableQuickTogglePins = panel:addTickBox(
         "enableQuickTogglePins",
         "UI_CML_EnableQuickPins_Text",
-        PacksOptions.DEFAULTS.enableQuickTogglePins,
+        initialQuickPins,
         "UI_CML_EnableQuickPins_Tooltip"
     )
 

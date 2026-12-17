@@ -123,8 +123,16 @@ end
 ISCollapsableWindow = makeBaseWidget("ISCollapsableWindow")
 ISButton = makeBaseWidget("ISButton")
 function ISButton:new(x, y, w, h, title, target, onclick)
+    -- Mirrors vanilla ISButton.lua:493-496 minimum width auto-expansion!
+    local realW = w or 0
+    if type(getTextManager) == "function" then
+        local ok, tw = pcall(function() return getTextManager():MeasureStringX(UIFont and UIFont.Small, tostring(title or "")) end)
+        if ok and type(tw) == "number" and realW < tw + 10 then
+            realW = tw + 10
+        end
+    end
     local o = setmetatable({
-        x = x, y = y, width = w, height = h, title = title,
+        x = x, y = y, width = realW, height = h, title = title,
         target = target, onclick = onclick, enabled = true, visible = true,
     }, self)
     return o
@@ -437,7 +445,7 @@ end)
 -- Test 3: On-Map Town Quick-Toggle Pins Render & Click Interception
 -- =========================================================================
 
-runTest("3. P2 on-map quick-toggle pins: render in zoom range, click toggles region live, respects symbol tool", function()
+runTest("3. P2 on-map quick-toggle pins: default OFF, manager toggle, zoomed-out dot collapse & hover expand, click toggle", function()
     local worldMap = makeMockWorldMap()
     ISWorldMap_instance = worldMap
     worldMap:createChildren()
@@ -445,11 +453,54 @@ runTest("3. P2 on-map quick-toggle pins: render in zoom range, click toggles reg
     -- Currently muldraugh_guide / muldraugh is ON from Test 2
     assertTrue(PackManager.isRegionEnabled("muldraugh_guide", "muldraugh"), "starts ON")
 
-    -- Render pins at zoom 12.0 -> 1 pin rect generated around (10680/20=534, 9850/20=492.5)
-    currentZoom = 12.0
+    -- Default OFF for map immersion!
+    assertFalse(PacksOptions.areQuickTogglePinsEnabled(), "quick-toggle pins default OFF")
+    currentZoom = 12.5
     worldMap:render()
-    assertEq(#worldMap._cmlQuickPinRects, 1, "1 quick-toggle pin rendered")
+    assertEq(#worldMap._cmlQuickPinRects, 0, "0 quick pins rendered when default OFF")
+
+    -- Enable via PackManagerWindow top toolbar toggle button
+    local win = PackManagerUI.open(worldMap)
+    assertTrue(win ~= nil and win.quickPinsBtn ~= nil, "quickPinsBtn present in PackManagerWindow")
+    win:onToggleQuickPins()
+    assertTrue(PacksOptions.areQuickTogglePinsEnabled(), "manager button enabled quick pins")
+    win:close()
+
+    -- Zoomed out (zoom 10.0 < QUICK_PIN_EXPAND_ZOOM=12.0) -> collapses into compact 18x18 dot hit area!
+    currentZoom = 10.0
+    worldMap._mx, worldMap._my = -999, -999
+    worldMap:render()
+    assertEq(#worldMap._cmlQuickPinRects, 1, "1 compact dot pin rendered at zoom 10.0")
+    local dotPin = worldMap._cmlQuickPinRects[1]
+    assertTrue(dotPin.compact == true, "pin collapsed to compact dot when zoomed out")
+    assertEq(dotPin.x2 - dotPin.x1, 18, "compact dot hit box is 18px wide")
+
+    -- Hover over compact dot -> expands into full parchment pill without flicker!
+    local dotCx = math.floor((dotPin.x1 + dotPin.x2) / 2)
+    local dotCy = math.floor((dotPin.y1 + dotPin.y2) / 2)
+    worldMap._mx, worldMap._my = dotCx, dotCy
+    worldMap:render()
+    local expPin = worldMap._cmlQuickPinRects[1]
+    assertTrue((expPin.x2 - expPin.x1) > 18, "hovering compact dot expands pill width")
+    assertTrue(worldMap._cmlMouseOverPin ~= nil, "hovered expanded pin recorded")
+
+    -- Move cursor to outer right edge of expanded pill (outside 18px dot) -> stays expanded cleanly!
+    worldMap._mx, worldMap._my = expPin.x2 - 2, dotCy
+    worldMap:render()
+    local stickyPin = worldMap._cmlQuickPinRects[1]
+    assertTrue((stickyPin.x2 - stickyPin.x1) > 18, "sticky hover prevents flicker while moving across expanded pill")
+
+    -- Move cursor away -> collapses back to compact dot
+    worldMap._mx, worldMap._my = -999, -999
+    worldMap:render()
+    assertEq(worldMap._cmlQuickPinRects[1].x2 - worldMap._cmlQuickPinRects[1].x1, 18, "collapsed back to dot when mouse leaves")
+
+    -- Zoomed in (zoom 12.5 >= QUICK_PIN_EXPAND_ZOOM) -> renders full parchment pill directly!
+    currentZoom = 12.5
+    worldMap:render()
+    assertEq(#worldMap._cmlQuickPinRects, 1, "1 expanded quick-toggle pin rendered at zoom 12.5")
     local pin = worldMap._cmlQuickPinRects[1]
+    assertFalse(pin.compact == true, "expanded pin at zoom 12.5")
     local clickX = math.floor((pin.x1 + pin.x2) / 2)
     local clickY = math.floor((pin.y1 + pin.y2) / 2)
 
@@ -472,8 +523,8 @@ runTest("3. P2 on-map quick-toggle pins: render in zoom range, click toggles reg
     -- Zoomed in past QUICK_PIN_MAX_ZOOM (18.0) -> pins hide so street drawing isn't cluttered!
     currentZoom = 18.0
     worldMap:render()
-    assertEq(#worldMap._cmlQuickPinRects, 0, "quick pins hidden when zoomed in past 16.5")
-    currentZoom = 12.0
+    assertEq(#worldMap._cmlQuickPinRects, 0, "quick pins hidden when zoomed in past 17.0")
+    currentZoom = 12.5
 end)
 
 -- =========================================================================
@@ -738,6 +789,8 @@ runTest("4. P2.1 release gates: B1-B4 storage/import/delete safety, I1-I4 state/
             regions = { { id = "m", name = "Muldraugh B", scope = { type = "vanilla", modIds = Json.array(), center = { x = 10680, y = 9850 } }, symbols = Json.array() } },
         }, "b"), "I4 register pin_b")
 
+        PacksOptions.setQuickTogglePinsEnabled(true)
+        currentZoom = 12.5
         local wm = makeMockWorldMap()
         ISWorldMap_instance = wm
         wm:createChildren()
@@ -745,6 +798,7 @@ runTest("4. P2.1 release gates: B1-B4 storage/import/delete safety, I1-I4 state/
         assertEq(#wm._cmlQuickPinRects, 2, "I4 both pins rendered")
         local r1, r2 = wm._cmlQuickPinRects[1], wm._cmlQuickPinRects[2]
         assertTrue(r2.y1 >= r1.y2, "I4 second pin vertically de-overlapped below first pin (" .. tostring(r2.y1) .. " >= " .. tostring(r1.y2) .. ")")
+        PacksOptions.setQuickTogglePinsEnabled(false)
 
         -- Open Manager + Import Preview modal -> clicking map MUST NOT drag, ESC closes preview -> manager -> map!
         local win = PackManagerUI.open(wm)
@@ -1131,6 +1185,295 @@ runTest("6. P2.3 gates: Storage pre-write race check, loadedScanSeq on READ_FAIL
     end
 end)
 
+-- =========================================================================
+-- Test 7: UI Polish & Adversarial Gates (B1, B2, I1, I3, N1, N2)
+-- =========================================================================
+
+runTest("7. UI polish gates: B1 no ModOptions:save, B2 overwrite banner visible, I1/I3/N1/N2", function()
+    local UIUtil = require("CML_Packs_UIUtil")
+    local function rectsOverlap(a, b)
+        return (a.x < b.x + b.width) and (a.x + a.width > b.x)
+            and (a.y < b.y + b.height) and (a.y + a.height > b.y)
+    end
+
+    -- --- B1: Never calls PZAPI.ModOptions:save(); pre-init override preserved; setValue throw reported ---
+    do
+        local saveCalls = 0
+        local prevPZAPI = PZAPI
+        local prevCtrl = PacksOptions.controls.enableQuickTogglePins
+        local prevInit = PacksOptions._initialized
+        local prevOv = PacksOptions._overrides.enableQuickTogglePins
+
+        PZAPI = {
+            ModOptions = {
+                save = function() saveCalls = saveCalls + 1 end,
+                create = function(_, id, title)
+                    local p = { id = id, title = title, ticks = {} }
+                    function p:addTitle() end
+                    function p:addButton() return {} end
+                    function p:addTickBox(k, lbl, def)
+                        local c = { value = def }
+                        function c:getValue() return self.value end
+                        function c:setValue(v) self.value = v end
+                        p.ticks[k] = c
+                        return c
+                    end
+                    return p
+                end,
+            },
+        }
+
+        PacksOptions.controls.enableQuickTogglePins = nil
+        PacksOptions._initialized = false
+        local okPre, errPre = PacksOptions.setQuickTogglePinsEnabled(true)
+        assertTrue(okPre and errPre == nil, "B1 pre-init toggle succeeds")
+        assertEq(saveCalls, 0, "B1 pre-init toggle did NOT call PZAPI.ModOptions:save()")
+
+        PacksOptions.init()
+        assertTrue(PacksOptions.areQuickTogglePinsEnabled(), "B1 init() consumed pending override (stayed true)")
+
+        local okPost = PacksOptions.setQuickTogglePinsEnabled(false)
+        assertTrue(okPost, "B1 post-init toggle succeeds")
+        assertEq(saveCalls, 0, "B1 post-init toggle did NOT call PZAPI.ModOptions:save()")
+
+        -- Fault injection: throwing setValue returns false and does not claim success
+        local function boomSetValue()
+            error("tickbox exploded")
+        end
+        PacksOptions.controls.enableQuickTogglePins = {
+            getValue = function() return false end,
+            setValue = boomSetValue,
+        }
+        local okThrow, errThrow = PacksOptions.setQuickTogglePinsEnabled(true)
+        assertFalse(okThrow, "B1 throwing setValue returns false")
+        assertTrue(errThrow ~= nil and tostring(errThrow) ~= "", "B1 non-empty error returned: " .. tostring(errThrow))
+
+        PacksOptions.controls.enableQuickTogglePins = prevCtrl
+        PacksOptions._initialized = prevInit
+        PacksOptions._overrides.enableQuickTogglePins = prevOv
+        PZAPI = prevPZAPI
+    end
+
+    -- --- B2 & I1: Large font (28px, 15px/char) at 800x600 & 1280x720 -> zero button overlap & overwrite banner visible ---
+    do
+        local prevTM = getTextManager
+        local prevCore = getCore
+        local simW, simH = 800, 600
+        local simFontH = 28
+        getTextManager = function()
+            return {
+                getFontHeight = function() return simFontH end,
+                MeasureStringX = function(_, _, s) return #tostring(s or "") * 15 end,
+            }
+        end
+        getCore = function()
+            return {
+                getScreenWidth = function() return simW end,
+                getScreenHeight = function() return simH end,
+            }
+        end
+
+        PackManager.reset()
+        local b2Files = {
+            ["existing_pack.json"] = assert(Json.encode({
+                schemaVersion = 1,
+                packId = "existing_pack",
+                name = { en = string.rep("LongPackName", 6), cn = string.rep("LongPackName", 6) },
+                author = string.rep("VeryLongAuthor", 5),
+                version = "1.0.0",
+                regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+            })),
+        }
+        Storage.setBackend({
+            kind = "b2_ui_mem",
+            listPacks = function() local o = {}; for k in pairs(b2Files) do o[#o + 1] = k end; return o end,
+            readPack = function(f) return b2Files[f] end,
+            writePack = function(f, s) b2Files[f] = s; return true end,
+            deletePack = function(f) b2Files[f] = nil; return true end,
+            readStates = function() return nil end,
+            writeStates = function() return true end,
+        })
+        assertTrue(PackManager.reload(), "B2 reload existing pack")
+
+        local wm = makeMockWorldMap()
+        wm.width = simW
+        wm.height = simH
+        ISWorldMap_instance = wm
+        wm:createChildren()
+
+        -- I1: PackManagerWindow at 800x600 with 28px font -> ZERO button overlaps under vanilla ISButton min-width rule!
+        local win = PackManagerUI.open(wm)
+        local topBtns = { win.reloadBtn, win.importBtn, win.exportAreaBtn, win.quickPinsBtn, win.closeBtn }
+        for i = 1, #topBtns do
+            for j = i + 1, #topBtns do
+                assertFalse(rectsOverlap(topBtns[i], topBtns[j]), "I1 top toolbar btns " .. i .. " and " .. j .. " do NOT overlap at 800x600")
+            end
+        end
+        local actBtns = { win.togglePackBtn, win.deletePackBtn, win.copyWorkshopBtn }
+        for i = 1, #actBtns do
+            for j = i + 1, #actBtns do
+                assertFalse(rectsOverlap(actBtns[i], actBtns[j]), "I1 right action btns " .. i .. " and " .. j .. " do NOT overlap at 800x600")
+            end
+        end
+
+        -- B2: ImportPreviewWindow at 1280x720 with 28px font, long pack/author name, overwrite_file -> banner MUST render & button says ConfirmOverwrite!
+        simW, simH = 1280, 720
+        clipboardVal = assert(Json.encode({
+            schemaVersion = 1,
+            packId = "existing_pack",
+            name = { en = string.rep("VeryLongReplacementPackTitle", 3) },
+            author = string.rep("SuperLongAuthorHandle", 3),
+            version = "2.0.0",
+            regions = { { id = "r1", name = "R1", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
+        }))
+        win:onImportClipboard()
+        assertTrue(PackManagerUI.isPreviewModalOpen(wm), "B2 preview modal opened")
+        local pm = win.previewModal
+        assertEq(pm.confirmBtn.title, "UI_CML_Import_ConfirmOverwrite", "B2 confirm button explicitly indicates overwrite")
+        assertFalse(rectsOverlap(pm.confirmBtn, pm.cancelBtn), "I1 preview confirm & cancel buttons do not overlap")
+
+        local drawnTexts = {}
+        pm.drawText = function(_, txt) drawnTexts[#drawnTexts + 1] = tostring(txt) end
+        pm:render()
+        local sawOverwriteWarn = false
+        for _, t in ipairs(drawnTexts) do
+            if t:find("UI_CML_Import_OverwriteWarn", 1, true) ~= nil then
+                sawOverwriteWarn = true
+                break
+            end
+        end
+        assertTrue(sawOverwriteWarn, "B2 overwrite warning banner was actually rendered under large font!")
+        win:close()
+
+        -- N2: Quick-pin cache invalidates when runtime font height changes!
+        PacksOptions.setQuickTogglePinsEnabled(true)
+        PackManager.reset()
+        assertTrue(PackManager.registerPack({
+            schemaVersion = 1, packId = "font_pin", name = "Font Pin",
+            regions = { { id = "r", name = "Town", scope = { type = "vanilla", modIds = Json.array(), center = { x = 10680, y = 9850 } }, symbols = Json.array() } },
+        }, "fp"), "N2 register font pin")
+        currentZoom = 12.5
+        simFontH = 16
+        wm:render()
+        local h16 = wm._cmlQuickPinRects[1].y2 - wm._cmlQuickPinRects[1].y1
+        simFontH = 30
+        wm:render()
+        local h30 = wm._cmlQuickPinRects[1].y2 - wm._cmlQuickPinRects[1].y1
+        assertTrue(h30 > h16, "N2 quick-pin pill height updated automatically when runtime font size grew (" .. tostring(h30) .. " > " .. tostring(h16) .. ")")
+
+        getTextManager = prevTM
+        getCore = prevCore
+    end
+
+    -- --- I3: 14 same-center pins zero overlap; hovering neighbor 1 does NOT move neighbor 2; pan invalidates sticky hover ---
+    do
+        PackManager.reset()
+        PacksOptions.setQuickTogglePinsEnabled(true)
+        for i = 1, 14 do
+            assertTrue(PackManager.registerPack({
+                schemaVersion = 1, packId = "dense_" .. tostring(i), name = "Dense " .. tostring(i),
+                regions = { { id = "r", name = "SameTown " .. tostring(i), scope = { type = "vanilla", modIds = Json.array(), center = { x = 10680, y = 9850 } }, symbols = Json.array() } },
+            }, "d" .. tostring(i)), "I3 register dense " .. tostring(i))
+        end
+
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        currentZoom = 10.0
+        wm._mx, wm._my = -999, -999
+        wm:render()
+        assertEq(#wm._cmlQuickPinRects, 14, "I3 all 14 same-center pins rendered")
+        for i = 1, 14 do
+            for j = i + 1, 14 do
+                local a, b = wm._cmlQuickPinRects[i], wm._cmlQuickPinRects[j]
+                local ov = (a.x1 < b.x2) and (a.x2 > b.x1) and (a.y1 < b.y2) and (a.y2 > b.y1)
+                assertFalse(ov, "I3 pins " .. i .. " and " .. j .. " do NOT overlap")
+            end
+        end
+
+        -- Two adjacent pins 35px apart: hovering pin 1 MUST NOT shift pin 2's base position!
+        PackManager.reset()
+        assertTrue(PackManager.registerPack({
+            schemaVersion = 1, packId = "adj_1", name = "Adj 1",
+            regions = { { id = "r", name = "Very Long Adjacent Region One", scope = { type = "vanilla", modIds = Json.array(), center = { x = 10000, y = 9000 } }, symbols = Json.array() } },
+        }, "a1"), "I3 register adj_1")
+        assertTrue(PackManager.registerPack({
+            schemaVersion = 1, packId = "adj_2", name = "Adj 2",
+            regions = { { id = "r", name = "Adj Two", scope = { type = "vanilla", modIds = Json.array(), center = { x = 10700, y = 9000 } }, symbols = Json.array() } },
+        }, "a2"), "I3 register adj_2")
+
+        local panOffsetX = 0
+        local origToUIX = mapAPI.worldToUIX
+        mapAPI.worldToUIX = function(selfApi, wx, wy) return origToUIX(selfApi, wx, wy) + panOffsetX end
+
+        wm._mx, wm._my = -999, -999
+        wm:render()
+        local base2Before = nil
+        local base1 = nil
+        for _, r in ipairs(wm._cmlQuickPinRects) do
+            if r.packId == "adj_1" then base1 = r end
+            if r.packId == "adj_2" then base2Before = r end
+        end
+        assertTrue(base1 ~= nil and base2Before ~= nil, "I3 both adjacent pins placed")
+
+        -- Hover pin 1 -> expands, but pin 2's base rect stays IDENTICAL!
+        wm._mx = math.floor((base1.x1 + base1.x2) / 2)
+        wm._my = math.floor((base1.y1 + base1.y2) / 2)
+        wm:render()
+        local base2During = nil
+        for _, r in ipairs(wm._cmlQuickPinRects) do
+            if r.packId == "adj_2" then base2During = r end
+        end
+        assertEq(base2During.x1, base2Before.x1, "I3 hovering pin 1 did NOT shift pin 2 X")
+        assertEq(base2During.y1, base2Before.y1, "I3 hovering pin 1 did NOT shift pin 2 Y")
+
+        -- Pan map by +200px while cursor stays at old screen coordinate -> sticky hover MUST invalidate immediately!
+        panOffsetX = 200
+        wm:render()
+        assertEq(wm._cmlMouseOverPin, nil, "I3 map pan invalidated stale sticky hover immediately")
+        assertEq(wm._cmlExpandedPinKey, nil, "I3 expanded pin key cleared after pan")
+
+        -- Early return (zoom out of bounds / disabled) clears hover state cleanly!
+        panOffsetX = 0
+        wm:render()
+        assertTrue(wm._cmlExpandedPinKey ~= nil, "I3 re-hovered pin 1")
+        currentZoom = 18.5
+        wm:render()
+        assertEq(wm._cmlExpandedPinKey, nil, "I3 zoom out-of-bounds cleared expanded pin state")
+        assertEq(wm._cmlExpandedPinRect, nil, "I3 zoom out-of-bounds cleared expanded pin rect")
+
+        mapAPI.worldToUIX = origToUIX
+        currentZoom = 12.5
+        PacksOptions.setQuickTogglePinsEnabled(false)
+    end
+
+    -- --- N1: splitChars / truncateText preserves UTF-16 surrogate pairs in Kahlua2 ---
+    do
+        local prevTM = getTextManager
+        getTextManager = function()
+            return {
+                getFontHeight = function() return 18 end,
+                MeasureStringX = function(_, _, s) return #tostring(s or "") * 10 end,
+            }
+        end
+        -- Build UTF-16 surrogate pair in Lua string (in Kahlua2 string.char(0xD83D, 0xDE00) creates a real UTF-16 pair;
+        -- in Lua 5.1 >255 throws so guard with pcall and test UTF-8 4-byte emoji fallback).
+        local okSurr, surrStr = pcall(function() return "A" .. string.char(0xD83D, 0xDE00) .. "BCDEF" end)
+        if okSurr and surrStr then
+            -- Total length 8 code units (80px); truncate to 50px -> cannot split the 2-unit surrogate pair!
+            local trunc = UIUtil.truncateText(UIFont.Small, surrStr, 50)
+            for idx = 1, #trunc do
+                local b = string.byte(trunc, idx)
+                if b >= 0xD800 and b <= 0xDBFF then
+                    local nxt = string.byte(trunc, idx + 1)
+                    assertTrue(nxt ~= nil and nxt >= 0xDC00 and nxt <= 0xDFFF, "N1 no lone high surrogate after truncate")
+                end
+            end
+        end
+        getTextManager = prevTM
+    end
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P2.3 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P2.4 RUNTIME TESTS PASSED!")

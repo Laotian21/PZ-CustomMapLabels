@@ -12,12 +12,28 @@
     "cn": "立即重新扫描 mod_storage 下的 packs/ 目录并热重载全部标注包。"
   },
   "UI_CML_EnableQuickPins_Text": {
-    "en": "Show On-Map Quick-Toggle Buttons",
-    "cn": "在大地图显示城镇快捷开关按钮"
+    "en": "Show On-Map Quick-Toggle Pins",
+    "cn": "在大地图显示城镇快捷图钉"
   },
   "UI_CML_EnableQuickPins_Tooltip": {
-    "en": "Displays compact toggle buttons at region centers on the world map to turn community label pack regions on/off with one click.",
-    "cn": "在世界地图的城镇/地区中心显示轻量快捷按钮，一键展开或收起社区标签包标注。"
+    "en": "Off by default to keep the map immersive. When enabled, shows subtle map pins at region centers (compact dots when zoomed out, full pills when zoomed in or hovered) to toggle label pack regions with one click.",
+    "cn": "默认关闭以保持大地图沉浸感。开启后会在城镇/地区中心显示轻量纸图风格图钉（远景自动折叠为小圆点，悬停或拉近后展开），点击可一键切换标注包。"
+  },
+  "UI_CML_Btn_QuickPinsOn": {
+    "en": "Map Pins: ON",
+    "cn": "地图图钉：开"
+  },
+  "UI_CML_Btn_QuickPinsOff": {
+    "en": "Map Pins: OFF",
+    "cn": "地图图钉：关"
+  },
+  "UI_CML_Status_QuickPinsOn": {
+    "en": "On-map quick pins enabled (zoom out collapses to small dots).",
+    "cn": "已开启大地图快捷图钉（拉远自动折叠为小圆点，悬停或拉近展开）。"
+  },
+  "UI_CML_Status_QuickPinsOff": {
+    "en": "On-map quick pins hidden.",
+    "cn": "已隐藏大地图快捷图钉。"
   },
   "UI_CML_Packs_Title": {
     "en": "CML Label Packs Manager",
@@ -106,6 +122,10 @@
   "UI_CML_Import_Confirm": {
     "en": "Confirm Import",
     "cn": "确认导入"
+  },
+  "UI_CML_Import_ConfirmOverwrite": {
+    "en": "Confirm Overwrite",
+    "cn": "确认覆盖原文件"
   },
   "UI_CML_Import_Invalid": {
     "en": "Invalid Label Pack JSON",

@@ -49,7 +49,17 @@ function getCore()
         end,
     }
 end
-function getText(k, ...) return k end
+local MOCK_UI_LABELS = {
+    UI_CML_Sel_ModeRect = "Rect",
+    UI_CML_Sel_ModePen = "Pen",
+    UI_CML_Sel_ModePan = "Pan",
+    UI_CML_Sel_ClosePoly = "Close",
+    UI_CML_Sel_Undo = "Undo",
+    UI_CML_Sel_Clear = "Clear",
+    UI_CML_Sel_Export = "Export...",
+    UI_CML_Sel_Exit = "Exit",
+}
+function getText(k, ...) return MOCK_UI_LABELS[k] or k end
 function getTextOrNull(k)
     if k == "MapLabel_Muldraugh" then return "Muldraugh_CN" end
     if k == "MapLabel_Ashenwood" then return "Ashenwood_CN" end
@@ -168,11 +178,28 @@ local function makeWidgetBase(clsName)
 end
 
 ISPanel = makeWidgetBase("ISPanel")
+function ISPanel:prerender() end
+function ISPanel:setStencilRect() end
+function ISPanel:clearStencilRect() end
+function ISPanel:addScrollBars() self._hasScrollBars = true end
+function ISPanel:setScrollChildren(b) self._scrollChildren = b == true end
+function ISPanel:setScrollHeight(h) self._scrollHeight = h end
+function ISPanel:getYScroll() return self._yScroll or 0 end
+function ISPanel:setYScroll(v) self._yScroll = v end
+
 ISCollapsableWindow = makeWidgetBase("ISCollapsableWindow")
 ISButton = makeWidgetBase("ISButton")
 function ISButton:new(x, y, w, h, title, target, onclick)
+    -- Mirrors vanilla ISButton.lua:493-496 minimum width auto-expansion!
+    local realW = w or 0
+    if type(getTextManager) == "function" then
+        local ok, tw = pcall(function() return getTextManager():MeasureStringX(UIFont and UIFont.Small, tostring(title or "")) end)
+        if ok and type(tw) == "number" and realW < tw + 10 then
+            realW = tw + 10
+        end
+    end
     local o = setmetatable({
-        x = x, y = y, width = w, height = h, title = title,
+        x = x, y = y, width = realW, height = h, title = title,
         target = target, onclick = onclick, visible = true, enabled = true, children = {},
     }, self)
     return o
@@ -659,25 +686,25 @@ runTest("4. P3b gestures: Space pan lock, isometric draw, Pen right-click blocks
     wm:render()
     assertEq(#outlineCalls, 1, "B4 swapped symbol did NOT receive stale outline on mismatched fingerprint")
 
-    -- Pen mode: place 3 vertices, Right-click undoes last vertex AND blocks DebugTool menu even in debug mode!
+    -- Pen mode: place 3 vertices below top toolbar, Right-click undoes last vertex AND blocks DebugTool menu!
     SelectionTool.setMode(wm, "pen")
-    wm:onMouseDown(10, 10)
-    wm:onMouseDown(50, 10)
-    wm:onMouseDown(50, 50)
+    wm:onMouseDown(100, 140)
+    wm:onMouseDown(160, 140)
+    wm:onMouseDown(160, 200)
     assertEq(#wm._cmlSelectionSession.penVertices, 3, "3 pen vertices placed")
 
     mockIsDebug = true
     debugMenuOpened = false
-    assertTrue(wm:onRightMouseDown(50, 50), "B3 rightMouseDown consumed")
-    assertTrue(wm:onRightMouseUp(50, 50), "B3 rightMouseUp consumed")
+    assertTrue(wm:onRightMouseDown(160, 200), "B3 rightMouseDown consumed")
+    assertTrue(wm:onRightMouseUp(160, 200), "B3 rightMouseUp consumed")
     assertEq(#wm._cmlSelectionSession.penVertices, 2, "Right-click undid 3rd vertex")
     assertFalse(debugMenuOpened, "B3 DebugTool right-click menu blocked during Pen undo!")
     mockIsDebug = false
 
     -- MouseUpOutside cleanly resets drag state
     SelectionTool.setMode(wm, "rect")
-    wm._mx, wm._my = 15, 15
-    wm:onMouseDown(15, 15)
+    wm._mx, wm._my = 100, 140
+    wm:onMouseDown(100, 140)
     wm:onMouseUpOutside(200, 200)
     assertEq(wm._cmlSelectionSession.dragOwner, nil, "MouseUpOutside cleared dragOwner")
 
@@ -705,11 +732,11 @@ runTest("5. P3c export modal: textbox ESC debounce, full ESC stack, pure copy, f
 
     SelectionTool.start(wm)
     -- Select both symbols around (10680, 9850) -> UI (68, 85)
-    wm._mx, wm._my = 50, 70
-    wm:onMouseDown(50, 70)
-    wm._mx, wm._my = 80, 100
-    wm:onMouseMove(30, 30)
-    wm:onMouseUp(80, 100)
+    wm._mx, wm._my = 50, 100
+    wm:onMouseDown(50, 100)
+    wm._mx, wm._my = 80, 70
+    wm:onMouseMove(30, -30)
+    wm:onMouseUp(80, 70)
 
     local modal = SelectionTool.openExportModal(wm)
     assertTrue(modal ~= nil and SelectionTool.isExportModalOpen(wm), "Export modal opened")
@@ -766,7 +793,7 @@ runTest("5. P3c export modal: textbox ESC debounce, full ESC stack, pure copy, f
     -- Full ESC priority stack after debounce window: Pen draft -> Selection Mode -> WorldMap!
     mockClockMs = 6000
     SelectionTool.setMode(wm, "pen")
-    wm:onMouseDown(20, 20)
+    wm:onMouseDown(120, 140)
     assertEq(#wm._cmlSelectionSession.penVertices, 1, "1 pen vertex placed")
 
     wm:onKeyPress(Keyboard.KEY_ESCAPE)
@@ -831,8 +858,8 @@ runTest("6. P3.1 gates: B1 shared-toggle fail-closed, B2 incomplete scan blocks 
         ISWorldMap_instance = wm
         wm:createChildren()
         SelectionTool.start(wm)
-        wm._mx, wm._my = 50, 70; wm:onMouseDown(50, 70)
-        wm._mx, wm._my = 80, 100; wm:onMouseMove(30, 30); wm:onMouseUp(80, 100)
+        wm._mx, wm._my = 50, 100; wm:onMouseDown(50, 100)
+        wm._mx, wm._my = 80, 70; wm:onMouseMove(30, -30); wm:onMouseUp(80, 70)
 
         local modal = SelectionTool.openExportModal(wm)
         assertTrue(modal ~= nil, "B1 modal opened")
@@ -865,8 +892,8 @@ runTest("6. P3.1 gates: B1 shared-toggle fail-closed, B2 incomplete scan blocks 
         ISWorldMap_instance = wm
         wm:createChildren()
         SelectionTool.start(wm)
-        wm._mx, wm._my = 50, 70; wm:onMouseDown(50, 70)
-        wm._mx, wm._my = 80, 100; wm:onMouseMove(30, 30); wm:onMouseUp(80, 100)
+        wm._mx, wm._my = 50, 100; wm:onMouseDown(50, 100)
+        wm._mx, wm._my = 80, 70; wm:onMouseMove(30, -30); wm:onMouseUp(80, 70)
 
         local modal = SelectionTool.openExportModal(wm)
         modal.packIdBox:setText("b2_guard_pack")
@@ -902,8 +929,8 @@ runTest("6. P3.1 gates: B1 shared-toggle fail-closed, B2 incomplete scan blocks 
         ISWorldMap_instance = wm
         wm:createChildren()
         SelectionTool.start(wm)
-        wm._mx, wm._my = 50, 70; wm:onMouseDown(50, 70)
-        wm._mx, wm._my = 80, 100; wm:onMouseMove(30, 30); wm:onMouseUp(80, 100)
+        wm._mx, wm._my = 50, 100; wm:onMouseDown(50, 100)
+        wm._mx, wm._my = 80, 70; wm:onMouseMove(30, -30); wm:onMouseUp(80, 70)
 
         assertEq(wm._cmlSelectionSession.cachedScan.exportedCount, 0, "I2 default scan excludes shared -> 0")
         assertTrue(wm._cmlSelectionSession.toolbar.exportBtn.enabled, "I2 Export button STILL enabled because #ops > 0")
@@ -938,15 +965,15 @@ runTest("6. P3.1 gates: B1 shared-toggle fail-closed, B2 incomplete scan blocks 
         wm:createChildren()
         SelectionTool.start(wm)
         SelectionTool.setMode(wm, "pen")
-        wm:onMouseDown(10, 10)
-        wm:onMouseDown(40, 10)
-        wm:onMouseDown(40, 40)
+        wm:onMouseDown(100, 140)
+        wm:onMouseDown(140, 140)
+        wm:onMouseDown(140, 180)
         assertEq(#wm._cmlSelectionSession.penVertices, 3, "I1 3 vertices placed")
 
         mockIsDebug = true
         debugMenuOpened = false
-        wm:onRightMouseDown(40, 40)
-        wm:onRightMouseUp(40, 40)
+        wm:onRightMouseDown(140, 180)
+        wm:onRightMouseUp(140, 180)
         assertEq(#wm._cmlSelectionSession.penVertices, 2, "I1 reverse load order STILL undid exactly 1 vertex (3 -> 2)!")
         assertFalse(debugMenuOpened, "I1 DebugTool context menu NOT opened in reverse load order!")
         mockIsDebug = false
@@ -1015,8 +1042,8 @@ runTest("7. P3.2 gates: all required getter throws mark incomplete, uncaught tog
         ISWorldMap_instance = wm
         wm:createChildren()
         SelectionTool.start(wm)
-        wm._mx, wm._my = 50, 70; wm:onMouseDown(50, 70)
-        wm._mx, wm._my = 80, 100; wm:onMouseMove(30, 30); wm:onMouseUp(80, 100)
+        wm._mx, wm._my = 50, 100; wm:onMouseDown(50, 100)
+        wm._mx, wm._my = 80, 70; wm:onMouseMove(30, -30); wm:onMouseUp(80, 70)
 
         local modal = SelectionTool.openExportModal(wm)
         assertTrue(modal:onToggleIncludeShared(), "B2 toggle shared ON succeeded")
@@ -1056,6 +1083,185 @@ runTest("7. P3.2 gates: all required getter throws mark incomplete, uncaught tog
     end
 end)
 
+-- =========================================================================
+-- Test 8: Adaptive Large-Font Layout, Short Viewport Scroll (I1/I2) & SharedPopup Ownership (I4)
+-- =========================================================================
+
+runTest("8. Adaptive large-font layout: 800x600 flow-wrap & scroll, truncated warn visible, SharedPopup ESC", function()
+    local prevGetTM = getTextManager
+    local prevCore = getCore
+    local prevTickBox = ISTickBox
+    local prevComboBox = ISComboBox
+
+    local function rectsOverlap(a, b)
+        return (a.x < b.x + b.width) and (a.x + a.width > b.x)
+            and (a.y < b.y + b.height) and (a.y + a.height > b.y)
+    end
+
+    -- Simulate large CJK UI font (28px height, 15px average char width) on constrained 800x600 viewport!
+    local simW, simH = 800, 600
+    getTextManager = function()
+        return {
+            getFontHeight = function() return 28 end,
+            MeasureStringX = function(_, _, s) return #tostring(s or "") * 15 end,
+        }
+    end
+    getCore = function()
+        return {
+            getScreenWidth = function() return simW end,
+            getScreenHeight = function() return simH end,
+            isKey = function() return false end,
+        }
+    end
+
+    -- Mock B42 native ISTickBox & ISComboBox (with shared global popup like vanilla ISComboBox.SharedPopup!)
+    ISTickBox = {}
+    ISTickBox.__index = ISTickBox
+    function ISTickBox:new(x, y, w, h, name, target, method)
+        return setmetatable({
+            x = x, y = y, width = w, height = h, boxSize = h,
+            name = name, target = target, method = method,
+            options = {}, selected = {},
+        }, self)
+    end
+    function ISTickBox:initialise() end
+    function ISTickBox:addOption(label, data)
+        self.options[#self.options + 1] = { label = label, data = data }
+        self.height = #self.options * (math.max(self.boxSize, 28) + 10) - 10
+        return #self.options
+    end
+    function ISTickBox:setSelected(idx, val) self.selected[idx] = val == true end
+    function ISTickBox:isSelected(idx) return self.selected[idx] == true end
+    function ISTickBox:getHeight() return self.height end
+    function ISTickBox:simulateClick(idx)
+        self.selected[idx] = not self.selected[idx]
+        if self.method then
+            self.method(self.target, idx, self.selected[idx])
+        end
+    end
+
+    local sharedPopup = { parentCombo = nil }
+    ISComboBox = {}
+    ISComboBox.__index = ISComboBox
+    function ISComboBox:new(x, y, w, h, target, onChange)
+        return setmetatable({
+            x = x, y = y, width = w, height = h,
+            target = target, onChange = onChange,
+            options = {}, selected = 1, disabled = false, expanded = false,
+            popup = sharedPopup, hideCount = 0,
+        }, self)
+    end
+    function ISComboBox:initialise() end
+    function ISComboBox:addOption(text) self.options[#self.options + 1] = { text = text } end
+    function ISComboBox:addOptionWithData(text, data) self.options[#self.options + 1] = { text = text, data = data } end
+    function ISComboBox:setSelected(idx) self.selected = idx end
+    function ISComboBox:getSelected() return self.selected end
+    function ISComboBox:setEnabled(en) self.disabled = not en end
+    function ISComboBox:hidePopup() self.expanded = false; self.hideCount = self.hideCount + 1 end
+
+    mockIsClient = true
+    -- Place symbols around world (10680, 12850) -> UI (68, 385), well below multi-row 800x600 toolbar!
+    mapSymbols = {
+        makeSym("text", 10680, 12850, { tran = "Private Note", shared = false }),
+        makeSym("text", 10685, 12855, { tran = "Shared Note", shared = true, localAuthor = true }),
+    }
+
+    local wm = makeMockWorldMap()
+    wm.width = simW
+    wm.height = simH
+    ISWorldMap_instance = wm
+    wm:createChildren()
+    assertTrue(SelectionTool.start(wm), "toolbar built at 800x600 under large font")
+
+    local tb = wm._cmlSelectionSession.toolbar
+    assertTrue(tb ~= nil, "toolbar exists")
+    local tbBtns = { tb.rectBtn, tb.penBtn, tb.panBtn, tb.closePolyBtn, tb.undoBtn, tb.clearBtn, tb.exportBtn, tb.exitBtn }
+    for i = 1, #tbBtns do
+        assertTrue(tbBtns[i].x + tbBtns[i].width <= tb.width, "I1 toolbar btn " .. i .. " fits inside toolbar width")
+        for j = i + 1, #tbBtns do
+            assertFalse(rectsOverlap(tbBtns[i], tbBtns[j]), "I1 toolbar btns " .. i .. " and " .. j .. " do NOT overlap at 800x600")
+        end
+    end
+    assertTrue(tb.metrics.statusY + 28 <= tb.height, "toolbar height fits large-font status text")
+
+    wm._mx, wm._my = 50, 350; wm:onMouseDown(50, 350)
+    wm._mx, wm._my = 90, 410; wm:onMouseMove(40, 60); wm:onMouseUp(90, 410)
+
+    local modal = SelectionTool.openExportModal(wm)
+    assertTrue(modal ~= nil, "export modal opened at 800x600 under large font")
+    assertTrue(modal.optionTickBox ~= nil, "native ISTickBox used for export options")
+    assertTrue(modal.modCombo ~= nil, "native ISComboBox used for mod map selection")
+    assertTrue(modal.formScrollPanel ~= nil, "I2 scrollable form panel created")
+    assertTrue(modal.formScrollPanel._hasScrollBars == true, "I2 scrollbars enabled when 800x600 viewport clamps modal height")
+    assertTrue(modal.formScrollPanel.y + modal.formScrollPanel.height <= modal.dividerY, "I2 form panel never overlaps footer divider/status")
+
+    -- Verify zero label/field overlap and zero button overlap under vanilla ISButton min-width rule at 800x600!
+    assertTrue(modal.packIdBox.x >= modal.layoutPad + modal.layoutLabelW, "entry box clears label column")
+    local mBtns = { modal.copyJsonBtn, modal.saveLocalBtn, modal.cancelBtn }
+    for i = 1, #mBtns do
+        for j = i + 1, #mBtns do
+            assertFalse(rectsOverlap(mBtns[i], mBtns[j]), "I1 modal btns " .. i .. " and " .. j .. " do NOT overlap at 800x600")
+        end
+    end
+
+    -- I2: Even at 800x600 + 28px font, 2000-symbol truncation warning MUST be rendered visibly!
+    modal.scan.truncated = true
+    modal.scan.matchedTotal = 2500
+    local drawn = {}
+    modal.drawText = function(_, txt) drawn[#drawn + 1] = tostring(txt) end
+    modal:render()
+    local sawTrunc = false
+    for _, t in ipairs(drawn) do
+        if t:find("UI_CML_Export_TruncatedWarn", 1, true) ~= nil then
+            sawTrunc = true
+            break
+        end
+    end
+    assertTrue(sawTrunc, "I2 truncation warning rendered visibly even on clamped 800x600 modal!")
+
+    -- ISTickBox toggle drives shared rescan cleanly
+    assertEq(modal.scan.exportedCount, 1, "starts with 1 non-shared symbol")
+    modal.optionTickBox:simulateClick(1)
+    assertTrue(modal.includeShared, "ISTickBox toggled includeShared ON")
+    assertEq(modal.scan.exportedCount, 2, "rescan included local shared symbol")
+
+    -- I4: Closing modal when combo is NOT expanded NEVER calls hidePopup() (protects global SharedPopup)
+    modal.modCombo.expanded = false
+    sharedPopup.parentCombo = {} -- Owned by some unrelated widget!
+    modal.modCombo.hideCount = 0
+    modal:close()
+    assertEq(modal.modCombo.hideCount, 0, "I4 close() did NOT call hidePopup() when combo not expanded")
+
+    -- Re-open and test I4 ownership + unified focused textbox ESC!
+    modal = SelectionTool.openExportModal(wm)
+    modal.modCombo.expanded = true
+    sharedPopup.parentCombo = {} -- Owned by another combo -> must NOT touch hidePopup!
+    modal.modCombo.hideCount = 0
+    assertFalse(modal:closeOwnedComboPopup(), "I4 refused to close foreign-owned SharedPopup")
+    assertEq(modal.modCombo.hideCount, 0, "I4 foreign SharedPopup untouched")
+
+    -- Now combo genuinely owns SharedPopup -> textbox onOtherKey(ESC) collapses ONLY dropdown first!
+    modal.modCombo.expanded = true
+    sharedPopup.parentCombo = modal.modCombo
+    modal.authorBox:focus()
+    modal.authorBox:onOtherKey(Keyboard.KEY_ESCAPE)
+    assertFalse(modal.modCombo.expanded, "I4 focused textbox ESC collapsed owned ISComboBox popup first")
+    assertEq(modal.modCombo.hideCount, 1, "I4 hidePopup called exactly once when owned")
+    assertTrue(SelectionTool.isExportModalOpen(wm), "I4 modal stayed open after collapsing dropdown")
+
+    -- Next ESC closes modal cleanly without calling hidePopup() a second time!
+    wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertFalse(SelectionTool.isExportModalOpen(wm), "I4 second ESC closed export modal")
+    assertEq(modal.modCombo.hideCount, 1, "I4 modal:close() did NOT double-call hidePopup()")
+
+    SelectionTool.stop(wm)
+    mockIsClient = false
+    getTextManager = prevGetTM
+    getCore = prevCore
+    ISTickBox = prevTickBox
+    ISComboBox = prevComboBox
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.2 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.3 RUNTIME TESTS PASSED!")

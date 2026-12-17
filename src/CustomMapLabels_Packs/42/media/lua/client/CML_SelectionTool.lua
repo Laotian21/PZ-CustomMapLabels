@@ -11,6 +11,7 @@ local Exporter = require("CML_PackExporter")
 local PackManager = require("CML_PackManager")
 local Engine = require("CML_Engine")
 local SymbolTracker = require("CML_SymbolTracker")
+local UIUtil = require("CML_Packs_UIUtil")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -42,14 +43,22 @@ local function nowMs()
     return math.floor((os.clock and os.clock() or 0) * 1000)
 end
 
-local function getFontHeight(font)
-    if TextManager and TextManager.getFontHeight then
-        local ok, h = pcall(function() return TextManager.getFontHeight(font) end)
-        if ok and type(h) == "number" and h > 0 then
-            return h
+local getFontHeight = UIUtil.getFontHeight
+local measureTextWidth = UIUtil.measureTextWidth
+local calcButtonWidth = UIUtil.calcButtonWidth
+local truncateText = UIUtil.truncateText
+local wrapTextLines = UIUtil.wrapTextLines
+local layoutButtonRows = UIUtil.layoutButtonRows
+
+local function ensureOptionalISUI()
+    if type(require) == "function" then
+        if not ISTickBox then
+            pcall(require, "ISUI/ISTickBox")
+        end
+        if not ISComboBox then
+            pcall(require, "ISUI/ISComboBox")
         end
     end
-    return 18
 end
 
 local function safeCopyClipboard(text)
@@ -225,23 +234,122 @@ end
 
 local ExportPackWindow = nil
 
+local EXPORT_LABEL_KEYS = {
+    { key = "packId", textKey = "UI_CML_Export_Field_PackId" },
+    { key = "packNameCn", textKey = "UI_CML_Export_Field_PackNameCn" },
+    { key = "packNameEn", textKey = "UI_CML_Export_Field_PackNameEn" },
+    { key = "regionId", textKey = "UI_CML_Export_Field_RegionId" },
+    { key = "regionNameCn", textKey = "UI_CML_Export_Field_RegionNameCn" },
+    { key = "regionNameEn", textKey = "UI_CML_Export_Field_RegionNameEn" },
+    { key = "author", textKey = "UI_CML_Export_Field_Author" },
+    { key = "scope", textKey = "UI_CML_Export_Field_Scope" },
+}
+
+local function computeExportModalMetrics(sw, sh)
+    ensureOptionalISUI()
+    local font = UIFont and UIFont.Small
+    local fontH = getFontHeight(font)
+    local pad = 16
+    local rowH = math.max(26, fontH + 10)
+    local rowGap = rowH + 8
+    local btnH = math.max(28, fontH + 10)
+    local lh = fontH + 5
+
+    local maxLabelW = 0
+    for i = 1, #EXPORT_LABEL_KEYS do
+        local w = measureTextWidth(font, tr(EXPORT_LABEL_KEYS[i].textKey))
+        if w > maxLabelW then
+            maxLabelW = w
+        end
+    end
+    local labelW = math.ceil(maxLabelW) + 18
+
+    local scopeBtnW = math.max(
+        calcButtonWidth(tr("UI_CML_Export_ScopeVanilla"), 96, 28),
+        calcButtonWidth(tr("UI_CML_Export_ScopeMod"), 96, 28)
+    )
+    local minFieldW = math.max(300, scopeBtnW + 10 + 220)
+
+    local optMaxTextW = math.max(
+        measureTextWidth(font, tr("UI_CML_Export_OptShared")),
+        measureTextWidth(font, tr("UI_CML_Export_OptMinZoom"))
+    )
+    local optMinW = math.ceil(optMaxTextW) + math.max(18, fontH) + 42
+
+    local copyBtnW = calcButtonWidth(tr("UI_CML_Export_Btn_CopyJson"), 120, 22)
+    local saveBtnW = math.max(
+        calcButtonWidth(tr("UI_CML_Export_Btn_SaveLocal"), 120, 22),
+        calcButtonWidth(tr("UI_CML_Export_Btn_ConfirmOverwrite"), 120, 22)
+    )
+    local cancelBtnW = calcButtonWidth(tr("UI_CML_Btn_Cancel"), 84, 22)
+    local btnRowMinW = copyBtnW + saveBtnW + cancelBtnW + 28
+
+    local desiredW = math.max(labelW + minFieldW + pad * 2, optMinW + pad * 2, btnRowMinW + pad * 2)
+    local mw = math.min(math.max(460, sw - 40), desiredW)
+    local innerW = mw - pad * 2
+
+    -- Flow-wrap bottom action buttons so they NEVER shrink below ISButton:new() minimum text width (I1)
+    local _, btnBlockH = layoutButtonRows(
+        { { w = copyBtnW }, { w = saveBtnW }, { w = cancelBtnW, alignRight = true } },
+        pad, 0, innerW, btnH, 10, 6
+    )
+
+    local useTickBox = (ISTickBox ~= nil and type(ISTickBox.new) == "function" and type(ISTickBox.addOption) == "function")
+    local tickBoxSize = math.max(16, fontH)
+    local tickItemH = math.max(tickBoxSize, fontH)
+    local optBlockH = useTickBox and (tickItemH * 2 + 16) or (rowH * 2 + 10)
+
+    local estTitleH = math.max(24, fontH + 8)
+    local formContentH = 10 + 8 * rowGap + 4 + optBlockH + 8
+    local summaryBlockH = lh * 3 + 8
+    local statusBlockH = lh * 2 + 6
+    local footerBlockH = 10 + summaryBlockH + statusBlockH + btnBlockH + pad
+    local desiredH = estTitleH + 8 + formContentH + 6 + footerBlockH
+    local mh = math.min(math.max(360, sh - 40), desiredH)
+
+    return {
+        mw = mw,
+        mh = mh,
+        pad = pad,
+        fontH = fontH,
+        lh = lh,
+        rowH = rowH,
+        rowGap = rowGap,
+        btnH = btnH,
+        btnBlockH = btnBlockH,
+        summaryBlockH = summaryBlockH,
+        statusBlockH = statusBlockH,
+        footerBlockH = footerBlockH,
+        formContentH = formContentH,
+        labelW = labelW,
+        scopeBtnW = scopeBtnW,
+        copyBtnW = copyBtnW,
+        saveBtnW = saveBtnW,
+        cancelBtnW = cancelBtnW,
+        tickBoxSize = tickBoxSize,
+        optBlockH = optBlockH,
+    }
+end
+
 local function buildExportModalClass()
     if ExportPackWindow then
         return ExportPackWindow
     end
+    ensureOptionalISUI()
     if not ISCollapsableWindow or not ISButton or not ISTextEntryBox then
         return nil
     end
 
     ExportPackWindow = ISCollapsableWindow:derive("CML_ExportPackWindow")
 
-    function ExportPackWindow:new(x, y, width, height, mapUI, session, initialScan)
+    function ExportPackWindow:new(x, y, width, height, mapUI, session, initialScan, metrics)
         local o = ISCollapsableWindow:new(x, y, width, height)
         setmetatable(o, self)
         self.__index = self
         o.mapUI = mapUI
         o.session = session
         o.scan = initialScan
+        o.metrics = metrics or computeExportModalMetrics(width + 40, height + 40)
         o.includeShared = false
         o.applyRecommendedMinZoom = (initialScan and initialScan.exportedCount >= Exporter.DENSE_SYMBOL_THRESHOLD) or false
         o.activatedModChoices = Exporter.getActivatedModMapChoices(Engine.buildActivatedModsIndex())
@@ -268,6 +376,8 @@ local function buildExportModalClass()
         o.title = tr("UI_CML_Export_ModalTitle")
         o.resizable = false
         o.moveWithMouse = true
+        o.backgroundColor = { r = 0.08, g = 0.09, b = 0.11, a = 0.95 }
+        o.borderColor = { r = 0.45, g = 0.50, b = 0.58, a = 0.9 }
         return o
     end
 
@@ -353,51 +463,159 @@ local function buildExportModalClass()
         }, "|")
     end
 
-    function ExportPackWindow:attachEntryBox(x, y, w, h, initialVal)
+    function ExportPackWindow:closeOwnedComboPopup()
+        local combo = self.modCombo
+        if not combo or not combo.expanded then
+            return false
+        end
+        -- I4: ISComboBox.SharedPopup is global; ONLY hidePopup() if this combo owns it!
+        local ownsPopup = (combo.popup == nil) or (combo.popup.parentCombo == combo)
+        combo.expanded = false
+        if ownsPopup and type(combo.hidePopup) == "function" then
+            pcall(function() combo:hidePopup() end)
+        end
+        return ownsPopup
+    end
+
+    function ExportPackWindow:handleEscape()
+        if self:closeOwnedComboPopup() then
+            return true
+        end
+        if self.session then
+            self.session.lastEscCloseMs = nowMs()
+        end
+        self:close()
+        return true
+    end
+
+    function ExportPackWindow:attachEntryBox(parent, x, y, w, h, initialVal)
         local box = ISTextEntryBox:new(tostring(initialVal or ""), x, y, w, h)
         box:initialise()
         if box.instantiate then
             box:instantiate()
         end
         local modal = self
-        -- B2: Focused ISTextEntryBox sends ESC to onOtherKey(1), NOT ISWorldMap:onKeyRelease!
+        -- B2 + I4: Focused ISTextEntryBox sends ESC to onOtherKey(1); share unified layered ESC handler!
         box.onOtherKey = function(entrySelf, key)
             local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
             if key == escCode then
                 if entrySelf.unfocus then
                     pcall(function() entrySelf:unfocus() end)
                 end
-                if modal.session then
-                    modal.session.lastEscCloseMs = nowMs()
-                end
-                modal:close()
+                modal:handleEscape()
                 return
             end
         end
         box.onTextChange = function()
             modal:invalidateOverwriteConfirm()
         end
-        self:addChild(box)
+        parent:addChild(box)
         self.textBoxes[#self.textBoxes + 1] = box
         return box
     end
 
     function ExportPackWindow:createChildren()
         ISCollapsableWindow.createChildren(self)
+        ensureOptionalISUI()
 
-        local pad = 14
-        local y = self:titleBarHeight() + 14
-        local labelW = 145
+        local m = self.metrics or computeExportModalMetrics(self.width + 40, self.height + 40)
+        local pad = m.pad
+        local innerW = self.width - pad * 2
+        local btnH = m.btnH
+
+        -- I1: Flow-wrap bottom action buttons using true unshrunk widths so ISButton:new() never overlaps!
+        local btnSpecs = {
+            { w = m.copyBtnW },
+            { w = m.saveBtnW },
+            { w = m.cancelBtnW, alignRight = true },
+        }
+        local _, btnBlockH = layoutButtonRows(btnSpecs, pad, 0, innerW, btnH, 10, 6)
+        local btnTopY = self.height - pad - btnBlockH
+        local btnPos = layoutButtonRows(btnSpecs, pad, btnTopY, innerW, btnH, 10, 6)
+
+        -- I2: Reserve a fixed non-overlapping footer for mandatory warnings + summary + status + buttons!
+        local lh = m.lh
+        local statusBlockH = lh * 2 + 4
+        local summaryBlockH = lh * 3 + 6
+        local footerTopY = btnTopY - statusBlockH - summaryBlockH - 12
+        local formTopY = self:titleBarHeight() + 8
+        local formViewH = math.max(96, footerTopY - formTopY - 4)
+        local needsScroll = (m.formContentH > formViewH)
+        local scrollReserveW = needsScroll and 16 or 0
+
+        self.layoutPad = pad
+        self.layoutRowH = m.rowH
+        self.dividerY = footerTopY
+        self.summaryY = footerTopY + 6
+        self.statusTopY = btnTopY - statusBlockH - 4
+        self.btnRowY = btnTopY
+
+        -- Scrollable form container prevents form controls from EVER colliding with footer on short viewports (I2)
+        local formParent = self
+        local y = formTopY + 6
+        if ISPanel and type(ISPanel.new) == "function" then
+            local fp = ISPanel:new(0, formTopY, self.width, formViewH)
+            fp:initialise()
+            if fp.instantiate then
+                fp:instantiate()
+            end
+            fp.background = false
+            fp.borderColor = { r = 0, g = 0, b = 0, a = 0 }
+            fp.modalOwner = self
+            local modal = self
+            fp.prerender = function(pSelf)
+                ISPanel.prerender(pSelf)
+                if type(pSelf.setStencilRect) == "function" then
+                    pSelf:setStencilRect(0, 0, pSelf.width, pSelf.height)
+                end
+                local font = UIFont and UIFont.Small
+                local fontH = getFontHeight(font)
+                local rowH = modal.layoutRowH or math.max(26, fontH + 10)
+                local labelOffsetY = math.max(0, math.floor((rowH - fontH) / 2))
+                local labelMaxW = math.max(60, (modal.layoutLabelW or 145) - 10)
+                for i = 1, #EXPORT_LABEL_KEYS do
+                    local item = EXPORT_LABEL_KEYS[i]
+                    local ry = (item.key == "scope") and modal.scopeRowY or (modal.rowY and modal.rowY[item.key])
+                    if ry then
+                        local txt = truncateText(font, tr(item.textKey), labelMaxW)
+                        pSelf:drawText(txt, pad, ry + labelOffsetY, 0.92, 0.93, 0.96, 1, font)
+                    end
+                end
+            end
+            fp.render = function(pSelf)
+                ISPanel.render(pSelf)
+                if type(pSelf.clearStencilRect) == "function" then
+                    pSelf:clearStencilRect()
+                end
+            end
+            fp.onMouseWheel = function(pSelf, del)
+                if modal.closeOwnedComboPopup then
+                    modal:closeOwnedComboPopup()
+                end
+                if type(pSelf.getYScroll) == "function" and type(pSelf.setYScroll) == "function" then
+                    pSelf:setYScroll(pSelf:getYScroll() - del * 36)
+                end
+                return true
+            end
+            self:addChild(fp)
+            self.formScrollPanel = fp
+            formParent = fp
+            y = 6
+        end
+
+        local contentW = self.width - pad * 2 - scrollReserveW
+        local labelW = math.min(m.labelW, math.floor(contentW * 0.46))
         local fieldX = pad + labelW
-        local fieldW = self.width - fieldX - pad
-        local rowH = 24
-        local gap = 30
+        local fieldW = math.max(150, contentW - labelW)
+        local rowH = m.rowH
+        local gap = m.rowGap
         local sug = self.suggestion
 
+        self.layoutLabelW = labelW
         self.rowY = {}
         local function addRow(keyName, initialVal)
             self.rowY[keyName] = y
-            local box = self:attachEntryBox(fieldX, y, fieldW, rowH, initialVal)
+            local box = self:attachEntryBox(formParent, fieldX, y, fieldW, rowH, initialVal)
             y = y + gap
             return box
         end
@@ -410,43 +628,103 @@ local function buildExportModalClass()
         self.regionNameEnBox = addRow("regionNameEn", sug.regionNameEn)
         self.authorBox = addRow("author", "")
 
-        -- Scope toggle + Mod cycle button
+        -- Scope toggle + Native ISComboBox (wraps onto 2nd row if fieldW too tight for unshrunk scopeBtn!)
         self.scopeRowY = y
-        self.scopeBtn = ISButton:new(fieldX, y, 140, 24, "", self, self.onToggleScope)
+        local scopeW = m.scopeBtnW
+        local modCtrlX = fieldX + scopeW + 8
+        local modCtrlW = fieldW - scopeW - 8
+        local modCtrlY = y
+        if modCtrlW < 120 then
+            modCtrlX = fieldX
+            modCtrlW = fieldW
+            modCtrlY = y + rowH + 6
+        end
+
+        self.scopeBtn = ISButton:new(fieldX, y, scopeW, rowH, "", self, self.onToggleScope)
         self.scopeBtn:initialise()
-        self:addChild(self.scopeBtn)
+        formParent:addChild(self.scopeBtn)
 
-        self.modCycleBtn = ISButton:new(fieldX + 148, y, fieldW - 148, 24, "", self, self.onCycleModMap)
-        self.modCycleBtn:initialise()
-        self:addChild(self.modCycleBtn)
-        y = y + 32
+        if ISComboBox and type(ISComboBox.new) == "function" then
+            local combo = ISComboBox:new(modCtrlX, modCtrlY, modCtrlW, rowH, self, self.onModComboChanged)
+            combo:initialise()
+            if #self.activatedModChoices > 0 then
+                for i, ch in ipairs(self.activatedModChoices) do
+                    local optLabel = tostring(ch.displayName) .. " (" .. tostring(ch.id) .. ")"
+                    if type(combo.addOptionWithData) == "function" then
+                        combo:addOptionWithData(optLabel, i)
+                    elseif type(combo.addOption) == "function" then
+                        combo:addOption(optLabel)
+                    end
+                end
+                if type(combo.setSelected) == "function" then
+                    combo:setSelected(self.selectedModIdx)
+                end
+            else
+                if type(combo.addOption) == "function" then
+                    combo:addOption(tr("UI_CML_Export_NoActiveModMaps"))
+                end
+            end
+            formParent:addChild(combo)
+            self.modCombo = combo
+        else
+            self.modCycleBtn = ISButton:new(modCtrlX, modCtrlY, modCtrlW, rowH, "", self, self.onCycleModMap)
+            self.modCycleBtn:initialise()
+            formParent:addChild(self.modCycleBtn)
+        end
+        y = modCtrlY + gap + 4
 
-        -- Option toggles: Include Shared (default OFF, I3) + Recommended minZoom
-        local halfW = math.floor((self.width - pad * 2 - 10) / 2)
-        self.sharedBtn = ISButton:new(pad, y, halfW, 24, "", self, self.onToggleIncludeShared)
-        self.sharedBtn:initialise()
-        self:addChild(self.sharedBtn)
+        -- Option toggles: Native 2-row ISTickBox (fallback to 2 stacked full-width buttons)
+        if ISTickBox and type(ISTickBox.new) == "function" and type(ISTickBox.addOption) == "function" then
+            local tb = ISTickBox:new(pad, y, contentW, m.tickBoxSize, "", self, self.onOptionTickChanged)
+            tb:initialise()
+            tb.background = false
+            tb.borderColor = { r = 0.72, g = 0.76, b = 0.82, a = 0.85 }
+            tb.choicesColor = { r = 0.92, g = 0.93, b = 0.95, a = 1.0 }
+            tb:addOption(tr("UI_CML_Export_OptShared"), "shared")
+            tb:addOption(tr("UI_CML_Export_OptMinZoom"), "minZoom")
+            tb:setSelected(1, self.includeShared == true)
+            tb:setSelected(2, self.applyRecommendedMinZoom == true)
+            formParent:addChild(tb)
+            self.optionTickBox = tb
+            local tbH = (tb.getHeight and tb:getHeight()) or tb.height or m.optBlockH
+            y = y + tbH + 10
+        else
+            self.sharedBtn = ISButton:new(pad, y, contentW, rowH, "", self, self.onToggleIncludeShared)
+            self.sharedBtn:initialise()
+            formParent:addChild(self.sharedBtn)
+            y = y + rowH + 6
 
-        self.minZoomBtn = ISButton:new(pad + halfW + 10, y, halfW, 24, "", self, self.onToggleMinZoom)
-        self.minZoomBtn:initialise()
-        self:addChild(self.minZoomBtn)
-        y = y + 34
+            self.minZoomBtn = ISButton:new(pad, y, contentW, rowH, "", self, self.onToggleMinZoom)
+            self.minZoomBtn:initialise()
+            formParent:addChild(self.minZoomBtn)
+            y = y + rowH + 10
+        end
 
-        self.summaryY = y
+        if self.formScrollPanel then
+            self.formContentActualH = y
+            if y > formViewH then
+                if type(self.formScrollPanel.addScrollBars) == "function" then
+                    pcall(function() self.formScrollPanel:addScrollBars() end)
+                end
+                if type(self.formScrollPanel.setScrollChildren) == "function" then
+                    pcall(function() self.formScrollPanel:setScrollChildren(true) end)
+                end
+                if type(self.formScrollPanel.setScrollHeight) == "function" then
+                    pcall(function() self.formScrollPanel:setScrollHeight(y) end)
+                end
+            end
+        end
 
-        -- Bottom action buttons
-        local btnH = 28
-        local yBtn = self.height - btnH - 12
-
-        self.copyJsonBtn = ISButton:new(pad, yBtn, 160, btnH, tr("UI_CML_Export_Btn_CopyJson"), self, self.onCopyJson)
+        -- Bottom action buttons placed by flow-wrap layout
+        self.copyJsonBtn = ISButton:new(btnPos[1].x, btnPos[1].y, btnPos[1].w, btnPos[1].h, tr("UI_CML_Export_Btn_CopyJson"), self, self.onCopyJson)
         self.copyJsonBtn:initialise()
         self:addChild(self.copyJsonBtn)
 
-        self.saveLocalBtn = ISButton:new(pad + 170, yBtn, 180, btnH, tr("UI_CML_Export_Btn_SaveLocal"), self, self.onSaveLocal)
+        self.saveLocalBtn = ISButton:new(btnPos[2].x, btnPos[2].y, btnPos[2].w, btnPos[2].h, tr("UI_CML_Export_Btn_SaveLocal"), self, self.onSaveLocal)
         self.saveLocalBtn:initialise()
         self:addChild(self.saveLocalBtn)
 
-        self.cancelBtn = ISButton:new(self.width - pad - 100, yBtn, 100, btnH, tr("UI_CML_Btn_Cancel"), self, self.close)
+        self.cancelBtn = ISButton:new(btnPos[3].x, btnPos[3].y, btnPos[3].w, btnPos[3].h, tr("UI_CML_Btn_Cancel"), self, self.close)
         self.cancelBtn:initialise()
         self:addChild(self.cancelBtn)
 
@@ -457,6 +735,19 @@ local function buildExportModalClass()
         if self.scopeBtn then
             local scopeLabel = (self.scopeType == "mod") and tr("UI_CML_Export_ScopeMod") or tr("UI_CML_Export_ScopeVanilla")
             self.scopeBtn:setTitle(scopeLabel)
+        end
+        if self.modCombo then
+            local enabled = (self.scopeType == "mod" and #self.activatedModChoices > 0)
+            if type(self.modCombo.setEnabled) == "function" then
+                self.modCombo:setEnabled(enabled)
+            else
+                self.modCombo.disabled = not enabled
+            end
+            if enabled and type(self.modCombo.setSelected) == "function" then
+                self.modCombo:setSelected(self.selectedModIdx)
+            elseif not enabled then
+                self:closeOwnedComboPopup()
+            end
         end
         if self.modCycleBtn then
             if self.scopeType == "mod" then
@@ -473,6 +764,10 @@ local function buildExportModalClass()
                 self.modCycleBtn:setEnable(false)
             end
         end
+        if self.optionTickBox and type(self.optionTickBox.setSelected) == "function" then
+            self.optionTickBox:setSelected(1, self.includeShared == true)
+            self.optionTickBox:setSelected(2, self.applyRecommendedMinZoom == true)
+        end
         if self.sharedBtn then
             local mark = self.includeShared and "[x] " or "[ ] "
             self.sharedBtn:setTitle(mark .. tr("UI_CML_Export_OptShared"))
@@ -487,6 +782,26 @@ local function buildExportModalClass()
             and self.scan.exportedCount > 0
         if self.copyJsonBtn then self.copyJsonBtn:setEnable(canExport) end
         if self.saveLocalBtn then self.saveLocalBtn:setEnable(canExport) end
+    end
+
+    function ExportPackWindow:onModComboChanged(combo)
+        if not combo or #self.activatedModChoices == 0 then
+            return
+        end
+        local idx = (type(combo.getSelected) == "function" and combo:getSelected()) or combo.selected or 1
+        if idx >= 1 and idx <= #self.activatedModChoices then
+            self.selectedModIdx = idx
+            self:invalidateOverwriteConfirm()
+            self:syncToggleTitles()
+        end
+    end
+
+    function ExportPackWindow:onOptionTickChanged(index, selected)
+        if index == 1 then
+            self:onToggleIncludeShared(selected == true)
+        elseif index == 2 then
+            self:onToggleMinZoom(selected == true)
+        end
     end
 
     function ExportPackWindow:onToggleScope()
@@ -513,8 +828,13 @@ local function buildExportModalClass()
         self:syncToggleTitles()
     end
 
-    function ExportPackWindow:onToggleIncludeShared()
-        local nextShared = not self.includeShared
+    function ExportPackWindow:onToggleIncludeShared(explicitVal)
+        local nextShared
+        if type(explicitVal) == "boolean" then
+            nextShared = explicitVal
+        else
+            nextShared = not self.includeShared
+        end
         self.includeShared = nextShared
         self:invalidateOverwriteConfirm()
 
@@ -584,8 +904,12 @@ local function buildExportModalClass()
         return true
     end
 
-    function ExportPackWindow:onToggleMinZoom()
-        self.applyRecommendedMinZoom = not self.applyRecommendedMinZoom
+    function ExportPackWindow:onToggleMinZoom(explicitVal)
+        if type(explicitVal) == "boolean" then
+            self.applyRecommendedMinZoom = explicitVal
+        else
+            self.applyRecommendedMinZoom = not self.applyRecommendedMinZoom
+        end
         self:invalidateOverwriteConfirm()
         self:syncToggleTitles()
     end
@@ -712,71 +1036,79 @@ local function buildExportModalClass()
 
     function ExportPackWindow:render()
         ISCollapsableWindow.render(self)
-        local pad = 14
-        local lh = getFontHeight(UIFont.Small) + 4
+        local pad = self.layoutPad or 16
+        local font = UIFont and UIFont.Small
+        local fontH = getFontHeight(font)
+        local lh = fontH + 5
+        local innerW = self.width - pad * 2
 
-        local labels = {
-            { key = "packId", text = tr("UI_CML_Export_Field_PackId") },
-            { key = "packNameCn", text = tr("UI_CML_Export_Field_PackNameCn") },
-            { key = "packNameEn", text = tr("UI_CML_Export_Field_PackNameEn") },
-            { key = "regionId", text = tr("UI_CML_Export_Field_RegionId") },
-            { key = "regionNameCn", text = tr("UI_CML_Export_Field_RegionNameCn") },
-            { key = "regionNameEn", text = tr("UI_CML_Export_Field_RegionNameEn") },
-            { key = "author", text = tr("UI_CML_Export_Field_Author") },
-        }
-        for _, row in ipairs(labels) do
-            local ry = self.rowY and self.rowY[row.key]
-            if ry then
-                self:drawText(row.text, pad, ry + 3, 0.9, 0.9, 0.9, 1, UIFont.Small)
+        -- Fallback label rendering when formScrollPanel is unavailable (minimal mock)
+        if not self.formScrollPanel then
+            local rowH = self.layoutRowH or math.max(26, fontH + 10)
+            local labelOffsetY = math.max(0, math.floor((rowH - fontH) / 2))
+            local labelMaxW = math.max(60, (self.layoutLabelW or 145) - 10)
+            for i = 1, #EXPORT_LABEL_KEYS do
+                local item = EXPORT_LABEL_KEYS[i]
+                local ry = (item.key == "scope") and self.scopeRowY or (self.rowY and self.rowY[item.key])
+                if ry then
+                    local txt = truncateText(font, tr(item.textKey), labelMaxW)
+                    self:drawText(txt, pad, ry + labelOffsetY, 0.92, 0.93, 0.96, 1, font)
+                end
             end
         end
-        if self.scopeRowY then
-            self:drawText(tr("UI_CML_Export_Field_Scope"), pad, self.scopeRowY + 3, 0.9, 0.9, 0.9, 1, UIFont.Small)
+
+        if self.dividerY and self.drawRect then
+            self:drawRect(pad, self.dividerY, innerW, 1, 0.45, 0.55, 0.62, 0.72)
         end
 
-        local y = self.summaryY or 310
+        local statusTopY = self.statusTopY or ((self.btnRowY or (self.height - 44)) - lh * 2 - 6)
+        local y = self.summaryY or ((self.dividerY or 300) + 6)
+        local function drawLine(text, r, g, b, maxLines)
+            local lines = wrapTextLines(font, text, innerW, maxLines or 1)
+            for li = 1, #lines do
+                if y + fontH > statusTopY then
+                    return
+                end
+                self:drawText(lines[li], pad, y, r, g, b, 1, font)
+                y = y + lh
+            end
+        end
+
+        -- I2: Prioritize critical warnings (incomplete scan / 2000-symbol truncation) FIRST so they can NEVER be clipped!
         local sc = self.scan
         if sc then
-            local line1 = tr("UI_CML_Export_SummaryCounts", sc.textCount, sc.textureCount, sc.exportedCount)
-            self:drawText(line1, pad, y, 0.78, 0.96, 0.82, 1, UIFont.Small)
-            y = y + lh
             if not sc.ok or not sc.complete then
-                self:drawText(
-                    tr("UI_CML_Export_ErrIncomplete", tostring(sc.readErrorCount or 1)),
-                    pad, y, 1.0, 0.4, 0.4, 1, UIFont.Small
-                )
-                y = y + lh
+                drawLine(tr("UI_CML_Export_ErrIncomplete", tostring(sc.readErrorCount or 1)), 1.0, 0.42, 0.42, 2)
             end
             if sc.truncated then
-                self:drawText(
-                    tr("UI_CML_Export_TruncatedWarn", sc.matchedTotal, sc.exportedCount),
-                    pad, y, 1.0, 0.78, 0.25, 1, UIFont.Small
-                )
-                y = y + lh
+                drawLine(tr("UI_CML_Export_TruncatedWarn", sc.matchedTotal, sc.exportedCount), 1.0, 0.78, 0.25, 2)
             end
+            drawLine(tr("UI_CML_Export_SummaryCounts", sc.textCount, sc.textureCount, sc.exportedCount), 0.78, 0.96, 0.82, 1)
             local customCount = self.iconAnalysis and #(self.iconAnalysis.customIcons or {}) or 0
             if customCount > 0 then
                 local attrCount = #(self.iconAnalysis.requiredIconMods or {})
                 local unattrCount = #(self.iconAnalysis.unattributedIcons or {})
-                self:drawText(
-                    tr("UI_CML_Export_CustomIconsInfo", customCount, attrCount, unattrCount),
-                    pad, y, 1.0, 0.85, 0.45, 1, UIFont.Small
-                )
-                y = y + lh
+                drawLine(tr("UI_CML_Export_CustomIconsInfo", customCount, attrCount, unattrCount), 1.0, 0.85, 0.45, 1)
             end
         end
 
         if self.statusMsg and self.statusMsg ~= "" then
             local r, g, b = 0.75, 0.95, 0.78
             if self.statusIsError then
-                r, g, b = 1.0, 0.42, 0.42
+                r, g, b = 1.0, 0.45, 0.45
             end
-            self:drawText(self.statusMsg, pad, self.height - 62, r, g, b, 1, UIFont.Small)
+            local sLines = wrapTextLines(font, self.statusMsg, innerW, 2)
+            local sy = statusTopY + 2
+            for li = 1, #sLines do
+                self:drawText(sLines[li], pad, sy, r, g, b, 1, font)
+                sy = sy + lh
+            end
         end
     end
 
     function ExportPackWindow:close()
         self:unfocusAllTextBoxes()
+        self:closeOwnedComboPopup()
         if self.session and self.session.exportModal == self then
             self.session.exportModal = nil
         end
@@ -795,6 +1127,65 @@ end
 
 local SelectionToolbar = nil
 
+local TOOLBAR_BTN_DEFS = {
+    { field = "rectBtn", key = "UI_CML_Sel_ModeRect", activePrefix = true, minW = 62 },
+    { field = "penBtn", key = "UI_CML_Sel_ModePen", activePrefix = true, minW = 62 },
+    { field = "panBtn", key = "UI_CML_Sel_ModePan", activePrefix = true, minW = 62 },
+    { field = "closePolyBtn", key = "UI_CML_Sel_ClosePoly", activePrefix = false, minW = 64 },
+    { field = "undoBtn", key = "UI_CML_Sel_Undo", activePrefix = false, minW = 54 },
+    { field = "clearBtn", key = "UI_CML_Sel_Clear", activePrefix = false, minW = 54 },
+    { field = "exportBtn", key = "UI_CML_Sel_Export", activePrefix = false, minW = 74 },
+    { field = "exitBtn", key = "UI_CML_Sel_Exit", activePrefix = false, minW = 54 },
+}
+
+local function computeToolbarMetrics(mapWidth)
+    local font = UIFont and UIFont.Small
+    local fontH = getFontHeight(font)
+    local padX = 10
+    local padY = 8
+    local btnGapX = 6
+    local btnGapY = 6
+    local btnH = math.max(26, fontH + 10)
+    local specs = {}
+    local singleRowNeedW = 0
+    for i = 1, #TOOLBAR_BTN_DEFS do
+        local def = TOOLBAR_BTN_DEFS[i]
+        local sample = (def.activePrefix and "* " or "") .. tr(def.key)
+        local w = calcButtonWidth(sample, def.minW, 18)
+        specs[i] = { w = w }
+        singleRowNeedW = singleRowNeedW + w + ((i > 1) and btnGapX or 0)
+    end
+
+    local maxAllowedW = math.max(360, (mapWidth or 1280) - 24)
+    local rawTotalW = padX * 2 + singleRowNeedW
+    local totalW = math.min(maxAllowedW, rawTotalW)
+    local availW = totalW - padX * 2
+
+    -- I1: Flow-wrap toolbar buttons onto multiple rows instead of shrinking below ISButton minimum width!
+    local placements, btnBlockH = layoutButtonRows(specs, padX, padY, availW, btnH, btnGapX, btnGapY)
+    -- Tighten totalW to actual max row right edge if wrapped
+    local maxRight = 0
+    for i = 1, #placements do
+        local r = placements[i].x + placements[i].w
+        if r > maxRight then
+            maxRight = r
+        end
+    end
+    totalW = math.min(maxAllowedW, math.max(math.min(maxAllowedW, 420), maxRight + padX))
+
+    local statusY = padY + btnBlockH + 7
+    local totalH = statusY + fontH + padY
+    return {
+        w = totalW,
+        h = totalH,
+        padX = padX,
+        padY = padY,
+        btnH = btnH,
+        statusY = statusY,
+        placements = placements,
+    }
+end
+
 local function buildToolbarClass()
     if SelectionToolbar then
         return SelectionToolbar
@@ -805,38 +1196,37 @@ local function buildToolbarClass()
 
     SelectionToolbar = ISPanel:derive("CML_SelectionToolbar")
 
-    function SelectionToolbar:new(x, y, width, height, mapUI, session)
+    function SelectionToolbar:new(x, y, width, height, mapUI, session, metrics)
         local o = ISPanel:new(x, y, width, height)
         setmetatable(o, self)
         self.__index = self
         o.mapUI = mapUI
         o.session = session
-        o.backgroundColor = { r = 0.08, g = 0.1, b = 0.12, a = 0.9 }
-        o.borderColor = { r = 0.35, g = 0.75, b = 0.85, a = 0.9 }
+        o.metrics = metrics or computeToolbarMetrics(mapUI and mapUI.width or 1280)
+        o.backgroundColor = { r = 0.08, g = 0.1, b = 0.13, a = 0.94 }
+        o.borderColor = { r = 0.38, g = 0.75, b = 0.86, a = 0.92 }
         return o
     end
 
     function SelectionToolbar:createChildren()
         ISPanel.createChildren(self)
-        local x = 8
-        local y = 6
-        local h = 24
-        local function addBtn(w, title, fn)
-            local b = ISButton:new(x, y, w, h, title, self, fn)
+        local m = self.metrics or computeToolbarMetrics(self.mapUI and self.mapUI.width or 1280)
+        local function addBtn(idx, title, fn)
+            local p = m.placements[idx] or { x = 10, y = 8, w = 68, h = m.btnH }
+            local b = ISButton:new(p.x, p.y, p.w, p.h, title, self, fn)
             b:initialise()
             self:addChild(b)
-            x = x + w + 5
             return b
         end
 
-        self.rectBtn = addBtn(72, tr("UI_CML_Sel_ModeRect"), function(t) SelectionTool.setMode(t.mapUI, "rect") end)
-        self.penBtn = addBtn(72, tr("UI_CML_Sel_ModePen"), function(t) SelectionTool.setMode(t.mapUI, "pen") end)
-        self.panBtn = addBtn(72, tr("UI_CML_Sel_ModePan"), function(t) SelectionTool.setMode(t.mapUI, "pan") end)
-        self.closePolyBtn = addBtn(78, tr("UI_CML_Sel_ClosePoly"), function(t) SelectionTool.finalizePenPolygon(t.mapUI) end)
-        self.undoBtn = addBtn(62, tr("UI_CML_Sel_Undo"), function(t) SelectionTool.undo(t.mapUI) end)
-        self.clearBtn = addBtn(62, tr("UI_CML_Sel_Clear"), function(t) SelectionTool.clear(t.mapUI) end)
-        self.exportBtn = addBtn(86, tr("UI_CML_Sel_Export"), function(t) SelectionTool.openExportModal(t.mapUI) end)
-        self.exitBtn = addBtn(62, tr("UI_CML_Sel_Exit"), function(t) SelectionTool.stop(t.mapUI) end)
+        self.rectBtn = addBtn(1, tr("UI_CML_Sel_ModeRect"), function(t) SelectionTool.setMode(t.mapUI, "rect") end)
+        self.penBtn = addBtn(2, tr("UI_CML_Sel_ModePen"), function(t) SelectionTool.setMode(t.mapUI, "pen") end)
+        self.panBtn = addBtn(3, tr("UI_CML_Sel_ModePan"), function(t) SelectionTool.setMode(t.mapUI, "pan") end)
+        self.closePolyBtn = addBtn(4, tr("UI_CML_Sel_ClosePoly"), function(t) SelectionTool.finalizePenPolygon(t.mapUI) end)
+        self.undoBtn = addBtn(5, tr("UI_CML_Sel_Undo"), function(t) SelectionTool.undo(t.mapUI) end)
+        self.clearBtn = addBtn(6, tr("UI_CML_Sel_Clear"), function(t) SelectionTool.clear(t.mapUI) end)
+        self.exportBtn = addBtn(7, tr("UI_CML_Sel_Export"), function(t) SelectionTool.openExportModal(t.mapUI) end)
+        self.exitBtn = addBtn(8, tr("UI_CML_Sel_Exit"), function(t) SelectionTool.stop(t.mapUI) end)
 
         self:syncButtons()
     end
@@ -872,11 +1262,15 @@ local function buildToolbarClass()
         else
             hint = tr("UI_CML_Sel_StatusBar", tCnt, iCnt, cCnt)
         end
-        local r, g, b = 0.85, 0.92, 0.96
+        local r, g, b = 0.88, 0.93, 0.97
         if s.statusIsError then
             r, g, b = 1.0, 0.45, 0.45
         end
-        self:drawText(hint, 10, 34, r, g, b, 1, UIFont.Small)
+        local font = UIFont and UIFont.Small
+        local padX = (self.metrics and self.metrics.padX) or 10
+        local statusY = (self.metrics and self.metrics.statusY) or 36
+        local safeText = truncateText(font, hint, self.width - padX * 2)
+        self:drawText(safeText, padX, statusY, r, g, b, 1, font)
     end
 
     return SelectionToolbar
@@ -921,9 +1315,12 @@ function SelectionTool.start(mapUI)
     if mapUI._cmlPackManagerWin and mapUI._cmlPackManagerWin:isVisible() then
         mapUI._cmlPackManagerWin:close()
     end
-    -- Clear any stale quick-pin click rects immediately (I2)
+    -- Clear any stale quick-pin click rects & hover state immediately (I2, I3)
     mapUI._cmlQuickPinRects = {}
     mapUI._cmlMouseOverPin = nil
+    mapUI._cmlExpandedPinKey = nil
+    mapUI._cmlExpandedPinRect = nil
+    mapUI._cmlExpandedPinAnchor = nil
 
     local s = ensureSession(mapUI)
     s.active = true
@@ -934,11 +1331,10 @@ function SelectionTool.start(mapUI)
 
     local TbCls = buildToolbarClass()
     if TbCls and not s.toolbar then
-        local w = 610
-        local h = 56
-        local x = math.max(12, math.floor(((mapUI.width or 1280) - w) / 2))
+        local metrics = computeToolbarMetrics(mapUI.width or 1280)
+        local x = math.max(12, math.floor(((mapUI.width or 1280) - metrics.w) / 2))
         local y = 12
-        local tb = TbCls:new(x, y, w, h, mapUI, s)
+        local tb = TbCls:new(x, y, metrics.w, metrics.h, mapUI, s, metrics)
         tb:initialise()
         mapUI:addChild(tb)
         s.toolbar = tb
@@ -1055,11 +1451,12 @@ function SelectionTool.openExportModal(mapUI)
     end
     local sw = (getCore and getCore():getScreenWidth()) or (mapUI.width or 1280)
     local sh = (getCore and getCore():getScreenHeight()) or (mapUI.height or 720)
-    local mw = math.min(580, sw - 60)
-    local mh = math.min(460, sh - 60)
-    local mx = math.floor((sw - mw) / 2)
-    local my = math.floor((sh - mh) / 2)
-    local modal = ModalCls:new(mx, my, mw, mh, mapUI, s, freshScan)
+    local metrics = computeExportModalMetrics(sw, sh)
+    local mw = metrics.mw
+    local mh = metrics.mh
+    local mx = math.max(12, math.floor((sw - mw) / 2))
+    local my = math.max(12, math.floor((sh - mh) / 2))
+    local modal = ModalCls:new(mx, my, mw, mh, mapUI, s, freshScan, metrics)
     modal:initialise()
     modal:addToUIManager()
     if modal.bringToTop then
@@ -1487,8 +1884,7 @@ function SelectionTool.onKeyRelease(mapUI, key)
 
     if SelectionTool.isExportModalOpen(mapUI) then
         if key == escCode then
-            s.lastEscCloseMs = nowMs()
-            s.exportModal:close()
+            s.exportModal:handleEscape()
         end
         return true -- Block ALL map hotkeys (C/S/ESC) while ExportPackWindow is open!
     end

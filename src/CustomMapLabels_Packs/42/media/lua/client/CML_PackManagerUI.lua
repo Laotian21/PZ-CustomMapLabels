@@ -5,14 +5,16 @@ local Options = require("CML_Options")
 local PacksOptions = require("CML_Packs_Options")
 local PackManager = require("CML_PackManager")
 local Engine = require("CML_Engine")
+local UIUtil = require("CML_Packs_UIUtil")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
 
 local PackManagerUI = CML.PackManagerUI or {}
 
-PackManagerUI.QUICK_PIN_MIN_ZOOM = 8.0
-PackManagerUI.QUICK_PIN_MAX_ZOOM = 16.5
+PackManagerUI.QUICK_PIN_MIN_ZOOM = 8.5
+PackManagerUI.QUICK_PIN_EXPAND_ZOOM = 12.0
+PackManagerUI.QUICK_PIN_MAX_ZOOM = 17.0
 
 local function tr(key, ...)
     if type(getText) == "function" then
@@ -69,29 +71,12 @@ local function safeReadClipboard()
     return nil
 end
 
-local function measureTextWidth(font, text)
-    if getTextManager then
-        local ok, w = pcall(function()
-            return getTextManager():MeasureStringX(font or UIFont.Small, text or "")
-        end)
-        if ok and type(w) == "number" then
-            return w
-        end
-    end
-    return #(text or "") * 7
-end
-
-local function getFontHeight(font)
-    if getTextManager then
-        local ok, h = pcall(function()
-            return getTextManager():getFontHeight(font or UIFont.Small)
-        end)
-        if ok and type(h) == "number" then
-            return h
-        end
-    end
-    return 16
-end
+local measureTextWidth = UIUtil.measureTextWidth
+local getFontHeight = UIUtil.getFontHeight
+local calcButtonWidth = UIUtil.calcButtonWidth
+local truncateText = UIUtil.truncateText
+local wrapTextLines = UIUtil.wrapTextLines
+local layoutButtonRows = UIUtil.layoutButtonRows
 
 local function ensureBaseISUI()
     if not ISCollapsableWindow and type(require) == "function" then
@@ -124,41 +109,11 @@ local function buildImportPreviewClass()
 
     function ImportPreviewWindow:createChildren()
         ISCollapsableWindow.createChildren(self)
-        local pad = 12
-        local btnH = 26
-        local btnW = 135
-        local yBtn = self.height - pad - btnH
-
-        self.confirmBtn = ISButton:new(
-            self.width - pad - btnW * 2 - 10,
-            yBtn,
-            btnW,
-            btnH,
-            tr("UI_CML_Import_Confirm"),
-            self,
-            self.onConfirmImport
-        )
-        self.confirmBtn:initialise()
-        self:addChild(self.confirmBtn)
-
-        self.cancelBtn = ISButton:new(
-            self.width - pad - btnW,
-            yBtn,
-            btnW,
-            btnH,
-            tr("UI_CML_Btn_Cancel"),
-            self,
-            self.close
-        )
-        self.cancelBtn:initialise()
-        self:addChild(self.cancelBtn)
-
-        local canImport = self.preview.ok
-            and (not self.preview.overBudget)
-            and (self.preview.conflictType ~= "api_conflict")
-        if self.confirmBtn.setEnable then
-            self.confirmBtn:setEnable(canImport)
-        end
+        local pad = 14
+        local fontH = getFontHeight(UIFont and UIFont.Small)
+        local btnH = math.max(28, fontH + 10)
+        local innerW = self.width - pad * 2
+        self.layoutPad = pad
 
         -- Optional Copy Workshop URL button when missing icon mods carry Workshop IDs
         local firstUrl = nil
@@ -170,17 +125,55 @@ local function buildImportPreviewClass()
                 end
             end
         end
+
+        -- B2: Make overwrite action unmistakable on the button itself!
+        local isOverwrite = (self.preview and self.preview.conflictType == "overwrite_file")
+        local confirmTitle = isOverwrite and tr("UI_CML_Import_ConfirmOverwrite") or tr("UI_CML_Import_Confirm")
+        local confirmW = math.max(
+            calcButtonWidth(tr("UI_CML_Import_Confirm"), 104, 22),
+            calcButtonWidth(tr("UI_CML_Import_ConfirmOverwrite"), 104, 22)
+        )
+        local cancelW = calcButtonWidth(tr("UI_CML_Btn_Cancel"), 84, 22)
+        local copyW = firstUrl and calcButtonWidth(tr("UI_CML_Btn_CopyWorkshop"), 120, 22) or 0
+
+        -- I1: Flow-wrap bottom buttons with true unshrunk widths so ISButton:new() never causes overlaps
+        local specs = {}
+        local idxCopy, idxConfirm, idxCancel
         if firstUrl then
+            specs[#specs + 1] = { w = copyW }
+            idxCopy = #specs
+        end
+        specs[#specs + 1] = { w = confirmW }
+        idxConfirm = #specs
+        specs[#specs + 1] = { w = cancelW, alignRight = true }
+        idxCancel = #specs
+
+        local _, btnBlockH = layoutButtonRows(specs, pad, 0, innerW, btnH, 10, 6)
+        local yBtnTop = self.height - pad - btnBlockH
+        local pos = layoutButtonRows(specs, pad, yBtnTop, innerW, btnH, 10, 6)
+        self.btnRowY = yBtnTop
+
+        local cp = pos[idxConfirm]
+        self.confirmBtn = ISButton:new(cp.x, cp.y, cp.w, cp.h, confirmTitle, self, self.onConfirmImport)
+        self.confirmBtn:initialise()
+        self:addChild(self.confirmBtn)
+
+        local xcp = pos[idxCancel]
+        self.cancelBtn = ISButton:new(xcp.x, xcp.y, xcp.w, xcp.h, tr("UI_CML_Btn_Cancel"), self, self.close)
+        self.cancelBtn:initialise()
+        self:addChild(self.cancelBtn)
+
+        local canImport = self.preview.ok
+            and (not self.preview.overBudget)
+            and (self.preview.conflictType ~= "api_conflict")
+        if self.confirmBtn.setEnable then
+            self.confirmBtn:setEnable(canImport)
+        end
+
+        if firstUrl and idxCopy then
             self.firstWorkshopUrl = firstUrl
-            self.copyUrlBtn = ISButton:new(
-                pad,
-                yBtn,
-                165,
-                btnH,
-                tr("UI_CML_Btn_CopyWorkshop"),
-                self,
-                self.onCopyFirstWorkshopUrl
-            )
+            local up = pos[idxCopy]
+            self.copyUrlBtn = ISButton:new(up.x, up.y, up.w, up.h, tr("UI_CML_Btn_CopyWorkshop"), self, self.onCopyFirstWorkshopUrl)
             self.copyUrlBtn:initialise()
             self:addChild(self.copyUrlBtn)
         end
@@ -221,49 +214,82 @@ local function buildImportPreviewClass()
 
     function ImportPreviewWindow:render()
         ISCollapsableWindow.render(self)
-        local pad = 14
-        local y = self:titleBarHeight() + 10
-        local lh = getFontHeight(UIFont.Small) + 4
+        local pad = self.layoutPad or 14
+        local fontS = UIFont and UIFont.Small
+        local fontM = UIFont and UIFont.Medium
+        local fontH = getFontHeight(fontS)
+        local medH = getFontHeight(fontM)
+        local lh = fontH + 5
+        local innerW = self.width - pad * 2
+        local y = self:titleBarHeight() + 12
+        local statusTopY = (self.btnRowY or (self.height - 44)) - lh * 2 - 6
         local p = self.preview
 
+        local function drawWrapped(text, r, g, b, font, maxLines, indent)
+            local xOff = indent or 0
+            local f = font or fontS
+            local step = (f == fontM) and (medH + 5) or lh
+            local lines = wrapTextLines(f, text, innerW - xOff, maxLines or 2)
+            for i = 1, #lines do
+                if y + fontH > statusTopY then
+                    return
+                end
+                self:drawText(lines[i], pad + xOff, y, r, g, b, 1, f)
+                y = y + step
+            end
+        end
+
         if not p or not p.ok then
-            self:drawText(tr("UI_CML_Import_Invalid"), pad, y, 1, 0.35, 0.35, 1, UIFont.Medium)
-            y = y + lh + 6
-            self:drawText(tostring(p and p.err or "unknown error"), pad, y, 0.95, 0.75, 0.75, 1, UIFont.Small)
+            drawWrapped(tr("UI_CML_Import_Invalid"), 1, 0.35, 0.35, fontM, 2)
+            y = y + 4
+            drawWrapped(tostring(p and p.err or "unknown error"), 0.95, 0.75, 0.75, fontS, 3)
             return
         end
 
         local displayName = PackManagerUI.resolveLocalizedName(p.name)
-        self:drawText(displayName .. " (" .. tostring(p.packId) .. ")", pad, y, 1, 1, 1, 1, UIFont.Medium)
-        y = y + lh + 4
+        local titleLine = truncateText(fontM, displayName .. " (" .. tostring(p.packId) .. ")", innerW)
+        self:drawText(titleLine, pad, y, 1, 1, 1, 1, fontM)
+        y = y + medH + 6
 
-        local metaLine = tr("UI_CML_Import_Meta", tostring(p.author ~= "" and p.author or "-"), tostring(p.version))
-        self:drawText(metaLine, pad, y, 0.85, 0.85, 0.85, 1, UIFont.Small)
-        y = y + lh
-
-        local countLine = tr("UI_CML_Import_Counts", p.regionCount, p.textCount, p.textureCount, p.symbolCount)
-        self:drawText(countLine, pad, y, 0.85, 0.95, 0.85, 1, UIFont.Small)
-        y = y + lh + 4
-
-        self:drawText(tr("UI_CML_Import_DefaultOffHint"), pad, y, 0.7, 0.85, 1.0, 1, UIFont.Small)
-        y = y + lh + 4
+        -- B2: Draw critical conflict/overwrite/over-budget banners FIRST so they can NEVER be clipped off
+        -- under large fonts or long pack/author names!
+        local function drawBanner(text, br, bg, bb, trR, trG, trB)
+            local lines = wrapTextLines(fontS, text, innerW - 14, 2)
+            local boxH = #lines * lh + 8
+            if self.drawRect then
+                self:drawRect(pad, y, innerW, boxH, 0.28, br, bg, bb)
+                self:drawRectBorder(pad, y, innerW, boxH, 0.85, br, bg, bb)
+            end
+            local ty = y + 4
+            for i = 1, #lines do
+                self:drawText(lines[i], pad + 7, ty, trR, trG, trB, 1, fontS)
+                ty = ty + lh
+            end
+            y = y + boxH + 6
+        end
 
         if p.conflictType == "overwrite_file" then
-            self:drawText(tr("UI_CML_Import_OverwriteWarn", tostring(p.existingFilename)), pad, y, 1.0, 0.8, 0.25, 1, UIFont.Small)
-            y = y + lh + 2
+            drawBanner(tr("UI_CML_Import_OverwriteWarn", tostring(p.existingFilename)), 0.95, 0.68, 0.15, 1.0, 0.86, 0.35)
         elseif p.conflictType == "api_conflict" then
-            self:drawText(tr("UI_CML_Import_ApiConflict"), pad, y, 1.0, 0.35, 0.35, 1, UIFont.Small)
-            y = y + lh + 2
+            drawBanner(tr("UI_CML_Import_ApiConflict"), 0.95, 0.25, 0.25, 1.0, 0.45, 0.45)
         end
 
         if p.overBudget then
-            self:drawText(tr("UI_CML_Import_OverBudget"), pad, y, 1.0, 0.35, 0.35, 1, UIFont.Small)
-            y = y + lh + 2
+            drawBanner(tr("UI_CML_Import_OverBudget"), 0.95, 0.25, 0.25, 1.0, 0.45, 0.45)
         end
 
+        -- Secondary details fill remaining space cleanly
+        local metaLine = tr("UI_CML_Import_Meta", tostring(p.author ~= "" and p.author or "-"), tostring(p.version))
+        drawWrapped(metaLine, 0.85, 0.85, 0.85, fontS, 1)
+
+        local countLine = tr("UI_CML_Import_Counts", p.regionCount, p.textCount, p.textureCount, p.symbolCount)
+        drawWrapped(countLine, 0.85, 0.95, 0.85, fontS, 1)
+
+        drawWrapped(tr("UI_CML_Import_DefaultOffHint"), 0.7, 0.85, 1.0, fontS, 1)
+        y = y + 2
+
         if p.missingIcons and #p.missingIcons > 0 then
-            self:drawText(tr("UI_CML_MissingIcons_Header", #p.missingIcons), pad, y, 1.0, 0.75, 0.25, 1, UIFont.Small)
-            y = y + lh
+            drawWrapped(tr("UI_CML_MissingIcons_Header", #p.missingIcons), 1.0, 0.75, 0.25, fontS, 1)
             local shown = 0
             for _, modInfo in ipairs(p.missingIconMods or {}) do
                 shown = shown + 1
@@ -278,14 +304,18 @@ local function buildImportPreviewClass()
                     else
                         label = "- " .. tr("UI_CML_MissingIcons_UnknownMod") .. ": " .. table.concat(modInfo.symbolIds, ", ")
                     end
-                    self:drawText(label, pad + 8, y, 1.0, 0.85, 0.55, 1, UIFont.Small)
-                    y = y + lh
+                    drawWrapped(label, 1.0, 0.85, 0.55, fontS, 1, 8)
                 end
             end
         end
 
         if self.statusMsg and self.statusMsg ~= "" then
-            self:drawText(self.statusMsg, pad, self.height - 62, 0.95, 0.9, 0.4, 1, UIFont.Small)
+            local sLines = wrapTextLines(fontS, self.statusMsg, innerW, 2)
+            local sy = statusTopY + 2
+            for i = 1, #sLines do
+                self:drawText(sLines[i], pad, sy, 0.95, 0.9, 0.4, 1, fontS)
+                sy = sy + lh
+            end
         end
     end
 
@@ -305,6 +335,8 @@ local function buildImportPreviewClass()
         o.preview = preview
         o.parentManager = parentManager
         o.statusMsg = ""
+        o.backgroundColor = { r = 0.08, g = 0.09, b = 0.11, a = 0.95 }
+        o.borderColor = { r = 0.45, g = 0.50, b = 0.58, a = 0.9 }
         return o
     end
 
@@ -330,40 +362,86 @@ local function buildPackManagerClass()
     function PackManagerWindow:createChildren()
         ISCollapsableWindow.createChildren(self)
 
-        local pad = 12
-        local topY = self:titleBarHeight() + 8
-        local btnH = 26
+        local pad = 14
+        local fontS = UIFont and UIFont.Small
+        local fontM = UIFont and UIFont.Medium
+        local fontH = getFontHeight(fontS)
+        local medH = getFontHeight(fontM)
+        local btnH = math.max(28, fontH + 10)
+        local topY = self:titleBarHeight() + 10
+        local gap = 8
 
-        -- Toolbar
-        self.reloadBtn = ISButton:new(pad, topY, 130, btnH, tr("UI_CML_Btn_ReloadPacks"), self, self.onReloadPacks)
+        self.layoutPad = pad
+        self.layoutFontH = fontH
+        self.layoutMedH = medH
+
+        -- I1: Flow-wrap top toolbar buttons using true unshrunk widths so ISButton:new() never causes overlaps
+        local reloadW = calcButtonWidth(tr("UI_CML_Btn_ReloadPacks"), 92, 20)
+        local importW = calcButtonWidth(tr("UI_CML_Btn_ImportClipboard"), 100, 20)
+        local exportW = calcButtonWidth(tr("UI_CML_Btn_ExportArea"), 92, 20)
+        local pinsW = math.max(
+            calcButtonWidth(tr("UI_CML_Btn_QuickPinsOn"), 96, 20),
+            calcButtonWidth(tr("UI_CML_Btn_QuickPinsOff"), 96, 20)
+        )
+        local closeW = calcButtonWidth(tr("UI_CML_Btn_Close"), 68, 20)
+
+        local availTopW = self.width - pad * 2
+        local topPos, topBtnBlockH = layoutButtonRows(
+            {
+                { w = reloadW },
+                { w = importW },
+                { w = exportW },
+                { w = pinsW },
+                { w = closeW, alignRight = true },
+            },
+            pad, topY, availTopW, btnH, gap, 6
+        )
+
+        self.reloadBtn = ISButton:new(topPos[1].x, topPos[1].y, topPos[1].w, topPos[1].h, tr("UI_CML_Btn_ReloadPacks"), self, self.onReloadPacks)
         self.reloadBtn:initialise()
         self:addChild(self.reloadBtn)
 
-        self.importBtn = ISButton:new(pad + 138, topY, 155, btnH, tr("UI_CML_Btn_ImportClipboard"), self, self.onImportClipboard)
+        self.importBtn = ISButton:new(topPos[2].x, topPos[2].y, topPos[2].w, topPos[2].h, tr("UI_CML_Btn_ImportClipboard"), self, self.onImportClipboard)
         self.importBtn:initialise()
         self:addChild(self.importBtn)
 
-        self.exportAreaBtn = ISButton:new(pad + 301, topY, 145, btnH, tr("UI_CML_Btn_ExportArea"), self, self.onStartExportArea)
+        self.exportAreaBtn = ISButton:new(topPos[3].x, topPos[3].y, topPos[3].w, topPos[3].h, tr("UI_CML_Btn_ExportArea"), self, self.onStartExportArea)
         self.exportAreaBtn:initialise()
         self:addChild(self.exportAreaBtn)
 
-        self.closeBtn = ISButton:new(self.width - pad - 90, topY, 90, btnH, tr("UI_CML_Btn_Close"), self, self.close)
+        local pinsInitTitle = PacksOptions.areQuickTogglePinsEnabled() and tr("UI_CML_Btn_QuickPinsOn") or tr("UI_CML_Btn_QuickPinsOff")
+        self.quickPinsBtn = ISButton:new(topPos[4].x, topPos[4].y, topPos[4].w, topPos[4].h, pinsInitTitle, self, self.onToggleQuickPins)
+        if self.quickPinsBtn.setTooltip then
+            self.quickPinsBtn:setTooltip(tr("UI_CML_EnableQuickPins_Tooltip"))
+        end
+        self.quickPinsBtn:initialise()
+        self:addChild(self.quickPinsBtn)
+
+        self.closeBtn = ISButton:new(topPos[5].x, topPos[5].y, topPos[5].w, topPos[5].h, tr("UI_CML_Btn_Close"), self, self.close)
         self.closeBtn:initialise()
         self:addChild(self.closeBtn)
 
-        local bodyY = topY + btnH + 10
-        local footerH = 30
-        local bodyH = self.height - bodyY - footerH - pad
-        local leftW = 270
-        local rightX = pad + leftW + 12
-        local rightW = self.width - rightX - pad
+        local bodyY = topY + topBtnBlockH + 10
+        local footerH = fontH + 14
+        local bodyH = math.max(180, self.height - bodyY - footerH - pad)
+        local leftW = math.max(220, math.min(360, math.floor((self.width - pad * 2 - 14) * 0.36)))
+        local rightX = pad + leftW + 14
+        local rightW = math.max(240, self.width - rightX - pad)
+
+        self.packBadgeColW = math.ceil(math.max(
+            measureTextWidth(fontS, "[ON]"),
+            measureTextWidth(fontS, "[OFF]")
+        )) + 14
+        self.regionBadgeColW = self.packBadgeColW
+        self.regionJumpBtnW = calcButtonWidth(tr("UI_CML_Btn_Jump"), 52, 18)
+        self.regionJumpHitW = self.regionJumpBtnW + 22
 
         -- Left: Packs list
         self.packList = ISScrollingListBox:new(pad, bodyY, leftW, bodyH)
         self.packList:initialise()
         self.packList:instantiate()
-        self.packList.itemheight = 38
-        self.packList.font = UIFont.Small
+        self.packList.itemheight = math.max(46, fontH * 2 + 16)
+        self.packList.font = fontS
         self.packList.drawBorder = true
         self.packList.doDrawItem = function(listSelf, y, item, alt)
             return self:drawPackListItem(listSelf, y, item, alt)
@@ -371,35 +449,64 @@ local function buildPackManagerClass()
         self.packList:setOnMouseDownFunction(self, self.onSelectPack)
         self:addChild(self.packList)
 
-        -- Right top actions for selected pack
+        -- Right top actions for selected pack (flow-wrapped so ISButton:new() never overlaps!)
         self.rightX = rightX
         self.rightY = bodyY
         self.rightW = rightW
+        self.metaLineY = bodyY + medH + 4
+        local actionBtnY = self.metaLineY + fontH + 8
 
-        self.togglePackBtn = ISButton:new(rightX, bodyY + 52, 150, btnH, tr("UI_CML_Btn_EnablePack"), self, self.onToggleSelectedPack)
+        local toggleW = math.max(
+            calcButtonWidth(tr("UI_CML_Btn_EnablePack"), 92, 20),
+            calcButtonWidth(tr("UI_CML_Btn_DisablePack"), 92, 20)
+        )
+        local deleteW = math.max(
+            calcButtonWidth(tr("UI_CML_Btn_DeletePack"), 92, 20),
+            calcButtonWidth(tr("UI_CML_Btn_ConfirmDelete"), 92, 20)
+        )
+        local wsW = calcButtonWidth(tr("UI_CML_Btn_CopyWorkshop"), 92, 20)
+        local actPos, actBtnBlockH = layoutButtonRows(
+            {
+                { w = toggleW },
+                { w = deleteW },
+                { w = wsW, alignRight = true },
+            },
+            rightX, actionBtnY, rightW, btnH, gap, 6
+        )
+
+        self.togglePackBtn = ISButton:new(actPos[1].x, actPos[1].y, actPos[1].w, actPos[1].h, tr("UI_CML_Btn_EnablePack"), self, self.onToggleSelectedPack)
         self.togglePackBtn:initialise()
         self:addChild(self.togglePackBtn)
 
-        self.deletePackBtn = ISButton:new(rightX + 158, bodyY + 52, 130, btnH, tr("UI_CML_Btn_DeletePack"), self, self.onDeleteSelectedPack)
+        self.deletePackBtn = ISButton:new(actPos[2].x, actPos[2].y, actPos[2].w, actPos[2].h, tr("UI_CML_Btn_DeletePack"), self, self.onDeleteSelectedPack)
         self.deletePackBtn:initialise()
         self:addChild(self.deletePackBtn)
 
-        self.copyWorkshopBtn = ISButton:new(rightX + rightW - 140, bodyY + 52, 140, btnH, tr("UI_CML_Btn_CopyWorkshop"), self, self.onCopySelectedWorkshop)
+        self.copyWorkshopBtn = ISButton:new(actPos[3].x, actPos[3].y, actPos[3].w, actPos[3].h, tr("UI_CML_Btn_CopyWorkshop"), self, self.onCopySelectedWorkshop)
         self.copyWorkshopBtn:initialise()
         self:addChild(self.copyWorkshopBtn)
 
-        -- Right middle: Regions list
-        local regListY = bodyY + 88
-        local missingBoxH = 82
-        local regListH = bodyH - 88 - missingBoxH - 8
+        -- Right middle: Regions list + Missing icons panel strictly bounded within (bodyY + bodyH)
+        local regListY = actionBtnY + actBtnBlockH + 8
+        local lh = fontH + 4
+        local bodyBottomY = bodyY + bodyH
+        local remH = math.max(48, bodyBottomY - regListY)
+        local idealMissingH = math.max(70, math.min(lh * 4 + 14, math.floor(bodyH * 0.32)))
+        local missingBoxH = idealMissingH
+        local regListH = remH - missingBoxH - 8
+        if regListH < 64 then
+            missingBoxH = math.max(lh + 12, math.min(idealMissingH, math.floor(remH * 0.36)))
+            regListH = math.max(24, remH - missingBoxH - 8)
+            missingBoxH = math.max(0, remH - regListH - 8)
+        end
         self.missingBoxY = regListY + regListH + 8
         self.missingBoxH = missingBoxH
 
         self.regionList = ISScrollingListBox:new(rightX, regListY, rightW, regListH)
         self.regionList:initialise()
         self.regionList:instantiate()
-        self.regionList.itemheight = 30
-        self.regionList.font = UIFont.Small
+        self.regionList.itemheight = math.max(32, fontH + 12)
+        self.regionList.font = fontS
         self.regionList.drawBorder = true
         self.regionList.doDrawItem = function(listSelf, y, item, alt)
             return self:drawRegionListItem(listSelf, y, item, alt)
@@ -407,7 +514,33 @@ local function buildPackManagerClass()
         self.regionList:setOnMouseDownFunction(self, self.onClickRegionRow)
         self:addChild(self.regionList)
 
+        self:syncQuickPinsButton()
         self:refreshData(nil)
+    end
+
+    function PackManagerWindow:syncQuickPinsButton()
+        if not self.quickPinsBtn or not self.quickPinsBtn.setTitle then
+            return
+        end
+        local on = PacksOptions.areQuickTogglePinsEnabled()
+        self.quickPinsBtn:setTitle(on and tr("UI_CML_Btn_QuickPinsOn") or tr("UI_CML_Btn_QuickPinsOff"))
+    end
+
+    function PackManagerWindow:onToggleQuickPins()
+        if self:isBlockedByModal() then
+            return
+        end
+        local nextVal = not PacksOptions.areQuickTogglePinsEnabled()
+        if type(PacksOptions.setQuickTogglePinsEnabled) == "function" then
+            local ok, err = PacksOptions.setQuickTogglePinsEnabled(nextVal)
+            if not ok then
+                self:syncQuickPinsButton()
+                self:setStatus(tostring(err or "failed to toggle quick pins"), true)
+                return
+            end
+        end
+        self:syncQuickPinsButton()
+        self:setStatus(nextVal and tr("UI_CML_Status_QuickPinsOn") or tr("UI_CML_Status_QuickPinsOff"), false)
     end
 
     function PackManagerWindow:setStatus(msg, isError)
@@ -525,20 +658,28 @@ local function buildPackManagerClass()
     function PackManagerWindow:drawPackListItem(listSelf, y, item, alt)
         local entry = item.item
         local h = listSelf.itemheight
+        local fontS = UIFont and UIFont.Small
+        local fontH = self.layoutFontH or getFontHeight(fontS)
+        local listW = listSelf:getWidth()
         if listSelf.selected == item.index then
-            listSelf:drawRect(0, y, listSelf:getWidth(), h, 0.35, 0.3, 0.55, 0.85)
+            listSelf:drawRect(0, y, listW, h, 0.35, 0.3, 0.55, 0.85)
         elseif alt then
-            listSelf:drawRect(0, y, listSelf:getWidth(), h, 0.12, 1, 1, 1)
+            listSelf:drawRect(0, y, listW, h, 0.12, 1, 1, 1)
         end
-        listSelf:drawRectBorder(0, y, listSelf:getWidth(), h, 0.25, 0.5, 0.5, 0.5)
+        listSelf:drawRectBorder(0, y, listW, h, 0.25, 0.5, 0.5, 0.5)
 
         local enabled = PackManager.isPackEnabled(entry.packId)
         local badge = enabled and "[ON]" or "[OFF]"
         local br, bg, bb = enabled and 0.35 or 0.6, enabled and 0.95 or 0.6, enabled and 0.45 or 0.6
-        listSelf:drawText(badge, 6, y + 4, br, bg, bb, 1, UIFont.Small)
+        local textX = self.packBadgeColW or 54
+        local line1Y = y + 5
+        local line2Y = y + 5 + fontH + 3
+        local maxTextW = math.max(60, listW - textX - 20)
 
-        local title = PackManagerUI.resolveLocalizedName(entry.pack.name)
-        listSelf:drawText(title, 48, y + 4, 1, 1, 1, 1, UIFont.Small)
+        listSelf:drawText(badge, 6, line1Y, br, bg, bb, 1, fontS)
+
+        local title = truncateText(fontS, PackManagerUI.resolveLocalizedName(entry.pack.name), maxTextW)
+        listSelf:drawText(title, textX, line1Y, 1, 1, 1, 1, fontS)
 
         local srcTag = (entry.source == "file") and tr("UI_CML_Tag_File") or tr("UI_CML_Tag_API")
         local subLine = srcTag .. " | " .. tostring(entry.pack.symbolCount) .. " " .. tr("UI_CML_Unit_Symbols")
@@ -546,7 +687,8 @@ local function buildPackManagerClass()
         if hasMiss then
             subLine = subLine .. " | [!]"
         end
-        listSelf:drawText(subLine, 48, y + 20, hasMiss and 1.0 or 0.72, hasMiss and 0.78 or 0.72, hasMiss and 0.3 or 0.72, 1, UIFont.Small)
+        subLine = truncateText(fontS, subLine, maxTextW)
+        listSelf:drawText(subLine, textX, line2Y, hasMiss and 1.0 or 0.72, hasMiss and 0.78 or 0.72, hasMiss and 0.3 or 0.72, 1, fontS)
         return y + h
     end
 
@@ -554,10 +696,14 @@ local function buildPackManagerClass()
         local data = item.item
         local reg = data.region
         local h = listSelf.itemheight
+        local fontS = UIFont and UIFont.Small
+        local fontH = self.layoutFontH or getFontHeight(fontS)
+        local listW = listSelf:getWidth()
+        local textY = y + math.max(2, math.floor((h - fontH) / 2))
         if alt then
-            listSelf:drawRect(0, y, listSelf:getWidth(), h, 0.1, 1, 1, 1)
+            listSelf:drawRect(0, y, listW, h, 0.1, 1, 1, 1)
         end
-        listSelf:drawRectBorder(0, y, listSelf:getWidth(), h, 0.2, 0.45, 0.45, 0.45)
+        listSelf:drawRectBorder(0, y, listW, h, 0.2, 0.45, 0.45, 0.45)
 
         local pOn = PackManager.isPackEnabled(data.packId)
         local rOn = PackManager.isRegionEnabled(data.packId, reg.id)
@@ -566,18 +712,27 @@ local function buildPackManagerClass()
         local br = active and 0.35 or (rOn and 0.9 or 0.6)
         local bg = active and 0.95 or (rOn and 0.8 or 0.6)
         local bb = active and 0.45 or (rOn and 0.35 or 0.6)
-        listSelf:drawText(badge, 8, y + 6, br, bg, bb, 1, UIFont.Small)
+        local textX = self.regionBadgeColW or 54
+        listSelf:drawText(badge, 8, textY, br, bg, bb, 1, fontS)
+
+        local hasJump = (reg.scope and reg.scope.center ~= nil)
+        local jumpW = self.regionJumpBtnW or 58
+        local rightReserve = hasJump and (jumpW + 28) or 20
+        local maxNameW = math.max(60, listW - textX - rightReserve)
 
         local rName = PackManagerUI.resolveLocalizedName(reg.name)
         local scopeTag = (reg.scope and reg.scope.type == "mod") and tr("UI_CML_Tag_Mod") or tr("UI_CML_Tag_Vanilla")
-        listSelf:drawText(rName .. " (" .. tostring(reg.symbolCount) .. ", " .. scopeTag .. ")", 50, y + 6, 1, 1, 1, 1, UIFont.Small)
+        local fullRowText = truncateText(fontS, rName .. " (" .. tostring(reg.symbolCount) .. ", " .. scopeTag .. ")", maxNameW)
+        listSelf:drawText(fullRowText, textX, textY, 1, 1, 1, 1, fontS)
 
-        if reg.scope and reg.scope.center then
-            local jumpW = 58
-            local jx = listSelf:getWidth() - jumpW - 18
+        if hasJump then
+            local jx = listW - jumpW - 18
+            local jumpTxt = tr("UI_CML_Btn_Jump")
+            local jTxtW = measureTextWidth(fontS, jumpTxt)
+            local jTxtX = jx + math.max(4, math.floor((jumpW - jTxtW) / 2))
             listSelf:drawRect(jx, y + 4, jumpW, h - 8, 0.6, 0.2, 0.35, 0.55)
             listSelf:drawRectBorder(jx, y + 4, jumpW, h - 8, 0.8, 0.5, 0.75, 1.0)
-            listSelf:drawText(tr("UI_CML_Btn_Jump"), jx + 8, y + 6, 0.95, 0.98, 1.0, 1, UIFont.Small)
+            listSelf:drawText(jumpTxt, jTxtX, textY, 0.95, 0.98, 1.0, 1, fontS)
         end
         return y + h
     end
@@ -620,7 +775,7 @@ local function buildPackManagerClass()
         end
         local reg = data.region
         local mx = self.regionList.getMouseX and self.regionList:getMouseX() or 0
-        local jumpThreshold = self.regionList:getWidth() - 78
+        local jumpThreshold = self.regionList:getWidth() - (self.regionJumpHitW or 78)
         if reg.scope and reg.scope.center and mx >= jumpThreshold then
             self:jumpToWorldPos(reg.scope.center.x, reg.scope.center.y)
             return
@@ -688,19 +843,31 @@ local function buildPackManagerClass()
         if self.previewModal then
             self.previewModal:close()
         end
-        -- Dynamically size modal height based on font height, warnings, and missing icon rows (Nit)
-        local lh = getFontHeight(UIFont.Small) + 4
+        -- Dynamically size modal width & height based on font metrics, buttons, warnings, and missing icon rows
+        local fontS = UIFont and UIFont.Small
+        local fontH = getFontHeight(fontS)
+        local medH = getFontHeight(UIFont and UIFont.Medium)
+        local lh = fontH + 5
         local extraLines = 0
-        if preview.conflictType ~= "none" then extraLines = extraLines + 1 end
-        if preview.overBudget then extraLines = extraLines + 1 end
+        if preview.conflictType ~= "none" then extraLines = extraLines + 2 end
+        if preview.overBudget then extraLines = extraLines + 2 end
         if preview.missingIcons and #preview.missingIcons > 0 then
-            extraLines = extraLines + 1 + math.min(4, #(preview.missingIconMods or {}))
+            extraLines = extraLines + 2 + math.min(4, #(preview.missingIconMods or {})) * 2
         end
-        local sh = (getCore and getCore():getScreenHeight()) or 720
-        local mw = 560
-        local mh = math.min(sh - 80, math.max(320, 175 + extraLines * lh + 48))
-        local mx = self.x + math.floor((self.width - mw) / 2)
-        local my = math.max(20, self.y + math.floor((self.height - mh) / 2))
+        local sw = (getCore and getCore():getScreenWidth()) or (self.worldMap and self.worldMap.width) or 1280
+        local sh = (getCore and getCore():getScreenHeight()) or (self.worldMap and self.worldMap.height) or 720
+        local btnRowNeedW = calcButtonWidth(tr("UI_CML_Btn_CopyWorkshop"), 120, 22)
+            + math.max(
+                calcButtonWidth(tr("UI_CML_Import_Confirm"), 104, 22),
+                calcButtonWidth(tr("UI_CML_Import_ConfirmOverwrite"), 104, 22)
+            )
+            + calcButtonWidth(tr("UI_CML_Btn_Cancel"), 84, 22)
+            + 56
+        local mw = math.min(sw - 60, math.max(580, btnRowNeedW))
+        local baseH = math.max(24, fontH + 8) + medH + lh * 6 + math.max(28, fontH + 10) + 64
+        local mh = math.min(sh - 60, math.max(340, baseH + extraLines * lh))
+        local mx = math.max(16, math.min(sw - mw - 16, self.x + math.floor((self.width - mw) / 2)))
+        local my = math.max(16, math.min(sh - mh - 16, self.y + math.floor((self.height - mh) / 2)))
         local modal = ModalCls:new(mx, my, mw, mh, rawText, preview, self)
         modal:initialise()
         modal:addToUIManager()
@@ -759,30 +926,41 @@ local function buildPackManagerClass()
         ISCollapsableWindow.render(self)
 
         local entry = self:getSelectedPackEntry()
+        local pad = self.layoutPad or 14
+        local fontS = UIFont and UIFont.Small
+        local fontM = UIFont and UIFont.Medium
+        local fontH = self.layoutFontH or getFontHeight(fontS)
         local rx, ry, rw = self.rightX, self.rightY, self.rightW
-        local lh = getFontHeight(UIFont.Small) + 2
+        local lh = fontH + 4
 
         if entry then
-            local title = PackManagerUI.resolveLocalizedName(entry.pack.name)
-            self:drawText(title, rx, ry, 1, 1, 1, 1, UIFont.Medium)
+            local title = truncateText(fontM, PackManagerUI.resolveLocalizedName(entry.pack.name), rw)
+            self:drawText(title, rx, ry, 1, 1, 1, 1, fontM)
             local authorStr = (entry.pack.author and entry.pack.author ~= "") and entry.pack.author or "-"
-            local meta = "ID: " .. entry.packId .. " | v" .. tostring(entry.pack.version) .. " | " .. authorStr
-            self:drawText(meta, rx, ry + 24, 0.8, 0.8, 0.8, 1, UIFont.Small)
+            local meta = truncateText(fontS, "ID: " .. entry.packId .. " | v" .. tostring(entry.pack.version) .. " | " .. authorStr, rw)
+            self:drawText(meta, rx, self.metaLineY or (ry + 24), 0.8, 0.8, 0.8, 1, fontS)
         else
-            self:drawText(tr("UI_CML_Packs_EmptyHint"), rx, ry + 10, 0.78, 0.78, 0.78, 1, UIFont.Small)
+            local hintLines = wrapTextLines(fontS, tr("UI_CML_Packs_EmptyHint"), rw, 3)
+            local hy = ry + 6
+            for i = 1, #hintLines do
+                self:drawText(hintLines[i], rx, hy, 0.78, 0.78, 0.78, 1, fontS)
+                hy = hy + lh
+            end
         end
 
         -- Missing icons panel
         local my = self.missingBoxY
         local mh = self.missingBoxH
-        self:drawRect(rx, my, rw, mh, 0.45, 0.08, 0.08, 0.08)
-        self:drawRectBorder(rx, my, rw, mh, 0.6, 0.45, 0.45, 0.45)
+        self:drawRect(rx, my, rw, mh, 0.55, 0.06, 0.07, 0.09)
+        self:drawRectBorder(rx, my, rw, mh, 0.65, 0.45, 0.48, 0.54)
 
+        local boxInnerW = math.max(80, rw - 16)
         if self.selectedMissingIds and #self.selectedMissingIds > 0 then
-            self:drawText(tr("UI_CML_MissingIcons_Header", #self.selectedMissingIds), rx + 8, my + 5, 1.0, 0.78, 0.25, 1, UIFont.Small)
-            local ly = my + 5 + lh
+            local hdr = truncateText(fontS, tr("UI_CML_MissingIcons_Header", #self.selectedMissingIds), boxInnerW)
+            self:drawText(hdr, rx + 8, my + 6, 1.0, 0.78, 0.25, 1, fontS)
+            local ly = my + 6 + lh
             for idx, modInfo in ipairs(self.selectedMissingMods or {}) do
-                if idx <= 3 then
+                if idx <= 3 and ly + fontH <= my + mh - 4 then
                     local line
                     if modInfo.modId ~= "" then
                         line = tostring(modInfo.name)
@@ -793,16 +971,17 @@ local function buildPackManagerClass()
                     else
                         line = tr("UI_CML_MissingIcons_UnknownMod") .. ": " .. table.concat(modInfo.symbolIds, ", ")
                     end
-                    self:drawText(line, rx + 8, ly, 1.0, 0.88, 0.6, 1, UIFont.Small)
+                    self:drawText(truncateText(fontS, line, boxInnerW), rx + 8, ly, 1.0, 0.88, 0.6, 1, fontS)
                     ly = ly + lh
                 end
             end
         elseif entry then
-            self:drawText(tr("UI_CML_MissingIcons_None"), rx + 8, my + 8, 0.55, 0.88, 0.6, 1, UIFont.Small)
+            local okMsg = truncateText(fontS, tr("UI_CML_MissingIcons_None"), boxInnerW)
+            self:drawText(okMsg, rx + 8, my + 8, 0.55, 0.88, 0.6, 1, fontS)
         end
 
         -- Footer status & diagnostics
-        local fy = self.height - 26
+        local fy = self.height - fontH - 10
         local diagCount = self.diagnosticsCache and #self.diagnosticsCache or 0
         local statusTxt = self.statusMsg or ""
         if statusTxt == "" and diagCount > 0 then
@@ -812,7 +991,8 @@ local function buildPackManagerClass()
             local sr = self.statusIsError and 1.0 or 0.75
             local sg = self.statusIsError and 0.4 or 0.92
             local sb = self.statusIsError and 0.4 or 0.75
-            self:drawText(statusTxt, 14, fy, sr, sg, sb, 1, UIFont.Small)
+            local safeStatus = truncateText(fontS, statusTxt, self.width - pad * 2)
+            self:drawText(safeStatus, pad, fy, sr, sg, sb, 1, fontS)
         end
     end
 
@@ -837,6 +1017,8 @@ local function buildPackManagerClass()
         o.packsCache = {}
         o.missingByPack = {}
         o.diagnosticsCache = {}
+        o.backgroundColor = { r = 0.08, g = 0.09, b = 0.11, a = 0.95 }
+        o.borderColor = { r = 0.45, g = 0.50, b = 0.58, a = 0.9 }
         return o
     end
 
@@ -863,10 +1045,20 @@ function PackManagerUI.open(worldMap)
 
     local sw = (getCore and getCore():getScreenWidth()) or (targetMap and targetMap.width) or 1280
     local sh = (getCore and getCore():getScreenHeight()) or (targetMap and targetMap.height) or 720
-    local w = math.min(760, math.max(600, sw - 120))
-    local h = math.min(500, math.max(380, sh - 120))
-    local x = math.floor((sw - w) / 2)
-    local y = math.floor((sh - h) / 2)
+    local fontH = getFontHeight(UIFont and UIFont.Small)
+    local topNeedW = calcButtonWidth(tr("UI_CML_Btn_ReloadPacks"), 100, 22)
+        + calcButtonWidth(tr("UI_CML_Btn_ImportClipboard"), 110, 22)
+        + calcButtonWidth(tr("UI_CML_Btn_ExportArea"), 100, 22)
+        + math.max(
+            calcButtonWidth(tr("UI_CML_Btn_QuickPinsOn"), 104, 22),
+            calcButtonWidth(tr("UI_CML_Btn_QuickPinsOff"), 104, 22)
+        )
+        + calcButtonWidth(tr("UI_CML_Btn_Close"), 72, 22)
+        + 68
+    local w = math.min(sw - 40, math.max(760, topNeedW))
+    local h = math.min(sh - 40, math.max(500, fontH * 19 + 160))
+    local x = math.max(12, math.floor((sw - w) / 2))
+    local y = math.max(12, math.floor((sh - h) / 2))
 
     local win = WinCls:new(x, y, w, h, targetMap)
     win:initialise()
@@ -894,7 +1086,7 @@ function PackManagerUI.attachToWorldMap(mapUI)
         return false
     end
     local btnH = mapUI.buttonPanel.height or 48
-    local btnW = math.max(btnH, 54)
+    local btnW = math.max(btnH, calcButtonWidth("CML", 54, 22))
     local btnX = (mapUI.buttonPanel.x or (mapUI.width - 260)) - 10 - btnW
     local btnY = mapUI.buttonPanel.y or (mapUI.height - 10 - btnH)
 
@@ -983,50 +1175,105 @@ local function isUiOverlayBlockingMap(mapUI)
     return false
 end
 
--- Cached quick-pin metadata (invalidates on PackManager stateRevision or locale change) (I4)
+-- Cached quick-pin metadata (invalidates on PackManager stateRevision, locale, or runtime font size change) (I4, N2)
 local quickPinCache = {
     revision = -1,
     isCn = nil,
+    fontH = -1,
     items = {},
     pillH = 24,
+    dotSize = 8,
 }
 
 local function getCachedQuickPins()
     local rev = PackManager.getStateRevision()
     local cn = isChineseLocale()
-    if quickPinCache.revision == rev and quickPinCache.isCn == cn then
-        return quickPinCache.items, quickPinCache.pillH
+    local fontS = UIFont and UIFont.Small
+    local curFontH = getFontHeight(fontS)
+    if quickPinCache.revision == rev and quickPinCache.isCn == cn and quickPinCache.fontH == curFontH then
+        return quickPinCache.items, quickPinCache.pillH, quickPinCache.dotSize
     end
 
     local activatedIndex = Engine.buildActivatedModsIndex()
     local regions = PackManager.getQuickToggleRegions(activatedIndex)
-    local fontH = getFontHeight(UIFont.Small)
-    local pillH = fontH + 8
+    local pillH = math.max(22, curFontH + 6)
+    local dotSize = math.max(7, math.min(10, math.floor(curFontH * 0.45)))
     local cached = {}
 
     for _, item in ipairs(regions) do
         local rName = PackManagerUI.resolveLocalizedName(item.regionName)
-        local label = (item.active and "[*] " or "[ ] ") .. rName
-        local pillW = measureTextWidth(UIFont.Small, label) + 14
+        local textW = math.ceil(measureTextWidth(fontS, rName))
+        local pillW = 8 + dotSize + 6 + textW + 9
         cached[#cached + 1] = {
             packId = item.packId,
             regionId = item.regionId,
             center = item.center,
             active = item.active,
-            label = label,
+            label = rName,
             pillW = pillW,
         }
     end
 
     quickPinCache.revision = rev
     quickPinCache.isCn = cn
+    quickPinCache.fontH = curFontH
     quickPinCache.items = cached
     quickPinCache.pillH = pillH
-    return cached, pillH
+    quickPinCache.dotSize = dotSize
+    return cached, pillH, dotSize
 end
 
 function PackManagerUI.invalidateQuickPinCache()
     quickPinCache.revision = -1
+end
+
+local function clearQuickPinHoverState(mapUI)
+    if not mapUI then
+        return
+    end
+    mapUI._cmlExpandedPinKey = nil
+    mapUI._cmlExpandedPinRect = nil
+    mapUI._cmlExpandedPinAnchor = nil
+end
+
+local function drawPaperPinPill(mapUI, x1, y1, pillW, pillH, dotSize, label, active, hovered)
+    local fontS = UIFont and UIFont.Small
+    local fontH = getFontHeight(fontS)
+    if active then
+        -- Soft sage parchment tint that blends cleanly with PZ paper map
+        mapUI:drawRect(x1, y1, pillW, pillH, hovered and 0.94 or 0.82, 0.82, 0.90, 0.80)
+        mapUI:drawRectBorder(x1, y1, pillW, pillH, hovered and 0.98 or 0.85, 0.22, 0.54, 0.30)
+        local dotY = y1 + math.floor((pillH - dotSize) / 2)
+        mapUI:drawRect(x1 + 7, dotY, dotSize, dotSize, 0.96, 0.18, 0.60, 0.30)
+        mapUI:drawRectBorder(x1 + 7, dotY, dotSize, dotSize, 0.9, 0.10, 0.34, 0.16)
+        local textY = y1 + math.max(1, math.floor((pillH - fontH) / 2))
+        mapUI:drawText(label, x1 + 7 + dotSize + 6, textY, 0.10, 0.24, 0.14, 1, fontS)
+    else
+        -- Warm muted parchment chip; low contrast when idle, crisp when hovered
+        mapUI:drawRect(x1, y1, pillW, pillH, hovered and 0.92 or 0.72, 0.90, 0.87, 0.79)
+        mapUI:drawRectBorder(x1, y1, pillW, pillH, hovered and 0.95 or 0.72, 0.44, 0.40, 0.33)
+        local dotY = y1 + math.floor((pillH - dotSize) / 2)
+        mapUI:drawRect(x1 + 7, dotY, dotSize, dotSize, 0.45, 0.75, 0.71, 0.63)
+        mapUI:drawRectBorder(x1 + 7, dotY, dotSize, dotSize, 0.85, 0.40, 0.36, 0.29)
+        local textY = y1 + math.max(1, math.floor((pillH - fontH) / 2))
+        mapUI:drawText(label, x1 + 7 + dotSize + 6, textY, 0.20, 0.18, 0.15, hovered and 1.0 or 0.88, fontS)
+    end
+end
+
+local function drawCompactPinDot(mapUI, sx, sy, active)
+    local sz = 11
+    local half = math.floor(sz / 2)
+    local x1 = math.floor(sx - half)
+    local y1 = math.floor(sy - half)
+    if active then
+        mapUI:drawRect(x1, y1, sz, sz, 0.86, 0.24, 0.64, 0.34)
+        mapUI:drawRectBorder(x1, y1, sz, sz, 0.92, 0.10, 0.30, 0.14)
+        mapUI:drawRect(x1 + 4, y1 + 4, 3, 3, 0.95, 0.92, 0.97, 0.90)
+    else
+        mapUI:drawRect(x1, y1, sz, sz, 0.76, 0.86, 0.82, 0.73)
+        mapUI:drawRectBorder(x1, y1, sz, sz, 0.86, 0.38, 0.34, 0.28)
+        mapUI:drawRect(x1 + 4, y1 + 4, 3, 3, 0.75, 0.46, 0.42, 0.34)
+    end
 end
 
 function PackManagerUI.renderQuickPins(mapUI)
@@ -1038,82 +1285,222 @@ function PackManagerUI.renderQuickPins(mapUI)
     mapUI._cmlMouseOverPin = nil
 
     if Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
+        clearQuickPinHoverState(mapUI)
         return
     end
     if CML.SelectionTool and CML.SelectionTool.isActive(mapUI) then
+        clearQuickPinHoverState(mapUI)
         return
     end
     local mapAPI = mapUI.mapAPI
     if not mapAPI or type(mapAPI.worldToUIX) ~= "function" or type(mapAPI.worldToUIY) ~= "function" then
+        clearQuickPinHoverState(mapUI)
         return
     end
 
     local zoom = (type(mapAPI.getZoomF) == "function") and mapAPI:getZoomF() or 12.0
     if zoom < PackManagerUI.QUICK_PIN_MIN_ZOOM or zoom > PackManagerUI.QUICK_PIN_MAX_ZOOM then
+        clearQuickPinHoverState(mapUI)
         return
     end
 
-    local pins, pillH = getCachedQuickPins()
+    local pins, pillH, dotSize = getCachedQuickPins()
     if #pins == 0 then
+        clearQuickPinHoverState(mapUI)
         return
     end
 
     local mx = mapUI.getMouseX and mapUI:getMouseX() or -9999
     local my = mapUI.getMouseY and mapUI:getMouseY() or -9999
     local blocked = isUiOverlayBlockingMap(mapUI)
+    local expandedByZoom = (zoom >= PackManagerUI.QUICK_PIN_EXPAND_ZOOM)
+    local viewW = mapUI.width or 1920
+    local viewH = mapUI.height or 1080
+    local prevExpKey = mapUI._cmlExpandedPinKey
+    local prevExpRect = mapUI._cmlExpandedPinRect
+    local prevExpAnchor = mapUI._cmlExpandedPinAnchor
 
-    for _, item in ipairs(pins) do
-        local sx = mapAPI:worldToUIX(item.center.x, item.center.y)
-        local sy = mapAPI:worldToUIY(item.center.x, item.center.y)
-        if type(sx) == "number" and type(sy) == "number"
-            and sx >= -100 and sx <= (mapUI.width or 1920) + 100
-            and sy >= -40 and sy <= (mapUI.height or 1080) + 40
-        then
-            local pillW = item.pillW
-            local x1 = math.floor(sx - pillW / 2)
-            local y1 = math.floor(sy - pillH / 2)
+    -- Pass 1: Cache stable mouse-independent base layout keyed by data revision + font + projection!
+    local ox = mapAPI:worldToUIX(0, 0)
+    local oy = mapAPI:worldToUIY(0, 0)
+    local o2x = mapAPI:worldToUIX(1000, 1000)
+    local o2y = mapAPI:worldToUIY(1000, 1000)
+    local cache = mapUI._cmlQuickPinLayoutCache
+    local cacheValid = cache ~= nil
+        and cache.rev == quickPinCache.revision
+        and cache.isCn == quickPinCache.isCn
+        and cache.fontH == quickPinCache.fontH
+        and cache.expandedByZoom == expandedByZoom
+        and cache.viewW == viewW
+        and cache.viewH == viewH
+        and cache.ox == ox and cache.oy == oy
+        and cache.o2x == o2x and cache.o2y == o2y
 
-            -- Vertical de-overlap when multiple packs share the same town center (I4)
-            local shifted = true
-            local guard = 0
-            while shifted and guard < 12 do
-                shifted = false
-                guard = guard + 1
-                for _, prev in ipairs(mapUI._cmlQuickPinRects) do
-                    local overlapX = (x1 < prev.x2 + 4) and (x1 + pillW + 4 > prev.x1)
-                    local overlapY = (y1 < prev.y2 + 3) and (y1 + pillH + 3 > prev.y1)
-                    if overlapX and overlapY then
-                        y1 = prev.y2 + 4
-                        shifted = true
-                        break
+    local placed
+    if cacheValid then
+        placed = cache.placed
+    else
+        placed = {}
+        local maxSteps = math.max(24, #pins * 2 + 4)
+        local hitSz = 18
+
+        for _, item in ipairs(pins) do
+            local sx = mapAPI:worldToUIX(item.center.x, item.center.y)
+            local sy = mapAPI:worldToUIY(item.center.x, item.center.y)
+            if type(sx) == "number" and type(sy) == "number"
+                and sx >= -100 and sx <= viewW + 100
+                and sy >= -40 and sy <= viewH + 40
+            then
+                local w = expandedByZoom and item.pillW or hitSz
+                local h = expandedByZoom and pillH or hitSz
+                local padX = expandedByZoom and 4 or 2
+                local padY = expandedByZoom and 3 or 2
+                local baseX1 = math.max(8, math.min(viewW - w - 8, math.floor(sx - w / 2)))
+                local baseY1 = math.max(12, math.min(viewH - h - 24, math.floor(sy - h / 2)))
+                local x1 = baseX1
+                local y1 = baseY1
+                local colDir = (baseX1 + w + padX + w + 8 > viewW) and -1 or 1
+
+                local guard = 0
+                local shifted = true
+                while shifted and guard < maxSteps do
+                    shifted = false
+                    guard = guard + 1
+                    for i = 1, #placed do
+                        local prev = placed[i]
+                        local overlapX = (x1 < prev.x2 + padX) and (x1 + w + padX > prev.x1)
+                        local overlapY = (y1 < prev.y2 + padY) and (y1 + h + padY > prev.y1)
+                        if overlapX and overlapY then
+                            local nextY = prev.y2 + padY + 1
+                            if nextY + h <= viewH - 24 then
+                                y1 = nextY
+                            else
+                                y1 = 12
+                                if colDir > 0 then
+                                    local nextX = prev.x2 + padX + 2
+                                    if nextX + w <= viewW - 8 then
+                                        x1 = nextX
+                                    else
+                                        colDir = -1
+                                        x1 = math.max(8, baseX1 - w - padX - 2)
+                                    end
+                                else
+                                    x1 = math.max(8, prev.x1 - w - padX - 2)
+                                end
+                            end
+                            shifted = true
+                            break
+                        end
                     end
                 end
-            end
 
-            local hovered = (not blocked) and (mx >= x1 and my >= y1 and mx < x1 + pillW and my < y1 + pillH)
-
-            if item.active then
-                mapUI:drawRect(x1, y1, pillW, pillH, hovered and 0.9 or 0.78, 0.12, 0.32, 0.18)
-                mapUI:drawRectBorder(x1, y1, pillW, pillH, 0.95, 0.4, 0.95, 0.55)
-            else
-                mapUI:drawRect(x1, y1, pillW, pillH, hovered and 0.85 or 0.68, 0.12, 0.12, 0.14)
-                mapUI:drawRectBorder(x1, y1, pillW, pillH, hovered and 0.95 or 0.7, 0.75, 0.75, 0.8)
-            end
-            mapUI:drawText(item.label, x1 + 7, y1 + 4, 1, 1, 1, 1, UIFont.Small)
-
-            local rect = {
-                x1 = x1,
-                y1 = y1,
-                x2 = x1 + pillW,
-                y2 = y1 + pillH,
-                packId = item.packId,
-                regionId = item.regionId,
-            }
-            mapUI._cmlQuickPinRects[#mapUI._cmlQuickPinRects + 1] = rect
-            if hovered then
-                mapUI._cmlMouseOverPin = rect
+                local cx = x1 + math.floor(w / 2)
+                local cy = y1 + math.floor(h / 2)
+                placed[#placed + 1] = {
+                    item = item,
+                    key = tostring(item.packId) .. ":" .. tostring(item.regionId),
+                    compact = not expandedByZoom,
+                    x1 = x1,
+                    y1 = y1,
+                    x2 = x1 + w,
+                    y2 = y1 + h,
+                    cx = cx,
+                    cy = cy,
+                }
             end
         end
+
+        mapUI._cmlQuickPinLayoutCache = {
+            rev = quickPinCache.revision,
+            isCn = quickPinCache.isCn,
+            fontH = quickPinCache.fontH,
+            expandedByZoom = expandedByZoom,
+            viewW = viewW,
+            viewH = viewH,
+            ox = ox, oy = oy,
+            o2x = o2x, o2y = o2y,
+            placed = placed,
+        }
+    end
+
+    -- Pass 2 (I3): Independent hover resolution (sticky hover invalidated immediately if map panned/zoomed!)
+    local hoveredIdx = nil
+    if not blocked then
+        for i = #placed, 1, -1 do
+            local p = placed[i]
+            if mx >= p.x1 and my >= p.y1 and mx < p.x2 and my < p.y2 then
+                hoveredIdx = i
+                break
+            end
+        end
+        if not hoveredIdx and not expandedByZoom and prevExpKey and prevExpRect and prevExpAnchor then
+            for i = 1, #placed do
+                local p = placed[i]
+                if p.key == prevExpKey then
+                    local dx = math.abs(p.cx - prevExpAnchor.x)
+                    local dy = math.abs(p.cy - prevExpAnchor.y)
+                    if dx <= 4 and dy <= 4
+                        and mx >= prevExpRect.x1 and my >= prevExpRect.y1
+                        and mx < prevExpRect.x2 and my < prevExpRect.y2
+                    then
+                        hoveredIdx = i
+                    end
+                    break
+                end
+            end
+        end
+    end
+
+    -- Draw all non-hovered pins at their immutable Pass-1 positions first
+    for i = 1, #placed do
+        if i ~= hoveredIdx then
+            local p = placed[i]
+            if p.compact then
+                drawCompactPinDot(mapUI, p.cx, p.cy, p.item.active)
+            else
+                drawPaperPinPill(mapUI, p.x1, p.y1, p.item.pillW, pillH, dotSize, p.item.label, p.item.active, false)
+            end
+            mapUI._cmlQuickPinRects[#mapUI._cmlQuickPinRects + 1] = {
+                x1 = p.x1,
+                y1 = p.y1,
+                x2 = p.x2,
+                y2 = p.y2,
+                packId = p.item.packId,
+                regionId = p.item.regionId,
+                compact = p.compact,
+            }
+        end
+    end
+
+    -- Draw the single hovered pin last (on top) as an independent overlay without altering any neighbor
+    if hoveredIdx then
+        local p = placed[hoveredIdx]
+        local px1, py1
+        if p.compact then
+            px1 = math.max(8, math.min(viewW - p.item.pillW - 8, math.floor(p.cx - p.item.pillW / 2)))
+            py1 = math.max(8, math.min(viewH - pillH - 8, math.floor(p.cy - pillH / 2)))
+            mapUI._cmlExpandedPinKey = p.key
+            mapUI._cmlExpandedPinRect = { x1 = px1, y1 = py1, x2 = px1 + p.item.pillW, y2 = py1 + pillH }
+            mapUI._cmlExpandedPinAnchor = { x = p.cx, y = p.cy }
+        else
+            px1 = p.x1
+            py1 = p.y1
+            clearQuickPinHoverState(mapUI)
+        end
+        local topRect = {
+            x1 = px1,
+            y1 = py1,
+            x2 = px1 + p.item.pillW,
+            y2 = py1 + pillH,
+            packId = p.item.packId,
+            regionId = p.item.regionId,
+            compact = p.compact,
+        }
+        mapUI._cmlQuickPinRects[#mapUI._cmlQuickPinRects + 1] = topRect
+        mapUI._cmlMouseOverPin = topRect
+        drawPaperPinPill(mapUI, px1, py1, p.item.pillW, pillH, dotSize, p.item.label, p.item.active, true)
+    else
+        clearQuickPinHoverState(mapUI)
     end
 end
 

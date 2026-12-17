@@ -518,46 +518,58 @@ local function buildExportModalClass()
         self.includeShared = nextShared
         self:invalidateOverwriteConfirm()
 
-        -- B1: Atomically replace snapshot on toggle; if symAPI/scan fails, CLEAR old snapshot immediately
-        -- so disabling shared export can NEVER leak previously scanned shared symbols!
-        local symAPI = Engine._resolveMapSymbolsAPI(self.mapUI)
-        if not symAPI or not self.session then
-            self.scan = {
-                ok = false,
-                complete = false,
-                err = "symbols API unavailable",
-                items = {},
-                textCount = 0,
-                textureCount = 0,
-                matchedTotal = 0,
-                exportedCount = 0,
-                readErrorCount = 1,
-                customIcons = {},
-                center = self.suggestion and self.suggestion.center or { x = 10680, y = 9850 },
-            }
-            self.iconAnalysis = { customIcons = {}, requiredIconMods = {}, unattributedIcons = {} }
+        -- P3.2 B2: Clear snapshot & disable Copy/Save FIRST before ANY fallible call,
+        -- then wrap rescan + icon analysis in pcall so even an uncaught exception NEVER leaves stale shared data!
+        self.scan = {
+            ok = false,
+            complete = false,
+            err = "rescanning",
+            items = {},
+            textCount = 0,
+            textureCount = 0,
+            matchedTotal = 0,
+            exportedCount = 0,
+            readErrorCount = 1,
+            customIcons = {},
+            center = self.suggestion and self.suggestion.center or { x = 10680, y = 9850 },
+        }
+        self.iconAnalysis = { customIcons = {}, requiredIconMods = {}, unattributedIcons = {} }
+        self:syncToggleTitles()
+
+        local okRun, nextScan, nextIcons = pcall(function()
+            local symAPI = Engine._resolveMapSymbolsAPI(self.mapUI)
+            if not symAPI or not self.session then
+                return nil, nil
+            end
+            local sc = Exporter.scanSymbols(symAPI, self.session.ops, { includeShared = nextShared })
+            if not sc or not sc.ok or not sc.complete then
+                return sc, nil
+            end
+            local icons = Exporter.analyzeCustomIcons(sc.items)
+            return sc, icons
+        end)
+
+        if not okRun then
+            self.scan.err = tostring(nextScan)
+            self.statusMsg = tr("UI_CML_Export_ErrScanFailed", tostring(nextScan))
+            self.statusIsError = true
+            self:syncToggleTitles()
+            return false
+        end
+
+        if not nextScan then
+            self.scan.err = "symbols API unavailable"
             self.statusMsg = tr("UI_CML_Export_ErrScanFailed", "symbols API unavailable")
             self.statusIsError = true
             self:syncToggleTitles()
             return false
         end
 
-        local nextScan = Exporter.scanSymbols(symAPI, self.session.ops, { includeShared = nextShared })
         if not nextScan.ok or not nextScan.complete then
-            self.scan = {
-                ok = false,
-                complete = false,
-                err = nextScan.err or "incomplete scan",
-                items = {},
-                textCount = 0,
-                textureCount = 0,
-                matchedTotal = nextScan.matchedTotal or 0,
-                exportedCount = 0,
-                readErrorCount = nextScan.readErrorCount or 1,
-                customIcons = {},
-                center = nextScan.center,
-            }
-            self.iconAnalysis = { customIcons = {}, requiredIconMods = {}, unattributedIcons = {} }
+            self.scan.err = nextScan.err or "incomplete scan"
+            self.scan.matchedTotal = nextScan.matchedTotal or 0
+            self.scan.readErrorCount = nextScan.readErrorCount or 1
+            self.scan.center = nextScan.center or self.scan.center
             self.statusMsg = tr("UI_CML_Export_ErrIncomplete", tostring(nextScan.readErrorCount or 1))
             self.statusIsError = true
             self:syncToggleTitles()
@@ -565,7 +577,7 @@ local function buildExportModalClass()
         end
 
         self.scan = nextScan
-        self.iconAnalysis = Exporter.analyzeCustomIcons(nextScan.items)
+        self.iconAnalysis = nextIcons or { customIcons = {}, requiredIconMods = {}, unattributedIcons = {} }
         self.statusMsg = ""
         self.statusIsError = false
         self:syncToggleTitles()

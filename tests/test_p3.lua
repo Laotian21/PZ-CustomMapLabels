@@ -958,6 +958,104 @@ runTest("6. P3.1 gates: B1 shared-toggle fail-closed, B2 incomplete scan blocks 
     end
 end)
 
+-- =========================================================================
+-- Test 7: P3.2 Fault Injection Suite (B1 all required getters, B2 scan throw, I1 nil fullFp & unrelated sym)
+-- =========================================================================
+
+runTest("7. P3.2 gates: all required getter throws mark incomplete, uncaught toggle throw clears snapshot, I1 pending leak", function()
+    installMemoryBackend()
+    PackManager.reset()
+    Engine.resetSession()
+    memFiles = {}
+    memStates = nil
+
+    local op = assert(PackExporter.makeRectOp("add", 10600, 9800, 10800, 10000))
+
+    -- --- B1: Every required getter throw MUST set complete=false and readErrorCount>=1 ---
+    local getterCases = {
+        { name = "getSymbolID", make = function()
+            local s = makeSym("texture", 10680, 9850, { symId = "House" })
+            s.getSymbolID = function() error("boom getSymbolID") end
+            return s, false
+        end },
+        { name = "getTranslatedText", make = function()
+            local s = makeSym("text", 10680, 9850, { tran = "Hello" })
+            s.getTranslatedText = function() error("boom getTranslatedText") end
+            return s, false
+        end },
+        { name = "isText", make = function()
+            local s = makeSym("text", 10680, 9850, { tran = "Hello" })
+            s.isText = function() error("boom isText") end
+            return s, false
+        end },
+        { name = "isAuthorLocalPlayer", make = function()
+            local s = makeSym("text", 10680, 9850, { tran = "Shared", shared = true, localAuthor = true })
+            s.isAuthorLocalPlayer = function() error("boom isAuthorLocalPlayer") end
+            return s, true
+        end },
+    }
+    mockIsClient = true
+    for _, tc in ipairs(getterCases) do
+        local badSym, incShared = tc.make()
+        mapSymbols = { makeSym("text", 10670, 9840, { tran = "Healthy" }), badSym }
+        local sc = PackExporter.scanSymbols(symAPI, { op }, { includeShared = incShared })
+        assertFalse(sc.complete, "B1 " .. tc.name .. " throw MUST mark complete=false")
+        assertTrue(sc.readErrorCount >= 1, "B1 " .. tc.name .. " throw MUST increment readErrorCount")
+    end
+    mockIsClient = false
+
+    -- --- B2: Uncaught exception inside onToggleIncludeShared() STILL wipes old snapshot & blocks Copy JSON ---
+    do
+        mockIsClient = true
+        mapSymbols = {
+            makeSym("text", 10680, 9850, { tran = "Private", shared = false }),
+            makeSym("text", 10685, 9855, { tran = "Shared Secret", shared = true, localAuthor = true }),
+        }
+        local wm = makeMockWorldMap()
+        ISWorldMap_instance = wm
+        wm:createChildren()
+        SelectionTool.start(wm)
+        wm._mx, wm._my = 50, 70; wm:onMouseDown(50, 70)
+        wm._mx, wm._my = 80, 100; wm:onMouseMove(30, 30); wm:onMouseUp(80, 100)
+
+        local modal = SelectionTool.openExportModal(wm)
+        assertTrue(modal:onToggleIncludeShared(), "B2 toggle shared ON succeeded")
+        assertEq(modal.scan.exportedCount, 2, "B2 2 symbols scanned")
+
+        local origScan = PackExporter.scanSymbols
+        PackExporter.scanSymbols = function() error("uncaught scan crash") end
+        local okOff = modal:onToggleIncludeShared()
+        PackExporter.scanSymbols = origScan
+
+        assertFalse(okOff, "B2 toggle shared OFF returned false on uncaught throw")
+        assertEq(modal.scan.exportedCount, 0, "B2 old snapshot wiped BEFORE throw")
+        assertFalse(modal.copyJsonBtn.enabled, "B2 Copy JSON disabled")
+        clipboardVal = ""
+        assertFalse(modal:onCopyJson(), "B2 Copy JSON refused after uncaught throw")
+        assertEq(clipboardVal, "", "B2 clipboard empty (zero shared leak)")
+        modal:close()
+        SelectionTool.stop(wm)
+        mockIsClient = false
+    end
+
+    -- --- I1: Pending leak with fullFp=nil excluded + marks incomplete; unrelated throwing sym NOT masked as cml_managed! ---
+    do
+        local leakNoFp = makeSym("text", 10680, 9850, { tran = "Unverified Leak", user = true })
+        local unrelatedBad = makeSym("text", 10690, 9860, { tran = "Player Note", throwUser = true })
+        mapSymbols = { leakNoFp, unrelatedBad }
+        Engine._pendingLeakedRestores = {
+            { sym = leakNoFp, api = symAPI, fullFp = nil, expectedUserDefined = true },
+        }
+        local sc = PackExporter.scanSymbols(symAPI, { op }, { includeShared = false })
+        assertEq(sc.exportedCount, 0, "I1 leakNoFp was NOT exported")
+        assertFalse(sc.complete, "I1 fullFp=nil leak + unrelated throw marked scan incomplete")
+        assertEq(sc.skippedByReason.identity_read_error, 1, "I1 fullFp=nil recorded as identity_read_error")
+        assertEq(sc.skippedByReason.user_getter_error, 1, "I1 unrelated sym kept user_getter_error (NOT masked as cml_managed!)")
+        assertEq(sc.readErrorCount, 2, "I1 both counted in readErrorCount")
+        Engine._pendingLeakedRestores = {}
+    end
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.1 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.2 RUNTIME TESTS PASSED!")

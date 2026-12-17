@@ -98,43 +98,59 @@ function Engine.hasActiveTrackedState()
     return Engine._tracker:getCount() > 0 or countMapEntries(Engine._rewritesBySymbol) > 0
 end
 
--- Read-only export exclusion check (P3a B1 + P3.1 I3):
--- Returns true if `sym` is currently managed by CML (tracked symbol or verified pending leaked restore),
--- or if inspecting its identity fails (fail-closed so broken/managed symbols are never exported).
--- Checks exact api + wrapper + fullFp + expectedUserDefined + non-shared so PooledObject reuse
--- never mis-excludes a newly drawn player symbol.
+-- Read-only export exclusion check (P3a B1 + P3.1 I3 + P3.2 I1):
+-- Returns (excluded: bool, reason: "cml_managed" | "identity_read_error" | nil).
+-- Matches rec.api + rec.sym FIRST so pending leaks never interfere with unrelated player symbols;
+-- when a matching pending leak lacks fullFp or identity getters fail, returns "identity_read_error"
+-- so the exporter excludes the symbol AND marks the scan incomplete.
 function Engine.isExportExcluded(symAPI, sym)
     if symAPI == nil or sym == nil then
-        return true
+        return true, "identity_read_error"
     end
-    if Engine._tracker:isOwned(symAPI, sym) then
-        return true
+    local okOwned, isOwned = pcall(function() return Engine._tracker:isOwned(symAPI, sym) end)
+    if not okOwned then
+        return true, "identity_read_error"
+    end
+    if isOwned then
+        return true, "cml_managed"
     end
     if #Engine._pendingLeakedRestores > 0 then
-        local fp, okFp = SymbolTracker.buildFingerprint(sym)
-        if not okFp then
-            return true
-        end
-        local okUser, curUser = safeCall(sym, "isUserDefined")
-        if not okUser or type(curUser) ~= "boolean" then
-            return true
-        end
-        local okShared, curShared = safeCall(sym, "isShared")
-        local isNonShared = (okShared and curShared == false)
+        local matchedRec = nil
         for i = 1, #Engine._pendingLeakedRestores do
             local rec = Engine._pendingLeakedRestores[i]
             if rec and rec.api == symAPI and rec.sym == sym then
-                if isNonShared
-                    and rec.fullFp ~= nil
-                    and fp == rec.fullFp
-                    and (rec.expectedUserDefined == nil or curUser == rec.expectedUserDefined)
-                then
-                    return true
-                end
+                matchedRec = rec
+                break
+            end
+        end
+        if matchedRec then
+            local okShared, curShared = safeCall(sym, "isShared")
+            if not okShared or type(curShared) ~= "boolean" then
+                return true, "identity_read_error"
+            end
+            if curShared == true then
+                return false, nil -- Leaked restores are always non-shared; shared symbol is a recycled player note
+            end
+            local okUser, curUser = safeCall(sym, "isUserDefined")
+            if not okUser or type(curUser) ~= "boolean" then
+                return true, "identity_read_error"
+            end
+            if matchedRec.expectedUserDefined ~= nil and curUser ~= matchedRec.expectedUserDefined then
+                return false, nil
+            end
+            if matchedRec.fullFp == nil then
+                return true, "identity_read_error"
+            end
+            local fp, okFp = SymbolTracker.buildFingerprint(sym)
+            if not okFp then
+                return true, "identity_read_error"
+            end
+            if fp == matchedRec.fullFp then
+                return true, "cml_managed"
             end
         end
     end
-    return false
+    return false, nil
 end
 
 -- Check whether ANY tracked symbol OR tracked vanilla rewrite is still alive.

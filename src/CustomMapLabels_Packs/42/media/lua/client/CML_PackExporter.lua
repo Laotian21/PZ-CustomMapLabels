@@ -381,87 +381,84 @@ local function recordSkip(reasons, key)
     reasons[key] = (reasons[key] or 0) + 1
 end
 
-local READ_ERROR_REASONS = {
-    enum_error = true,
-    coord_error = true,
-    user_getter_error = true,
-    shared_getter_error = true,
-    shared_unknown = true,
-    kind_getter_error = true,
-}
-
+-- Returns (allowed: bool, reason: string|nil, isReadError: bool)
 local function isSharedExportAllowed(sym, includeShared)
-    -- B1: Require isShared() to exist and return a real boolean; fail closed otherwise!
+    -- B1: Require isShared() to exist and return a real boolean; fail closed with isReadError=true otherwise!
     if sym.isShared == nil then
-        return false, "shared_unknown"
+        return false, "shared_unknown", true
     end
     local okShared, sharedVal = safeCall(sym, "isShared")
     if not okShared then
-        return false, "shared_getter_error"
+        return false, "shared_getter_error", true
     end
     if type(sharedVal) ~= "boolean" then
-        return false, "shared_unknown"
+        return false, "shared_unknown", true
     end
     if sharedVal == false then
-        return true, nil
+        return true, nil, false
     end
     if not includeShared then
-        return false, "shared_excluded"
+        return false, "shared_excluded", false
     end
     -- When user opts into shared notes in multiplayer, restrict strictly to local player's own shared notes (I3).
     if type(isClient) == "function" and isClient() then
         local okAuthor, isLocal = safeCall(sym, "isAuthorLocalPlayer")
-        if not okAuthor or isLocal ~= true then
-            return false, "foreign_shared_excluded"
+        if not okAuthor or type(isLocal) ~= "boolean" then
+            return false, "author_getter_error", true
+        end
+        if isLocal ~= true then
+            return false, "foreign_shared_excluded", false
         end
     end
-    return true, nil
+    return true, nil, false
 end
 
 -- Reads a single WorldMapBaseSymbolV2 into a pure-Lua snapshot table (NEVER mutates or calls createCopy()).
+-- Returns (snapshot, skipReason, isReadError) so read errors are strictly separated from business filters (P3.2 B1).
 function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
     opts = opts or {}
     if symAPI == nil or sym == nil then
-        return nil, "nil_symbol"
+        return nil, "nil_symbol", true
     end
 
-    -- B1: Exclude CML-owned symbols and pending leaked restores (fails closed on getter errors)
-    if Engine.isExportExcluded(symAPI, sym) then
-        return nil, "cml_managed"
+    -- B1/I1: Exclude CML-owned symbols and verified pending leaked restores
+    local excluded, excludeReason = Engine.isExportExcluded(symAPI, sym)
+    if excluded then
+        return nil, excludeReason or "cml_managed", (excludeReason == "identity_read_error")
     end
 
     local okUser, isUser = safeCall(sym, "isUserDefined")
-    if not okUser then
-        return nil, "user_getter_error"
+    if not okUser or type(isUser) ~= "boolean" then
+        return nil, "user_getter_error", true
     end
     if isUser ~= true then
-        return nil, "non_user_defined"
+        return nil, "non_user_defined", false
     end
 
-    local sharedOk, sharedReason = isSharedExportAllowed(sym, opts.includeShared == true)
+    local sharedOk, sharedReason, sharedReadErr = isSharedExportAllowed(sym, opts.includeShared == true)
     if not sharedOk then
-        return nil, sharedReason
+        return nil, sharedReason, sharedReadErr == true
     end
 
     local okText, isText = safeCall(sym, "isText")
     local okTex, isTex = safeCall(sym, "isTexture")
-    if not okText and not okTex then
-        return nil, "kind_getter_error"
+    if not okText or not okTex or type(isText) ~= "boolean" or type(isTex) ~= "boolean" then
+        return nil, "kind_getter_error", true
     end
 
     local kind = nil
-    if okText and isText == true then
+    if isText == true then
         kind = "text"
-    elseif okTex and isTex == true then
+    elseif isTex == true then
         kind = "texture"
     else
-        return nil, "unsupported_kind"
+        return nil, "unsupported_kind", false
     end
 
     local okX, wx = safeCall(sym, "getWorldX")
     local okY, wy = safeCall(sym, "getWorldY")
     if not okX or not okY or not isFinite(wx) or not isFinite(wy) then
-        return nil, "coord_error"
+        return nil, "coord_error", true
     end
 
     -- Read optional styling & zoom attributes safely with sensible defaults
@@ -532,35 +529,41 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
     if kind == "text" then
         local okTran, tran = safeCall(sym, "getTranslatedText")
         local okUntran, untran = safeCall(sym, "getUntranslatedText")
+        if not okTran or not okUntran then
+            return nil, "text_getter_error", true
+        end
         local textVal = nil
-        if okTran and type(tran) == "string" and tran ~= "" then
+        if type(tran) == "string" and tran ~= "" then
             textVal = tran
-        elseif okUntran and type(untran) == "string" and untran ~= "" then
+        elseif type(untran) == "string" and untran ~= "" then
             textVal = untran
         end
         if not textVal or not SymbolTracker.isTrackableText(textVal) then
-            return nil, "untrackable_text"
+            return nil, "untrackable_text", false
         end
         if #textVal > Schema.LIMITS.MAX_TEXT_LENGTH then
-            return nil, "text_too_long"
+            return nil, "text_too_long", false
         end
         local okLayer, layerID = safeCall(sym, "getLayerID")
         snap.text = textVal
         snap.layerID = (okLayer and type(layerID) == "string" and layerID ~= "") and layerID or "text-note"
     else
         local okSid, symId = safeCall(sym, "getSymbolID")
-        if not okSid or type(symId) ~= "string" or symId == "" then
-            return nil, "missing_symbol_id"
+        if not okSid then
+            return nil, "symbol_id_getter_error", true
+        end
+        if type(symId) ~= "string" or symId == "" then
+            return nil, "missing_symbol_id", false
         end
         if #symId > Schema.LIMITS.MAX_NAME_LENGTH then
-            return nil, "symbol_id_too_long"
+            return nil, "symbol_id_too_long", false
         end
         snap.symbolId = symId
     end
 
     local fp, okFp = SymbolTracker.buildFingerprint(sym)
     snap.fp = okFp and fp or nil
-    return snap, nil
+    return snap, nil, false
 end
 
 local function compareSnapshots(a, b)
@@ -691,13 +694,13 @@ function Exporter.scanSymbols(symAPI, ops, opts)
                 result.skippedCount = result.skippedCount + 1
                 recordSkip(result.skippedByReason, "coord_error")
             elseif Exporter.containsPoint(ops, wx, wy) then
-                local snap, skipReason = Exporter.extractSymbolSnapshot(symAPI, sym, i, opts)
+                local snap, skipReason, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, opts)
                 if snap then
                     matched[#matched + 1] = snap
                 else
                     result.skippedCount = result.skippedCount + 1
                     recordSkip(result.skippedByReason, skipReason or "filtered")
-                    if READ_ERROR_REASONS[skipReason] then
+                    if isReadErr then
                         result.readErrorCount = result.readErrorCount + 1
                         result.complete = false
                     end

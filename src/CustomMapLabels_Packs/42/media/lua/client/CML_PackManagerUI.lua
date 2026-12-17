@@ -343,6 +343,10 @@ local function buildPackManagerClass()
         self.importBtn:initialise()
         self:addChild(self.importBtn)
 
+        self.exportAreaBtn = ISButton:new(pad + 301, topY, 145, btnH, tr("UI_CML_Btn_ExportArea"), self, self.onStartExportArea)
+        self.exportAreaBtn:initialise()
+        self:addChild(self.exportAreaBtn)
+
         self.closeBtn = ISButton:new(self.width - pad - 90, topY, 90, btnH, tr("UI_CML_Btn_Close"), self, self.close)
         self.closeBtn:initialise()
         self:addChild(self.closeBtn)
@@ -742,6 +746,15 @@ local function buildPackManagerClass()
         end
     end
 
+    function PackManagerWindow:onStartExportArea()
+        if self:isBlockedByModal() then
+            return
+        end
+        if type(CML.startAreaExport) == "function" then
+            CML.startAreaExport(self.worldMap)
+        end
+    end
+
     function PackManagerWindow:render()
         ISCollapsableWindow.render(self)
 
@@ -953,6 +966,9 @@ function PackManagerUI.handleEscapeKey(mapUI)
 end
 
 local function isUiOverlayBlockingMap(mapUI)
+    if CML.SelectionTool and CML.SelectionTool.isActive(mapUI) then
+        return true
+    end
     if PackManagerUI.isPreviewModalOpen(mapUI) then
         return true
     end
@@ -1022,6 +1038,9 @@ function PackManagerUI.renderQuickPins(mapUI)
     mapUI._cmlMouseOverPin = nil
 
     if Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
+        return
+    end
+    if CML.SelectionTool and CML.SelectionTool.isActive(mapUI) then
         return
     end
     local mapAPI = mapUI.mapAPI

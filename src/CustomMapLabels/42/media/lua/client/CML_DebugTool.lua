@@ -117,6 +117,9 @@ function DebugTool.install()
 
     local origOnRightMouseUp = ISWorldMap.onRightMouseUp
     function ISWorldMap:onRightMouseUp(x, y, ...)
+        if type(CML.shouldBlockMapRightClick) == "function" and CML.shouldBlockMapRightClick(self) then
+            return true
+        end
         local isPrivileged = (getDebug and getDebug())
             or (isClient and isClient() and getAccessLevel and getAccessLevel() == "admin")
         local handled = origOnRightMouseUp(self, x, y, ...)
@@ -193,6 +196,16 @@ function DebugTool.install()
                 self,
                 function()
                     CML.openPackManager(self)
+                end
+            )
+        end
+
+        if type(CML.startAreaExport) == "function" then
+            sub:addOption(
+                getText("UI_CML_Btn_ExportArea"),
+                self,
+                function()
+                    CML.startAreaExport(self)
                 end
             )
         end

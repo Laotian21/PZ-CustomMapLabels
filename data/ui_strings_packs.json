@@ -182,5 +182,169 @@
   "UI_CML_Status_DiagCount": {
     "en": "Diagnostics (%1): %2",
     "cn": "诊断提示 (%1)：%2"
+  },
+  "UI_CML_Btn_ExportArea": {
+    "en": "Export Area",
+    "cn": "框选导出"
+  },
+  "UI_CML_Sel_ModeRect": {
+    "en": "Rect",
+    "cn": "矩形"
+  },
+  "UI_CML_Sel_ModePen": {
+    "en": "Pen",
+    "cn": "钢笔"
+  },
+  "UI_CML_Sel_ModePan": {
+    "en": "Pan",
+    "cn": "漫游"
+  },
+  "UI_CML_Sel_ClosePoly": {
+    "en": "Close",
+    "cn": "闭合"
+  },
+  "UI_CML_Sel_Undo": {
+    "en": "Undo",
+    "cn": "撤销"
+  },
+  "UI_CML_Sel_Clear": {
+    "en": "Clear",
+    "cn": "清空"
+  },
+  "UI_CML_Sel_Export": {
+    "en": "Export...",
+    "cn": "导出..."
+  },
+  "UI_CML_Sel_Exit": {
+    "en": "Exit",
+    "cn": "退出"
+  },
+  "UI_CML_Sel_StatusBar": {
+    "en": "Selected: %1 text, %2 icons (%3 custom) | Shift:+ Alt:- Space:Pan RClick:Undo",
+    "cn": "已选中：%1 文字、%2 图标（%3 扩展）| Shift加选 Alt减选 空格漫游 右键撤点"
+  },
+  "UI_CML_Sel_ErrPolyMin": {
+    "en": "Polygon needs at least 3 vertices to close.",
+    "cn": "多边形至少需要 3 个顶点才能闭合。"
+  },
+  "UI_CML_Sel_ErrPolyMax": {
+    "en": "Polygon reached max vertex limit (%1).",
+    "cn": "多边形顶点数已达上限（%1）。"
+  },
+  "UI_CML_Sel_ErrPolyInvalid": {
+    "en": "Invalid polygon: %1",
+    "cn": "多边形无效：%1"
+  },
+  "UI_CML_Export_MaxOps": {
+    "en": "Reached max selection shape limit (%1).",
+    "cn": "选区图形数量已达上限（%1）。"
+  },
+  "UI_CML_Export_ModalTitle": {
+    "en": "Export Selected Map Markings as Label Pack",
+    "cn": "导出所选地图标注为标签包"
+  },
+  "UI_CML_Export_Field_PackId": {
+    "en": "Pack ID (ASCII):",
+    "cn": "包 ID（英文/数字）："
+  },
+  "UI_CML_Export_Field_PackNameCn": {
+    "en": "Pack Name (CN):",
+    "cn": "标签包中文名："
+  },
+  "UI_CML_Export_Field_PackNameEn": {
+    "en": "Pack Name (EN):",
+    "cn": "标签包英文名："
+  },
+  "UI_CML_Export_Field_RegionId": {
+    "en": "Region ID (ASCII):",
+    "cn": "地区 ID（英文/数字）："
+  },
+  "UI_CML_Export_Field_RegionNameCn": {
+    "en": "Region Name (CN):",
+    "cn": "地区中文名："
+  },
+  "UI_CML_Export_Field_RegionNameEn": {
+    "en": "Region Name (EN):",
+    "cn": "地区英文名："
+  },
+  "UI_CML_Export_Field_Author": {
+    "en": "Author:",
+    "cn": "作者名："
+  },
+  "UI_CML_Export_Field_Scope": {
+    "en": "Map Scope:",
+    "cn": "归属地图："
+  },
+  "UI_CML_Export_ScopeVanilla": {
+    "en": "Vanilla Map",
+    "cn": "原版地图"
+  },
+  "UI_CML_Export_ScopeMod": {
+    "en": "Mod Map",
+    "cn": "模组地图"
+  },
+  "UI_CML_Export_NoActiveModMaps": {
+    "en": "No active mod maps in registry",
+    "cn": "当前无已激活的注册模组地图"
+  },
+  "UI_CML_Export_OptShared": {
+    "en": "Include My Shared Notes",
+    "cn": "含我发布的联机共享标记"
+  },
+  "UI_CML_Export_OptMinZoom": {
+    "en": "Apply minZoom 11.0 (Dense)",
+    "cn": "套用推荐缩放 minZoom=11"
+  },
+  "UI_CML_Export_Btn_CopyJson": {
+    "en": "Copy JSON",
+    "cn": "复制 JSON 到剪贴板"
+  },
+  "UI_CML_Export_Btn_SaveLocal": {
+    "en": "Save Local Pack",
+    "cn": "保存到本地包"
+  },
+  "UI_CML_Export_Btn_ConfirmOverwrite": {
+    "en": "Confirm Overwrite?",
+    "cn": "再次点击确认覆盖"
+  },
+  "UI_CML_Export_SummaryCounts": {
+    "en": "Ready to export: %1 text + %2 icons (Total: %3)",
+    "cn": "待导出：%1 条文字 + %2 个图标（合计 %3）"
+  },
+  "UI_CML_Export_TruncatedWarn": {
+    "en": "Warning: %1 matched, truncated to Schema limit (%2).",
+    "cn": "提示：共命中 %1 个符号，已按规范上限截断至 %2 个。"
+  },
+  "UI_CML_Export_CustomIconsInfo": {
+    "en": "Non-vanilla icons: %1 (%2 attributed mod(s), %3 unattributed).",
+    "cn": "检测到 %1 个扩展图标（已归因 %2 个模组，%3 个未归因）。"
+  },
+  "UI_CML_Export_CopiedOk": {
+    "en": "Copied %1 symbols (%2 chars JSON) to clipboard.",
+    "cn": "已复制 %1 个符号的 JSON（%2 字符）到剪贴板。"
+  },
+  "UI_CML_Export_ClipboardFail": {
+    "en": "Failed to write to system clipboard.",
+    "cn": "写入系统剪贴板失败。"
+  },
+  "UI_CML_Export_SavedOk": {
+    "en": "Saved local pack: %1 (disabled by default for new packs).",
+    "cn": "已保存到本地标签包：%1（新包默认关闭）。"
+  },
+  "UI_CML_Export_OverwriteConfirmHint": {
+    "en": "Will overwrite %1. Click 'Confirm Overwrite?' to proceed.",
+    "cn": "将覆盖已有本地文件 %1，请再次点击「再次点击确认覆盖」。"
+  },
+  "UI_CML_Export_OverwriteEnabledWarn": {
+    "en": "Will overwrite ENABLED pack %1 (may overlap your hand-drawn notes). Click again to confirm.",
+    "cn": "注意：%1 当前已启用，覆盖后可能与原手绘标记重叠显示；再次点击确认。"
+  },
+  "UI_CML_Export_ErrEmpty": {
+    "en": "Select at least one player-drawn symbol before exporting.",
+    "cn": "请先在地图上框选至少 1 个手绘文字或图标后再导出。"
+  },
+  "UI_CML_Export_ErrBuild": {
+    "en": "Export validation failed: %1",
+    "cn": "导出校验失败：%1"
   }
 }

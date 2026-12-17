@@ -107,6 +107,8 @@ class PipelineTests(unittest.TestCase):
             "CML_Storage",
             "CML_PackManager",
             "CML_PackManagerUI",
+            "CML_PackExporter",
+            "CML_SelectionTool",
             "CML_Packs_Options",
             "CML_Packs_Bootstrap",
         )

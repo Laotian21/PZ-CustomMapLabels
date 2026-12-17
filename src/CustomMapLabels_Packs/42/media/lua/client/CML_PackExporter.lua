@@ -1,0 +1,1220 @@
+-- CustomMapLabels_Packs P3a -- Interactive Area Selection Geometry & Label Pack Exporter
+-- Pure Lua logic (zero UI coupling):
+--   * Ordered add/sub selection geometry (world-space rectangles & non-self-intersecting polygons with AABB fast-reject)
+--   * Safe read-only Java symbol adapter (never mutates player symbols, never calls sym:createCopy())
+--   * Strict ownership/privacy filtering (excludes CML managed/leaked symbols, vanilla annotations, and foreign shared notes)
+--   * B42 91-icon vanilla baseline detection + non-vanilla texture-path/catalog attribution
+--   * Deterministic sorting before 2000-symbol truncation + Schema v1 DTO encoding & round-trip verification
+-- Pure ASCII source code.
+
+local Json = require("CML_Json")
+local Schema = require("CML_PackSchema")
+local ModIndex = require("CML_ModIndex")
+local Registry = require("CML_Registry")
+local Engine = require("CML_Engine")
+local SymbolTracker = require("CML_SymbolTracker")
+
+CustomMapLabels = CustomMapLabels or {}
+local CML = CustomMapLabels
+
+local Exporter = {}
+
+Exporter.MAX_OPS = 64
+Exporter.MAX_POLY_VERTICES = 64
+Exporter.BOUNDARY_EPS = 1e-6
+Exporter.MIN_POLY_AREA = 1e-3
+Exporter.MOD_SCOPE_RADIUS = 1200
+Exporter.VANILLA_TOWN_RADIUS = 1800
+Exporter.RECOMMENDED_MIN_ZOOM = 11.0
+Exporter.DENSE_SYMBOL_THRESHOLD = 200
+
+-- Canonical Build 42 vanilla MapSymbolDefinitions baseline (91 unique symbolIds from shared/Definitions/MapSymbolDefinitions.lua).
+Exporter.VANILLA_BASELINE_VERSION = "B42"
+Exporter.VANILLA_SYMBOL_IDS = {
+    ArrowEast = true, ArrowNorth = true, ArrowSouth = true, ArrowWest = true,
+    ArrowNorthWest = true, ArrowNorthEast = true, ArrowSouthWest = true, ArrowSouthEast = true,
+    Apple = true, Asterisk = true, Axe = true, Boat = true, Burger = true,
+    Checkmark = true, Club = true, Diamond = true, Heart = true, Spade = true,
+    Cross = true, DollarSign = true, Exclamation = true,
+    FaceDead = true, FaceHappy = true, FaceSad = true, Fire = true, Fish = true,
+    Garbage = true, Gears = true, Gun = true, House = true, KnifeFork = true,
+    Leaf = true, Lightning = true, Lock = true, MedCross = true, Moon = true,
+    Circle = true, Pill = true, Question = true, Radiation = true, Skull = true,
+    Star = true, Sun = true, Target = true, Tent = true, Trap = true,
+    Waves = true, Wrench = true, X = true, Z = true, VHS = true,
+    Triangle = true, Tree = true, Tire = true, SteeringWheel = true, Snowflake = true,
+    Skyscraper = true, Shirt = true, Sheep = true, Rabbit = true, Cow = true,
+    Deer = true, Pig = true, Chicken = true, Rodent = true, Raccoon = true,
+    Turkey = true, Bird = true, Police = true, Pawprint = true, Lightbulb = true,
+    Ladder = true, Knife = true, Key = true, Heartbroken = true, Hammer = true,
+    Furnace = true, Fuel = true, Flower = true, Eye = true, Egg = true,
+    Door = true, CrossedSwords = true, Columns = true, Bullets = true, Book = true,
+    Bomb = true, Bed = true, Baseball = true, Armor = true, Anvil = true,
+}
+
+-- Canonical B42 Kentucky vanilla towns for automatic region suggestion when not inside an active mod map.
+-- Chinese names use UTF-8 escape sequences? No: pure ASCII source rule! Keep English defaults here and look up
+-- MapLabel_<Town> via getTextOrNull() at runtime so Chinese players automatically get localized town names!
+Exporter.VANILLA_TOWNS = {
+    { id = "muldraugh", labelKey = "MapLabel_Muldraugh", en = "Muldraugh", x = 10680, y = 9850 },
+    { id = "rosewood", labelKey = "MapLabel_Rosewood", en = "Rosewood", x = 8150, y = 11550 },
+    { id = "riverside", labelKey = "MapLabel_Riverside", en = "Riverside", x = 6350, y = 5320 },
+    { id = "west_point", labelKey = "MapLabel_WestPoint", en = "West Point", x = 11900, y = 6900 },
+    { id = "louisville", labelKey = "MapLabel_Louisville", en = "Louisville", x = 12750, y = 2150 },
+    { id = "march_ridge", labelKey = "MapLabel_MarchRidge", en = "March Ridge", x = 10050, y = 12750 },
+    { id = "fallas_lake", labelKey = "MapLabel_FallasLake", en = "Fallas Lake", x = 7250, y = 8350 },
+    { id = "echo_creek", labelKey = "MapLabel_EchoCreek", en = "Echo Creek", x = 3550, y = 10950 },
+    { id = "brandenburg", labelKey = "MapLabel_Brandenburg", en = "Brandenburg", x = 2100, y = 6200 },
+    { id = "irvington", labelKey = "MapLabel_Irvington", en = "Irvington", x = 2500, y = 14100 },
+    { id = "valley_station", labelKey = "MapLabel_ValleyStation", en = "Valley Station", x = 13650, y = 5500 },
+    { id = "dixie", labelKey = "MapLabel_Dixie", en = "Dixie", x = 11500, y = 8800 },
+}
+
+-- Optional well-known icon mod signatures (only matched if the mod is ALSO activated or texturePath matches).
+Exporter.KNOWN_ICON_MODS = {
+    {
+        modId = "ExtraMapSymbols",
+        workshopId = "2701170568",
+        name = "Extra Map Symbols",
+        pathTokens = { "extramapsymbols", "ems_" },
+    },
+    {
+        modId = "MoreMapSymbols",
+        workshopId = "2850935956",
+        name = "More Map Symbols",
+        pathTokens = { "moremapsymbols" },
+    },
+}
+
+local HUGE = math.huge or (1 / 0)
+
+local function isFinite(n)
+    return type(n) == "number" and n == n and n ~= HUGE and n ~= -HUGE
+end
+
+local function roundNumber(n, decimals)
+    if not isFinite(n) then
+        return 0
+    end
+    local factor = 10 ^ (decimals or 0)
+    if n >= 0 then
+        return math.floor(n * factor + 0.5) / factor
+    end
+    return math.ceil(n * factor - 0.5) / factor
+end
+
+local function sanitizeAsciiId(raw, fallback)
+    local s = type(raw) == "string" and raw or ""
+    s = s:gsub("[^A-Za-z0-9_%.%-]", "_")
+    s = s:gsub("%.%.+", "_")
+    s = s:gsub("^[_%.%-]+", ""):gsub("[_%.%-]+$", "")
+    if #s > Schema.LIMITS.MAX_ID_LENGTH then
+        s = s:sub(1, Schema.LIMITS.MAX_ID_LENGTH)
+    end
+    if s == "" then
+        return fallback or "custom_pack"
+    end
+    return s
+end
+
+Exporter.sanitizeAsciiId = sanitizeAsciiId
+
+-- =========================================================================
+-- 1. Selection Geometry Engine (Rectangles & Non-Self-Intersecting Polygons)
+-- =========================================================================
+
+local function pointOnSegment(px, py, ax, ay, bx, by, eps)
+    eps = eps or Exporter.BOUNDARY_EPS
+    local minX = ax < bx and ax or bx
+    local maxX = ax > bx and ax or bx
+    local minY = ay < by and ay or by
+    local maxY = ay > by and ay or by
+    if px < minX - eps or px > maxX + eps or py < minY - eps or py > maxY + eps then
+        return false
+    end
+    local dx = bx - ax
+    local dy = by - ay
+    local lenSq = dx * dx + dy * dy
+    if lenSq <= eps * eps then
+        local ddx = px - ax
+        local ddy = py - ay
+        return (ddx * ddx + ddy * ddy) <= eps * eps
+    end
+    local cross = math.abs((px - ax) * dy - (py - ay) * dx)
+    return (cross * cross) <= (eps * eps * lenSq)
+end
+
+local function orient2d(ax, ay, bx, by, cx, cy)
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+end
+
+local function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy)
+    local eps = Exporter.BOUNDARY_EPS
+    local o1 = orient2d(ax, ay, bx, by, cx, cy)
+    local o2 = orient2d(ax, ay, bx, by, dx, dy)
+    local o3 = orient2d(cx, cy, dx, dy, ax, ay)
+    local o4 = orient2d(cx, cy, dx, dy, bx, by)
+
+    if ((o1 > eps and o2 < -eps) or (o1 < -eps and o2 > eps))
+        and ((o3 > eps and o4 < -eps) or (o3 < -eps and o4 > eps))
+    then
+        return true
+    end
+    if math.abs(o1) <= eps and pointOnSegment(cx, cy, ax, ay, bx, by, eps) then return true end
+    if math.abs(o2) <= eps and pointOnSegment(dx, dy, ax, ay, bx, by, eps) then return true end
+    if math.abs(o3) <= eps and pointOnSegment(ax, ay, cx, cy, dx, dy, eps) then return true end
+    if math.abs(o4) <= eps and pointOnSegment(bx, by, cx, cy, dx, dy, eps) then return true end
+    return false
+end
+
+function Exporter.validatePolygon(rawPoints)
+    if type(rawPoints) ~= "table" then
+        return nil, "polygon points must be a table"
+    end
+
+    -- Deduplicate consecutive identical points and trailing closing duplicate
+    local pts = {}
+    local epsSq = Exporter.BOUNDARY_EPS * Exporter.BOUNDARY_EPS
+    for i = 1, #rawPoints do
+        local p = rawPoints[i]
+        if type(p) ~= "table" or not isFinite(p.x) or not isFinite(p.y) then
+            return nil, "polygon vertex #" .. tostring(i) .. " has invalid coordinates"
+        end
+        local prev = pts[#pts]
+        if not prev then
+            pts[#pts + 1] = { x = p.x, y = p.y }
+        else
+            local dx = p.x - prev.x
+            local dy = p.y - prev.y
+            if (dx * dx + dy * dy) > epsSq then
+                pts[#pts + 1] = { x = p.x, y = p.y }
+            end
+        end
+    end
+
+    while #pts >= 2 do
+        local first = pts[1]
+        local last = pts[#pts]
+        local dx = last.x - first.x
+        local dy = last.y - first.y
+        if (dx * dx + dy * dy) <= epsSq then
+            pts[#pts] = nil
+        else
+            break
+        end
+    end
+
+    if #pts < 3 then
+        return nil, "polygon must have at least 3 distinct vertices"
+    end
+    if #pts > Exporter.MAX_POLY_VERTICES then
+        return nil, "polygon exceeds max vertex limit (" .. tostring(Exporter.MAX_POLY_VERTICES) .. ")"
+    end
+
+    -- Reject self-intersecting non-adjacent edges FIRST (a symmetric bowtie has signed area 0!)
+    local n = #pts
+    for i = 1, n do
+        local a1 = pts[i]
+        local a2 = pts[(i % n) + 1]
+        for j = i + 2, n do
+            if not (i == 1 and j == n) then
+                local b1 = pts[j]
+                local b2 = pts[(j % n) + 1]
+                if segmentsIntersect(a1.x, a1.y, a2.x, a2.y, b1.x, b1.y, b2.x, b2.y) then
+                    return nil, "self-intersecting polygon is not supported"
+                end
+            end
+        end
+    end
+
+    -- Non-zero signed area check (rejects collinear/degenerate polygons)
+    local area2 = 0
+    local minX, maxX = pts[1].x, pts[1].x
+    local minY, maxY = pts[1].y, pts[1].y
+    for i = 1, n do
+        local a = pts[i]
+        local b = pts[(i % n) + 1]
+        area2 = area2 + (a.x * b.y - b.x * a.y)
+        if a.x < minX then minX = a.x end
+        if a.x > maxX then maxX = a.x end
+        if a.y < minY then minY = a.y end
+        if a.y > maxY then maxY = a.y end
+    end
+    local area = math.abs(area2) * 0.5
+    if area < Exporter.MIN_POLY_AREA then
+        return nil, "polygon area is too small or collinear"
+    end
+
+    return pts, nil, { minX = minX, minY = minY, maxX = maxX, maxY = maxY }, area
+end
+
+function Exporter.makeRectOp(mode, x1, y1, x2, y2)
+    if mode ~= "add" and mode ~= "sub" then
+        return nil, "op mode must be 'add' or 'sub'"
+    end
+    if not isFinite(x1) or not isFinite(y1) or not isFinite(x2) or not isFinite(y2) then
+        return nil, "rect coordinates must be finite numbers"
+    end
+    local minX = x1 < x2 and x1 or x2
+    local maxX = x1 > x2 and x1 or x2
+    local minY = y1 < y2 and y1 or y2
+    local maxY = y1 > y2 and y1 or y2
+    return {
+        mode = mode,
+        kind = "rect",
+        rect = { x1 = minX, y1 = minY, x2 = maxX, y2 = maxY },
+        aabb = { minX = minX, minY = minY, maxX = maxX, maxY = maxY },
+    }, nil
+end
+
+function Exporter.makePolyOp(mode, rawPoints)
+    if mode ~= "add" and mode ~= "sub" then
+        return nil, "op mode must be 'add' or 'sub'"
+    end
+    local pts, err, aabb = Exporter.validatePolygon(rawPoints)
+    if not pts then
+        return nil, err
+    end
+    return {
+        mode = mode,
+        kind = "poly",
+        points = pts,
+        aabb = aabb,
+    }, nil
+end
+
+function Exporter.pointInRect(wx, wy, rect)
+    local eps = Exporter.BOUNDARY_EPS
+    return wx >= (rect.x1 - eps) and wx <= (rect.x2 + eps)
+        and wy >= (rect.y1 - eps) and wy <= (rect.y2 + eps)
+end
+
+function Exporter.pointInPolygon(wx, wy, pts)
+    local n = #pts
+    if n < 3 then
+        return false
+    end
+    local eps = Exporter.BOUNDARY_EPS
+    -- Boundary check first (inclusive boundary)
+    for i = 1, n do
+        local a = pts[i]
+        local b = pts[(i % n) + 1]
+        if pointOnSegment(wx, wy, a.x, a.y, b.x, b.y, eps) then
+            return true
+        end
+    end
+    -- Standard even-odd ray-casting to +X
+    local inside = false
+    local j = n
+    for i = 1, n do
+        local xi, yi = pts[i].x, pts[i].y
+        local xj, yj = pts[j].x, pts[j].y
+        local crossesY = ((yi > wy) ~= (yj > wy))
+        if crossesY then
+            local intersectX = xi + (wy - yi) * (xj - xi) / (yj - yi)
+            if wx < intersectX then
+                inside = not inside
+            end
+        end
+        j = i
+    end
+    return inside
+end
+
+function Exporter.opContainsPoint(op, wx, wy)
+    if not op then
+        return false
+    end
+    local bb = op.aabb
+    if bb then
+        local eps = Exporter.BOUNDARY_EPS
+        if wx < bb.minX - eps or wx > bb.maxX + eps or wy < bb.minY - eps or wy > bb.maxY + eps then
+            return false
+        end
+    end
+    if op.kind == "rect" then
+        return Exporter.pointInRect(wx, wy, op.rect)
+    elseif op.kind == "poly" then
+        return Exporter.pointInPolygon(wx, wy, op.points)
+    end
+    return false
+end
+
+-- Ordered boolean evaluation: later ops override earlier ops (boundary subtract wins when sub follows add).
+function Exporter.containsPoint(ops, wx, wy)
+    if type(ops) ~= "table" or #ops == 0 then
+        return false
+    end
+    if not isFinite(wx) or not isFinite(wy) then
+        return false
+    end
+    local inside = false
+    for i = 1, #ops do
+        local op = ops[i]
+        if Exporter.opContainsPoint(op, wx, wy) then
+            if op.mode == "add" then
+                inside = true
+            elseif op.mode == "sub" then
+                inside = false
+            end
+        end
+    end
+    return inside
+end
+
+-- =========================================================================
+-- 2. Read-Only Java Symbol Extraction & Privacy/Ownership Filtering
+-- =========================================================================
+
+local function safeCall(obj, methodName)
+    if obj == nil then
+        return false, nil
+    end
+    local ok, res = pcall(function()
+        local fn = obj[methodName]
+        if type(fn) ~= "function" then
+            error("missing method " .. tostring(methodName))
+        end
+        return fn(obj)
+    end)
+    if not ok then
+        return false, nil
+    end
+    return true, res
+end
+
+local function recordSkip(reasons, key)
+    reasons[key] = (reasons[key] or 0) + 1
+end
+
+local function isSharedExportAllowed(sym, includeShared)
+    local okShared, sharedVal = safeCall(sym, "isShared")
+    if not okShared then
+        -- Missing isShared on older/minimal mocks means not shared; throwing getter fails closed!
+        if sym.isShared == nil then
+            return true, nil
+        end
+        return false, "shared_getter_error"
+    end
+    if sharedVal ~= true then
+        return true, nil
+    end
+    if not includeShared then
+        return false, "shared_excluded"
+    end
+    -- When user opts into shared notes in multiplayer, restrict strictly to local player's own shared notes (I3).
+    if type(isClient) == "function" and isClient() then
+        local okAuthor, isLocal = safeCall(sym, "isAuthorLocalPlayer")
+        if not okAuthor or isLocal ~= true then
+            return false, "foreign_shared_excluded"
+        end
+    end
+    return true, nil
+end
+
+-- Reads a single WorldMapBaseSymbolV2 into a pure-Lua snapshot table (NEVER mutates or calls createCopy()).
+function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
+    opts = opts or {}
+    if symAPI == nil or sym == nil then
+        return nil, "nil_symbol"
+    end
+
+    -- B1: Exclude CML-owned symbols and pending leaked restores (fails closed on getter errors)
+    if Engine.isExportExcluded(symAPI, sym) then
+        return nil, "cml_managed"
+    end
+
+    local okUser, isUser = safeCall(sym, "isUserDefined")
+    if not okUser then
+        return nil, "user_getter_error"
+    end
+    if isUser ~= true then
+        return nil, "non_user_defined"
+    end
+
+    local sharedOk, sharedReason = isSharedExportAllowed(sym, opts.includeShared == true)
+    if not sharedOk then
+        return nil, sharedReason
+    end
+
+    local okText, isText = safeCall(sym, "isText")
+    local okTex, isTex = safeCall(sym, "isTexture")
+    if not okText and not okTex then
+        return nil, "kind_getter_error"
+    end
+
+    local kind = nil
+    if okText and isText == true then
+        kind = "text"
+    elseif okTex and isTex == true then
+        kind = "texture"
+    else
+        return nil, "unsupported_kind"
+    end
+
+    local okX, wx = safeCall(sym, "getWorldX")
+    local okY, wy = safeCall(sym, "getWorldY")
+    if not okX or not okY or not isFinite(wx) or not isFinite(wy) then
+        return nil, "coord_error"
+    end
+
+    -- Read optional styling & zoom attributes safely with sensible defaults
+    local okR, r = safeCall(sym, "getRed")
+    local okG, g = safeCall(sym, "getGreen")
+    local okB, b = safeCall(sym, "getBlue")
+    local okA, a = safeCall(sym, "getAlpha")
+    local okSc, sc = safeCall(sym, "getScale")
+    local okRot, rot = safeCall(sym, "getRotation")
+    local okAX, ax = safeCall(sym, "getAnchorX")
+    local okAY, ay = safeCall(sym, "getAnchorY")
+    local okMP, mp = safeCall(sym, "isMatchPerspective")
+    local okAZ, az = safeCall(sym, "isApplyZoom")
+    local okMinZ, minZ = safeCall(sym, "getMinZoom")
+    local okMaxZ, maxZ = safeCall(sym, "getMaxZoom")
+
+    local hasColor = true
+    if okR and okG and okB and okA then
+        r = roundNumber(r, 4)
+        g = roundNumber(g, 4)
+        b = roundNumber(b, 4)
+        a = roundNumber(a, 4)
+        if r == 0 and g == 0 and b == 0 and a == 0 then
+            hasColor = false
+        end
+    else
+        r, g, b, a = 0, 0, 0, 1
+    end
+
+    -- Preserve explicit custom color signal if B42 getter exists
+    if sym.hasCustomColor ~= nil then
+        local okCC, cc = safeCall(sym, "hasCustomColor")
+        if okCC and cc == false then
+            hasColor = false
+        end
+    end
+
+    local scaleVal = (okSc and isFinite(sc) and sc > 0) and roundNumber(sc, 4) or 1.0
+    if scaleVal > 50.0 then scaleVal = 50.0 end
+    local rotVal = (okRot and isFinite(rot)) and roundNumber(rot, 3) or 0.0
+    local axVal = (okAX and isFinite(ax)) and roundNumber(ax, 4) or 0.5
+    local ayVal = (okAY and isFinite(ay)) and roundNumber(ay, 4) or 0.5
+    local minZVal = (okMinZ and isFinite(minZ) and minZ >= 0) and roundNumber(minZ, 2) or 0.0
+    local maxZVal = (okMaxZ and isFinite(maxZ) and maxZ >= 0) and roundNumber(maxZ, 2) or 24.0
+    if maxZVal > 24.0 then maxZVal = 24.0 end
+    if minZVal > maxZVal then minZVal = maxZVal end
+
+    local snap = {
+        index = index,
+        kind = kind,
+        x = roundNumber(wx, 2),
+        y = roundNumber(wy, 2),
+        r = r,
+        g = g,
+        b = b,
+        a = a,
+        hasColor = hasColor,
+        scale = scaleVal,
+        rotation = rotVal,
+        anchorX = axVal,
+        anchorY = ayVal,
+        matchPerspective = (okMP and mp == true) or false,
+        applyZoom = (not okAZ) or (az ~= false),
+        minZoom = minZVal,
+        maxZoom = maxZVal,
+    }
+
+    if kind == "text" then
+        local okTran, tran = safeCall(sym, "getTranslatedText")
+        local okUntran, untran = safeCall(sym, "getUntranslatedText")
+        local textVal = nil
+        if okTran and type(tran) == "string" and tran ~= "" then
+            textVal = tran
+        elseif okUntran and type(untran) == "string" and untran ~= "" then
+            textVal = untran
+        end
+        if not textVal or not SymbolTracker.isTrackableText(textVal) then
+            return nil, "untrackable_text"
+        end
+        if #textVal > Schema.LIMITS.MAX_TEXT_LENGTH then
+            return nil, "text_too_long"
+        end
+        local okLayer, layerID = safeCall(sym, "getLayerID")
+        snap.text = textVal
+        snap.layerID = (okLayer and type(layerID) == "string" and layerID ~= "") and layerID or "text-note"
+    else
+        local okSid, symId = safeCall(sym, "getSymbolID")
+        if not okSid or type(symId) ~= "string" or symId == "" then
+            return nil, "missing_symbol_id"
+        end
+        if #symId > Schema.LIMITS.MAX_ID_LENGTH then
+            return nil, "symbol_id_too_long"
+        end
+        snap.symbolId = symId
+    end
+
+    local fp, okFp = SymbolTracker.buildFingerprint(sym, { expectedUserDefined = true })
+    snap.fp = okFp and fp or nil
+    return snap, nil
+end
+
+local function compareSnapshots(a, b)
+    local ay = math.floor(a.y + 0.5)
+    local by = math.floor(b.y + 0.5)
+    if ay ~= by then return ay < by end
+    local ax = math.floor(a.x + 0.5)
+    local bx = math.floor(b.x + 0.5)
+    if ax ~= bx then return ax < bx end
+    if a.y ~= b.y then return a.y < b.y end
+    if a.x ~= b.x then return a.x < b.x end
+    if a.kind ~= b.kind then return a.kind < b.kind end
+    local ak = a.kind == "text" and (a.text or "") or (a.symbolId or "")
+    local bk = b.kind == "text" and (b.text or "") or (b.symbolId or "")
+    if ak ~= bk then return ak < bk end
+    local al = a.layerID or ""
+    local bl = b.layerID or ""
+    if al ~= bl then return al < bl end
+    if a.scale ~= b.scale then return a.scale < b.scale end
+    if a.rotation ~= b.rotation then return a.rotation < b.rotation end
+    if a.r ~= b.r then return a.r < b.r end
+    if a.g ~= b.g then return a.g < b.g end
+    if a.b ~= b.b then return a.b < b.b end
+    if a.a ~= b.a then return a.a < b.a end
+    return (a.index or 0) < (b.index or 0)
+end
+
+function Exporter.computeSelectionCenter(ops, items)
+    local minX, maxX, minY, maxY = nil, nil, nil, nil
+    local function includePoint(x, y)
+        if not isFinite(x) or not isFinite(y) then return end
+        if not minX or x < minX then minX = x end
+        if not maxX or x > maxX then maxX = x end
+        if not minY or y < minY then minY = y end
+        if not maxY or y > maxY then maxY = y end
+    end
+
+    if type(items) == "table" and #items > 0 then
+        for i = 1, #items do
+            includePoint(items[i].x, items[i].y)
+        end
+    elseif type(ops) == "table" then
+        for i = 1, #ops do
+            local op = ops[i]
+            if op.mode == "add" then
+                if op.kind == "rect" and op.rect then
+                    includePoint(op.rect.x1, op.rect.y1)
+                    includePoint(op.rect.x2, op.rect.y2)
+                elseif op.kind == "poly" and op.points then
+                    for j = 1, #op.points do
+                        includePoint(op.points[j].x, op.points[j].y)
+                    end
+                end
+            end
+        end
+    end
+
+    if not minX then
+        return { x = 10680, y = 9850 }
+    end
+    return {
+        x = math.floor((minX + maxX) * 0.5 + 0.5),
+        y = math.floor((minY + maxY) * 0.5 + 0.5),
+    }
+end
+
+-- Scans symAPI within `ops`, returning pure-Lua snapshots (NEVER stores Java references!).
+function Exporter.scanSymbols(symAPI, ops, opts)
+    opts = opts or {}
+    local result = {
+        ok = true,
+        err = nil,
+        items = {},
+        textCount = 0,
+        textureCount = 0,
+        matchedTotal = 0,
+        exportedCount = 0,
+        truncated = false,
+        skippedCount = 0,
+        skippedByReason = {},
+        customIcons = {},
+        center = Exporter.computeSelectionCenter(ops, nil),
+    }
+
+    if not symAPI then
+        result.ok = false
+        result.err = "symbols API unavailable"
+        return result
+    end
+    if type(ops) ~= "table" or #ops == 0 then
+        return result
+    end
+
+    local okCount, total = safeCall(symAPI, "getSymbolCount")
+    if not okCount or type(total) ~= "number" or total < 0 then
+        result.ok = false
+        result.err = "failed to read symbol count"
+        return result
+    end
+
+    local matched = {}
+    for i = 0, total - 1 do
+        local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
+        if not okSym or not sym then
+            result.skippedCount = result.skippedCount + 1
+            recordSkip(result.skippedByReason, "enum_error")
+        else
+            local okX, wx = safeCall(sym, "getWorldX")
+            local okY, wy = safeCall(sym, "getWorldY")
+            if okX and okY and isFinite(wx) and isFinite(wy) and Exporter.containsPoint(ops, wx, wy) then
+                local snap, skipReason = Exporter.extractSymbolSnapshot(symAPI, sym, i, opts)
+                if snap then
+                    matched[#matched + 1] = snap
+                else
+                    result.skippedCount = result.skippedCount + 1
+                    recordSkip(result.skippedByReason, skipReason or "filtered")
+                end
+            end
+        end
+    end
+
+    -- Sort deterministically BEFORE applying the 2,000-symbol Schema cap!
+    table.sort(matched, compareSnapshots)
+    result.matchedTotal = #matched
+
+    local maxAllowed = opts.maxSymbols or Schema.LIMITS.MAX_SYMBOLS_PER_PACK
+    if #matched > maxAllowed then
+        result.truncated = true
+    end
+
+    local customSet = {}
+    local limit = #matched < maxAllowed and #matched or maxAllowed
+    for i = 1, limit do
+        local item = matched[i]
+        result.items[i] = item
+        if item.kind == "text" then
+            result.textCount = result.textCount + 1
+        else
+            result.textureCount = result.textureCount + 1
+            if not Exporter.VANILLA_SYMBOL_IDS[item.symbolId] and not customSet[item.symbolId] then
+                customSet[item.symbolId] = true
+                result.customIcons[#result.customIcons + 1] = item.symbolId
+            end
+        end
+    end
+    table.sort(result.customIcons)
+    result.exportedCount = #result.items
+    result.center = Exporter.computeSelectionCenter(ops, result.items)
+    return result
+end
+
+-- =========================================================================
+-- 3. Non-Vanilla Icon Attribution & Scope/Region Auto-Suggestion
+-- =========================================================================
+
+local function defaultGetSymbolDef(symbolId)
+    if not MapSymbolDefinitions then
+        return nil
+    end
+    local ok, def = pcall(function()
+        local inst = MapSymbolDefinitions.getInstance()
+        return inst and inst:getSymbolById(symbolId) or nil
+    end)
+    return ok and def or nil
+end
+
+local function collectActivatedModMetadata(overrideList)
+    local out = {}
+    if type(overrideList) == "table" then
+        for i = 1, #overrideList do
+            local m = overrideList[i]
+            if type(m) == "table" and type(m.modId) == "string" and m.modId ~= "" then
+                out[#out + 1] = {
+                    modId = (m.modId:gsub("^\\+", "")),
+                    name = m.name or m.modId,
+                    workshopId = type(m.workshopId) == "string" and m.workshopId or "",
+                }
+            elseif type(m) == "string" and m ~= "" then
+                local clean = (m:gsub("^\\+", ""))
+                out[#out + 1] = { modId = clean, name = clean, workshopId = "" }
+            end
+        end
+        return out
+    end
+
+    if type(getActivatedMods) ~= "function" then
+        return out
+    end
+    local okList, listObj = pcall(getActivatedMods)
+    if not okList or not listObj then
+        return out
+    end
+    local okSize, sz = pcall(function() return listObj:size() end)
+    if not okSize or type(sz) ~= "number" then
+        return out
+    end
+
+    for i = 0, sz - 1 do
+        local okGet, rawId = pcall(function() return listObj:get(i) end)
+        if okGet and type(rawId) == "string" and rawId ~= "" then
+            local clean = (rawId:gsub("^\\+", ""))
+            local name = clean
+            local wid = ""
+            if type(getModInfoByID) == "function" then
+                local okInfo, info = pcall(getModInfoByID, rawId)
+                if not okInfo or not info then
+                    okInfo, info = pcall(getModInfoByID, clean)
+                end
+                if okInfo and info then
+                    local okN, n = safeCall(info, "getName")
+                    if okN and type(n) == "string" and n ~= "" then name = n end
+                    local okW, w = safeCall(info, "getWorkshopID")
+                    if okW and type(w) == "string" and w:find("^[0-9]+$") then wid = w end
+                end
+            end
+            out[#out + 1] = { modId = clean, name = name, workshopId = wid }
+        end
+    end
+    return out
+end
+
+-- Detects non-vanilla icons and attributes them ONLY from verified texturePath / active-mod matches (never fabricates IDs).
+function Exporter.analyzeCustomIcons(items, opts)
+    opts = opts or {}
+    local getDef = type(opts.getSymbolDefFn) == "function" and opts.getSymbolDefFn or defaultGetSymbolDef
+    local activeMods = collectActivatedModMetadata(opts.activatedMods)
+
+    local activeByNorm = {}
+    for i = 1, #activeMods do
+        local m = activeMods[i]
+        activeByNorm[ModIndex.normalizeModId(m.modId)] = m
+    end
+
+    local customSet = {}
+    local customIds = {}
+    for i = 1, #(items or {}) do
+        local it = items[i]
+        if it.kind == "texture" and it.symbolId and not Exporter.VANILLA_SYMBOL_IDS[it.symbolId] then
+            if not customSet[it.symbolId] then
+                customSet[it.symbolId] = true
+                customIds[#customIds + 1] = it.symbolId
+            end
+        end
+    end
+    table.sort(customIds)
+
+    local byModId = {} -- modId -> { modId, workshopId, name, symbolIds = {} }
+    local unattributed = {}
+
+    for _, sid in ipairs(customIds) do
+        local def = getDef(sid)
+        local texPath = ""
+        if def then
+            local okP, p = safeCall(def, "getTexturePath")
+            if okP and type(p) == "string" then
+                texPath = p:lower()
+            end
+        end
+        local sidLower = sid:lower()
+        local matchedMod = nil
+
+        -- Strategy 1: Known icon mod signature (only if that mod is activated OR texturePath explicitly names it)
+        for _, known in ipairs(Exporter.KNOWN_ICON_MODS) do
+            local activeRec = activeByNorm[ModIndex.normalizeModId(known.modId)]
+            local pathHit = false
+            for _, tok in ipairs(known.pathTokens or {}) do
+                if texPath:find(tok, 1, true) or sidLower:find(tok, 1, true) then
+                    pathHit = true
+                    break
+                end
+            end
+            if pathHit then
+                matchedMod = {
+                    modId = activeRec and activeRec.modId or known.modId,
+                    workshopId = (activeRec and activeRec.workshopId ~= "") and activeRec.workshopId or known.workshopId,
+                    name = (activeRec and activeRec.name ~= "") and activeRec.name or known.name,
+                }
+                break
+            end
+        end
+
+        -- Strategy 2: Match texturePath directory/filename tokens against currently activated mods
+        if not matchedMod and texPath ~= "" then
+            for _, m in ipairs(activeMods) do
+                local lowId = m.modId:lower()
+                if #lowId >= 4 and texPath:find(lowId, 1, true) then
+                    matchedMod = m
+                    break
+                end
+            end
+        end
+
+        if matchedMod then
+            local bucket = byModId[matchedMod.modId]
+            if not bucket then
+                bucket = {
+                    modId = matchedMod.modId,
+                    workshopId = matchedMod.workshopId or "",
+                    name = matchedMod.name or matchedMod.modId,
+                    symbolIds = {},
+                }
+                byModId[matchedMod.modId] = bucket
+            end
+            bucket.symbolIds[#bucket.symbolIds + 1] = sid
+        else
+            unattributed[#unattributed + 1] = sid
+        end
+    end
+
+    local requiredIconMods = {}
+    for _, bucket in pairs(byModId) do
+        table.sort(bucket.symbolIds)
+        requiredIconMods[#requiredIconMods + 1] = bucket
+    end
+    table.sort(requiredIconMods, function(a, b) return a.modId < b.modId end)
+
+    return {
+        customIcons = customIds,
+        requiredIconMods = requiredIconMods,
+        unattributedIcons = unattributed,
+    }
+end
+
+local function lookupLabelDisplayName(labelKey, fallbackEn)
+    if type(labelKey) == "string" and labelKey ~= "" and type(getTextOrNull) == "function" then
+        local ok, txt = pcall(getTextOrNull, labelKey)
+        if ok and type(txt) == "string" and txt ~= "" then
+            return txt
+        end
+    end
+    return fallbackEn
+end
+
+-- Lists activated mod maps known in CML_Registry (for Export Modal scope selector).
+function Exporter.getActivatedModMapChoices(activatedInput)
+    local index = ModIndex.ensureIndex(activatedInput)
+    local out = {}
+    for _, modEntry in ipairs(Registry.mods or {}) do
+        if ModIndex.isAnyActivated(modEntry.modIds, index) then
+            local firstLabel = modEntry.labels and modEntry.labels[1] or nil
+            local display = lookupLabelDisplayName(firstLabel and firstLabel.key or nil, modEntry.id)
+            out[#out + 1] = {
+                id = modEntry.id,
+                workshopId = modEntry.workshopId or "",
+                modIds = modEntry.modIds,
+                displayName = display,
+            }
+        end
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return out
+end
+
+-- Suggests scope ("mod" vs "vanilla"), regionId, and localized names from selection center.
+function Exporter.suggestScopeFromCenter(cx, cy, activatedInput)
+    cx = isFinite(cx) and cx or 10680
+    cy = isFinite(cy) and cy or 9850
+    local index = ModIndex.ensureIndex(activatedInput)
+
+    -- 1. Check active mod maps in CML_Registry first (closest label within MOD_SCOPE_RADIUS)
+    local bestMod = nil
+    local bestModDistSq = Exporter.MOD_SCOPE_RADIUS * Exporter.MOD_SCOPE_RADIUS
+    local bestModLabel = nil
+    for _, modEntry in ipairs(Registry.mods or {}) do
+        if ModIndex.isAnyActivated(modEntry.modIds, index) then
+            for _, lbl in ipairs(modEntry.labels or {}) do
+                if isFinite(lbl.x) and isFinite(lbl.y) then
+                    local dx = cx - lbl.x
+                    local dy = cy - lbl.y
+                    local d2 = dx * dx + dy * dy
+                    if d2 <= bestModDistSq then
+                        bestModDistSq = d2
+                        bestMod = modEntry
+                        bestModLabel = lbl
+                    end
+                end
+            end
+        end
+    end
+
+    if bestMod then
+        local display = lookupLabelDisplayName(bestModLabel and bestModLabel.key or nil, bestMod.id)
+        local modIdsCopy = {}
+        for i = 1, #(bestMod.modIds or {}) do
+            modIdsCopy[i] = bestMod.modIds[i]
+        end
+        return {
+            scopeType = "mod",
+            modIds = modIdsCopy,
+            workshopId = bestMod.workshopId or "",
+            regionId = sanitizeAsciiId(bestMod.id, "mod_region"),
+            regionNameEn = bestMod.id,
+            regionNameCn = display,
+            packId = sanitizeAsciiId(bestMod.id .. "_pack", "custom_pack"),
+            packNameEn = bestMod.id .. " Pack",
+            packNameCn = display,
+            center = { x = math.floor(cx + 0.5), y = math.floor(cy + 0.5) },
+        }
+    end
+
+    -- 2. Match nearest canonical B42 Kentucky vanilla town
+    local bestTown = nil
+    local bestTownDistSq = Exporter.VANILLA_TOWN_RADIUS * Exporter.VANILLA_TOWN_RADIUS
+    for _, town in ipairs(Exporter.VANILLA_TOWNS) do
+        local dx = cx - town.x
+        local dy = cy - town.y
+        local d2 = dx * dx + dy * dy
+        if d2 <= bestTownDistSq then
+            bestTownDistSq = d2
+            bestTown = town
+        end
+    end
+
+    if bestTown then
+        local locName = lookupLabelDisplayName(bestTown.labelKey, bestTown.en)
+        return {
+            scopeType = "vanilla",
+            modIds = {},
+            workshopId = "",
+            regionId = bestTown.id,
+            regionNameEn = bestTown.en,
+            regionNameCn = locName,
+            packId = sanitizeAsciiId(bestTown.id .. "_pack", "custom_pack"),
+            packNameEn = bestTown.en .. " Guide",
+            packNameCn = locName,
+            center = { x = math.floor(cx + 0.5), y = math.floor(cy + 0.5) },
+        }
+    end
+
+    return {
+        scopeType = "vanilla",
+        modIds = {},
+        workshopId = "",
+        regionId = "custom_region",
+        regionNameEn = "Custom Region",
+        regionNameCn = "Custom Region",
+        packId = "custom_label_pack",
+        packNameEn = "Custom Label Pack",
+        packNameCn = "Custom Label Pack",
+        center = { x = math.floor(cx + 0.5), y = math.floor(cy + 0.5) },
+    }
+end
+
+-- =========================================================================
+-- 4. Clean Schema v1 DTO Builder & Pure Round-Trip JSON Exporter (I4)
+-- =========================================================================
+
+local function trimStr(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Builds a PURE Schema v1 DTO (never includes Schema.validatePack runtime fields like regionsById/symbolCount!).
+function Exporter.buildPackDto(items, meta)
+    meta = meta or {}
+    if type(items) ~= "table" or #items == 0 then
+        return nil, "no symbols selected for export"
+    end
+
+    local packId = trimStr(meta.packId)
+    if packId == "" then
+        return nil, "packId is required"
+    end
+    local regionId = trimStr(meta.regionId)
+    if regionId == "" then
+        return nil, "regionId is required"
+    end
+
+    local packNameEn = trimStr(meta.packNameEn)
+    local packNameCn = trimStr(meta.packNameCn)
+    if packNameEn == "" and packNameCn == "" then
+        packNameEn = packId
+        packNameCn = packId
+    elseif packNameEn == "" then
+        packNameEn = packNameCn
+    elseif packNameCn == "" then
+        packNameCn = packNameEn
+    end
+
+    local regionNameEn = trimStr(meta.regionNameEn)
+    local regionNameCn = trimStr(meta.regionNameCn)
+    if regionNameEn == "" and regionNameCn == "" then
+        regionNameEn = regionId
+        regionNameCn = regionId
+    elseif regionNameEn == "" then
+        regionNameEn = regionNameCn
+    elseif regionNameCn == "" then
+        regionNameCn = regionNameEn
+    end
+
+    local scopeType = meta.scopeType == "mod" and "mod" or "vanilla"
+    local modIdsArr = Json.array()
+    if scopeType == "mod" then
+        for _, rawMid in ipairs(meta.modIds or {}) do
+            local cleanMid = trimStr(rawMid):gsub("^\\+", "")
+            if cleanMid ~= "" then
+                modIdsArr[#modIdsArr + 1] = cleanMid
+            end
+        end
+        if #modIdsArr == 0 then
+            return nil, "mod scope requires at least one non-empty modId"
+        end
+    end
+
+    local center = meta.center or Exporter.computeSelectionCenter(nil, items)
+    local scopeObj = Json.object({
+        type = scopeType,
+        modIds = modIdsArr,
+        center = Json.object({
+            x = roundNumber(center.x or 0, 2),
+            y = roundNumber(center.y or 0, 2),
+        }),
+    })
+    local wid = trimStr(meta.workshopId)
+    if scopeType == "mod" and wid ~= "" then
+        scopeObj.workshopId = wid
+    end
+
+    local applyRecMinZoom = meta.applyRecommendedMinZoom == true
+    local recMinZoom = tonumber(meta.recommendedMinZoom) or Exporter.RECOMMENDED_MIN_ZOOM
+
+    local symbolsArr = Json.array()
+    local textIdx = 0
+    local iconIdx = 0
+    for i = 1, #items do
+        local it = items[i]
+        local minZ = it.minZoom or 0.0
+        local maxZ = it.maxZoom or 24.0
+        if applyRecMinZoom and minZ < recMinZoom then
+            minZ = recMinZoom
+            if maxZ < minZ then
+                maxZ = minZ
+            end
+        end
+
+        local symDto = Json.object({
+            kind = it.kind,
+            x = roundNumber(it.x, 2),
+            y = roundNumber(it.y, 2),
+            scale = it.scale or 1.0,
+        })
+
+        if it.kind == "text" then
+            textIdx = textIdx + 1
+            symDto.id = string.format("txt_%03d", textIdx)
+            symDto.text = it.text
+            if it.layerID and it.layerID ~= "" and it.layerID ~= "text-note" then
+                symDto.layerID = it.layerID
+            end
+        else
+            iconIdx = iconIdx + 1
+            symDto.id = string.format("ico_%03d", iconIdx)
+            symDto.symbolId = it.symbolId
+        end
+
+        if it.rotation and it.rotation ~= 0 then symDto.rotation = it.rotation end
+        if it.anchorX and it.anchorX ~= 0.5 then symDto.anchorX = it.anchorX end
+        if it.anchorY and it.anchorY ~= 0.5 then symDto.anchorY = it.anchorY end
+        if it.matchPerspective == true then symDto.matchPerspective = true end
+        if it.applyZoom == false then symDto.applyZoom = false end
+        if minZ and minZ > 0 then symDto.minZoom = roundNumber(minZ, 2) end
+        if maxZ and maxZ < 24.0 then symDto.maxZoom = roundNumber(maxZ, 2) end
+        if it.hasColor ~= false then
+            symDto.r = it.r
+            symDto.g = it.g
+            symDto.b = it.b
+            if it.a ~= nil and it.a ~= 1 then
+                symDto.a = it.a
+            end
+        end
+
+        symbolsArr[#symbolsArr + 1] = symDto
+    end
+
+    local dto = Json.object({
+        schemaVersion = Schema.SUPPORTED_VERSION,
+        packId = packId,
+        name = Json.object({ en = packNameEn, cn = packNameCn }),
+        author = trimStr(meta.author),
+        version = trimStr(meta.version) ~= "" and trimStr(meta.version) or "1.0.0",
+        regions = Json.array({
+            Json.object({
+                id = regionId,
+                name = Json.object({ en = regionNameEn, cn = regionNameCn }),
+                scope = scopeObj,
+                symbols = symbolsArr,
+            }),
+        }),
+    })
+
+    local reqMods = meta.requiredIconMods
+    if type(reqMods) == "table" and #reqMods > 0 then
+        local reqArr = Json.array()
+        for _, rm in ipairs(reqMods) do
+            if type(rm) == "table" and type(rm.modId) == "string" and rm.modId ~= "" then
+                local sids = Json.array()
+                for _, sid in ipairs(rm.symbolIds or {}) do
+                    sids[#sids + 1] = sid
+                end
+                if #sids > 0 then
+                    local entry = Json.object({
+                        modId = rm.modId,
+                        name = rm.name or rm.modId,
+                        symbolIds = sids,
+                    })
+                    if type(rm.workshopId) == "string" and rm.workshopId ~= "" then
+                        entry.workshopId = rm.workshopId
+                    end
+                    reqArr[#reqArr + 1] = entry
+                end
+            end
+        end
+        if #reqArr > 0 then
+            dto.requiredIconMods = reqArr
+        end
+    end
+
+    return dto, nil
+end
+
+-- Pure export pipeline (I4): DTO -> Schema.validatePack -> Json.encode -> size cap -> round-trip decode & validate.
+-- Never touches local storage or disk budgets, so copying valid JSON always works even if local storage is full/unavailable.
+function Exporter.exportToJson(items, meta)
+    local dto, dtoErr = Exporter.buildPackDto(items, meta)
+    if not dto then
+        return nil, dtoErr, nil
+    end
+
+    local validated1, valErr1 = Schema.validatePack(dto)
+    if not validated1 then
+        return nil, "schema validation failed: " .. tostring(valErr1), dto
+    end
+
+    local encoded, encErr = Json.encode(dto)
+    if not encoded then
+        return nil, "JSON encode failed: " .. tostring(encErr), dto
+    end
+
+    if #encoded > Schema.LIMITS.MAX_FILE_CHARS then
+        return nil, "exported JSON exceeds max file size limit (" .. tostring(#encoded) .. " > " .. tostring(Schema.LIMITS.MAX_FILE_CHARS) .. " chars)", dto
+    end
+
+    -- Round-trip verification guarantees every exported string is 100% importable
+    local decoded, decErr = Json.decode(encoded, {
+        maxDepth = Schema.LIMITS.MAX_JSON_DEPTH,
+        maxLength = Schema.LIMITS.MAX_FILE_CHARS,
+    })
+    if not decoded then
+        return nil, "round-trip JSON decode failed: " .. tostring(decErr), dto
+    end
+    local validated2, valErr2 = Schema.validatePack(decoded)
+    if not validated2 then
+        return nil, "round-trip schema validation failed: " .. tostring(valErr2), dto
+    end
+
+    return encoded, nil, dto
+end
+
+CML.PackExporter = Exporter
+
+return Exporter

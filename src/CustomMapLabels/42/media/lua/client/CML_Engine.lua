@@ -98,6 +98,33 @@ function Engine.hasActiveTrackedState()
     return Engine._tracker:getCount() > 0 or countMapEntries(Engine._rewritesBySymbol) > 0
 end
 
+-- Read-only export exclusion check (P3a B1):
+-- Returns true if `sym` is currently managed by CML (tracked symbol or pending leaked restore),
+-- or if inspecting its identity fails (fail-closed so broken/managed symbols are never exported).
+function Engine.isExportExcluded(symAPI, sym)
+    if symAPI == nil or sym == nil then
+        return true
+    end
+    if Engine._tracker:isOwned(symAPI, sym) then
+        return true
+    end
+    if #Engine._pendingLeakedRestores > 0 then
+        local fp, okFp = SymbolTracker.buildFingerprint(sym, { expectedUserDefined = true })
+        if not okFp then
+            return true
+        end
+        for i = 1, #Engine._pendingLeakedRestores do
+            local rec = Engine._pendingLeakedRestores[i]
+            if rec and rec.api == symAPI then
+                if rec.sym == sym or (rec.baseFp and fp == rec.baseFp) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 -- Check whether ANY tracked symbol OR tracked vanilla rewrite is still alive.
 -- Returns true conservatively on transient enumeration errors (B1).
 function Engine.areTrackedSymbolsAlive(mapUI)

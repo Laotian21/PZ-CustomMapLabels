@@ -8,6 +8,8 @@ local SymbolTracker = require("CML_SymbolTracker")
 local PackManager = require("CML_PackManager")
 local PacksOptions = require("CML_Packs_Options")
 local PackManagerUI = require("CML_PackManagerUI")
+local PackExporter = require("CML_PackExporter")
+local SelectionTool = require("CML_SelectionTool")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -220,6 +222,7 @@ function Bootstrap.installHooks()
             local result = origRender(self, ...)
             if isInGameSession() then
                 PackManagerUI.renderQuickPins(self)
+                SelectionTool.render(self)
             end
             return result
         end
@@ -228,35 +231,123 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseDown) == "function" then
         local origOnMouseDown = ISWorldMap.onMouseDown
         function ISWorldMap:onMouseDown(x, y, ...)
-            if isInGameSession() and PackManagerUI.onWorldMapMouseDown(self, x, y) then
-                return true
+            if isInGameSession() then
+                if SelectionTool.onWorldMapMouseDown(self, x, y) then
+                    return true
+                end
+                if PackManagerUI.onWorldMapMouseDown(self, x, y) then
+                    return true
+                end
             end
             return origOnMouseDown(self, x, y, ...)
+        end
+    end
+
+    if type(ISWorldMap.onMouseMove) == "function" then
+        local origOnMouseMove = ISWorldMap.onMouseMove
+        function ISWorldMap:onMouseMove(dx, dy, ...)
+            if isInGameSession() and SelectionTool.onWorldMapMouseMove(self) then
+                return true
+            end
+            return origOnMouseMove(self, dx, dy, ...)
+        end
+    end
+
+    if type(ISWorldMap.onMouseUp) == "function" then
+        local origOnMouseUp = ISWorldMap.onMouseUp
+        function ISWorldMap:onMouseUp(x, y, ...)
+            if isInGameSession() and SelectionTool.onWorldMapMouseUp(self, x, y, false) then
+                return true
+            end
+            return origOnMouseUp(self, x, y, ...)
+        end
+    end
+
+    if type(ISWorldMap.onMouseUpOutside) == "function" then
+        local origOnMouseUpOutside = ISWorldMap.onMouseUpOutside
+        function ISWorldMap:onMouseUpOutside(x, y, ...)
+            if isInGameSession() and SelectionTool.onWorldMapMouseUp(self, x, y, true) then
+                return true
+            end
+            return origOnMouseUpOutside(self, x, y, ...)
+        end
+    end
+
+    if type(ISWorldMap.onMouseWheel) == "function" then
+        local origOnMouseWheel = ISWorldMap.onMouseWheel
+        function ISWorldMap:onMouseWheel(del, ...)
+            if isInGameSession() and SelectionTool.onWorldMapMouseWheel(self) then
+                return true
+            end
+            return origOnMouseWheel(self, del, ...)
+        end
+    end
+
+    if type(ISWorldMap.onRightMouseDown) == "function" then
+        local origOnRightMouseDown = ISWorldMap.onRightMouseDown
+        function ISWorldMap:onRightMouseDown(x, y, ...)
+            if isInGameSession() and SelectionTool.onWorldMapRightMouseDown(self) then
+                return true
+            end
+            return origOnRightMouseDown(self, x, y, ...)
+        end
+    end
+
+    if type(ISWorldMap.onRightMouseUp) == "function" then
+        local origOnRightMouseUp = ISWorldMap.onRightMouseUp
+        function ISWorldMap:onRightMouseUp(x, y, ...)
+            if isInGameSession() and SelectionTool.onWorldMapRightMouseUp(self) then
+                return true
+            end
+            return origOnRightMouseUp(self, x, y, ...)
         end
     end
 
     if type(ISWorldMap.close) == "function" then
         local origClose = ISWorldMap.close
         function ISWorldMap:close(...)
+            SelectionTool.closeForWorldMap(self)
             PackManagerUI.closeForWorldMap(self)
             return origClose(self, ...)
         end
     end
 
+    if type(ISWorldMap.isKeyConsumed) == "function" then
+        local origIsKeyConsumed = ISWorldMap.isKeyConsumed
+        function ISWorldMap:isKeyConsumed(key, ...)
+            if isInGameSession() then
+                if SelectionTool.isKeyConsumed(self, key) then
+                    return true
+                end
+                local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+                if key == escCode and PackManagerUI.hasOpenWindow(self) then
+                    return true
+                end
+            end
+            return origIsKeyConsumed(self, key, ...)
+        end
+    end
+
     -- Real B42 fires BOTH onKeyPress and onKeyRelease for a single ESC tap:
     -- block underlying map on onKeyPress without closing yet, then close ONE layer on onKeyRelease.
+    -- Priority stack: ExportModal -> PenDraft -> SelectionMode -> ImportPreview -> PackManager -> ISWorldMap.
     local hasOnKeyRelease = (type(ISWorldMap.onKeyRelease) == "function")
     if type(ISWorldMap.onKeyPress) == "function" then
         local origOnKeyPress = ISWorldMap.onKeyPress
         function ISWorldMap:onKeyPress(key, ...)
-            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
-            if isInGameSession() and key == escCode then
-                if hasOnKeyRelease then
-                    if PackManagerUI.hasOpenWindow(self) then
+            if isInGameSession() then
+                if SelectionTool.onKeyPress(self, key) then
+                    return true
+                end
+                local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+                if key == escCode then
+                    if hasOnKeyRelease then
+                        if PackManagerUI.hasOpenWindow(self) then
+                            return true
+                        end
+                    elseif PackManagerUI.handleEscapeKey(self) then
                         return true
                     end
-                elseif PackManagerUI.handleEscapeKey(self) then
-                    return true
                 end
             end
             return origOnKeyPress(self, key, ...)
@@ -266,9 +357,14 @@ function Bootstrap.installHooks()
     if hasOnKeyRelease then
         local origOnKeyRelease = ISWorldMap.onKeyRelease
         function ISWorldMap:onKeyRelease(key, ...)
-            local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
-            if isInGameSession() and key == escCode and PackManagerUI.handleEscapeKey(self) then
-                return true
+            if isInGameSession() then
+                if SelectionTool.onKeyRelease(self, key) then
+                    return true
+                end
+                local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+                if key == escCode and PackManagerUI.handleEscapeKey(self) then
+                    return true
+                end
             end
             return origOnKeyRelease(self, key, ...)
         end

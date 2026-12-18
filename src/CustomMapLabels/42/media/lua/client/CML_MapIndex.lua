@@ -496,30 +496,54 @@ function Map.catalog(entry)
     for _, m in ipairs(Registry.mods) do if matches(m.modIds,entry.modId) then return m end end
 end
 
+-- Both automatic naming and the workbench must use a cell actually owned
+-- by this directory. Cache geometry only, never live symbols or settings.
+local function buildCenters(j)
+    if j.centers and j.centerRevision==revision then return j.centers end
+    local centers={}
+    for _,cell in ipairs(j.cells) do
+        local x,y=cell.x*300+150,cell.y*300+150
+        local owner=Map.at(x,y)
+        if owner then
+            local p=centers[owner] or {sx=0,sy=0,n=0}
+            p.sx,p.sy,p.n=p.sx+x,p.sy+y,p.n+1
+            centers[owner]=p
+        end
+    end
+    for _,cell in ipairs(j.cells) do
+        local x,y=cell.x*300+150,cell.y*300+150
+        local owner=Map.at(x,y)
+        local p=owner and centers[owner]
+        if p then
+            local d=(x-p.sx/p.n)^2+(y-p.sy/p.n)^2
+            if not p.dist or d<p.dist then p.dist,p.x,p.y=d,x,y end
+        end
+    end
+    j.centers,j.centerRevision=centers,revision
+    return centers
+end
+
+function Map.revision() return revision end
+
+function Map.nameCenter(entry)
+    local j=Map.ensure()
+    if not j or j.unresolved then return end
+    local p=buildCenters(j)[entry]
+    if p then return p.x,p.y,math.min(3.5,2+math.sqrt(p.n)/3) end
+end
+
 -- A completed engine scan supersedes the filename heuristic. Standalone
 -- callers without a live inventory retain the conservative fallback.
-function Map.discover(add, occupied)
-    local j = Map.ensure()
+function Map.discover(add,occupied)
+    local j=Map.ensure()
     if not j or j.unresolved then return end
-    for _, entry in ipairs(j.maps) do
-        local hasTown = (occupied and occupied[entry]) or (not occupied and entry.annotated)
+    for _,entry in ipairs(j.maps) do
+        local hasTown=(occupied and occupied[entry]) or (not occupied and entry.annotated)
         if entry.lots and not hasTown and not Map.catalog(entry) then
-            local x, y, n = 0, 0, 0
-            for _, cell in ipairs(j.cells) do
-                local cx, cy = cell.x*300+150, cell.y*300+150
-                if Map.at(cx,cy) == entry then
-                    x, y, n = x+cx, y+cy, n+1
-                end
-            end
-            if n > 0 then
-                local best, dist
-                for _, cell in ipairs(j.cells) do
-                    local cx, cy = cell.x*300+150, cell.y*300+150
-                    local d = (cx-x/n)^2 + (cy-y/n)^2
-                    if (not dist or d < dist) and Map.at(cx,cy) == entry then best, dist = cell, d end
-                end
-                add({ key="CML_Auto_" .. entry.dir, modIds={entry.modId}, autoText=entry.title, type="Town",
-                    x=best.x*300+150, y=best.y*300+150, scale=math.min(3.5,2+math.sqrt(n)/3) })
+            local x,y,scale=Map.nameCenter(entry)
+            if x then
+                add({key="CML_Auto_"..entry.dir,modIds={entry.modId},autoText=entry.title,
+                    autoDir=entry.dir,type="Town",x=x,y=y,scale=scale})
             end
         end
     end

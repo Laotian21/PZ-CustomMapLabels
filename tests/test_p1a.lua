@@ -1171,4 +1171,52 @@ runTest("12. P1a.3 repros: B1 zero orphan on failed claim, B2 pendingRollback re
     end
 end)
 
+runTest("13. Tracker preserves a retryable batch on uncertain identity and partial enumeration",function()
+    local api=createRealisticB42SymbolsMock()
+    local tr=Tracker.new()
+    local a=api:addTexture("car",10,20)
+    local b=api:addTexture("car",20,30)
+    local calls=0
+    local original=a.getScale
+    a.getScale=function(self) calls=calls+1;return original(self) end
+    assertTrue(tr:track(api,a,{})~=nil)
+    assertEq(calls,1,"only read style after finalize")
+    assertTrue(tr:track(api,b,{})~=nil)
+    local function blocked()
+        local removed,pruned,reused,failed=tr:cleanup(api)
+        assertEq(removed+pruned+reused,0)
+        assertEq(failed,1)
+        assertEq(api:getSymbolCount(),2)
+        assertEq(tr:getCount(),2)
+    end
+    a.getScale=function() error("transient read") end
+    blocked()
+    a.getScale=original
+    local get=api.getSymbolByIndex
+    api.getSymbolByIndex=function(self,i) if i~=1 then return get(self,i) end end
+    blocked()
+    api.getSymbolByIndex=get
+    b:setUserDefined(true)
+    assertEq(tr:cleanup(api),1)
+    assertEq(api:getSymbolByIndex(0),b,"player symbol preserved")
+    for _,method in ipairs({"getSymbolCount","getSymbolByIndex","isShared"}) do
+        local target=api
+        local prior
+        local ok,_,failed=tr:applyTransaction(api,function(tx)
+            local sym=tx.createTexture("car",1,2,{})
+            if method=="isShared" then target=sym end
+            prior=target[method]
+            target[method]=function() error("transient rollback read") end
+            return false
+        end)
+        assertFalse(ok)
+        assertEq(failed,1,method)
+        assertEq(tr:getCount(),1)
+        target[method]=prior
+        assertEq(tr:cleanup(api),1)
+        assertEq(api:getSymbolCount(),1)
+        assertEq(api:getSymbolByIndex(0),b)
+    end
+end)
+
 print("ALL " .. tostring(passed) .. " P1a.3 RUNTIME TESTS PASSED!")

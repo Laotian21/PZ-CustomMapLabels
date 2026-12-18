@@ -1409,7 +1409,7 @@ end
 
 function PackManagerUI.open(worldMap)
     local targetMap = worldMap or ISWorldMap_instance
-    if targetMap and (targetMap._cmlStyle or targetMap._cmlDesk) then return nil end
+    if targetMap and (targetMap._cmlAuthorStyle or targetMap._cmlStyle or targetMap._cmlDesk) then return nil end
     -- I2: Never allow opening PackManagerWindow while ExportPackWindow modal is open!
     if CML.SelectionTool and (CML.SelectionTool.isExportModalOpen(targetMap)
         or CML.SelectionTool.isEditingAreas(targetMap)) then
@@ -1508,7 +1508,7 @@ function PackManagerUI.syncButtonPosition(mapUI)
     if btn.setEnable then
         local locked = CML.SelectionTool and (CML.SelectionTool.isExportModalOpen(mapUI)
             or CML.SelectionTool.isEditingAreas(mapUI))
-        btn:setEnable(not locked and mapUI._cmlStyle==nil and not mapUI._cmlDesk)
+        btn:setEnable(not locked and not mapUI._cmlAuthorStyle and mapUI._cmlStyle==nil and not mapUI._cmlDesk)
     end
 end
 
@@ -1697,7 +1697,7 @@ function PackManagerUI.renderQuickPins(mapUI)
     mapUI._cmlQuickPinRects = {}
     mapUI._cmlMouseOverPin = nil
 
-    if mapUI._cmlDesk or mapUI._cmlStyle or Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
+    if mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle or Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
         clearQuickPinHoverState(mapUI)
         return
     end
@@ -1923,6 +1923,7 @@ function PackManagerUI.renderQuickPins(mapUI)
 end
 
 function PackManagerUI.onWorldMapMouseDown(mapUI, x, y)
+    if mapUI and mapUI._cmlAuthorStyle then return false end
     if not mapUI then
         return false
     end

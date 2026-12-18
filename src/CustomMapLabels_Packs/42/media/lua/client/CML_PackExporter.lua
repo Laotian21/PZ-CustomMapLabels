@@ -406,17 +406,13 @@ end
 -- 2. Read-Only Java Symbol Extraction & Privacy/Ownership Filtering
 -- =========================================================================
 
+local function readProperty(obj, methodName)
+    return obj[methodName](obj)
+end
+
 local function safeCall(obj, methodName)
-    if obj == nil then
-        return false, nil
-    end
-    local ok, res = pcall(function()
-        local fn = obj[methodName]
-        if type(fn) ~= "function" then
-            error("missing method " .. tostring(methodName))
-        end
-        return fn(obj)
-    end)
+    if obj == nil then return false, nil end
+    local ok, res = pcall(readProperty, obj, methodName)
     if not ok then
         return false, nil
     end
@@ -469,10 +465,21 @@ end
 
 -- Reads a single WorldMapBaseSymbolV2 into a pure-Lua snapshot table (NEVER mutates or calls createCopy()).
 -- Returns (snapshot, skipReason, isReadError) so read errors are strictly separated from business filters (P3.2 B1).
+local function readCustomColor(sym)
+    if sym.hasCustomColor~=nil then return sym:hasCustomColor() end
+end
+
 function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
     opts = opts or {}
     if symAPI == nil or sym == nil then
         return nil, "nil_symbol", true
+    end
+
+    -- Most marks on large maps belong to a rendered pack. A verified
+    -- non-player flag is sufficient to exclude them; no style reads needed.
+    local okUser, isUser = safeCall(sym, "isUserDefined")
+    if okUser and isUser==false and Engine.hasSymbolRecord(symAPI,sym) then
+        return nil,"cml_managed",false
     end
 
     -- B1/I1: Exclude CML-owned symbols and verified pending leaked restores
@@ -481,7 +488,6 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
         return nil, excludeReason or "cml_managed", (excludeReason == "identity_read_error")
     end
 
-    local okUser, isUser = safeCall(sym, "isUserDefined")
     if not okUser or type(isUser) ~= "boolean" then
         return nil, "user_getter_error", true
     end
@@ -515,7 +521,7 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
         return nil, "coord_error", true
     end
 
-    -- Read optional styling & zoom attributes safely with sensible defaults
+    -- These B42 getters are part of the serialized identity.
     local okR, r = safeCall(sym, "getRed")
     local okG, g = safeCall(sym, "getGreen")
     local okB, b = safeCall(sym, "getBlue")
@@ -529,30 +535,21 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
     local okMinZ, minZ = safeCall(sym, "getMinZoom")
     local okMaxZ, maxZ = safeCall(sym, "getMaxZoom")
 
-    local hasColor = true
-    if okR and okG and okB and okA then
-        -- The editor compares B42 save bytes. Rounding before the byte
-        -- conversion can put a reloaded 1/255 color on the wrong side.
-        if not opts.keepRawColor then
-            r = roundNumber(r, 4)
-            g = roundNumber(g, 4)
-            b = roundNumber(b, 4)
-            a = roundNumber(a, 4)
-        end
-        if r == 0 and g == 0 and b == 0 and a == 0 then
-            hasColor = false
-        end
-    else
-        r, g, b, a = 0, 0, 0, 1
+    -- A failed style read must not turn into a destructive edit with defaults.
+    if not (okR and okG and okB and okA and isFinite(r) and isFinite(g) and isFinite(b) and isFinite(a)
+        and okSc and okRot and okAX and okAY and okMinZ and okMaxZ and okMP and okAZ
+        and isFinite(sc) and isFinite(rot) and isFinite(ax) and isFinite(ay)
+        and isFinite(minZ) and isFinite(maxZ) and type(mp)=="boolean" and type(az)=="boolean") then
+        return nil,"style_getter_error",true
     end
-
-    -- Preserve explicit custom color signal if B42 getter exists
-    if sym.hasCustomColor ~= nil then
-        local okCC, cc = safeCall(sym, "hasCustomColor")
-        if okCC and cc == false then
-            hasColor = false
-        end
+    -- Editing compares save bytes, so do not round before the 1/255 conversion.
+    if not opts.keepRawColor then
+        r,g,b,a=roundNumber(r,4),roundNumber(g,4),roundNumber(b,4),roundNumber(a,4)
     end
+    local hasColor=not (r==0 and g==0 and b==0 and a==0)
+    local okCC,cc=pcall(readCustomColor,sym)
+    if not okCC or (cc~=nil and type(cc)~="boolean") then return nil,"style_getter_error",true end
+    if cc==false then hasColor=false end
 
     local scaleVal = (okSc and isFinite(sc) and sc > 0) and roundNumber(sc, 4) or 1.0
     if scaleVal > 50.0 then scaleVal = 50.0 end
@@ -603,8 +600,9 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
             return nil, "text_too_long", false
         end
         local okLayer, layerID = safeCall(sym, "getLayerID")
+        if not okLayer or type(layerID)~="string" then return nil,"layer_getter_error",true end
         snap.text = textVal
-        snap.layerID = (okLayer and type(layerID) == "string" and layerID ~= "") and layerID or "text-note"
+        snap.layerID = layerID~="" and layerID or "text-note"
     else
         local okSid, symId = safeCall(sym, "getSymbolID")
         if not okSid then
@@ -619,8 +617,10 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
         snap.symbolId = symId
     end
 
-    local fp, okFp = SymbolTracker.buildFingerprint(sym)
-    snap.fp = okFp and fp or nil
+    if not opts.skipFingerprint and not opts.keepRawColor then
+        local fp,okFp=SymbolTracker.buildFingerprint(sym)
+        snap.fp=okFp and fp or nil
+    end
     return snap, nil, false
 end
 
@@ -654,6 +654,35 @@ local function compareSnapshots(a, b)
     if a.b ~= b.b then return a.b < b.b end
     if a.a ~= b.a then return a.a < b.a end
     return (a.index or 0) < (b.index or 0)
+end
+
+-- Kahlua's comparator sort is very expensive on large, nearly ordered
+-- selections. Merge adjacent runs in Lua and skip already ordered pairs.
+local function sortSnapshots(items)
+    local n=#items
+    if n<48 then table.sort(items,compareSnapshots);return end
+    local tmp={}
+    local step=1
+    while step<n do
+        for lo=1,n-step,step*2 do
+            local mid=lo+step
+            if compareSnapshots(items[mid],items[mid-1]) then
+                local hi=math.min(mid+step-1,n)
+                local a,b=lo,mid
+                for k=lo,hi do
+                    if a>=mid or (b<=hi and compareSnapshots(items[b],items[a])) then
+                        tmp[k]=items[b]
+                        b=b+1
+                    else
+                        tmp[k]=items[a]
+                        a=a+1
+                    end
+                end
+                for k=lo,hi do items[k]=tmp[k] end
+            end
+        end
+        step=step*2
+    end
 end
 
 function Exporter.computeSelectionCenter(ops, items)
@@ -698,6 +727,62 @@ end
 -- Scans symAPI within `ops`, returning pure-Lua snapshots (NEVER stores Java references!).
 -- Tracks `complete` & `readErrorCount` separately from normal business filters so partial/errored scans
 -- can NEVER silently overwrite an existing pack (P3.1 B2).
+-- Shared hit testing. The render preview never becomes an export snapshot.
+local function getSymbol(api,i) return api:getSymbolByIndex(i) end
+local function hit(api,i,ops,opts)
+    local ok,sym=pcall(getSymbol,api,i)
+    if not ok or not sym then return nil,"enum_error",true end
+    if opts.fullMap~=true then
+        local okX,x=safeCall(sym,"getWorldX")
+        local okY,y=safeCall(sym,"getWorldY")
+        if not okX or not okY or not isFinite(x) or not isFinite(y) then return nil,"coord_error",true end
+        if not Exporter.containsPoint(ops,x,y) then return end
+    end
+    return Exporter.extractSymbolSnapshot(api,sym,i,opts)
+end
+
+-- Keep at most 160 evenly spaced position samples. No Java wrapper or
+-- editable DTO is retained for dense previews. The modal always rescans.
+Exporter.OUTLINE_LIMIT=32
+function Exporter.previewStep(api,ops,total,job,clock)
+    job=job or {pending=true,cursor=0,total=total,matchedTotal=0,items={},textCount=0,
+        textureCount=0,customIcons={},icons={},stride=1,readErrorCount=0}
+    local start=clock()
+    local opts={}
+    for i=job.cursor,math.min(total,job.cursor+96)-1 do
+        opts.skipFingerprint=job.matchedTotal>=Exporter.OUTLINE_LIMIT
+        local item,_,err=hit(api,i,ops,opts)
+        if err then job.readErrorCount=job.readErrorCount+1 end
+        if item then
+            local n=job.matchedTotal
+            job.matchedTotal=n+1
+            if item.kind=="text" then job.textCount=job.textCount+1
+            else
+                job.textureCount=job.textureCount+1
+                local id=item.symbolId
+                if not Exporter.VANILLA_SYMBOL_IDS[id] and not job.icons[id] then
+                    job.icons[id]=true
+                    job.customIcons[#job.customIcons+1]=id
+                end
+            end
+            if #job.items==160 then
+                local keep={}
+                for j=1,#job.items,2 do keep[#keep+1]=job.items[j] end
+                job.items=keep
+                job.stride=job.stride*2
+            end
+            if n%job.stride==0 then
+                job.items[#job.items+1]={x=item.x,y=item.y,index=item.index,fp=item.fp}
+            end
+        end
+        job.cursor=i+1
+        if job.cursor%8==0 and clock()-start>=3 then break end
+    end
+    job.pending=job.cursor<total
+    job.dense=job.matchedTotal>Exporter.OUTLINE_LIMIT
+    return job
+end
+
 function Exporter.scanSymbols(symAPI, ops, opts)
     opts = opts or {}
     local result = {
@@ -729,7 +814,7 @@ function Exporter.scanSymbols(symAPI, ops, opts)
     end
 
     local okCount, total = safeCall(symAPI, "getSymbolCount")
-    if not okCount or type(total) ~= "number" or total < 0 then
+    if not okCount or not isFinite(total) or total < 0 or total%1~=0 then
         result.ok = false
         result.complete = false
         result.err = "failed to read symbol count"
@@ -737,39 +822,29 @@ function Exporter.scanSymbols(symAPI, ops, opts)
     end
 
     local matched = {}
-    for i = 0, total - 1 do
-        local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if not okSym or not sym then
-            result.readErrorCount = result.readErrorCount + 1
-            result.complete = false
-            result.skippedCount = result.skippedCount + 1
-            recordSkip(result.skippedByReason, "enum_error")
-        else
-            local okX, wx = safeCall(sym, "getWorldX")
-            local okY, wy = safeCall(sym, "getWorldY")
-            if not okX or not okY or not isFinite(wx) or not isFinite(wy) then
-                result.readErrorCount = result.readErrorCount + 1
-                result.complete = false
-                result.skippedCount = result.skippedCount + 1
-                recordSkip(result.skippedByReason, "coord_error")
-            elseif fullMap or Exporter.containsPoint(ops, wx, wy) then
-                local snap, skipReason, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, opts)
-                if snap then
-                    matched[#matched + 1] = snap
-                else
-                    result.skippedCount = result.skippedCount + 1
-                    recordSkip(result.skippedByReason, skipReason or "filtered")
-                    if isReadErr then
-                        result.readErrorCount = result.readErrorCount + 1
-                        result.complete = false
-                    end
-                end
+    for i=0,total-1 do
+        local snap,why,readError=hit(symAPI,i,ops,opts)
+        if snap then
+            matched[#matched+1]=snap
+        elseif why then
+            result.skippedCount=result.skippedCount+1
+            recordSkip(result.skippedByReason,why)
+            if readError then
+                result.readErrorCount=result.readErrorCount+1
+                result.complete=false
             end
         end
     end
 
+    local okAfter,after=safeCall(symAPI,"getSymbolCount")
+    if not okAfter or after~=total then
+        result.complete=false
+        result.readErrorCount=result.readErrorCount+1
+        recordSkip(result.skippedByReason,"count_changed")
+    end
+
     -- Sort deterministically BEFORE applying the 2,000-symbol Schema cap!
-    table.sort(matched, compareSnapshots)
+    sortSnapshots(matched)
     result.matchedTotal = #matched
 
     local maxAllowed = opts.maxSymbols or Schema.LIMITS.MAX_SYMBOLS_PER_PACK
@@ -1269,7 +1344,7 @@ function Exporter.mergeSymbols(baseRegionSymbols, playerItems, opts)
         end
     end
 
-    table.sort(merged, compareSnapshots)
+    sortSnapshots(merged)
     local maxAllowed = opts.maxSymbols or Schema.LIMITS.MAX_SYMBOLS_PER_PACK
     local allowTruncate = (opts.allowTruncate ~= false)
     local overLimit = (#merged > maxAllowed)
@@ -1439,7 +1514,7 @@ function Exporter.groupItemsByKnownRegions(items, activatedInput, opts)
 
     for i = 1, #bucketList do
         local b = bucketList[i]
-        table.sort(b.items, compareSnapshots)
+        sortSnapshots(b.items)
         b.center = Exporter.computeSelectionCenter(nil, b.items)
     end
     return bucketList

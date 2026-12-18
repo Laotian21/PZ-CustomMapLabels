@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import unittest
@@ -33,6 +34,28 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("string.char(55356, 57312)", encoded)
         for path in (REPO_ROOT / "src").rglob("*.lua"):
             self.assertTrue(path.read_bytes().isascii(), str(path))
+
+    def test_reload_stamp_covers_translations_across_all_modules(self) -> None:
+        _, data = validate.validate_all()
+
+        def stamp():
+            files = build.build_artifacts(data)
+            modules = {p.stem: body for p, body in files.items() if p.suffix == ".lua"}
+            self.assertEqual(len(modules), 5)
+            stamps = set()
+            for name, body in modules.items():
+                self.assertTrue(body.isascii())
+                marker = re.search(r'_readBuild\("([^"]+)", "([a-f0-9]+)", (\d+)', body)
+                self.assertIsNotNone(marker)
+                self.assertEqual(marker[1], name)
+                stamps.add(marker[2])
+            self.assertEqual(len(stamps), 1)
+            return stamps.pop()
+
+        first = stamp()
+        self.assertEqual(first, stamp())
+        data["mods"][0]["labels"][0]["text"]["cn"] += "ABC"
+        self.assertNotEqual(first, stamp())
 
     def test_build_check_has_no_drift(self) -> None:
         proc = subprocess.run(

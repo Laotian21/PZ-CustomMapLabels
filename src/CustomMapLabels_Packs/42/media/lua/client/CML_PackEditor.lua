@@ -603,14 +603,18 @@ local function inspectEditArea(symAPI, lockObj, preview)
                     end
                 elseif live and live.draftRefs[sym] then
                     local okU, isU = safeCall(sym, "isUserDefined")
-                    if okU and isU == true then
+                    if not okU or type(isU)~="boolean" then
+                        readErrors=readErrors+1
+                    elseif isU then
                         outOfBoundsDraftCount = outOfBoundsDraftCount + 1
                     end
                 elseif live and live.personalRefs[sym] then
                     local pInfo = live.personalRefs[sym]
                     local okU, isU = safeCall(sym, "isUserDefined")
                     local okSh, isSh = safeCall(sym, "isShared")
-                    if okU and isU == true and okSh and isSh == false then
+                    if not okU or type(isU)~="boolean" or not okSh or type(isSh)~="boolean" then
+                        readErrors=readErrors+1
+                    elseif isU and not isSh then
                         if pInfo.wasInBounds then
                             if pInfo.initialKey and (remainingPre[pInfo.initialKey] or 0) > 0 then
                                 remainingPre[pInfo.initialKey] = remainingPre[pInfo.initialKey] - 1
@@ -648,6 +652,12 @@ local function inspectEditArea(symAPI, lockObj, preview)
         }
     end
 
+    if not preview then
+        local okAfter,after=safeCall(symAPI,"getSymbolCount")
+        if not okAfter or after~=total then
+            return {ok=false,complete=false,err="symbol count changed during edit scan",readErrorCount=1}
+        end
+    end
     if preview and stop < total then
         work.remainingPre, work.remainingOutside = remainingPre, remainingOutside
         work.records, work.cursor = inBoundsRecords, stop

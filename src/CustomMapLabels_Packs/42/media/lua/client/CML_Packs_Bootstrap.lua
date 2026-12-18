@@ -22,6 +22,11 @@ local CML = CustomMapLabels
 local Bootstrap = CML.PacksBootstrap or {}
 
 local PROVIDER_ID = "vector_packs"
+
+function CML.authorStyleBusy(ui)
+    return ui._cmlPackManagerWin or ui._cmlStyle or ui._cmlDesk or PackEditor.isEditing()
+        or SelectionTool.isActive(ui) or SelectionTool.isExportModalOpen(ui)
+end
 local packsLoadedOnce = false
 local loggedMissingByPack = {}
 
@@ -59,6 +64,10 @@ end
 local vectorPacksProvider = {
     visitCoverage = PackManager.visitCoverage,
     resetSession = function()
+        -- Ownership references belong to the old world/API. The persisted
+        -- lock stays on disk for conservative cross-session recovery.
+        PackEditor.resetSessionRefs()
+        PackManagerUI.invalidateQuickPinCache()
         packsLoadedOnce = false
         loggedMissingByPack = {}
     end,

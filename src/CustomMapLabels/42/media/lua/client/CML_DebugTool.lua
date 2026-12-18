@@ -7,6 +7,11 @@ local Engine = require("CML_Engine")
 local Coverage = require("CML_Coverage")
 local Registry = require("CML_Registry")
 local ModIndex = require("CML_ModIndex")
+local AuthorStyle = require("CML_AuthorStyle")
+local Removal = require("CML_AuthorRemoval")
+local AuthorMaps = require("CML_AuthorMaps")
+local Audit = require("CML_IdAudit")
+local DataReload = require("CML_DataReload")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -251,12 +256,15 @@ end
 
 -- Discovers currently activated mods, highlighting uncataloged ([NEW]) mods first for quick authoring.
 function DebugTool.getActivatedModCandidates()
-    local catalogByNorm = {}
+    local catalogByNorm,exact = {},{}
     for _, me in ipairs(Registry.mods or {}) do
         for _, mid in ipairs(me.modIds or {}) do
             local norm = ModIndex.normalizeModId(mid)
+            local id=Registry.trimLeadingSlash(mid)
+            exact[id]=me
             if norm ~= "" then
-                catalogByNorm[norm] = me
+                if catalogByNorm[norm]==nil then catalogByNorm[norm]=me
+                elseif catalogByNorm[norm]~=me then catalogByNorm[norm]=false end
             end
         end
     end
@@ -275,15 +283,16 @@ function DebugTool.getActivatedModCandidates()
         return out
     end
 
+    local active=ModIndex.build(listObj)
     for i = 0, sz - 1 do
         local okGet, rawId = pcall(function() return listObj:get(i) end)
         if okGet and type(rawId) == "string" and rawId ~= "" then
             local cleanId = Registry.trimLeadingSlash(rawId)
             local norm = ModIndex.normalizeModId(cleanId)
-            if cleanId ~= "" and not seen[norm]
+            if cleanId ~= "" and not seen[cleanId]
                 and norm ~= "custommaplabels" and norm ~= "custommaplabelspacks"
             then
-                seen[norm] = true
+                seen[cleanId] = true
                 local name = cleanId
                 local workshopId = ""
                 if type(getModInfoByID) == "function" then
@@ -298,7 +307,7 @@ function DebugTool.getActivatedModCandidates()
                         if okW and type(w) == "string" and w:find("^[0-9]+$") then workshopId = w end
                     end
                 end
-                local existing = catalogByNorm[norm]
+                local existing = exact[cleanId] or (active.complete and active.normalizedCount[norm]==1 and catalogByNorm[norm]) or nil
                 out[#out + 1] = {
                     modId = cleanId,
                     name = name,
@@ -324,7 +333,7 @@ end
 -- =========================================================================
 
 local function readLabelName(label, lang)
-    local draft = Engine._draftTranslations[label.key]
+    local draft = Engine._draftTranslations[label.key] or Engine.buildNames[label.key]
     if draft and draft[lang] then return draft[lang] end
     if label.text and label.text[lang] then return label.text[lang] end
     local field = "UI_CML_Author_" .. lang .. "_" .. label.key
@@ -336,7 +345,7 @@ end
 local function makeLabelRow(scope, id, label, source, displayKey)
     local props = Registry.buildLabelProps(label)
     return {
-        scope = scope, id = id, source = source, key = label.key,
+        scope = scope, id = id, source = source, key = label.key, rawLabel = label,
         x = label.x, y = label.y, scale = props.scale, type = label.type or "POI",
         textCn = readLabelName(displayKey or label, "cn"),
         textEn = readLabelName(displayKey or label, "en"),
@@ -381,7 +390,7 @@ function DebugTool.listMapLabels(scope, x, y, owner)
             }
             local sourceLabel = not site.override and { key = site.sourceKey } or nil
             local row = makeLabelRow(scope, id, label, site.sourceKey, sourceLabel)
-            row.minZoom, row.maxZoom = orig.minZoom, orig.maxZoom
+            row.minZoom, row.maxZoom = label.minZoom or orig.minZoom, label.maxZoom or orig.maxZoom
             add(row)
         end
     end
@@ -391,6 +400,14 @@ function DebugTool.listMapLabels(scope, x, y, owner)
         return a.key < b.key
     end)
     return rows
+end
+
+local function encodeStyleFields(lbl)
+    local out={}
+    for _,k in ipairs(AuthorStyle.fields) do
+        if lbl[k]~=nil then out[#out+1]=',"'..k..'":'..tostring(lbl[k]) end
+    end
+    return table.concat(out)
 end
 
 local function encodeDraftSingleLine(rec)
@@ -410,7 +427,7 @@ local function encodeDraftSingleLine(rec)
         ',"x":', tostring(lbl.x),
         ',"y":', tostring(lbl.y),
         ',"type":', esc(lbl.type),
-        ',"scale":', formatNumberCompact(lbl.scale),
+        ',"scale":', tostring(lbl.scale), encodeStyleFields(lbl),
         ',"text":{"en":', esc(lbl.text.en), ',"cn":', esc(lbl.text.cn), '}}}',
     }
     return table.concat(parts)
@@ -436,7 +453,7 @@ function DebugTool.formatModEntryJson(rec)
         '      "x": ', tostring(lbl.x), ",\n",
         '      "y": ', tostring(lbl.y), ",\n",
         '      "type": ', esc(lbl.type), ",\n",
-        '      "scale": ', formatNumberCompact(lbl.scale), ",\n",
+        '      "scale": ', tostring(lbl.scale), encodeStyleFields(lbl), ",\n",
         '      "text": { "en": ', esc(lbl.text.en), ', "cn": ', esc(lbl.text.cn), " }\n",
         "    }\n",
         "  ]\n",
@@ -795,7 +812,7 @@ function DebugTool.validateDraftInput(draft)
     if modNameEn == "" then modNameEn = textEn end
     if modNameCn == "" then modNameCn = textCn end
 
-    return {
+    local rec = {
         id = logicalId,
         scope = scope,
         name = { en = modNameEn, cn = modNameCn },
@@ -809,7 +826,9 @@ function DebugTool.validateDraftInput(draft)
             scale = scaleNum,
             text = { en = textEn, cn = textCn },
         },
-    }, nil
+    }
+    if not AuthorStyle.validate(rec.label,draft.style) then return nil,tr("UI_CML_AStyle_Invalid") end
+    return rec,nil
 end
 
 local function mergeLabel(old, edit)
@@ -850,16 +869,10 @@ local function updateModPreview(rec)
         end
     end
     if not replaced then
-        mergedLabels[#mergedLabels + 1] = {
-            key = rec.label.key,
-            x = rec.label.x,
-            y = rec.label.y,
-            type = rec.label.type,
-            scale = rec.label.scale,
-        }
+        mergedLabels[#mergedLabels + 1] = mergeLabel({},rec.label)
     end
 
-    Registry.registerMod({
+    Registry.previewMod({
         id = rec.id,
         workshopId = (rec.workshopId ~= "" and rec.workshopId) or (existing and existing.workshopId) or "",
         modIds = mergedModIds,
@@ -869,7 +882,8 @@ end
 
 local function registerDraftLivePreview(rec, mapUI)
     if rec.scope == "vanilla" then
-        Engine.vanillaSites[rec.id].override = rec.label
+        local site=Engine.vanillaSites[rec.id]
+        site.override=mergeLabel(site.override or {},rec.label)
     elseif rec.scope == "extra" then
         local group = Registry.vanillaGroups[Registry.vanillaGroupsById[rec.id]]
         for i, label in ipairs(group.labels) do
@@ -886,15 +900,7 @@ local function registerDraftLivePreview(rec, mapUI)
     end
 end
 
--- Validates, persists to atomic ModStorage drafts/draft_<ts>_<seq>.json (or fallback queue),
--- and renders live WYSIWYG preview on mapUI immediately!
-function DebugTool.saveModLabelDraft(draft, mapUI)
-    local rec, valErr = DebugTool.validateDraftInput(draft)
-    if not rec then
-        return false, valErr, nil
-    end
-
-    local singleLine = encodeDraftSingleLine(rec)
+local function persistDraft(singleLine)
 
     -- Prefer independent per-draft file under ModStorage/drafts/ (zero shared-file race with Python watcher!)
     -- If legacy draft_mod_labels.json exists and fails to read (IOException), still fail closed cleanly (B5).
@@ -922,6 +928,20 @@ function DebugTool.saveModLabelDraft(draft, mapUI)
         end
     end
 
+    return true
+end
+
+-- Validates, persists to atomic ModStorage drafts/draft_<ts>_<seq>.json (or fallback queue),
+-- and renders live WYSIWYG preview on mapUI immediately!
+function DebugTool.saveModLabelDraft(draft, mapUI)
+    local rec, valErr = DebugTool.validateDraftInput(draft)
+    if not rec then
+        return false, valErr, nil
+    end
+
+    local singleLine = encodeDraftSingleLine(rec)
+    local ok,err=persistDraft(singleLine)
+    if not ok then return false,err,nil end
     local synced = registerDraftLivePreview(rec, mapUI)
     return true, nil, rec, synced
 end
@@ -1202,7 +1222,8 @@ local function buildDraftWindowClass()
         if self.mapUI then
             self.mapUI._cmlDraftEscCloseMs = nowCoreMs()
         end
-        if self.browsing then self:showForm() else self:close() end
+        if self.removal then self:showList(self.listScope)
+        elseif self.browsing then self:showForm() else self:close() end
         return true
     end
 
@@ -1227,6 +1248,8 @@ local function buildDraftWindowClass()
     -- without leaking Mod A's name AND without clobbering genuine manual user edits!
     function ModLabelDraftWindow:setBinding(row)
         self.boundRow = row
+        self.mapOrigin = nil
+        self.stylePatch = {}
         local native = row and row.scope ~= "mod"
         for _, box in ipairs({self.logicalIdBox, self.modIdBox, self.keyBox}) do
             if box.setEditable then box:setEditable(row == nil) end
@@ -1258,7 +1281,7 @@ local function buildDraftWindowClass()
         self:writeBox(self.keyBox, row.key)
         self:writeBox(self.xBox, formatNumberCompact(row.x))
         self:writeBox(self.yBox, formatNumberCompact(row.y))
-        self:writeBox(self.scaleBox, formatNumberCompact(row.scale))
+        self:writeBox(self.scaleBox, tostring(row.scale))
         self:writeBox(self.textCnBox, row.textCn)
         self:writeBox(self.textEnBox, row.textEn)
         self.lastAutoCn, self.lastAutoEn = row.textCn, row.textEn
@@ -1320,7 +1343,7 @@ local function buildDraftWindowClass()
     end
 
     function ModLabelDraftWindow:createLabelList(pad, top, width, bh, fontH)
-        self.formWidgets = {self.formScrollPanel, self.saveBtn, self.copyBtn, self.closeBtn, self.listBtn, self.newBtn}
+        self.formWidgets = {self.formScrollPanel, self.saveBtn, self.copyBtn, self.closeBtn, self.listBtn, self.newBtn, self.styleBtn}
         self.listWidgets = {}
         local function add(widget)
             widget:initialise()
@@ -1329,16 +1352,27 @@ local function buildDraftWindowClass()
             self.listWidgets[#self.listWidgets + 1] = widget
             return widget
         end
-        local col = math.floor((width - 16) / 3)
+        local col = math.floor((width - 24) / 4)
+        self.listButtonWidth=col
         local function button(idx, y, title, callback)
-            return add(ISButton:new(pad + (idx - 1) * (col + 8), y, col, bh, tr("UI_CML_Draft_" .. title), self, callback))
+            local w=y==top and math.floor((width-32)/5) or col
+            local caption=fitListLine(UIFont.Small,tr("UI_CML_Draft_"..title),w-16)
+            return add(ISButton:new(pad + (idx - 1) * (w + 8), y, w, bh, caption, self, callback))
         end
         self.tabs = {
             mod = button(1, top, "Mods", function(win) win:showList("mod") end),
             vanilla = button(2, top, "Native", function(win) win:showList("vanilla") end),
             extra = button(3, top, "Extra", function(win) win:showList("extra") end),
+            unknown = button(4, top, "Unknown", function(win) win:showList("unknown") end),
         }
+        self.tabs.audit=button(5,top,"Audit",function(win) win:showList("audit") end)
         local bottom = self.height - pad - bh
+        self.auditRefresh=button(1,bottom,"Refresh",function(win) win:showList("audit") end)
+        self.auditCopy=button(2,bottom,"AuditCopy",function(win)
+            local ok,result=pcall(function() return Clipboard.setClipboard(win.auditText) end)
+            win.title=tr(ok and result~=false and "UI_CML_Draft_CopiedReport" or "UI_CML_Draft_CopyFail")
+        end)
+        self.dataBtn=button(3,bottom,"ReadBuild",self.reloadBuild)
         local listY = top + bh + 8
         local list = add(ISScrollingListBox:new(pad, listY, width, bottom - listY - 8))
         self.labelList = list
@@ -1362,13 +1396,28 @@ local function buildDraftWindowClass()
         end
         self.jumpBtn = button(1, bottom, "Jump", self.jumpToSelected)
         self.editBtn = button(2, bottom, "Edit", self.editSelected)
-        button(3, bottom, "Back", self.showForm)
+        self.removeBtn = button(3, bottom, "Remove", self.reviewRemoval)
+        self.filterBtn = button(3,bottom,"All",function(win)
+            win.mapFilter=(win.mapFilter or 1)%#AuthorMaps.filters+1
+            win:showList("unknown",true)
+        end)
+        self.backBtn = button(4, bottom, "Back", function(win)
+            if win.removal then win:showList(win.listScope) else win:showForm() end
+        end)
+        self.confirmRemovalBtn=add(ISButton:new(pad,bottom,col*2+8,bh,tr("UI_CML_Remove_Confirm"),self,self.confirmRemoval))
     end
 
     function ModLabelDraftWindow:setPage(browse)
         self.browsing = browse
+        self.loadConfirm=nil
+        self.removal=nil
         for _, widget in ipairs(self.formWidgets) do widget:setVisible(not browse) end
         for _, widget in ipairs(self.listWidgets) do widget:setVisible(browse) end
+        self.confirmRemovalBtn:setVisible(false)
+        self.filterBtn:setVisible(false)
+        self.auditRefresh:setVisible(false)
+        self.auditCopy:setVisible(false)
+        self.dataBtn:setVisible(false)
     end
 
     function ModLabelDraftWindow:showForm()
@@ -1380,18 +1429,117 @@ local function buildDraftWindowClass()
         self:showList(self.boundRow and self.boundRow.scope or "mod")
     end
 
-    function ModLabelDraftWindow:showList(scope)
+    function ModLabelDraftWindow:reloadBuild()
+        if not self.browsing or self.listScope~="audit" or self.mapUI._cmlDraftWindow~=self then return end
+        if not self.loadConfirm then
+            self.loadConfirm=true
+            self.title=tr("UI_CML_Draft_ConfirmLoad")
+            self.auditCopy:setEnable(false)
+            self.dataBtn:setTitle(fitListLine(UIFont.Small,tr("UI_CML_Draft_ReadAgain"),self.listButtonWidth-16))
+            return
+        end
+        local ok,why=DataReload.run(self.mapUI)
+        if not ok then
+            self:showList("audit")
+            self.title=tr("UI_CML_Draft_"..why)
+            return
+        end
+        local fresh=DebugTool.openModLabelWorkbench(self.mapUI,self.initX,self.initY)
+        if fresh then
+            fresh:showList("audit")
+            fresh.title=tr("UI_CML_Draft_LoadOk",#Registry.mods)
+        end
+    end
+
+    function ModLabelDraftWindow:showUnknown(list,width,font)
+        local rows,warning=AuthorMaps.inspect(self.mapUI)
+        local filter=AuthorMaps.filters[self.mapFilter]
+        self.removeBtn:setVisible(false)
+        self.filterBtn:setVisible(true)
+        self.filterBtn:setTitle(fitListLine(font,tr("UI_CML_Draft_"..filter),self.listButtonWidth-16))
+        self.editBtn:setTitle(fitListLine(font,tr("UI_CML_Draft_Fill"),self.listButtonWidth-16))
+        local counts={Todo=0,Auto=0,Named=0,Check=0}
+        for _,row in ipairs(rows) do
+            counts[row.state]=counts[row.state]+1
+            if filter=="All" or filter==row.state then
+                local title="["..tr("UI_CML_Draft_"..row.state).."] "..Registry.singleLine(row.title)
+                if row.state=="Named" and row.name~=row.title then
+                    title=title.." / "..Registry.singleLine(row.name)
+                end
+                local detail=Registry.singleLine(row.dir).."  /  "..Registry.singleLine(row.modId)
+                if row.workshopId~="" then detail=detail.."  /  "..row.workshopId end
+                detail=detail.."  ("..row.x..", "..row.y..")"
+                if row.reason then detail=tr("UI_CML_Draft_"..row.reason).."  "..detail end
+                row.detail=fitListLine(font,detail,width)
+                list:addItem(fitListLine(font,title,width),row,title.." <LINE> "..detail)
+            end
+        end
+        local n=#list.items
+        self.title=warning and tr("UI_CML_Draft_"..warning) or
+            tr("UI_CML_Draft_Totals",counts.Todo,counts.Auto,counts.Named,counts.Check)
+        if n==0 then list:addItem(tr("UI_CML_Draft_"..(warning or "Empty")),{}) end
+        self.jumpBtn:setEnable(n>0)
+        self.editBtn:setEnable(n>0)
+        list.selected=1
+    end
+
+    function ModLabelDraftWindow:fillUnknown(row)
+        local p,reason=AuthorMaps.prepare(self,row)
+        if not p then self.title=tr("UI_CML_Draft_"..reason); return end
+        self:showForm()
+        self:applyCandidate(p.index,true)
+        if self.modCombo then self.modCombo:setSelected(p.index) end
+        if self.modCycleBtn then self.modCycleBtn:setTitle(row.modId) end
+        self:writeBox(self.logicalIdBox,p.id)
+        self:writeBox(self.workshopIdBox,p.workshopId)
+        local exact,lower=Registry.getAllManagedKeys()
+        local base=DebugTool.suggestLabelKey(row.dir)
+        local key,n=base,1
+        while exact[key] or lower[key:lower()] or Registry.isRewriteKey(key) do
+            n=n+1
+            key=base.."_"..n
+        end
+        self:writeBox(self.keyBox,key)
+        self:writeBox(self.xBox,math.floor(row.x+0.5))
+        self:writeBox(self.yBox,math.floor(row.y+0.5))
+        self:writeBox(self.scaleBox,formatNumberCompact(row.scale))
+        self:writeBox(self.textEnBox,p.text)
+        self:writeBox(self.textCnBox,p.text)
+        self.lastAutoCn,self.lastAutoEn=p.text,p.text
+        self.mapOrigin=row
+        self.statusMsg=tr("UI_CML_Draft_Suggested")
+        if self.formScrollPanel then self.formScrollPanel:setYScroll(0) end
+    end
+
+    function ModLabelDraftWindow:showList(scope,keepFilter)
         self:closeOwnedCombo()
         for _, box in ipairs(self.textBoxes) do if box.unfocus then box:unfocus() end end
         self:setPage(true)
+        self.listScope=scope
         self.title = tr("UI_CML_Draft_List") .. "  /  " .. tr("UI_CML_Draft_ListHelp")
-        for k, tab in pairs(self.tabs) do tab:setEnable(k ~= scope) end
-        local rows = DebugTool.listMapLabels(scope, self.initX, self.initY)
+        for k, tab in pairs(self.tabs) do tab:setEnable(k ~= scope or k=="unknown") end
         local list = self.labelList
         list:clear()
         if list.setYScroll then list:setYScroll(0) end
         local width = math.max(0, list.width - 36)
         local font = UIFont and UIFont.Small
+        if scope=="audit" then
+            self.jumpBtn:setVisible(false)
+            self.editBtn:setVisible(false)
+            self.removeBtn:setVisible(false)
+            self.auditRefresh:setVisible(true)
+            self.auditCopy:setVisible(true)
+            self.auditCopy:setEnable(true)
+            self.dataBtn:setVisible(true)
+            self.dataBtn:setTitle(fitListLine(font,tr("UI_CML_Draft_ReadBuild"),self.listButtonWidth-16))
+            return Audit.show(self,width,font,tr,fitListLine)
+        end
+        if scope=="unknown" then
+            if not keepFilter then self.mapFilter=1 end
+            return self:showUnknown(list,width,font)
+        end
+        self.editBtn:setTitle(fitListLine(font,tr("UI_CML_Draft_Edit"),self.listButtonWidth-16))
+        local rows = DebugTool.listMapLabels(scope, self.initX, self.initY)
         for _, row in ipairs(rows) do
             local name = Registry.singleLine(row.textCn)
             local en = Registry.singleLine(row.textEn)
@@ -1410,11 +1558,76 @@ local function buildDraftWindowClass()
         if #rows == 0 then list:addItem(tr("UI_CML_Draft_Empty"), {}) end
         self.jumpBtn:setEnable(#rows > 0)
         self.editBtn:setEnable(#rows > 0)
+        self.removeBtn:setEnable(#rows > 0)
+        self.removeBtn:setTitle(tr(scope=="vanilla" and "UI_CML_Draft_Revert" or "UI_CML_Draft_Remove"))
         list.selected = 1
+    end
+
+    function ModLabelDraftWindow:reviewRemoval()
+        if self.removal or not self.browsing then return end
+        local list=self.labelList
+        local item=list.items[list.selected]
+        local row=item and item.item
+        if not row or not row.key then return end
+        local native=row.scope=="vanilla"
+        if native and (not Engine.vanillaSites[row.id] or not Engine.vanillaSites[row.id].override) then
+            self.title=tr("UI_CML_Remove_Original")
+            return
+        end
+        local plan=Removal.plan(row,DebugTool.escapeJsonString,readLabelName)
+        if not plan then self.title=tr("UI_CML_Remove_Stale"); return end
+        self.removal=plan
+        self.title=tr(native and "UI_CML_Remove_Native" or "UI_CML_Remove_Review")
+        self.jumpBtn:setVisible(false)
+        self.editBtn:setVisible(false)
+        self.removeBtn:setVisible(false)
+        self.confirmRemovalBtn:setTitle(tr(native and "UI_CML_Remove_Restore" or "UI_CML_Remove_Confirm"))
+        self.confirmRemovalBtn:setVisible(true)
+        list:clear()
+        if list.setYScroll then list:setYScroll(0) end
+        local function line(a,b)
+            local w=list.width-36
+            list:addItem(fitListLine(UIFont.Small,a,w),{detail=fitListLine(UIFont.Small,b,w)},a.." <LINE> "..b)
+        end
+        line(Registry.singleLine(row.textCn).." / "..Registry.singleLine(row.textEn),
+            row.id.."  ("..row.x..", "..row.y..")")
+        line(tr("UI_CML_Remove_Queue"),tr("UI_CML_Remove_Watcher"))
+        line(row.key,tr(native and "UI_CML_Remove_KeepOriginal" or "UI_CML_Remove_One"))
+        line(tr("UI_CML_Remove_Shared",plan.names,plan.shared),tr("UI_CML_Remove_Untouched"))
+        if plan.last then line(tr("UI_CML_Remove_Last"),tr("UI_CML_Remove_KeepGroup")) end
+        list.selected=1
+    end
+
+    function ModLabelDraftWindow:confirmRemoval()
+        local plan=self.removal
+        if not plan or not self.browsing then return end
+        self.removal=nil
+        local ok,why=Removal.confirm(plan,DebugTool.escapeJsonString,readLabelName,persistDraft,self.mapUI)
+        local row=plan.row
+        if ok and self.boundRow and self.boundRow.scope==row.scope and self.boundRow.id==row.id and self.boundRow.key==row.key then
+            -- Discard only the removed target's form. It must not resubmit
+            -- the old draft by accident on returning from the list.
+            if row.scope=="vanilla" then
+                local found=false
+                for _,native in ipairs(DebugTool.listMapLabels("vanilla",row.x,row.y)) do
+                    if native.id==row.id then self:loadRow(native); found=true; break end
+                end
+                if not found then self:setBinding(nil); self:writeBox(self.keyBox,"") end
+            elseif #self.candidates>0 then self:onNewLabel()
+            else
+                self:setBinding(nil)
+                self:writeBox(self.keyBox,"")
+                self:writeBox(self.textCnBox,"")
+                self:writeBox(self.textEnBox,"")
+            end
+        end
+        self:showList(row.scope)
+        self.title=why:sub(1,7)=="UI_CML_" and tr(why) or tostring(why)
     end
 
     function ModLabelDraftWindow:editSelected()
         local item = self.labelList.items[self.labelList.selected]
+        if self.listScope=="unknown" and item and item.item.dir then return self:fillUnknown(item.item) end
         if item and item.item.key then
             self:showForm()
             self:loadRow(item.item)
@@ -1424,7 +1637,8 @@ local function buildDraftWindowClass()
     function ModLabelDraftWindow:jumpToSelected()
         local item = self.labelList.items[self.labelList.selected]
         local row = item and item.item
-        if not row or not row.key then return end
+        if not row or not (row.key or row.dir) then return end
+        if row.dir and not AuthorMaps.current(self.mapUI,row) then self.title=tr("UI_CML_Draft_Stale"); return end
         local zoom = math.max((row.minZoom or 0) + 0.25, math.min(13.5, (row.maxZoom or 24) - 0.25))
         local ok = pcall(function() self.mapUI.mapAPI:transitionTo(row.x, row.y, zoom) end)
         if not ok then self.title = tr("UI_CML_Draft_JumpFail"); return end
@@ -1452,7 +1666,8 @@ local function buildDraftWindowClass()
         local closeW = math.max(72, math.ceil(measureCoreTextW(fontS, tr("UI_CML_Draft_Btn_Close"))) + 22)
         local listW = math.ceil(measureCoreTextW(fontS, tr("UI_CML_Draft_List"))) + 22
         local newW = math.ceil(measureCoreTextW(fontS, tr("UI_CML_Draft_New"))) + 22
-        local btnSpecs = { { w = saveW }, { w = copyW }, { w = listW }, { w = newW }, { w = closeW, alignRight = true } }
+        local btnSpecs = { { w = saveW }, { w = copyW }, { w = listW }, { w = newW },
+            { w = math.ceil(measureCoreTextW(fontS,tr("UI_CML_AStyle_Open")))+24 }, { w = closeW, alignRight = true } }
         local _, btnBlockH = layoutCoreButtonRows(btnSpecs, pad, 0, innerW, btnH, 8, 6)
         local btnTopY = self.height - pad - btnBlockH
         local btnPos = layoutCoreButtonRows(btnSpecs, pad, btnTopY, innerW, btnH, 8, 6)
@@ -1625,7 +1840,10 @@ local function buildDraftWindowClass()
         self.newBtn:initialise()
         self:addChild(self.newBtn)
         self.newBtn:setEnable(#self.candidates > 0)
-        self.closeBtn = ISButton:new(btnPos[5].x, btnPos[5].y, btnPos[5].w, btnPos[5].h, tr("UI_CML_Draft_Btn_Close"), self, self.close)
+        self.styleBtn=ISButton:new(btnPos[5].x,btnPos[5].y,btnPos[5].w,btnPos[5].h,tr("UI_CML_AStyle_Open"),self,self.onStyle)
+        self.styleBtn:initialise()
+        self:addChild(self.styleBtn)
+        self.closeBtn = ISButton:new(btnPos[6].x, btnPos[6].y, btnPos[6].w, btnPos[6].h, tr("UI_CML_Draft_Btn_Close"), self, self.close)
         self.closeBtn:initialise()
         self:addChild(self.closeBtn)
 
@@ -1684,6 +1902,7 @@ local function buildDraftWindowClass()
             key = self:readBox(self.keyBox),
             type = DebugTool.TEMPLATE_ORDER[self.tplIdx] or "Town",
             scale = self:readBox(self.scaleBox),
+            style = self.stylePatch,
             textCn = self:readBox(self.textCnBox),
             textEn = self:readBox(self.textEnBox),
             modNameEn = (cand and cand.name) or self:readBox(self.textEnBox),
@@ -1693,7 +1912,31 @@ local function buildDraftWindowClass()
         }
     end
 
+    function ModLabelDraftWindow:onStyle()
+        if not self:checkMapOrigin() then return end
+        local rec,err=DebugTool.validateDraftInput(self:collectDraftTable())
+        if rec then
+            local ok
+            ok,err=AuthorStyle.open(self,rec,getCoreFontHeight(UIFont.Small),fitListLine)
+            if ok then return end
+        end
+        self.statusMsg,self.statusIsError=err,true
+    end
+
+    function ModLabelDraftWindow:checkMapOrigin()
+        if self.mapOrigin then
+            local id=trimStr(self:readBox(self.logicalIdBox))
+            if not AuthorMaps.current(self.mapUI,self.mapOrigin) or Registry.modsById[id]
+                or Registry.trimLeadingSlash(trimStr(self:readBox(self.modIdBox)))~=self.mapOrigin.modId then
+                self.statusMsg,self.statusIsError=tr("UI_CML_Draft_Stale"),true
+                return false
+            end
+        end
+        return true
+    end
+
     function ModLabelDraftWindow:onSaveDraft()
+        if not self:checkMapOrigin() then return end
         local ok, err, rec, synced = DebugTool.saveModLabelDraft(self:collectDraftTable(), self.mapUI)
         if ok then
             if not self.boundRow and rec.scope == "mod" then
@@ -1702,6 +1945,11 @@ local function buildDraftWindowClass()
                     local cand = self.candidates[self.selectedCandIdx]
                     cand.isCataloged, cand.logicalId = true, rec.id
                 end
+            end
+            -- Rebind the exact new registry entry after a write, without
+            -- resetting the rest of the form or reusing a stale sample.
+            for _,row in ipairs(DebugTool.listMapLabels(rec.scope,rec.label.x,rec.label.y,rec.id)) do
+                if row.id==rec.id and row.key==rec.label.key then self.boundRow=row; self.stylePatch={}; break end
             end
             local switch = rec.scope == "vanilla" and "enableVanillaRewrite"
                 or (rec.scope == "extra" and "enableVanillaExtra" or "enableModLabels")
@@ -1717,11 +1965,19 @@ local function buildDraftWindowClass()
     end
 
     function ModLabelDraftWindow:onCopyEntry()
+        if not self:checkMapOrigin() then return end
         local rec, err = DebugTool.validateDraftInput(self:collectDraftTable())
         if not rec then
             self.statusMsg = tostring(err)
             self.statusIsError = true
             return
+        end
+        -- Clipboard entries are standalone. Queue writes stay sparse.
+        local raw=self.boundRow and self.boundRow.rawLabel
+        if raw then
+            for _,k in ipairs(AuthorStyle.fields) do
+                if rec.label[k]==nil then rec.label[k]=raw[k] end
+            end
         end
         copyToClipboard(DebugTool.formatModEntryJson(rec))
         self.statusMsg = tr("UI_CML_Draft_CopiedOk")
@@ -1755,11 +2011,12 @@ local function buildDraftWindowClass()
             local r = self.statusIsError and 1.0 or 0.72
             local g = self.statusIsError and 0.45 or 0.95
             local b = self.statusIsError and 0.45 or 0.76
-            self:drawText(self.statusMsg, pad, self.statusY or (self.height - 64), r, g, b, 1, fontS)
+            self:drawText(fitListLine(fontS,self.statusMsg,self.width-pad*2), pad, self.statusY or (self.height - 64), r, g, b, 1, fontS)
         end
     end
 
     function ModLabelDraftWindow:close()
+        if self.mapUI and self.mapUI._cmlAuthorStyle then self.mapUI._cmlAuthorStyle:finish(false,true) end
         for _, box in ipairs(self.textBoxes or {}) do
             if box and type(box.unfocus) == "function" then
                 pcall(function() box:unfocus() end)
@@ -1814,11 +2071,13 @@ end
 
 function DebugTool.hasOpenWorkbench(mapUI)
     local target = mapUI or ISWorldMap_instance
+    if target and target._cmlAuthorStyle then return true end
     return target ~= nil and target._cmlDraftWindow ~= nil and target._cmlDraftWindow:isVisible() == true
 end
 
 function DebugTool.handleEscapeKey(mapUI)
     local target = mapUI or ISWorldMap_instance
+    if target and target._cmlAuthorStyle then target._cmlAuthorStyle:finish(false); return true end
     if target and target._cmlDraftWindow and target._cmlDraftWindow:isVisible() then
         return target._cmlDraftWindow:handleEscape()
     end
@@ -1841,8 +2100,10 @@ function DebugTool.install()
         return false
     end
 
+    AuthorStyle.install(ISWorldMap)
     local origOnRightMouseUp = ISWorldMap.onRightMouseUp
     function ISWorldMap:onRightMouseUp(x, y, ...)
+        if self._cmlAuthorStyle then return true end
         if type(CML.shouldBlockMapRightClick) == "function" and CML.shouldBlockMapRightClick(self) then
             -- Delegate to origOnRightMouseUp so inner selection hooks (if installed before DebugTool)
             -- still process Pen right-click undo, while DebugTool never opens its context menu (P3.1 I1).
@@ -1981,6 +2242,7 @@ function DebugTool.install()
             if key == escCode and (self._cmlCoverage or DebugTool.hasOpenWorkbench(self) or isRecentWorkbenchEsc(self)) then
                 return true
             end
+            if self._cmlAuthorStyle then return true end
             return origIsKeyConsumed(self, key, ...)
         end
     end
@@ -2004,6 +2266,7 @@ function DebugTool.install()
                     return true
                 end
             end
+            if self._cmlAuthorStyle then return true end
             return origOnKeyPress(self, key, ...)
         end
     end
@@ -2013,6 +2276,10 @@ function DebugTool.install()
         function ISWorldMap:onKeyRelease(key, ...)
             local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
             if key == escCode then
+                if self._cmlAuthorEsc then
+                    self._cmlAuthorEsc=nil
+                    if isRecentWorkbenchEsc(self) then return true end
+                end
                 if self._cmlCoverage then
                     self._cmlCoverage:close()
                     return true
@@ -2024,6 +2291,7 @@ function DebugTool.install()
                     return true
                 end
             end
+            if self._cmlAuthorStyle then return true end
             return origOnKeyRelease(self, key, ...)
         end
     end

@@ -444,6 +444,30 @@ local function installMemoryBackend()
     })
 end
 
+if CML_BENCH then
+    getTimestampMs=benchClock
+    CML_BENCH({
+        make=makeSym,api=symAPI,outline=function() end,
+        reset=function(overlap)
+            mapSymbols={}
+            mockActiveMods=overlap and {"TopMod","OtherMod"} or {"TopMod"}
+            getLotDirectories=function()
+                if overlap then return {"Top","Other","Muldraugh, KY"} end
+                return {"Top","Muldraugh, KY"}
+            end
+            getMapFoldersForMod=function(id) return {id=="TopMod" and "Top" or "Other"} end
+            getMapInfo=function(dir) return {title=dir} end
+            listFilesInModDirectory=function()
+                local files={}
+                for x=38,43 do for y=35,39 do files[#files+1]=x.."_"..y..".lotheader" end end
+                return files
+            end
+            return makeMockWorldMap(),mapSymbols,mapAPI
+        end,
+    })
+    return
+end
+
 local function runTest(name, fn)
     fn()
     passed = passed + 1
@@ -2249,7 +2273,9 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
 
     -- B1 (cross-session): Modifying personal note after restart triggers personalConflict & blocks save/discard!
     assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "B1-cross unlocked r1")
-    PackEditor.resetSessionRefs() -- Simulate game restart
+    assertTrue(PackEditor.computeEditDiff(wm).liveSession)
+    Engine.resetSession() -- Same API wrapper reused in a new game.
+    assertFalse(PackEditor.computeEditDiff(wm).liveSession,"session reset releases personal and draft references")
     personalNote._tran = "cross session modified"
     local diffB1Cross = PackEditor.computeEditDiff(wm)
     assertTrue(diffB1Cross.ok and diffB1Cross.personalConflict == true, "B1 cross-session missing personal note sets personalConflict")
@@ -2476,6 +2502,11 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     -- Drag draft outside editBounds -> blocks saveAndRelock!
     local origX = targetDraft._x
     targetDraft._x = 100
+    targetDraft._throwUser=true
+    assertFalse(PackEditor.computeEditDiff(wm).complete,"unreadable moved draft is not a deletion")
+    assertFalse(PackEditor.saveAndRelock(wm))
+    assertFalse(PackEditor.discardAndRelock(wm))
+    targetDraft._throwUser=false
     local diffOob = PackEditor.computeEditDiff(wm)
     assertTrue(diffOob.hasOutOfBoundsDraft == true, "I1 out-of-bounds moved draft detected")
     assertFalse(PackEditor.saveAndRelock(wm), "I1 out-of-bounds draft blocks saveAndRelock")
@@ -3006,6 +3037,67 @@ runTest("15. Author list, actual mod settings, preview and per-site native edits
     assertEq(jumpX, 11556, "jump uses label position")
     mapAPI.transitionTo = jump
     win:editSelected()
+    local function openStyle()
+        win:onStyle()
+        local panel=wm._cmlAuthorStyle
+        assertTrue(panel~=nil,tostring(win.statusMsg))
+        assertFalse(win:isVisible())
+        panel:render()
+        assertTrue(Engine.sync(wm))
+        assertTrue(panel.live~=nil,"sample must be tracker-owned")
+        assertFalse(mapSymbols[panel.live.index+1]:isUserDefined())
+        return panel
+    end
+    local panel=openStyle()
+    assertEq(panel.model:current().scale,8.5)
+    assertEq(PackManagerUI.open(wm),nil)
+    assertFalse(SelectionTool.start(wm))
+    panel.rgbBox:setText("invalid")
+    panel:action("Apply")
+    assertEq(wm._cmlAuthorStyle,panel)
+    panel.rgbBox:setText("#FF0080")
+    panel:action("Tab","Size")
+    panel:render()
+    assertEq(mapSymbols[panel.live.index+1]:getRed(),1)
+    panel:action("Anchor",0)
+    assertEq(panel.model:current().anchorX,0)
+    panel:action("Undo")
+    assertEq(panel.model:current().anchorX,0.5)
+    panel:action("Move")
+    wm:onMouseDown(50,60)
+    wm:onMouseUpOutside(0,0)
+    assertEq(panel.model:current().x,11556)
+    wm:onMouseDown(50,60)
+    wm:onMouseMove(1,2)
+    wm:onMouseUp(88,96)
+    assertEq(panel.model:current().x,10880)
+    wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertEq(wm._cmlAuthorStyle,nil)
+    assertTrue(win:isVisible())
+    assertEq(tonumber(win:collectDraftTable().x),11556)
+    assertEq(queue,nil,"cancel must not queue a draft")
+    panel=openStyle()
+    local sample=mapSymbols[panel.live.index+1]
+    panel.rgbBox:onOtherKey(Keyboard.KEY_ESCAPE)
+    wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertEq(wm._cmlAuthorStyle,nil)
+    assertTrue(win:isVisible(),"focused ESC closes one layer")
+    for _,s in ipairs(mapSymbols) do assertTrue(s~=sample,"sample removed immediately") end
+    panel=openStyle()
+    panel:action("Tab","Range")
+    panel:render()
+    panel:action("UseZoom","minZoom")
+    panel:action("Anchor",2)
+    panel:action("Move")
+    wm:onMouseDown(50,60)
+    wm:onMouseUp(70,80)
+    panel:action("Apply")
+    assertEq(queue,nil,"apply only changes form")
+    assertEq(tonumber(win:collectDraftTable().x),10700)
+    assertEq(win.stylePatch.anchorX,1)
+    assertEq(win.stylePatch.minZoom,12)
+    local rec=DebugTool.validateDraftInput(win:collectDraftTable())
+    assertTrue(Json.decode(DebugTool.formatModEntryJson(rec))~=nil)
     win.textEnBox:setText("ATL updated")
     win.textCnBox:setText("ATL updated")
     win:onSaveDraft()
@@ -3015,6 +3107,10 @@ runTest("15. Author list, actual mod settings, preview and per-site native edits
         if sym:getTranslatedText() == "ATL updated" then live = live + 1 end
     end
     assertEq(live, 1, "draft overrides installed translation")
+    assertTrue(queue:find('"anchorX":1',1,true)~=nil)
+    panel=openStyle()
+    assertEq(panel.model:current().anchorX,1)
+    panel:finish(false)
     win:showList("extra")
     assertTrue(#win.labelList.items >= 19, "vanilla extras")
     win:showList("vanilla")
@@ -3034,6 +3130,22 @@ runTest("15. Author list, actual mod settings, preview and per-site native edits
     assertEq(first:getWorldX(), 12518, "native position edited")
     assertEq(first:getScale(), 2.5, "native scale edited")
     assertEq(first:getRotation(), 13, "native rotation untouched")
+    panel=openStyle()
+    assertEq(panel.model:current().rotation,13)
+    panel.rgbBox:setText("0,255,0")
+    panel:action("Tab","Size")
+    panel:action("Anchor",6)
+    assertTrue(panel.model:commit({rotation=-34,a=0.45,minZoom=4,maxZoom=15}))
+    panel:action("Apply")
+    assertEq(first:getRotation(),13,"only detached sample changed")
+    win:onSaveDraft()
+    assertEq(first:getRotation(),-34)
+    assertEq(first:getAnchorY(),1)
+    assertEq(first:getGreen(),1)
+    assertEq(first:getAlpha(),0.45)
+    assertEq(first:getMinZoom(),4)
+    assertEq(note:getRotation(),13)
+    assertEq(other:getRotation(),13)
     assertEq(other:getUntranslatedText(), "MapLabel_SaltRiver", "other same-name site untouched")
     assertEq(note:getUntranslatedText(), "MapLabel_SaltRiver", "personal note untouched")
     assertTrue(Engine.sync(wm), "repeat sync")
@@ -3046,8 +3158,101 @@ runTest("15. Author list, actual mod settings, preview and per-site native edits
     assertEq(first:getUntranslatedText(), "MapLabel_SaltRiver", "native text restored")
     assertEq(first:getWorldX(), 12511, "position restored")
     assertEq(first:getScale(), 0.666, "scale restored")
+    assertEq(first:getRotation(),13)
+    assertEq(first:getGreen(),0.2)
+    assertEq(first:getAlpha(),1)
+    assertEq(first:getAnchorY(),0.5)
+    assertEq(first:getMinZoom(),0)
+    assertEq(first:getMaxZoom(),24)
     opts.get = oldGet
-    win:close()
+    assertTrue(Engine.sync(wm))
+    local function selectNative(id)
+        win:showList("vanilla")
+        for i,item in ipairs(win.labelList.items) do
+            if item.item.id==id then win.labelList.selected=i end
+        end
+        win:reviewRemoval()
+    end
+    local beforeDelete=queue
+    selectNative("12901_6907")
+    assertEq(win.removal,nil,"no default-only removal")
+    selectNative("12511_6734")
+    assertTrue(win.removal~=nil)
+    win:handleEscape()
+    assertTrue(win.browsing and win.removal==nil)
+    assertEq(queue,beforeDelete)
+    selectNative("12511_6734")
+    local override=Engine.vanillaSites["12511_6734"].override
+    override.rotation=5
+    win:confirmRemoval()
+    assertEq(queue,beforeDelete,"stale preview")
+    assertEq(Engine.vanillaSites["12511_6734"].override,override)
+    override.rotation=-34
+    selectNative("12511_6734")
+    win:confirmRemoval()
+    assertEq(Engine.vanillaSites["12511_6734"].override,nil)
+    assertEq(first:getRotation(),13)
+    assertEq(first:getWorldX(),12511)
+    assertEq(first:getUntranslatedText(),"MapLabel_SaltRiver")
+    assertEq(other:getUntranslatedText(),"MapLabel_SaltRiver")
+    assertEq(note:getUntranslatedText(),"MapLabel_SaltRiver")
+    local nativeQueue=assert(Json.decode(queue))
+    assertEq(nativeQueue[#nativeQueue].sourceKey,"MapLabel_SaltRiver")
+    assertEq(nativeQueue[#nativeQueue].before.rotation,-34)
+    assertEq(nativeQueue[#nativeQueue].action,"deleteLabel")
+    local registry=require("CML_Registry")
+    local owner=registry.mods[registry.modsById.atlanta]
+    local original=owner.labels[1]
+    win:showList("mod")
+    win:reviewRemoval()
+    assertTrue(win.removal and win.removal.last,"last label flagged")
+    DebugTool.setDraftStorageBackend({
+        read=function() return queue end,
+        write=function() return false,"write failed" end,
+    })
+    win:confirmRemoval()
+    assertEq(owner.labels[1],original,"no removal on IO error")
+    local savedQueue=queue
+    DebugTool.setDraftStorageBackend({
+        read=function() return queue end,
+        write=function(txt) queue=txt;return true end,
+    })
+    local group=registry.vanillaGroups[1]
+    local clone={key=original.key,type=original.type,x=12000,y=10000}
+    table.insert(group.labels,clone)
+    win:reviewRemoval()
+    assertEq(win.removal.shared,1)
+    assertTrue(win.removal.names>=1)
+    win:confirmRemoval()
+    assertTrue(queue~=savedQueue)
+    assertEq(#owner.labels,0)
+    assertEq(group.labels[#group.labels],clone)
+    assertTrue(Engine.getDraftDisplayText(original.key)~=nil,"shared translation retained")
+    local deleted=assert(Json.decode(queue))
+    assertTrue(deleted[#deleted].last)
+    assertEq(deleted[#deleted].before.key,original.key)
+    table.remove(group.labels)
+    owner.labels[1]=original
+    win:showList("extra")
+    win:editSelected()
+    local oldTM=getTextManager
+    wm.width,wm.height=800,600
+    getTextManager=function() return {getFontHeight=function() return 28 end,
+        MeasureStringX=function(_,font,text) return #text*14 end} end
+    panel=openStyle()
+    assertTrue(panel.height+panel.y<=wm.height and panel.width+panel.x<wm.width)
+    local saved=queue
+    local handle=mapSymbols[panel.live.index+1]
+    panel:render()
+    for _,z in ipairs(panel.zones) do
+        assertTrue(z.x>=0 and z.x+z.w<=panel.width and z.y>=0 and z.y+z.h<=panel.height)
+    end
+    wm:close()
+    for _,s in ipairs(mapSymbols) do assertTrue(s~=handle,"no leak on map close") end
+    assertEq(queue,saved)
+    assertEq(wm._cmlDraftWindow,nil)
+    assertEq(wm._cmlAuthorStyle,nil)
+    getTextManager=oldTM
     DebugTool.resetDraftStorageBackend()
     getTextOrNull = oldLanguage
 end)
@@ -4260,6 +4465,238 @@ runTest("23. Manage file packs, review map deltas, transfer, dedupe, replace and
     mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn=cx,cy,center
 end)
 
+runTest("24. Loaded unlisted map folders, filters, jump and safe prefill",function()
+    local mi=require("CML_MapIndex")
+    local maps=require("CML_AuthorMaps")
+    local opts=require("CML_Options")
+    local prev=opts.get
+    opts.get=function(k)
+        if k=="discoverMaps" then return false end
+        if k=="masterSwitch" or k=="enableModLabels" then return true end
+        return prev(k)
+    end
+    local oldInfo=getModInfoByID
+    local oldMap=ISWorldMap_instance
+    local oldDirs,oldFolders,oldFiles,oldMapInfo=getLotDirectories,getMapFoldersForMod,listFilesInModDirectory,getMapInfo
+    local oldJump=mapAPI.transitionTo
+    local prior=mockActiveMods
+    mockActiveMods={"NotAMap","\\NewCity","AshenwoodmodNewB42","OtherMap","SpawnOnly","NotLoaded"}
+    function getLotDirectories() return {"TownDir","Annex","Park","Ashen","Spawn","Muldraugh, KY"} end
+    function getMapFoldersForMod(id)
+        if id=="\\NewCity" then return {"TownDir","Annex"} end
+        if id=="OtherMap" then return {"Park"} end
+        if id=="AshenwoodmodNewB42" then return {"Ashen"} end
+        if id=="SpawnOnly" then return {"Spawn"} end
+        if id=="NotLoaded" then return {"Unused"} end
+    end
+    local reads=0
+    function listFilesInModDirectory(id,path)
+        reads=reads+1
+        if id=="SpawnOnly" then return {"map.info","spawnpoints.lua"} end
+        local n=38
+        if path:find("Annex",1,true) then n=42
+        elseif id=="OtherMap" then n=46
+        elseif id=="AshenwoodmodNewB42" then n=50 end
+        local files={"worldmap-annotations.lua"}
+        for x=n,n+2 do for y=38,41 do files[#files+1]=x.."_"..y..".lotheader" end end
+        return files
+    end
+    getModInfoByID=function(id)
+        return {getName=function() return "Bundle" end,getWorkshopID=function() return "111222" end}
+    end
+    getMapInfo=function(dir) return {title=dir.." Place"} end
+    Engine.resetSession()
+    local ui=makeMockWorldMap()
+    ISWorldMap_instance=ui
+    local town=makeSym("text",10040,10040,{layerID="text-town",user=false,tran="Original town"})
+    town.isVisible=function() return true end
+    mapSymbols={town}
+    assertTrue(Engine.sync(ui))
+    local rows=maps.inspect(ui)
+    assertEq(#rows,3,"exclude registered alias, spawn, unloaded and non-map")
+    assertEq(rows[1].state,"Todo")
+    assertEq(rows[1].dir,"Annex")
+    assertEq(rows[2].modId,"OtherMap")
+    assertEq(rows[3].state,"Named")
+    assertEq(rows[3].name,"Original town")
+    assertEq(rows[3].modId,"NewCity")
+    local baseline=reads
+    local raw
+    DebugTool.setDraftStorageBackend({read=function() return raw end,write=function(s) raw=s;return true end})
+    local win=DebugTool.openModLabelWorkbench(ui,12,34)
+    win:showList("unknown")
+    assertEq(#win.labelList.items,3)
+    assertFalse(win.removeBtn:isVisible())
+    assertTrue(win.filterBtn:isVisible())
+    win.filterBtn.onclick(win)
+    assertEq(#win.labelList.items,2)
+    win.filterBtn.onclick(win)
+    assertFalse(win.editBtn.enabled)
+    win.filterBtn.onclick(win)
+    assertEq(win.labelList.items[1].item.name,"Original town")
+    local jump
+    mapAPI.transitionTo=function(_,x,y,z) jump=x end
+    win:jumpToSelected()
+    assertEq(jump,10040)
+    win:editSelected()
+    assertEq(win.textEnBox:getText(),"Original town")
+    assertEq(win.modIdBox:getText(),"NewCity")
+    win:showList("unknown")
+    win:editSelected()
+    local d=win:collectDraftTable()
+    assertEq(d.id,"newcity")
+    assertEq(d.textEn,"Annex Place")
+    assertEq(d.workshopId,"111222")
+    assertEq(d.key,"MapLabel_Annex")
+    assertEq(tonumber(d.x),rows[1].x)
+    assertEq(mi.at(tonumber(d.x),tonumber(d.y)).dir,"Annex")
+    assertEq(reads,baseline,"list and filters must not reread lots")
+    assertEq(raw,nil)
+    local getMods=getActivatedMods
+    getActivatedMods=function() error("activation unavailable") end
+    local empty,warning=maps.inspect(ui)
+    getActivatedMods=getMods
+    assertEq(#empty,0)
+    assertEq(warning,"Incomplete")
+    table.insert(mockActiveMods,"New-City")
+    local ambiguous=maps.inspect(ui)
+    local flagged=0
+    for _,row in ipairs(ambiguous) do
+        if row.modId=="NewCity" and row.reason=="Ambiguous" then flagged=flagged+1 end
+    end
+    assertEq(flagged,2,"colliding normalized IDs cannot be auto-assigned")
+    assertFalse(win:checkMapOrigin())
+    table.remove(mockActiveMods)
+    assertTrue(win:checkMapOrigin())
+    mi.invalidate(false)
+    win.statusIsError=false
+    win:onStyle()
+    assertTrue(win.statusIsError,"stale style blocked")
+    win.statusIsError=false
+    win:onCopyEntry()
+    assertTrue(win.statusIsError,"stale clipboard blocked")
+    win.statusIsError=false
+    win:onSaveDraft()
+    assertTrue(win.statusIsError and not raw,"stale form blocked")
+    assertTrue(Engine.sync(ui))
+    win:showList("unknown")
+    win:editSelected()
+    win.logicalIdBox:setText("atlanta")
+    win:onSaveDraft()
+    assertTrue(win.statusIsError and not raw,"logical ID cannot steal another map")
+    win.logicalIdBox:setText("newcity")
+    win:onSaveDraft()
+    assertTrue(raw~=nil,tostring(win.statusMsg))
+    local remaining=maps.inspect(ui)
+    assertEq(#remaining,1,"same mod directories now catalogued together")
+    assertEq(remaining[1].modId,"OtherMap","shared workshop never auto-merges")
+    win.tabs.audit.onclick(win)
+    assertTrue(win.auditCopy:isVisible() and win.dataBtn:isVisible())
+    assertFalse(win.removeBtn:isVisible() or win.editBtn:isVisible() or win.jumpBtn:isVisible())
+    win.auditCopy.onclick(win)
+    assertEq(clipboardVal,win.auditText)
+    assertTrue(clipboardVal:find("3580819781",1,true)~=nil,"shared projects visible")
+    win.dataBtn.onclick(win)
+    assertTrue(win.loadConfirm)
+    assertFalse(win.auditCopy.enabled)
+    win.auditRefresh.onclick(win)
+    assertFalse(win.loadConfirm)
+    local priorLoad=reloadLuaFile
+    reloadLuaFile=function() return nil end
+    win:reloadBuild()
+    win:reloadBuild()
+    assertTrue(ui._cmlDraftWindow==win and win.auditCopy.enabled,"failure keeps the current workbench")
+    reloadLuaFile=priorLoad
+    win:showList("mod")
+    assertFalse(win.auditCopy:isVisible() or win.dataBtn:isVisible())
+    assertFalse(win.filterBtn:isVisible())
+    assertTrue(win.removeBtn:isVisible())
+    local saved=raw
+    win:showList("audit")
+    reloadLuaFile=priorLoad or function(path) return dofile("src/CustomMapLabels/42/"..path) end
+    win:reloadBuild()
+    win:reloadBuild()
+    reloadLuaFile=priorLoad
+    local fresh=ui._cmlDraftWindow
+    assertTrue(fresh~=nil and fresh~=win and fresh.listScope=="audit","success replaces stale bindings")
+    assertFalse(win:isVisible())
+    assertEq(raw,saved,"hot reload must not change the draft file")
+    assertEq(#maps.inspect(ui),3,"temporary preview cleared")
+    fresh:close()
+    DebugTool.resetDraftStorageBackend()
+    mapAPI.transitionTo=oldJump
+    opts.get,ISWorldMap_instance,getModInfoByID=prev,oldMap,oldInfo
+    getLotDirectories,getMapFoldersForMod,listFilesInModDirectory,getMapInfo=oldDirs,oldFolders,oldFiles,oldMapInfo
+    mockActiveMods=prior
+    Engine.resetSession()
+end)
+
+runTest("25. Dense preview bounded, export independent, read failures block writes",function()
+    installMemoryBackend()
+    PackManager.reset()
+    Engine.resetSession()
+    local ui=makeMockWorldMap()
+    local old=ISWorldMap_instance
+    ISWorldMap_instance=ui
+    mapSymbols={}
+    for i=1,2050 do
+        local n=2051-i
+        mapSymbols[i]=makeSym("text",10000+n,9100,{tran="N"..n})
+    end
+    assertTrue(SelectionTool.start(ui))
+    local s=ui._cmlSelectionSession
+    s.ops={assert(PackExporter.makeRectOp("add",9900,9000,13000,9200))}
+    s.revision=s.revision+1
+    outlineCalls={}
+    SelectionTool.render(ui)
+    assertTrue(s.cachedScan.pending and s.cachedScan.cursor<=96)
+    local modal=SelectionTool.openExportModal(ui)
+    assertTrue(modal~=nil)
+    assertTrue(modal.scan.complete and modal.scan.truncated)
+    assertEq(modal.scan.matchedTotal,2050)
+    assertEq(modal.scan.exportedCount,2000)
+    assertEq(modal.scan.items[1].text,"N1")
+    assertEq(modal.scan.items[2000].text,"N2000")
+    modal:close()
+    for i=1,30 do SelectionTool.render(ui) end
+    assertFalse(s.cachedScan.pending)
+    assertTrue(s.cachedScan.dense and #s.cachedScan.items<=160)
+    assertEq(s.cachedScan.textCount,2050)
+    assertEq(#outlineCalls,0)
+    s.ops={assert(PackExporter.makeRectOp("add",10000,9000,10002,9200))}
+    s.revision=s.revision+1
+    SelectionTool.render(ui)
+    assertTrue(s.cachedScan.pending)
+    table.remove(mapSymbols,1)
+    SelectionTool.render(ui)
+    assertTrue(s.cachedScan.cursor<=96,"count change restarts scan")
+    for i=1,30 do SelectionTool.render(ui) end
+    assertEq(s.cachedScan.matchedTotal,2)
+    assertFalse(s.cachedScan.dense)
+    assertTrue(#outlineCalls>0)
+    SelectionTool.stop(ui)
+    assertTrue(s.cachedScan==nil and s.cachedApi==nil)
+    local note=mapSymbols[1]
+    mapSymbols={note}
+    for _,method in ipairs({"getScale","getRed","isApplyZoom","getLayerID","hasCustomColor"}) do
+        local oldFn=note[method]
+        note[method]=function() error("transient read") end
+        local result=PackExporter.scanSymbols(symAPI,nil,{fullMap=true})
+        note[method]=oldFn
+        assertFalse(result.complete,method)
+        assertEq(result.readErrorCount,1)
+    end
+    local getter=symAPI.getSymbolCount
+    local count=0
+    symAPI.getSymbolCount=function() count=count+1;return count end
+    local changed=PackExporter.scanSymbols(symAPI,nil,{fullMap=true})
+    symAPI.getSymbolCount=getter
+    assertFalse(changed.complete)
+    assertEq(changed.skippedByReason.count_changed,1)
+    mapSymbols={}
+    ISWorldMap_instance=old
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.8 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.10 RUNTIME TESTS PASSED!")

@@ -239,6 +239,18 @@
     "en": "Exit",
     "cn": "退出"
   },
+  "UI_CML_Sel_Scanning": {
+    "en": "Scanning %1/%2 | %3 matches so far",
+    "cn": "扫描中 %1/%2，已命中 %3 个标记"
+  },
+  "UI_CML_Sel_Dense": {
+    "en": "Selected: %1 text, %2 icons (%3 custom) | Dot sample | Export rescans",
+    "cn": "已选 %1 文字、%2 图标（%3 扩展）| 采样点预览，导出时重新扫描"
+  },
+  "UI_CML_Sel_Unreadable": {
+    "en": "%1 unreadable marks. Export will rescan.",
+    "cn": "%1 个标记读取失败，导出时将重新扫描。"
+  },
   "UI_CML_Sel_StatusBar": {
     "en": "Selected: %1 text, %2 icons (%3 custom) | Shift:+ Alt:- MMB/Space:Pan RClick:Undo",
     "cn": "已选中：%1 文字、%2 图标（%3 扩展）| Shift加选 Alt减选 中键/空格拖图 右键撤点"

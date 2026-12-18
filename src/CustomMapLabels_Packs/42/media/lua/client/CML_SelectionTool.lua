@@ -206,7 +206,7 @@ local function getLiveSymCount(mapUI)
     return symAPI, (ok and type(cnt) == "number") and cnt or -1
 end
 
-local function refreshScanIfNeeded(mapUI, session, force)
+local function refreshScanIfNeeded(mapUI, session, force,freeze)
     if session.area then
         if force then Areas.refresh(session) end
         return nil
@@ -220,16 +220,30 @@ local function refreshScanIfNeeded(mapUI, session, force)
         or session.cachedScan == nil
         or session.cachedRev ~= session.revision
         or session.cachedSymCount ~= cnt
+        or session.cachedApi ~= symAPI
+    if freeze then
+        return Exporter.scanSymbols(symAPI,session.ops,{includeShared=false,skipFingerprint=true})
+    end
     if not need then
+        if session.cachedScan.pending then
+            Exporter.previewStep(symAPI,session.ops,cnt,session.cachedScan,nowMs)
+        end
         return session.cachedScan
     end
     if not force and session.dragOwner == "rect" and (t - (session.cachedScanMs or 0)) < SelectionTool.SCAN_THROTTLE_MS then
         return session.cachedScan
     end
-    local scan = Exporter.scanSymbols(symAPI, session.ops, { includeShared = false })
+    local scan
+    if cnt>48 and #session.ops>0 then
+        scan=Exporter.previewStep(symAPI,session.ops,cnt,nil,nowMs)
+    else
+        scan=Exporter.scanSymbols(symAPI,session.ops,{includeShared=false})
+        scan.dense=scan.matchedTotal>Exporter.OUTLINE_LIMIT
+    end
     session.cachedScan = scan
     session.cachedRev = session.revision
     session.cachedSymCount = cnt
+    session.cachedApi = symAPI
     session.cachedScanMs = t
     return scan
 end
@@ -2153,6 +2167,13 @@ local function buildToolbarClass()
             hint=tr("UI_CML_Area_Preview",p and p.show or 0,p and p.hide or 0,#s.ops) .. "  /  " .. s.area.target.dir
         else
             hint = tr("UI_CML_Sel_StatusBar", tCnt, iCnt, cCnt)
+            if scan and scan.pending then
+                hint=tr("UI_CML_Sel_Scanning",scan.cursor,scan.total,scan.matchedTotal)
+            elseif scan and scan.readErrorCount>0 then
+                hint=tr("UI_CML_Sel_Unreadable",scan.readErrorCount)
+            elseif scan and scan.dense then
+                hint=tr("UI_CML_Sel_Dense",tCnt,iCnt,cCnt)
+            end
         end
         local r, g, b = 0.88, 0.93, 0.97
         if s.statusIsError or (s.area and s.area.error) then
@@ -2225,7 +2246,7 @@ end
 
 function SelectionTool.start(mapUI,area)
     mapUI = mapUI or ISWorldMap_instance
-    if not mapUI or mapUI._cmlDesk or mapUI._cmlStyle then
+    if not mapUI or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle then
         return false
     end
     if CML.PackEditor and CML.PackEditor.isEditing() then
@@ -2298,6 +2319,7 @@ function SelectionTool.stop(mapUI)
     clearDragState(s)
     s.penVertices = {}
     s.active = false
+    s.cachedScan,s.cachedApi=nil,nil
     if s.toolbar then
         s.toolbar:setVisible(false)
         if mapUI and mapUI.removeChild then
@@ -2383,7 +2405,7 @@ function SelectionTool.openExportModal(mapUI)
     end
     -- B4 & I2: Always re-scan fresh right before opening Export Modal (allow opening even with 0 non-shared matches
     -- so users who only drew shared notes can toggle "Include My Shared Notes" inside the modal!).
-    local freshScan = refreshScanIfNeeded(mapUI, s, true)
+    local freshScan = refreshScanIfNeeded(mapUI, s, true,true)
     if not freshScan then
         setSessionStatus(s, tr("UI_CML_Export_ErrScanFailed", "symbols API unavailable"), true)
         return nil
@@ -2415,7 +2437,7 @@ end
 -- P3.5a: Opens Export Pack Modal directly for ALL player-drawn symbols on the whole map (no area selection needed!)
 function SelectionTool.openFullMapExportModal(mapUI)
     mapUI = mapUI or ISWorldMap_instance
-    if not mapUI or mapUI._cmlDesk or mapUI._cmlStyle or SelectionTool.isActive(mapUI) then
+    if not mapUI or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle or SelectionTool.isActive(mapUI) then
         return nil
     end
     if CML.PackEditor and CML.PackEditor.isEditing() then
@@ -2641,7 +2663,7 @@ function SelectionTool.render(mapUI)
 
     -- 4. Highlight matched symbols via viewport culling + live index & fingerprint verification (B4, Nit 2)
     local scan = refreshScanIfNeeded(mapUI, s, false)
-    if scan and #scan.items > 0 then
+    if scan and #scan.items > 0 and not SelectionTool.isExportModalOpen(mapUI) then
         local symAPI, symCount = getLiveSymCount(mapUI)
         if symAPI then
             local viewW = mapUI.width or 1920
@@ -2655,7 +2677,9 @@ function SelectionTool.render(mapUI)
                 local onScreen = type(sx) == "number" and type(sy) == "number"
                     and sx >= -margin and sx <= (viewW + margin)
                     and sy >= -margin and sy <= (viewH + margin)
-                if onScreen then
+                if onScreen and scan.dense then
+                    if mapUI.drawRect then mapUI:drawRect(sx-2,sy-2,4,4,0.88,0.2,0.95,0.55) end
+                elseif onScreen then
                     if item.index >= 0 and item.index < symCount then
                         local okS, sym = pcall(function() return symAPI:getSymbolByIndex(item.index) end)
                         if okS and sym then

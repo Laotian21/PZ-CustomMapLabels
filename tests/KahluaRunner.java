@@ -57,7 +57,10 @@ public class KahluaRunner {
                     Method push = callFrame.getClass().getMethod("push", Object.class);
 
                     String modName = (String) getArg.invoke(callFrame, 0);
-                    Object cached = rawget.invoke(loaded, modName);
+                    // Test the generated files with a fresh compile, just like B42 reloadLuaFile.
+                    boolean reload = modName.matches("media/lua/client/generated/CML_[A-Za-z]+[.]lua");
+                    if (reload) modName = modName.substring("media/lua/client/".length(), modName.length()-4);
+                    Object cached = reload ? null : rawget.invoke(loaded, modName);
                     if (cached != null) {
                         push.invoke(callFrame, cached);
                         return 1;
@@ -96,6 +99,7 @@ public class KahluaRunner {
         );
 
         rawset.invoke(env, "require", requireFn);
+        rawset.invoke(env, "reloadLuaFile", requireFn);
 
         // Inject authentic Java UTF-16 Unicode fixtures directly into Kahlua globals
         // (mirrors BufferedReader.readLine() and Clipboard.getClipboard() inside real PZ B42).
@@ -118,6 +122,30 @@ public class KahluaRunner {
         rawset.invoke(fixtures, "RAW_LONE_LOW_SURROGATE_JSON", "\"bad" + "\uDE00" + "end\"");
         rawset.invoke(fixtures, "NON_ASCII_PACK_ID", "caf\u00e9");
         rawset.invoke(env, "CML_JAVA_FIXTURES", fixtures);
+        if (args.length == 3) {
+            // Expose timers only in the optional benchmark, never during normal tests.
+            for (String name : new String[]{"benchClock", "benchHeap"}) {
+                Object fn = Proxy.newProxyInstance(javaFuncIface.getClassLoader(),
+                    new Class<?>[]{javaFuncIface}, (proxy, method, params) -> {
+                        if (!"call".equals(method.getName())) return method.invoke(name, params);
+                        Object frame = params[0];
+                        double metric;
+                        if ("benchClock".equals(name)) {
+                            metric = System.nanoTime() / 1_000_000.0;
+                        } else {
+                            System.gc();
+                            Runtime rt = Runtime.getRuntime();
+                            metric = (rt.totalMemory() - rt.freeMemory()) / 1024.0;
+                        }
+                        frame.getClass().getMethod("push", Object.class).invoke(frame, metric);
+                        return 1;
+                    });
+                rawset.invoke(env, name, fn);
+            }
+            try (Reader reader = new InputStreamReader(new FileInputStream(args[2]), StandardCharsets.UTF_8)) {
+                rawset.invoke(env, "CML_BENCH", loadis.invoke(null, reader, args[2], env));
+            }
+        }
 
         try (InputStreamReader reader = new InputStreamReader(new FileInputStream(testFile), StandardCharsets.UTF_8)) {
             Object closure = loadis.invoke(null, reader, testFile.getName(), env);

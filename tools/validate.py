@@ -56,6 +56,25 @@ def resolve_template(name: str, templates: dict[str, Any], errors: list[str]) ->
     return merged
 
 
+LABEL_STYLE_LIMITS = {
+    "rotation": (-360, 360), "anchorX": (0, 1), "anchorY": (0, 1),
+    "minZoom": (0, 24), "maxZoom": (0, 24),
+    "r": (0, 1), "g": (0, 1), "b": (0, 1), "a": (0, 1),
+}
+
+
+def check_label_style(label: dict[str, Any], *, draft: bool = False) -> None:
+    for field, (lo, hi) in LABEL_STYLE_LIMITS.items():
+        if field in label:
+            v = label[field]
+            if type(v) not in (float, int) or not lo <= v <= hi:
+                raise ValueError(f"invalid {field} {v!r}, expected {lo}..{hi}")
+    if draft and ("minZoom" in label) != ("maxZoom" in label):
+        raise ValueError("draft zoom limits must be supplied together")
+    if label.get("minZoom", 0) > label.get("maxZoom", 24):
+        raise ValueError("minZoom exceeds maxZoom")
+
+
 def validate_label(
     label: dict[str, Any],
     context: str,
@@ -87,10 +106,10 @@ def validate_label(
         if not isinstance(sc, (int, float)) or isinstance(sc, bool) or sc <= 0 or sc > 50:
             errors.append(f"{context} ({key}): invalid scale {sc!r}")
 
-    if "rotation" in label:
-        rot = label["rotation"]
-        if not isinstance(rot, (int, float)) or isinstance(rot, bool):
-            errors.append(f"{context} ({key}): invalid rotation {rot!r}")
+    try:
+        check_label_style(label)
+    except ValueError as exc:
+        errors.append(f"{context} ({key}): {exc}")
 
     text = label.get("text")
     if not isinstance(text, dict):
@@ -220,8 +239,10 @@ def validate_all() -> tuple[list[str], dict[str, Any]]:
                         seen_norm_mod_ids[norm] = (raw_id, ctx)
 
             labels = mod.get("labels")
-            if not isinstance(labels, list) or not labels:
-                errors.append(f"{ctx}: labels must be a non-empty list")
+            if not isinstance(labels, list) or (not labels and mod.get("allowEmptyLabels") is not True):
+                errors.append(f"{ctx}: empty labels require an explicit allowEmptyLabels flag")
+            elif labels and "allowEmptyLabels" in mod:
+                errors.append(f"{ctx}: remove allowEmptyLabels when adding labels")
             else:
                 for lidx, lbl in enumerate(labels):
                     validate_label(lbl, f"{ctx}.labels[{lidx}]", templates, key_translations, errors)
@@ -247,8 +268,10 @@ def validate_all() -> tuple[list[str], dict[str, Any]]:
                 ctx = f"vanilla_extra.json[{gid}]"
 
             labels = grp.get("labels")
-            if not isinstance(labels, list) or not labels:
-                errors.append(f"{ctx}: labels must be a non-empty list")
+            if not isinstance(labels, list) or (not labels and grp.get("allowEmptyLabels") is not True):
+                errors.append(f"{ctx}: empty labels require an explicit allowEmptyLabels flag")
+            elif labels and "allowEmptyLabels" in grp:
+                errors.append(f"{ctx}: remove allowEmptyLabels when adding labels")
             else:
                 for lidx, lbl in enumerate(labels):
                     validate_label(lbl, f"{ctx}.labels[{lidx}]", templates, key_translations, errors)

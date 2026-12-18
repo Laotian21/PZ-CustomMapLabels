@@ -24,6 +24,7 @@ local boundSymbolsAPI = nil
 local warnedUnmatched = false
 Engine.vanillaSites = require("generated/CML_VanillaSites")
 Engine.activeSites = {}
+Engine.buildNames = {}
 local siteKeys = {}
 for _, site in pairs(Engine.vanillaSites) do siteKeys[site.sourceKey] = true end
 Engine.SUPPRESS_RADIUS = 150 -- Max world-tile distance to consider a third-party text overlapping our label
@@ -98,11 +99,11 @@ local function matchesTrackedRewrite(symAPI, sym, rec)
     if not rec or rec.api ~= symAPI then
         return false
     end
-    if SymbolTracker.isProtectedSymbol(sym) then
-        return false
-    end
+    local protected,known=SymbolTracker.protectionStatus(sym)
+    if not known then return false,true end
+    if protected then return false end
     local fp, okFp = SymbolTracker.buildFingerprint(sym)
-    return okFp and fp == rec.fingerprint
+    return okFp and fp == rec.fingerprint,not okFp
 end
 
 function Engine.hasActiveTrackedState()
@@ -115,6 +116,10 @@ end
 -- Matches rec.api + rec.sym FIRST so pending leaks never interfere with unrelated player symbols;
 -- when a matching pending leak lacks fullFp or identity getters fail, returns "identity_read_error"
 -- so the exporter excludes the symbol AND marks the scan incomplete.
+function Engine.hasSymbolRecord(symAPI,sym)
+    return Engine._tracker:hasRecord(symAPI,sym)
+end
+
 function Engine.isExportExcluded(symAPI, sym)
     if symAPI == nil or sym == nil then
         return true, "identity_read_error"
@@ -194,8 +199,9 @@ function Engine.areTrackedSymbolsAlive(mapUI)
             end
             if cur ~= nil then
                 local rec = Engine._rewritesBySymbol[cur]
-                if rec ~= nil and matchesTrackedRewrite(symAPI, cur, rec) then
-                    return true
+                if rec then
+                    local matches,unknown=matchesTrackedRewrite(symAPI,cur,rec)
+                    if matches or unknown then return true end
                 end
                 local hidden = hiddenOnly and Engine._hiddenTowns[cur]
                 if hidden and hidden.api == symAPI and not SymbolTracker.isProtectedSymbol(cur) then
@@ -386,15 +392,36 @@ function Engine.setDraftTranslation(key, cnText, enText)
     return true
 end
 
+function Engine.localDraftName(pair)
+    if isChineseRuntimeLocale() then return pair.cn or pair.en end
+    return pair.en or pair.cn
+end
+
 function Engine.getDraftDisplayText(key)
-    local rec = Engine._draftTranslations[key]
-    if not rec then
-        return nil
-    end
-    if isChineseRuntimeLocale() then
-        return rec.cn or rec.en
-    end
-    return rec.en or rec.cn
+    local rec=Engine._draftTranslations[key]
+    if rec then return Engine.localDraftName(rec) end
+    local pair=Engine.buildNames[key]
+    if not pair or pair.authorOnly then return nil end
+    local value=Engine.localDraftName(pair)
+    local cached=getTextOrNull and getTextOrNull(key)
+    if cached==value then return nil end
+    -- Do not replace an independent localization with our English fallback.
+    local lang=isChineseRuntimeLocale() and "cn" or "en"
+    if cached and getTextOrNull("UI_CML_Author_"..lang.."_"..key)==value then return nil end
+    return value
+end
+
+-- Exchange data only. Retain ownership records so sync can reconcile
+-- removed labels and restore native symbols at their original positions.
+function Engine.exchangeBuild(nextBuild)
+    local old={registry=Registry.exchange(nextBuild.registry),sites=Engine.vanillaSites,
+        names=Engine.buildNames,drafts=Engine._draftTranslations,active=Engine.activeSites}
+    Engine.vanillaSites,Engine.buildNames=nextBuild.sites,nextBuild.names
+    Engine.activeSites,Engine._draftTranslations=nextBuild.active,nextBuild.drafts
+    siteKeys={}
+    for _,site in pairs(Engine.vanillaSites) do siteKeys[site.sourceKey]=true end
+    Engine._dirty=true
+    return old
 end
 
 function Engine.clearDraftTranslations()
@@ -653,11 +680,12 @@ end
 
 -- In-place text mutation via B42 WorldMapTextSymbolV2:setUntranslatedText() (B1).
 -- Preserves original object, styles, and userDefined=false with zero risk of save pollution.
-local function setSymbolUntranslatedTextInPlace(sym, newText)
+local function setRewriteText(sym, newText, plain)
     if not sym or type(newText) ~= "string" or newText == "" then
         return false, "invalid symbol or text"
     end
     local ok, err = pcall(function()
+        if plain then sym:setTranslatedText(newText); return end
         if type(sym.setUntranslatedText) ~= "function" then
             error("missing setUntranslatedText")
         end
@@ -686,13 +714,15 @@ local function getVanillaSite(sym, text, previous, plain)
     local okLayer, layer = safeCall(sym, "getLayerID")
     local okScale, scale = safeCall(sym, "getScale")
     if not okLayer or layer ~= site.layerID or not okScale or type(scale) ~= "number" then return end
-    local _, minZoom = safeCall(sym, "getMinZoom")
-    local _, maxZoom = safeCall(sym, "getMaxZoom")
-    return id, { x = x, y = y, scale = scale, text = source, plain = plain, minZoom = minZoom, maxZoom = maxZoom }
+    local original=captureSymbolPropsSafe(sym)
+    if not original then return end
+    original.text,original.plain=source,plain
+    return id,original
 end
 
--- Keep the original layer, rotation, color, zoom limits and player flags.
--- Apply only fields exposed in the native-site editor. Restore on disable.
+-- Native sites keep their layer and player flags. Only touch a style group
+-- if this or the preceding override supplied it. Inherit from the original,
+-- never from the last edited value, including when reverting a partial write.
 local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain)
     local text = original.text
     local usePlain = original.plain
@@ -705,8 +735,24 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain)
     local dest = edit or original
     local old = captureSymbolPropsSafe(sym)
     if not old or not SymbolTracker.buildFingerprint(sym) then return false end
+    local previous=Engine._rewritesBySymbol[sym]
+    local prior=previous and previous.siteStyle
+    local function changed(k)
+        return (edit and edit[k]~=nil) or (prior and prior[k]~=nil)
+    end
     local function write(target, label, plain)
         if plain then sym:setTranslatedText(label) else sym:setUntranslatedText(label) end
+        if changed("rotation") then sym:setRotation(target.rotation or original.rotation) end
+        if changed("anchorX") or changed("anchorY") then
+            sym:setAnchor(target.anchorX or original.anchorX,target.anchorY or original.anchorY)
+        end
+        if changed("r") or changed("g") or changed("b") or changed("a") then
+            sym:setRGBA(target.r or original.r,target.g or original.g,target.b or original.b,target.a or original.a)
+        end
+        if changed("minZoom") or changed("maxZoom") then
+            sym:setMinZoom(target.minZoom or original.minZoom)
+            sym:setMaxZoom(target.maxZoom or original.maxZoom)
+        end
         sym:setScale(target.scale)
         sym:setPosition(target.x, target.y)
     end
@@ -724,7 +770,7 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain)
     if edit then
         Engine._rewritesBySymbol[sym] = {
             api = symAPI, originalText = original.text, rewriteKey = edit.key,
-            fingerprint = fp, siteId = id, originalSite = original,
+            fingerprint = fp, siteId = id, originalSite = original, siteStyle = edit,
         }
     else
         Engine._rewritesBySymbol[sym] = nil
@@ -777,10 +823,13 @@ function Town.restore(api, sym)
     return true
 end
 
-local function skipProtectedTownScan(state, sym)
-    local protected, known = SymbolTracker.protectionStatus(sym)
-    if not known then state.incomplete = true end
-    return protected
+-- Retain only scalar observations from the existing town scan. Never
+-- expose symbol wrappers or infer successful rendering from an option.
+function Engine.authorTownFacts(ui,index)
+    local facts=ui and ui._cmlTownFacts
+    if not facts or Engine.isDirty() or not index or facts.revision~=MapIndex.revision()
+        or not boundSymbolsAPI or Engine._resolveMapSymbolsAPI(ui)~=boundSymbolsAPI then return end
+    return facts
 end
 
 local function townName(text)
@@ -856,7 +905,7 @@ function Town.observe(state, sym, text, siteId, originalSite)
     if siteId then
         -- Only exact, catalogued native towns can be attributed to vanilla.
         -- Keep author-edited sites under the existing per-instance editor.
-        if Engine.vanillaSites[siteId].override or not MapIndex.nativeHidden(originalSite.x,originalSite.y,nil) then return end
+        if not Engine.vanillaSites[siteId] or Engine.vanillaSites[siteId].override or not MapIndex.nativeHidden(originalSite.x,originalSite.y,nil) then return end
         lower = true
     elseif #cell.maps > 1 and not catalogKnows(state,owner,name) then
         -- A name from a lower mod must be positively identified in its
@@ -961,6 +1010,8 @@ function Engine.visitCoverageLabels(visit)
 end
 
 function Engine.sync(mapUI)
+    mapUI=mapUI or ISWorldMap_instance
+    if mapUI then mapUI._cmlTownFacts=nil end
     local symAPI = Engine._resolveMapSymbolsAPI(mapUI)
     if not symAPI then
         Engine._dirty = true
@@ -1005,7 +1056,8 @@ function Engine.sync(mapUI)
 
     local function enqueueBuiltInLabels(labels, modIds)
         for _, rawLabel in ipairs(labels) do
-            local full = Registry.buildLabelProps(rawLabel)
+            local author=mapUI and mapUI._cmlAuthorStyle
+            local full = (not author or author.source~=rawLabel) and Registry.buildLabelProps(rawLabel)
             if full and full.key and Options.isCategoryEnabled(full.category)
                 and not MapIndex.hidden(full.x, full.y, modIds) then
                 local hasGameText = (not getTextOrNull) or (getTextOrNull(full.key) ~= nil)
@@ -1085,13 +1137,26 @@ function Engine.sync(mapUI)
     local suppressCandidates = {}
     local spatialTowns = type(getLotDirectories) == "function"
     local towns = {occupied={}, candidates={}, rendered={}, catalog={}, incomplete=false}
+    local index=spatialTowns and townEnabled and MapIndex.ensure()
+    local facts={revision=MapIndex.revision(),byDir={}}
     local restoreFailures = 0
 
     local okTotal, totalSymbols = safeCall(symAPI, "getSymbolCount")
-    local rewriteEnumComplete = okTotal and type(totalSymbols) == "number"
+    local rewriteEnumComplete = okTotal and type(totalSymbols) == "number" and totalSymbols>=0 and totalSymbols%1==0
     local rewriteEnumErrors = rewriteEnumComplete and 0 or 1
     totalSymbols = rewriteEnumComplete and totalSymbols or 0
 
+    -- Losing the original text on a transient getter failure makes a
+    -- native rewrite irreversible. Keep its binding until identity is known.
+    local function readFailed(rec)
+        towns.incomplete=true
+        if rec then rewriteEnumErrors=rewriteEnumErrors+1 end
+    end
+    local function protectedOrUnreadable(sym)
+        local protected,known=SymbolTracker.protectionStatus(sym)
+        if not known then readFailed(Engine._rewritesBySymbol[sym]) end
+        return protected
+    end
     for i = 0, totalSymbols - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
         if not okSym or not sym then
@@ -1100,9 +1165,10 @@ function Engine.sync(mapUI)
             restoreFailures = restoreFailures + 1
             rewriteEnumErrors = rewriteEnumErrors + 1
             addRenderDiag("warning","TOWN_RESTORE_FAILED","","","Will retry next sync")
-        elseif not skipProtectedTownScan(towns,sym) then
+        elseif not protectedOrUnreadable(sym) then
+            local rewriteRec=Engine._rewritesBySymbol[sym]
             local okText, isText = safeCall(sym, "isText")
-            if not okText or type(isText) ~= "boolean" then towns.incomplete = true end
+            if not okText or type(isText) ~= "boolean" then readFailed(rewriteRec) end
             if okText and isText == true then
                 local okUntran, untranslated = safeCall(sym, "getUntranslatedText")
                 local plain = okUntran and (untranslated == nil or untranslated == "")
@@ -1115,9 +1181,10 @@ function Engine.sync(mapUI)
                     spatialTown = layer == "text-town"
                     if not okLayer or not layer or (spatialTown and not okUntran) then towns.incomplete = true end
                 end
-                if okUntran and type(untranslated) == "string" and untranslated ~= "" then
-                    local rewriteRec = Engine._rewritesBySymbol[sym]
-                    local isTrackedRewrite = rewriteRec ~= nil and matchesTrackedRewrite(symAPI, sym, rewriteRec)
+                local isTrackedRewrite,unknown=matchesTrackedRewrite(symAPI,sym,rewriteRec)
+                if unknown or not okUntran or type(untranslated)~="string" or untranslated=="" then
+                    if rewriteRec or spatialTown then readFailed(rewriteRec) end
+                else
                     if isTrackedRewrite then
                         presentRewrites[sym] = true
                     elseif rewriteRec ~= nil then
@@ -1126,14 +1193,15 @@ function Engine.sync(mapUI)
 
                     local previous = isTrackedRewrite and rewriteRec or nil
                     local siteId, originalSite = getVanillaSite(sym, untranslated, previous, plain)
-                    if siteId then activeSites[siteId] = originalSite end
+                    local site=siteId and Engine.vanillaSites[siteId]
+                    if site then activeSites[siteId] = originalSite end
                     if spatialTown and townEnabled then
                         Town.observe(towns,sym,untranslated,siteId,originalSite)
                     end
-                    local override = siteId and vanillaRewriteOn and Engine.vanillaSites[siteId].override
-                    if not override and vanillaRewriteOn and originalSite and originalSite.plain then
-                        local key = Engine.vanillaSites[siteId].sourceKey
-                        if getTextOrNull and getTextOrNull(key) then
+                    local override = site and vanillaRewriteOn and site.override
+                    if not override and vanillaRewriteOn and site and originalSite.plain then
+                        local key = site.sourceKey
+                        if Engine.getDraftDisplayText(key) or (getTextOrNull and getTextOrNull(key)) then
                             override = { key = key, x = originalSite.x, y = originalSite.y, scale = originalSite.scale }
                         end
                     end
@@ -1144,11 +1212,25 @@ function Engine.sync(mapUI)
                             rewriteEnumErrors = rewriteEnumErrors + 1
                         end
                     elseif isTrackedRewrite then
-                        if not vanillaRewriteOn then
+                        local key=vanillaRewriteOn and Registry.findRewriteKey(rewriteRec.originalText)
+                        local localized=key and Engine.getDraftDisplayText(key)
+                        if key and not managedExact[key] and (localized or (getTextOrNull and getTextOrNull(key))) then
+                            local desired=localized or key
+                            if desired~=untranslated or plain~=(localized~=nil) then
+                                local ok=setRewriteText(sym,desired,localized)
+                                local fp,valid=SymbolTracker.buildFingerprint(sym)
+                                if ok and valid and fp then
+                                    rewriteRec.rewriteKey,rewriteRec.fingerprint=key,fp
+                                else
+                                    if ok then setRewriteText(sym,untranslated,plain) end
+                                    rewriteEnumErrors=rewriteEnumErrors+1
+                                end
+                            end
+                        else
                             local originalText = rewriteRec.originalText
                                 or Registry.getDefaultSourceForRewrite(untranslated)
                             if originalText then
-                                local okSet, setErr = setSymbolUntranslatedTextInPlace(sym, originalText)
+                                local okSet, setErr = setRewriteText(sym, originalText)
                                 if okSet then
                                     Engine._rewritesBySymbol[sym] = nil
                                     presentRewrites[sym] = nil
@@ -1172,10 +1254,11 @@ function Engine.sync(mapUI)
                                         originalText = untranslated,
                                     }
                                 end
-                            elseif vanillaRewriteOn and getTextOrNull and getTextOrNull(rewriteKey) then
+                            elseif vanillaRewriteOn and (Engine.getDraftDisplayText(rewriteKey) or (getTextOrNull and getTextOrNull(rewriteKey))) then
                                 local okX, wx = safeCall(sym, "getWorldX")
                                 local okY, wy = safeCall(sym, "getWorldY")
-                                local okSet, setErr = setSymbolUntranslatedTextInPlace(sym, rewriteKey)
+                                local localized=Engine.getDraftDisplayText(rewriteKey)
+                                local okSet, setErr = setRewriteText(sym, localized or rewriteKey, localized)
                                 if okSet then
                                     if okX and okY then
                                         Engine._rewriteFallbackByKeyPos[rewriteKey .. "@" .. buildPositionKey(wx, wy)] = untranslated
@@ -1189,6 +1272,9 @@ function Engine.sync(mapUI)
                                             fingerprint = fp,
                                         }
                                         presentRewrites[sym] = true
+                                    else
+                                        setRewriteText(sym,untranslated)
+                                        rewriteEnumErrors=rewriteEnumErrors+1
                                     end
                                 else
                                     addRenderDiag("warning", "VANILLA_REWRITE_FAILED", "", rewriteKey, setErr)
@@ -1222,6 +1308,14 @@ function Engine.sync(mapUI)
     end
 
     local townsComplete = townEnabled and rewriteEnumComplete and rewriteEnumErrors == 0 and not towns.incomplete
+    if townsComplete and index and not index.unresolved then
+        for _,candidate in ipairs(towns.candidates) do
+            local dir=candidate.owner.dir
+            if not candidate.lower and not facts.byDir[dir] then
+                facts.byDir[dir]={state="Named",name=candidate.text,x=candidate.x,y=candidate.y}
+            end
+        end
+    end
     if discover and townsComplete then
         MapIndex.discover(function(label) enqueueBuiltInLabels({label}, label.modIds) end, towns.occupied)
     end
@@ -1288,6 +1382,9 @@ function Engine.sync(mapUI)
             if okTx then
                 builtinRendered = builtinRendered + 1
                 if townsComplete and spatialTowns then Town.rendered(towns,data) end
+                if data.autoDir then
+                    facts.byDir[data.autoDir]={state="Auto",name=data.autoText,x=data.x,y=data.y}
+                end
                 renderedPlacementsByKey[data.key] = renderedPlacementsByKey[data.key] or {}
                 table.insert(renderedPlacementsByKey[data.key], { x = data.x, y = data.y })
             else
@@ -1423,7 +1520,9 @@ function Engine.sync(mapUI)
     end
 
     Engine._lastSyncStats = syncStats
-
+    if mapUI and townsComplete and index and not index.unresolved and hideFailures==0 and rollbackFailures==0 then
+        mapUI._cmlTownFacts=facts
+    end
     Engine._dirty = false
     return rollbackFailures == 0 and hideFailures == 0 and rewriteEnumComplete and rewriteEnumErrors == 0 and providerErrors == 0
 end

@@ -231,6 +231,154 @@
     "cn": "原版扩展",
     "en": "Extra"
   },
+  "UI_CML_Draft_Audit": {
+    "cn": "标识核对",
+    "en": "ID audit"
+  },
+  "UI_CML_Draft_AuditCopy": {
+    "cn": "复制报告",
+    "en": "Copy report"
+  },
+  "UI_CML_Draft_ReadBuild": {
+    "cn": "重读数据",
+    "en": "Reload data"
+  },
+  "UI_CML_Draft_ReadAgain": {
+    "cn": "确认重读",
+    "en": "Confirm"
+  },
+  "UI_CML_Draft_ConfirmLoad": {
+    "cn": "重读将重置表单与预览，磁盘草稿保留。",
+    "en": "Reload resets form and previews. Draft files stay."
+  },
+  "UI_CML_Draft_LoadOk": {
+    "cn": "已重读 %1 张地图，请重新选择标签。",
+    "en": "Reloaded %1 maps. Select a label again."
+  },
+  "UI_CML_Draft_LoadFailed": {
+    "cn": "重读失败，保留旧数据。请查看日志。",
+    "en": "Reload failed. Previous data kept. See log."
+  },
+  "UI_CML_Draft_RetrySync": {
+    "cn": "已恢复旧数据，请重新同步地图。",
+    "en": "Data restored. Refresh the map again."
+  },
+  "UI_CML_Draft_CopiedReport": {
+    "cn": "核对报告已复制",
+    "en": "Audit report copied"
+  },
+  "UI_CML_Draft_CopyFail": {
+    "cn": "无法写入剪贴板",
+    "en": "Clipboard unavailable"
+  },
+  "UI_CML_Draft_Refresh": {
+    "cn": "重新核对",
+    "en": "Refresh"
+  },
+  "UI_CML_Audit_Total": {
+    "cn": "共 %1 张地图 · 待核对 %2 · 提示 %3",
+    "en": "%1 maps | Review %2 | Info %3"
+  },
+  "UI_CML_Audit_Clean": {
+    "cn": "未发现标识问题",
+    "en": "No identifier issues"
+  },
+  "UI_CML_Audit_Conflict": {
+    "cn": "同一 ID 对应多图",
+    "en": "ID used by several maps"
+  },
+  "UI_CML_Audit_Repeat": {
+    "cn": "别名重复",
+    "en": "Repeated alias"
+  },
+  "UI_CML_Audit_NoWid": {
+    "cn": "缺少有效工坊 ID",
+    "en": "Missing workshop ID"
+  },
+  "UI_CML_Audit_Shared": {
+    "cn": "共用工坊 ID · 提示",
+    "en": "Shared workshop ID (info)"
+  },
+  "UI_CML_Audit_Mismatch": {
+    "cn": "工坊 ID · 记录 → 实机",
+    "en": "Workshop ID: listed -> active"
+  },
+  "UI_CML_Audit_Fallback": {
+    "cn": "仅标准化匹配",
+    "en": "Normalized match only"
+  },
+  "UI_CML_Audit_Ambiguous": {
+    "cn": "标准化冲突",
+    "en": "Ambiguous normalized ID"
+  },
+  "UI_CML_Audit_Incomplete": {
+    "cn": "激活清单不完整",
+    "en": "Incomplete active list"
+  },
+  "UI_CML_Audit_Unavailable": {
+    "cn": "无法核实工坊 · 提示",
+    "en": "Workshop unknown (info)"
+  },
+  "UI_CML_Draft_Unknown": {
+    "cn": "未收录",
+    "en": "Unlisted"
+  },
+  "UI_CML_Draft_All": {
+    "cn": "筛选·全部",
+    "en": "Filter all"
+  },
+  "UI_CML_Draft_Todo": {
+    "cn": "待维护",
+    "en": "Needs label"
+  },
+  "UI_CML_Draft_Auto": {
+    "cn": "临时地名",
+    "en": "Temporary"
+  },
+  "UI_CML_Draft_Named": {
+    "cn": "已有地名",
+    "en": "Has name"
+  },
+  "UI_CML_Draft_Check": {
+    "cn": "待核对",
+    "en": "Check"
+  },
+  "UI_CML_Draft_Fill": {
+    "cn": "填入表单",
+    "en": "Use map"
+  },
+  "UI_CML_Draft_Pending": {
+    "cn": "正在索引，请稍后再点「未收录」。",
+    "en": "Indexing. Click Unlisted again shortly."
+  },
+  "UI_CML_Draft_Incomplete": {
+    "cn": "地图归属不完整，请查看全图诊断。",
+    "en": "Incomplete map index. Check diagnostics."
+  },
+  "UI_CML_Draft_Scan": {
+    "cn": "无法核对地名。请检查地名开关或稍后刷新。",
+    "en": "Names unavailable. Check map settings or refresh."
+  },
+  "UI_CML_Draft_Ambiguous": {
+    "cn": "模组 ID 需核对，请手动选取。",
+    "en": "Check the mod ID before adding a label."
+  },
+  "UI_CML_Draft_NoCenter": {
+    "cn": "无可确认的中心，仅可跳转。",
+    "en": "No reliable center. Locate only."
+  },
+  "UI_CML_Draft_Stale": {
+    "cn": "地图或归属有变化，请重新打开工作台核对。",
+    "en": "Map changed. Reopen the workbench."
+  },
+  "UI_CML_Draft_Suggested": {
+    "cn": "仅预填建议值，请核对双语地名、位置和标识。",
+    "en": "Check both names, coordinates and identifiers."
+  },
+  "UI_CML_Draft_Totals": {
+    "cn": "待维护 %1　临时 %2　已有 %3　待核对 %4",
+    "en": "Needs label %1   Temporary %2   Named %3   Check %4"
+  },
   "UI_CML_Draft_Mods": {
     "cn": "模组标签",
     "en": "Mods"
@@ -251,9 +399,197 @@
     "en": "Draft saved. Enable the matching map label options to preview.",
     "cn": "草稿已保存，开启对应的标签显示选项后可预览。"
   },
+  "UI_CML_Draft_Remove": {
+    "cn": "移除",
+    "en": "Remove"
+  },
+  "UI_CML_Draft_Revert": {
+    "cn": "还原",
+    "en": "Revert"
+  },
+  "UI_CML_Remove_Confirm": {
+    "cn": "确认移除这一处",
+    "en": "Confirm removal"
+  },
+  "UI_CML_Remove_Restore": {
+    "cn": "确认还原这一处",
+    "en": "Confirm revert"
+  },
+  "UI_CML_Remove_Stale": {
+    "cn": "无法唯一核对原标签，请刷新列表。",
+    "en": "Label changed or ambiguous. Refresh the list."
+  },
+  "UI_CML_Remove_Done": {
+    "cn": "已写入草稿，地图已更新。",
+    "en": "Draft queued. Map updated."
+  },
+  "UI_CML_Remove_Original": {
+    "cn": "这一处没有自定义覆盖，保留原版地标。",
+    "en": "No override here. The native site is protected."
+  },
+  "UI_CML_Remove_Native": {
+    "cn": "还原原版地标",
+    "en": "Revert native site"
+  },
+  "UI_CML_Remove_Review": {
+    "cn": "移除单个标签",
+    "en": "Remove one label"
+  },
+  "UI_CML_Remove_KeepOriginal": {
+    "cn": "只撤销此位置的覆盖，恢复原版地标。",
+    "en": "Remove this override and restore the original site."
+  },
+  "UI_CML_Remove_One": {
+    "cn": "只移除此位置的一个标签。",
+    "en": "Only this label will be removed."
+  },
+  "UI_CML_Remove_Shared": {
+    "cn": "其他同名标签 %1 处，共用翻译引用 %2 处",
+    "en": "Other same-name labels %1, shared references %2"
+  },
+  "UI_CML_Remove_Untouched": {
+    "cn": "其他点位和玩家笔记都保留。",
+    "en": "Other sites and personal notes are kept."
+  },
+  "UI_CML_Remove_Last": {
+    "cn": "这是本组的最后一个标签。",
+    "en": "Last label in this group."
+  },
+  "UI_CML_Remove_KeepGroup": {
+    "cn": "保留分组及地图标识。",
+    "en": "The group and map identity are retained."
+  },
+  "UI_CML_Remove_Queue": {
+    "cn": "确认后立即写入作者草稿并更新地图。",
+    "en": "Confirm to queue the draft and update the map."
+  },
+  "UI_CML_Remove_Watcher": {
+    "cn": "正在运行的监听脚本会自动同步到本地项目。",
+    "en": "An active watcher will sync this to the local project."
+  },
+  "UI_CML_AStyle_Open": {
+    "cn": "地图调样式",
+    "en": "Map style"
+  },
+  "UI_CML_AStyle_Color": {
+    "cn": "颜色",
+    "en": "Color"
+  },
+  "UI_CML_AStyle_Size": {
+    "cn": "大小",
+    "en": "Size"
+  },
+  "UI_CML_AStyle_Range": {
+    "cn": "显示范围",
+    "en": "Zoom range"
+  },
+  "UI_CML_AStyle_Alpha": {
+    "cn": "透明度",
+    "en": "Opacity"
+  },
+  "UI_CML_AStyle_Scale": {
+    "cn": "字号比例",
+    "en": "Scale"
+  },
+  "UI_CML_AStyle_Angle": {
+    "cn": "旋转角度",
+    "en": "Rotation"
+  },
+  "UI_CML_AStyle_Anchor": {
+    "cn": "锚点",
+    "en": "Anchor"
+  },
+  "UI_CML_AStyle_minZoom": {
+    "cn": "最小缩放",
+    "en": "Min zoom"
+  },
+  "UI_CML_AStyle_maxZoom": {
+    "cn": "最大缩放",
+    "en": "Max zoom"
+  },
+  "UI_CML_AStyle_UseZoom": {
+    "cn": "用当前值",
+    "en": "Use current"
+  },
+  "UI_CML_AStyle_Zoom": {
+    "cn": "当前地图缩放",
+    "en": "Current zoom"
+  },
+  "UI_CML_AStyle_RangeHint": {
+    "cn": "在地图上滚动鼠标滚轮检查显示范围。",
+    "en": "Zoom the map to check visibility."
+  },
+  "UI_CML_AStyle_Jump": {
+    "cn": "定位",
+    "en": "Locate"
+  },
+  "UI_CML_AStyle_Move": {
+    "cn": "拖动定位",
+    "en": "Place on map"
+  },
+  "UI_CML_AStyle_Drag": {
+    "cn": "在地图上拖动后松开",
+    "en": "Drag on the map and release"
+  },
+  "UI_CML_AStyle_Undo": {
+    "cn": "撤销",
+    "en": "Undo"
+  },
+  "UI_CML_AStyle_Apply": {
+    "cn": "填回表单",
+    "en": "Apply"
+  },
+  "UI_CML_AStyle_Cancel": {
+    "cn": "取消",
+    "en": "Cancel"
+  },
+  "UI_CML_AStyle_Hint": {
+    "cn": "支持 #RRGGBB 或 R,G,B。",
+    "en": "Enter #RRGGBB or R,G,B."
+  },
+  "UI_CML_AStyle_Layer": {
+    "cn": "已启用地图图层配色，保存后可能忽略自定颜色。",
+    "en": "Map layer colors can override custom colors."
+  },
+  "UI_CML_AStyle_Native": {
+    "cn": "原版点保留作参照，写入草稿后更新。",
+    "en": "Original stays visible until the draft is saved."
+  },
+  "UI_CML_AStyle_Pending": {
+    "cn": "等待预览，请检查地图和模组开关。",
+    "en": "Waiting for preview. Check map settings."
+  },
+  "UI_CML_AStyle_Hidden": {
+    "cn": "当前缩放在显示范围外。",
+    "en": "Outside the selected zoom range."
+  },
+  "UI_CML_AStyle_Local": {
+    "cn": "临时预览，填回表单后再写入草稿。",
+    "en": "Temporary preview. Apply, then save the draft."
+  },
+  "UI_CML_AStyle_Applied": {
+    "cn": "已填回表单。点「写入草稿并实时预览」保存。",
+    "en": "Applied to the form. Save the draft to keep changes."
+  },
+  "UI_CML_AStyle_Busy": {
+    "cn": "请先关闭其他地图编辑工具。",
+    "en": "Close other map editors first."
+  },
+  "UI_CML_AStyle_Invalid": {
+    "cn": "请检查颜色、坐标和缩放范围。",
+    "en": "Check color, coordinates and zoom limits."
+  },
+  "UI_CML_AStyle_Screen": {
+    "cn": "屏幕空间不足，请缩小界面字体。",
+    "en": "Not enough space. Reduce the UI font size."
+  },
+  "UI_CML_AStyle_Off": {
+    "cn": "请先启用自定义地图标签总开关。",
+    "en": "Enable Custom Map Labels first."
+  },
   "UI_CML_Draft_NativeInfo": {
-    "cn": "原版标签保留原图层，可修改名称、缩放和坐标",
-    "en": "Native layer retained. Edit names, scale and coordinates."
+    "cn": "原版地标保留原图层，样式只应用到所选点位",
+    "en": "Native layer retained. Styles apply only to the selected site."
   },
   "UI_CML_Draft_JumpFail": {
     "cn": "地图跳转失败",

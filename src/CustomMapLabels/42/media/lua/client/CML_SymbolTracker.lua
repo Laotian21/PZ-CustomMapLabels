@@ -17,24 +17,20 @@ local Tracker = {}
 Tracker.__index = Tracker
 
 local function quantize(v, mult)
-    if type(v) ~= "number" or v ~= v then
+    if type(v) ~= "number" or v-v ~= 0 then
         return nil
     end
     return math.floor(v * mult + 0.5)
 end
 
 -- Wrap BOTH method lookup (obj[methodName]) and invocation inside pcall.
+local function readProperty(obj, methodName)
+    return obj[methodName](obj)
+end
+
 local function safeCall(obj, methodName)
-    if obj == nil then
-        return false, nil
-    end
-    local ok, res = pcall(function()
-        local fn = obj[methodName]
-        if type(fn) ~= "function" then
-            error("missing method " .. tostring(methodName))
-        end
-        return fn(obj)
-    end)
+    if obj == nil then return false, nil end
+    local ok, res = pcall(readProperty, obj, methodName)
     if not ok then
         return false, nil
     end
@@ -84,7 +80,7 @@ function Tracker.buildBaseFingerprint(sym)
 
     local okText, isText = safeCall(sym, "isText")
     local okTex, isTexture = safeCall(sym, "isTexture")
-    if not okText and not okTex then
+    if not okText or not okTex or type(isText)~="boolean" or type(isTexture)~="boolean" or isText==isTexture then
         return nil, false
     end
 
@@ -118,7 +114,8 @@ function Tracker.buildBaseFingerprint(sym)
             return nil, false
         end
         local okUntran, untran = safeCall(sym, "getUntranslatedText")
-        if okUntran and type(untran) == "string" and untran ~= "" then
+        if not okUntran or (untran~=nil and type(untran)~="string") then return nil,false end
+        if untran and untran ~= "" then
             -- Note: Illiterate trait can also mask getUntranslatedText() to "???" in B42
             if isMaskedIlliterateText(untran) then
                 return nil, false
@@ -145,12 +142,7 @@ end
 
 -- Full structural fingerprint including style properties.
 -- Returns (fingerprintString, true) or (nil, false) if any getter fails or is unreliable.
-function Tracker.buildFingerprint(sym)
-    local baseFp, baseOk = Tracker.buildBaseFingerprint(sym)
-    if not baseOk or not baseFp then
-        return nil, false
-    end
-
+local function fingerprintWithBase(sym,baseFp)
     local okScale, rawScale = safeCall(sym, "getScale")
     local okRot, rawRot = safeCall(sym, "getRotation")
     local okAx, rawAx = safeCall(sym, "getAnchorX")
@@ -165,7 +157,8 @@ function Tracker.buildFingerprint(sym)
     local okAz, rawAz = safeCall(sym, "isApplyZoom")
 
     if not (okScale and okRot and okAx and okAy and okMinZ and okMaxZ
-        and okR and okG and okB and okA and okMp and okAz)
+        and okR and okG and okB and okA and okMp and okAz
+        and type(rawMp)=="boolean" and type(rawAz)=="boolean")
     then
         return nil, false
     end
@@ -195,6 +188,12 @@ function Tracker.buildFingerprint(sym)
         tostring(r), tostring(g), tostring(b), tostring(a),
         mp, az,
     }, ":"), true
+end
+
+function Tracker.buildFingerprint(sym)
+    local base,ok=Tracker.buildBaseFingerprint(sym)
+    if not ok then return nil,false end
+    return fingerprintWithBase(sym,base)
 end
 
 function Tracker.new()
@@ -285,7 +284,8 @@ function Tracker:claim(symAPI, sym, meta)
         return nil, "failed to build reliable base fingerprint on claim (reverted=" .. tostring(reverted) .. ")", revFailed
     end
 
-    local fullFp, fullOk = Tracker.buildFingerprint(sym)
+    -- Until finalize only the immutable base can authorize a rollback.
+    -- Reading style here would snapshot the pre-styling defaults twice.
     local m = meta or {}
     local isNew = (self.owned[sym] == nil)
     local rec = {
@@ -300,8 +300,7 @@ function Tracker:claim(symAPI, sym, meta)
         pendingRollback = false,
         baseFingerprint = baseFp,
         baseReliable = true,
-        fingerprint = fullOk and fullFp or nil,
-        reliable = fullOk,
+        reliable = false,
     }
     self.owned[sym] = rec
     if isNew then
@@ -384,20 +383,23 @@ function Tracker:finalize(symAPI, sym)
     if not rec or rec.api ~= symAPI or rec.generation ~= self.generation then
         return false, "untracked or stale symbol on finalize"
     end
-    if Tracker.isProtectedSymbol(sym) then
+    local protected,known=Tracker.protectionStatus(sym)
+    if not known then return false,"unreadable protection flags" end
+    if protected then
         -- Wrapper was recycled into a user-defined or shared symbol before finalize!
         self:untrack(sym)
         return false, "symbol became protected before finalize (possible PooledObject reuse)"
     end
 
     local currentBase, baseOk = Tracker.buildBaseFingerprint(sym)
-    if not baseOk or currentBase ~= rec.baseFingerprint then
+    if not baseOk then return false,"unreadable base on finalize" end
+    if currentBase ~= rec.baseFingerprint then
         -- Wrapper identity changed before finalize: untrack and preserve foreign symbol!
         self:untrack(sym)
         return false, "symbol base identity changed before finalize (possible PooledObject reuse)"
     end
 
-    local fullFp, fullOk = Tracker.buildFingerprint(sym)
+    local fullFp, fullOk = fingerprintWithBase(sym,currentBase)
     if not fullOk or not fullFp then
         rec.fingerprint = nil
         rec.reliable = false
@@ -436,24 +438,30 @@ local function matchesOwnedRecord(self, symAPI, sym, rec, allowUnfinalizedBase)
     if not rec or rec.api ~= symAPI or rec.generation ~= self.generation then
         return false
     end
-    if Tracker.isProtectedSymbol(sym) then
-        return false
-    end
+    local protected,known=Tracker.protectionStatus(sym)
+    if not known then return false,true end
+    if protected then return false end
     if rec.finalized then
         if not rec.reliable or not rec.fingerprint then
             return false
         end
         local currentFp, okFp = Tracker.buildFingerprint(sym)
-        return okFp and currentFp == rec.fingerprint
+        return okFp and currentFp == rec.fingerprint, not okFp
     end
     if allowUnfinalizedBase or rec.pendingRollback then
         if not rec.baseReliable or not rec.baseFingerprint then
             return false
         end
         local currentBase, okBase = Tracker.buildBaseFingerprint(sym)
-        return okBase and currentBase == rec.baseFingerprint
+        return okBase and currentBase == rec.baseFingerprint, not okBase
     end
     return false
+end
+
+-- A cheap hint for classifying a symbol that is already known to be
+-- non-player. Never use this for deletion or to authorize an export.
+function Tracker:hasRecord(symAPI,sym)
+    return self.api==symAPI and self.owned[sym]~=nil
 end
 
 function Tracker:isOwned(symAPI, sym)
@@ -461,7 +469,7 @@ function Tracker:isOwned(symAPI, sym)
         return false
     end
     local rec = self.owned[sym]
-    return matchesOwnedRecord(self, symAPI, sym, rec, false)
+    return (matchesOwnedRecord(self, symAPI, sym, rec, false))
 end
 
 -- Check whether ANY finalized tracked symbol is still alive in symAPI (B1).
@@ -482,18 +490,19 @@ function Tracker:hasAnyTrackedAlive(symAPI)
         return true
     end
     local okCount, total = safeCall(symAPI, "getSymbolCount")
-    if not okCount or type(total) ~= "number" then
+    if not okCount or type(total) ~= "number" or total<0 or total%1~=0 then
         return true
     end
     for i = 0, total - 1 do
         local okSym, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if not okSym then
+        if not okSym or not cur then
             return true -- Conservative: do not wipe tracker on transient enumeration error
         end
         if cur ~= nil then
             local rec = self.owned[cur]
-            if rec ~= nil and matchesOwnedRecord(self, symAPI, cur, rec, false) then
-                return true
+            if rec then
+                local owned,uncertain=matchesOwnedRecord(self,symAPI,cur,rec,false)
+                if owned or uncertain then return true end
             end
         end
     end
@@ -516,19 +525,31 @@ local function rollbackBatch(self, symAPI, batchRecords)
         return 0, 0
     end
     local okCount, total = safeCall(symAPI, "getSymbolCount")
-    if not okCount or type(total) ~= "number" then
-        return 0, 0
+    if not okCount or type(total)~="number" or total<0 or total%1~=0 then
+        local failed=0
+        for _,rec in pairs(batchRecords) do
+            rec.pendingRollback=true
+            failed=failed+1
+        end
+        return 0,failed
     end
 
+    local complete,failed=true,0
     local present = {}
     local indicesToRemove = {}
     for i = 0, total - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if okSym and sym ~= nil then
+        if not okSym or not sym then
+            complete=false
+        else
             present[sym] = true
             local rec = batchRecords[sym]
             if rec ~= nil then
-                if matchesOwnedRecord(self, symAPI, sym, rec, true) then
+                local owned,uncertain=matchesOwnedRecord(self,symAPI,sym,rec,true)
+                if uncertain then
+                    rec.pendingRollback=true
+                    failed=failed+1
+                elseif owned then
                     indicesToRemove[#indicesToRemove + 1] = { idx = i, sym = sym }
                 else
                     -- Mismatch or protected (recycled PooledObject): untrack & preserve!
@@ -539,7 +560,6 @@ local function rollbackBatch(self, symAPI, batchRecords)
     end
 
     local removed = 0
-    local failed = 0
     for i = #indicesToRemove, 1, -1 do
         local item = indicesToRemove[i]
         local rmOk = pcall(function() symAPI:removeSymbolByIndex(item.idx) end)
@@ -557,9 +577,13 @@ local function rollbackBatch(self, symAPI, batchRecords)
     end
 
     -- Untrack any batch records no longer present in symAPI
-    for sym, _ in pairs(batchRecords) do
+    for sym,rec in pairs(batchRecords) do
         if not present[sym] then
-            self:untrack(sym)
+            if complete then self:untrack(sym)
+            else
+                rec.pendingRollback=true
+                failed=failed+1
+            end
         end
     end
     return removed, failed
@@ -668,7 +692,7 @@ function Tracker:cleanup(symAPI, filterFn)
     end
 
     local okCount, total = safeCall(symAPI, "getSymbolCount")
-    if not okCount or type(total) ~= "number" then
+    if not okCount or type(total) ~= "number" or total<0 or total%1~=0 then
         -- B2: Enumeration failed -> do NOT prune stale records and report failure so Engine aborts rebuild!
         return 0, 0, 0, 1
     end
@@ -680,18 +704,21 @@ function Tracker:cleanup(symAPI, filterFn)
 
     for i = 0, total - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if not okSym then
+        if not okSym or not sym then
             enumFailedCount = enumFailedCount + 1
-        elseif sym ~= nil then
+        else
             present[sym] = true
             local rec = self.owned[sym]
             if rec ~= nil then
-                if matchesOwnedRecord(self, symAPI, sym, rec, false) then
+                local owned,uncertain=matchesOwnedRecord(self,symAPI,sym,rec,false)
+                if uncertain then
+                    enumFailedCount=enumFailedCount+1
+                elseif owned then
                     if (not filterFn) or filterFn(rec) then
                         toRemove[#toRemove + 1] = { idx = i, sym = sym }
                     end
                 else
-                    -- Protected, unreliable getter, or PooledObject recycled: untrack & preserve!
+                    -- Confirmed foreign or protected. Never remove it.
                     self:untrack(sym)
                     reusedCount = reusedCount + 1
                 end
@@ -699,8 +726,10 @@ function Tracker:cleanup(symAPI, filterFn)
         end
     end
 
+    -- Do not leave a partially cleared map on a transient read failure.
+    if enumFailedCount>0 then return 0,0,reusedCount,enumFailedCount end
     local removedCount = 0
-    local failedCount = enumFailedCount
+    local failedCount = 0
     for i = #toRemove, 1, -1 do
         local item = toRemove[i]
         local rmOk = pcall(function() symAPI:removeSymbolByIndex(item.idx) end)

@@ -1127,6 +1127,18 @@ runTest("9. P1b.3 repros: B1 suppressed snapshot survives last-tracked removal, 
         symAPI.getSymbolByIndex = origGet
         assertFalse(okDuringThrow, "B2 sync returns false when rewrite enumeration had an error")
 
+        local victim
+        for sym,rec in pairs(Engine._rewritesBySymbol) do
+            if rec.rewriteKey=="MapLabel_LouisvilleTrainStation" then victim=sym; break end
+        end
+        assertTrue(victim~=nil)
+        for _,k in ipairs({"isShared","isText","getUntranslatedText","getScale"}) do
+            local old=victim[k]
+            victim[k]=function() error("transient "..k) end
+            assertFalse(Engine.sync(ISWorldMap_instance),k)
+            assertTrue(Engine._rewritesBySymbol[victim]~=nil,"retain unreadable rewrite")
+            victim[k]=old
+        end
         -- Once API recovers, master OFF MUST STILL restore both exact Louisville originals!
         Options.controls.masterSwitch:setValue(false)
         assertTrue(Engine.sync(ISWorldMap_instance), "B2 master OFF succeeds after recovery")
@@ -1504,6 +1516,15 @@ runTest("13. Automatic names use live town inventory, not file existence",functi
     local shared=seedTown("Shared",10043,10043)
     shared:setShared(true)
     assertTrue(Engine.sync(ISWorldMap_instance))
+    local maps=require("CML_AuthorMaps")
+    local function expectState(state)
+        local rows=maps.inspect(ISWorldMap_instance)
+        assertEq(#rows,1)
+        assertEq(rows[1].state,state)
+        return rows[1]
+    end
+    local auto=expectState("Auto")
+    assertEq(auto.name,"Mystery Town")
     assertEq(autoCount(),1,"annotations with only POI/notes need a title")
     assertFalse(stock:isVisible(),"auto name replaces covered vanilla")
     local original=symAPI.addTranslatedText
@@ -1511,6 +1532,7 @@ runTest("13. Automatic names use live town inventory, not file existence",functi
     Engine.sync(ISWorldMap_instance)
     symAPI.addTranslatedText=original
     assertTrue(stock:isVisible(),"no replacement: keep original")
+    expectState("Todo")
     local native=seedTown("Mystery",10040,10040,true)
     local placeOption={getName=function() return "PlaceNames" end}
     mapAPI.getBoolean=function(_,key) return showNames end
@@ -1519,6 +1541,7 @@ runTest("13. Automatic names use live town inventory, not file existence",functi
     native:setVisible(false)
     assertTrue(Engine.sync(ISWorldMap_instance))
     assertEq(autoCount(),0,"disabled layer is not an empty map")
+    expectState("Check")
     WorldMapOptions:onTickBox(1,true,placeOption)
     native:setVisible(true)
     mapAPI.getBoolean=nil
@@ -1529,6 +1552,10 @@ runTest("13. Automatic names use live town inventory, not file existence",functi
     native.isShared=originalShared
     assertTrue(Engine.sync(ISWorldMap_instance))
     assertEq(autoCount(),0,"actual native town wins")
+    local seen=expectState("Named")
+    assertEq(seen.x,10040)
+    assertEq(seen.name,"Mystery")
+    assertFalse(maps.current(ISWorldMap_instance,auto))
     assertFalse(stock:isVisible(),"native upper town replaces stock")
     assertEq(Engine._tracker:getCount(),0)
     assertTrue(Engine.hasActiveTrackedState(),"hidden native town is the only anchor")
@@ -1546,6 +1573,7 @@ runTest("13. Automatic names use live town inventory, not file existence",functi
     native.getWorldX=function() error("unreadable town") end
     assertTrue(Engine.sync(ISWorldMap_instance))
     assertEq(autoCount(),0,"incomplete scan never adds speculative names")
+    expectState("Check")
     assertTrue(stock:isVisible())
     native.getWorldX=getter
     local mi=require("CML_MapIndex")
@@ -1553,6 +1581,7 @@ runTest("13. Automatic names use live town inventory, not file existence",functi
     mi.invalidate(false)
     assertTrue(Engine.sync(ISWorldMap_instance))
     assertTrue(stock:isVisible(),"unknown priority preserves originals")
+    expectState("Check")
     assertEq(autoCount(),0)
 end)
 

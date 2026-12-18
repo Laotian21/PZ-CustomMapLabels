@@ -12,8 +12,10 @@ Pass --check to verify generated files are up-to-date without modifying disk (fo
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import pathlib
+import re
 import sys
 from typing import Any
 
@@ -36,16 +38,16 @@ def lua_str(value: str) -> str:
     if not value.isascii():
         parts = []
         start = 0
-        for i, char in enumerate(value):
-            if char.isascii():
-                continue
-            if start < i:
-                parts.append(lua_str(value[start:i]))
+        # Limit call arity on both VMs while grouping adjacent Unicode text.
+        for run in re.finditer(r"[^\x00-\x7f]{1,24}", value):
+            if start < run.start():
+                parts.append(lua_str(value[start:run.start()]))
+            char = run.group()
             raw = char.encode("utf-16-be")
             units = ", ".join(str(int.from_bytes(raw[j:j+2], "big")) for j in range(0, len(raw), 2))
             octets = ", ".join(str(byte) for byte in char.encode("utf-8"))
             parts.append(f"(pcall(string.char, 256) and string.char({units}) or string.char({octets}))")
-            start = i + 1
+            start = run.end()
         if start < len(value):
             parts.append(lua_str(value[start:]))
         return " .. ".join(parts)
@@ -315,12 +317,32 @@ def build_artifacts(data: dict[str, Any]) -> dict[pathlib.Path, str]:
             field = f"UI_CML_Author_{lang}_{key}"
             cn_ui[field] = en_ui[field] = text
 
+    generated = {
+        "CML_VanillaSites": (generate_vanilla_sites(data["vanilla_sites"]), len(data["vanilla_sites"]["sites"])),
+        "CML_TemplatesData": (generate_templates_lua(data["templates"]), len(data["templates"])),
+        "CML_ModLabelsData": (generate_mods_lua(data["mods"]), len(data["mods"])),
+        "CML_VanillaData": (generate_vanilla_extra_lua(data["vanilla_extra"]), len(data["vanilla_extra"])),
+        "CML_VanillaRewritesData": (generate_vanilla_rewrites_lua(data["vanilla_rewrites"]), len(data["vanilla_rewrites"])),
+    }
+    # B42 caches translations independently of Lua. Only build this lookup
+    # during explicit author reloads. Ordinary require() still returns pure data.
+    names = {**data["vanilla_sites"]["names"], **{k: {"cn": v, "en": en_map[k]} for k, v in cn_map.items()}}
+    pairs = "\n".join(
+        f"        [{lua_str(k)}] = {{cn={lua_str(v['cn'])}, en={lua_str(v['en'])}"
+        + ("" if k in cn_map else ", authorOnly=true") + "},"
+        for k, v in sorted(names.items())
+    )
+    version = hashlib.sha256((json.dumps(generated, sort_keys=True) + pairs).encode("utf8")).hexdigest()[:20]
+    modules = {}
+    for module, (body, count) in generated.items():
+        extra = ", {\n" + pairs + "\n    }" if module == "CML_ModLabelsData" else ""
+        hook = ("if CustomMapLabels and CustomMapLabels._readBuild then\n"
+                f'    CustomMapLabels._readBuild("{module}", "{version}", {count}{extra})\n'
+                "end\n")
+        modules[GENERATED_LUA_DIR / (module + ".lua")] = body.replace("return {", hook + "return {", 1)
+
     return {
-        GENERATED_LUA_DIR / "CML_VanillaSites.lua": generate_vanilla_sites(data["vanilla_sites"]),
-        GENERATED_LUA_DIR / "CML_TemplatesData.lua": generate_templates_lua(data["templates"]),
-        GENERATED_LUA_DIR / "CML_ModLabelsData.lua": generate_mods_lua(data["mods"]),
-        GENERATED_LUA_DIR / "CML_VanillaData.lua": generate_vanilla_extra_lua(data["vanilla_extra"]),
-        GENERATED_LUA_DIR / "CML_VanillaRewritesData.lua": generate_vanilla_rewrites_lua(data["vanilla_rewrites"]),
+        **modules,
         TRANSLATE_DIR / "CN" / "MapLabel.json": format_json(cn_map),
         TRANSLATE_DIR / "EN" / "MapLabel.json": format_json(en_map),
         TRANSLATE_DIR / "CN" / "UI.json": format_json(cn_ui),

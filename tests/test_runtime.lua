@@ -472,14 +472,31 @@ do
     assertFalse(badOk, "Non-numeric workshopId must be rejected")
     assertTrue(tostring(badErr):find("Workshop ID", 1, true) ~= nil, "Error must mention Workshop ID")
 
+    local function badStyle(p)
+        local draft={id="bad",modId="Test",key="Reject",type="Town",x=1,y=1,textEn="bad",style=p}
+        assertFalse(DebugTool.saveModLabelDraft(draft,ISWorldMap_instance),"invalid author fields")
+        assertEq(savedDraftContent,nil)
+    end
+    badStyle({userDefined=true})
+    badStyle({rotation=361})
+    badStyle({minZoom=12,maxZoom=11})
+    badStyle({maxZoom=10})
+    badStyle({anchorX=-1})
+    badStyle({a=2})
+    badStyle({g="0"})
     -- Valid draft persists to draft_mod_labels.json AND renders live preview on map immediately without restart!
     local okDraft, errDraft, rec = DebugTool.saveModLabelDraft({
         id = "brand_new_map", modId = "BrandNewMapB42", workshopId = "3999999999",
         key = "BrandNewMap", x = 9794, y = 8731, type = "Town", scale = 3.2,
+        style={rotation=-27.5,minZoom=3,maxZoom=14,r=0,g=0.75,b=0.5,a=0.4,anchorY=0},
         textCn = cnSample, textEn = "Brand New Map",
     }, ISWorldMap_instance)
     assertTrue(okDraft, "Valid author draft must save & preview: " .. tostring(errDraft))
     assertEq(rec.label.key, "MapLabel_BrandNewMap", "Auto-prefixed MapLabel_ key")
+    assertTrue(savedDraftContent:find('"rotation":-27.5',1,true)~=nil)
+    assertTrue(DebugTool.formatModEntryJson(rec):find('"anchorY":0',1,true)~=nil)
+    local registry=require("CML_Registry")
+    assertEq(registry.mods[registry.modsById.brand_new_map].labels[1].maxZoom,14)
     assertTrue(savedDraftContent ~= nil and savedDraftContent:find("\\u65b0\\u57ce", 1, true) ~= nil,
         "Saved draft JSON must contain lossless \\uXXXX Chinese text")
     assertTrue(savedDraftContent:find('"workshopId":"3999999999"', 1, true) ~= nil, "Saved draft JSON must contain workshopId")
@@ -680,6 +697,18 @@ do
     mi.discover(function(item) discovered[#discovered+1]=item end)
     assertEq(#discovered,1)
     assertEq(discovered[1].autoText,"City Title")
+    local maps=require("CML_AuthorMaps")
+    local mx,my=mi.nameCenter(top)
+    assertEq(discovered[1].x,mx)
+    assertEq(discovered[1].y,my)
+    local rows=maps.inspect(nil)
+    assertEq(#rows,2,"active non-map excluded")
+    assertEq(rows[1].state,"Check","no scan must not infer absent town")
+    assertEq(mi.nameCenter(mi.ensure().maps[2]),nil,"covered lower map has no owned center")
+    assertTrue(mi.setAreas("City",{exclude={{x1=0,x2=20000,y1=0,y2=20000}}}))
+    assertEq(mi.nameCenter(top),nil,"area edit invalidates centers")
+    assertTrue(mi.setAreas("City",nil))
+    assertEq(mi.nameCenter(top),mx)
     assertEq(mi.at(discovered[1].x,discovered[1].y).dir,"City")
     assertTrue(mi.setAreas("City",{exclude={{x1=10170,y1=10180,x2=10190,y2=10200}}}))
     assertEq(mi.at(10180,10191).dir,"Low")
@@ -786,6 +815,9 @@ do
     callback()
     assertEq(mi.at(10180,10191),nil,"partial index never published")
     assertEq(mi.describePoint(10180,10191).reason,"Pending")
+    local partial,why=maps.inspect(ISWorldMap_instance)
+    assertEq(#partial,0)
+    assertEq(why,"Pending")
     assertTrue(diagnostics.inspect({}).warnings.Pending,"defer until the index finishes")
     callback()
     assertEq(mi.at(10180,10191).modId,"TestCity")
@@ -794,4 +826,172 @@ do
     mi.invalidate(true)
     getMapFoldersForMod, getLotDirectories, listFilesInModDirectory, getMapInfo = nil,nil,nil,nil
 end
-print("ALL 12 RUNTIME TESTS PASSED!")
+do
+    print("Test 13: read-only ID audit, exact aliases and shared workshop projects")
+    local audit=require("CML_IdAudit")
+    local initial,lookup=Registry.mods,getModInfoByID
+    Registry.mods={
+        {id="one",workshopId="123",modIds={"Town_A","T-B","T-B","Dual"}},
+        {id="two",workshopId="123",modIds={"TownA","Dual"}},
+        {id="three",workshopId="456",modIds={"Old-Z"}},
+    }
+    activeModsList={"\\Town_A","TownA","T-B","OldZ"}
+    getModInfoByID=function(id)
+        return {getWorkshopID=function() return id=="TownA" and "999" or "123" end}
+    end
+    local rows,n,total=audit.inspect()
+    local kinds={}
+    for _,row in ipairs(rows) do kinds[row.kind]=row end
+    assertEq(total,3)
+    assertTrue(kinds.Shared.info and kinds.Shared.name=="123")
+    assertEq(n,5)
+    assertTrue(kinds.Fallback and kinds.Repeat and kinds.Conflict and kinds.Ambiguous)
+    assertEq(kinds.Mismatch.name,"two")
+    assertEq(kinds.Mismatch.detail,"TownA / 123 -> 999")
+    local ids={}
+    for _,cand in ipairs(DebugTool.getActivatedModCandidates()) do ids[cand.modId]=cand.logicalId end
+    assertEq(ids.Town_A,"one")
+    assertEq(ids.TownA,"two")
+    assertEq(#Registry.mods[1].modIds,4)
+    local getter=getActivatedMods
+    getActivatedMods=function() error("read error") end
+    rows=audit.inspect()
+    local incomplete=false
+    for _,row in ipairs(rows) do if row.kind=="Incomplete" then incomplete=true end end
+    assertTrue(incomplete)
+    getActivatedMods,getModInfoByID,Registry.mods=getter,lookup,initial
+end
+
+do
+    print("Test 14: fresh generated data, isolation, stale translations, rollback")
+    local reload=require("CML_DataReload")
+    local ui=ISWorldMap_instance
+    local read=reloadLuaFile or function(path) return dofile("src/CustomMapLabels/42/"..path) end
+    local mode="add"
+    local calls=0
+    local target="MapLabel_ReloadTest"
+    local function inject(path)
+        calls=calls+1
+        local callback=CustomMapLabels._readBuild
+        if path:find("_ModLabelsData",1,true) then
+            CustomMapLabels._readBuild=function(name,rev,count,translations)
+                if mode=="mixed" then rev="another" end
+                if mode=="add" or mode=="change" or mode=="bad" then
+                    translations[target]={cn="CN-"..mode,en="EN-"..mode}
+                    count=count+1
+                end
+                callback(name,rev,count,translations)
+            end
+            local data=read(path)
+            if mode=="add" or mode=="change" or mode=="bad" then
+                data[#data+1]={id="reloadtest",modIds={"ReloadTest"},labels={
+                    {key=target,x=mode=="change" and 111 or 123,y=400,type="Town"}}}
+                if mode=="bad" then data[#data].labels[1].x=nil end
+            end
+            return data
+        end
+        if path:find("_VanillaRewritesData",1,true) and mode=="dropRewrite" then
+            CustomMapLabels._readBuild=function(name,rev,count) callback(name,rev,count-1) end
+            local data=read(path)
+            for i,v in ipairs(data) do
+                if v.key=="MapLabel_LouisvilleTrainStation" then table.remove(data,i); break end
+            end
+            return data
+        end
+        if path:find("_TemplatesData",1,true) and mode=="style" then
+            local data=read(path)
+            data.Town.anchorX=8
+            return data
+        end
+        if path:find("_VanillaSites",1,true) and mode=="missing" then return nil end
+        if path:find("_VanillaData",1,true) and mode=="exception" then error("IO") end
+        return read(path)
+    end
+    reloadLuaFile=inject
+    Engine.resetSession()
+    local note=newSymbol("personal","text-note",123,400)
+    note:setUserDefined(true)
+    mapSymbols={note}
+    activeModsList={"\\ReloadTest","ThirdPartyMapMod"}
+    translations[target]="outdated"
+    local before=Registry.mods
+    local priorSite=Engine.vanillaSites
+    Engine.setDraftTranslation(target,"preview","preview")
+    local function apply()
+        calls=0
+        local ok,why=reload.run(ui)
+        assertEq(CustomMapLabels._readBuild,nil)
+        return ok,why
+    end
+    for _,fault in ipairs({"missing","mixed","exception","bad","style"}) do
+        mode=fault
+        assertFalse(apply(),fault)
+        assertEq(Registry.mods,before)
+        assertEq(Engine.vanillaSites,priorSite)
+        assertEq(Engine.getDraftDisplayText(target),"preview")
+        assertEq(#mapSymbols,1)
+    end
+    mode="add"
+    local ok,reason=apply()
+    assertTrue(ok,tostring(reason))
+    assertEq(calls,5)
+    assertTrue(Registry.modsById.reloadtest)
+    assertTrue(Registry.modsById.third_party_test)
+    assertEq(Registry.resolveTemplate("MilitaryBase").scale,2.5)
+    assertEq(Engine._draftTranslations[target],nil)
+    local one=Engine.getDraftDisplayText(target)
+    assertTrue(one=="CN-add" or one=="EN-add",tostring(one))
+    assertEq(#findSymbolsByText(one),1)
+    assertEq(#findSymbolsByText("MapLabel_ThirdPartyBase"),1)
+    local count=#mapSymbols
+    assertTrue(apply())
+    assertEq(#mapSymbols,count)
+    assertEq(#findSymbolsByText(one),1)
+    local stored=Registry.mods
+    local sync=Engine.sync
+    local first=true
+    Engine.sync=function(map)
+        local done=sync(map)
+        if first then first=false;return false end
+        return done
+    end
+    mode="change"
+    assertFalse(apply())
+    Engine.sync=sync
+    assertEq(Registry.mods,stored)
+    assertEq(#findSymbolsByText(one),1)
+    assertTrue(apply())
+    local now=Engine.getDraftDisplayText(target)
+    assertEq(#findSymbolsByText(one),0)
+    assertEq(findSymbolsByText(now)[1]:getWorldX(),111)
+    local authored=DebugTool.listMapLabels("mod",0,0,"reloadtest")
+    assertEq(authored[1].textEn,"EN-change")
+    assertEq(authored[1].textCn,"CN-change")
+    mode="remove"
+    assertTrue(apply())
+    assertEq(Registry.modsById.reloadtest,nil)
+    assertEq(#findSymbolsByText(now),0)
+    assertEq(findSymbolsByText("personal")[1],note)
+    assertTrue(note:isUserDefined())
+    assertEq(#findSymbolsByText("MapLabel_ThirdPartyBase"),1)
+    local source="Louisville<BR>Train Station"
+    local native=newSymbol(source,"text-building",12500,1500)
+    function native:setTranslatedText(v) self._text=v;self._plain=true end
+    function native:setUntranslatedText(v) self._text=v;self._plain=false end
+    function native:getUntranslatedText() if not self._plain then return self._text end end
+    table.insert(mapSymbols,native)
+    assertTrue(apply())
+    assertTrue(native._plain)
+    assertFalse(native:isUserDefined())
+    mode="dropRewrite"
+    assertTrue(apply())
+    assertEq(native:getUntranslatedText(),source)
+    assertTrue(apply())
+    assertEq(native:getUntranslatedText(),source,"cached key cannot revive a removed rewrite")
+    mode="remove"
+    assertTrue(apply())
+    assertTrue(native._plain)
+    assertFalse(native:isUserDefined())
+    reloadLuaFile=read
+end
+print("ALL 14 RUNTIME TESTS PASSED!")

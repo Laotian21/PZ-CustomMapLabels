@@ -73,6 +73,12 @@ def is_independent_draft_ready(json_path: Path) -> bool:
     return len(norm.encode("utf-8")) == int(expected_len_str)
 
 
+def _draft_order(path: Path) -> tuple[int, int, int, str]:
+    # Numeric ordering matters for edits and removal queued in the same ms.
+    match = re.fullmatch(r"draft_([0-9]+)_([0-9]+)", path.stem)
+    return (0, int(match[1]), int(match[2]), path.name) if match else (1, 0, 0, path.name)
+
+
 def collect_draft_sources(draft_paths: list[Path]) -> list[tuple[Path, bool]]:
     """Returns list of (file_path, is_independent_batch_file).
     Independent draft_*.json files in drafts/ are only returned once their companion .ready marker is valid.
@@ -80,7 +86,7 @@ def collect_draft_sources(draft_paths: list[Path]) -> list[tuple[Path, bool]]:
     sources: list[tuple[Path, bool]] = []
     for p in draft_paths:
         if p.is_dir():
-            for child in sorted(p.glob("draft_*.json")):
+            for child in sorted(p.glob("draft_*.json"), key=_draft_order):
                 if child.is_file() and is_independent_draft_ready(child):
                     sources.append((child, True))
         elif p.exists() and p.is_file():
@@ -165,6 +171,13 @@ def parse_draft_file(path: Path) -> list[dict[str, Any]]:
 
 
 def normalize_draft_record(rec: dict[str, Any]) -> dict[str, Any]:
+    if __package__:
+        from .validate import check_label_style, LABEL_STYLE_LIMITS
+    else:
+        from validate import check_label_style, LABEL_STYLE_LIMITS
+
+    if "action" in rec:
+        raise ValueError(f"Unsupported draft action: {rec['action']!r}")
     logical_id = str(rec.get("id", "")).strip()
     if not logical_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", logical_id):
         raise ValueError(f"Invalid draft logical id: {logical_id!r}")
@@ -225,9 +238,11 @@ def normalize_draft_record(rec: dict[str, Any]) -> dict[str, Any]:
         "x": x,
         "y": y,
         "type": tpl_type,
-        "scale": round(scale, 4),
+        "scale": scale,
         "text": {"en": text_en, "cn": text_cn},
     }
+    check_label_style(lbl, draft=True)
+    clean_label.update({k: lbl[k] for k in LABEL_STYLE_LIMITS if k in lbl})
 
     return {
         "scope": scope,
@@ -239,6 +254,63 @@ def normalize_draft_record(rec: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_SNAPSHOT_FIELDS = {
+    "key", "type", "x", "y", "text", "scale", "rotation", "anchorX", "anchorY", "minZoom",
+    "maxZoom", "r", "g", "b", "a", "layerID", "userDefined", "applyZoom", "matchPerspective",
+}
+
+
+def _remove_label(target: Any, rec: dict[str, Any], scope: str) -> None:
+    """A removal must match the exact owner, key and visible before-image."""
+    owner, before = rec.get("id"), rec.get("before")
+    if (rec.get("scope") != scope or not isinstance(owner, str) or not owner
+            or not isinstance(before, dict) or type(rec.get("last")) is not bool
+            or not {"key", "type", "x", "y", "text"} <= before.keys()
+            or before.keys() - _SNAPSHOT_FIELDS):
+        raise ValueError("Incomplete label removal draft")
+    key = before["key"]
+    if not isinstance(key, str) or not re.fullmatch(r"MapLabel_[A-Za-z0-9_]+", key):
+        raise ValueError("Invalid label removal key")
+    if scope == "vanilla":
+        site = target["sites"].get(owner)
+        if (not site or rec.get("sourceKey") != site["sourceKey"]
+                or key != f"MapLabel_CML_Vanilla_{owner}" or rec["last"]):
+            raise ValueError(f"Invalid native removal {owner!r}")
+        current = target["overrides"].get(owner)
+        if current is None:
+            return
+    else:
+        owners = [group for group in target if group["id"] == owner]
+        if len(owners) != 1:
+            raise ValueError(f"Unknown or ambiguous label owner {owner!r}")
+        group = owners[0]
+        labels = group["labels"]
+        hits = [label for label in labels if label["key"] == key]
+        if not hits:
+            return
+        if len(hits) != 1 or rec["last"] != (len(labels) == 1):
+            raise ValueError(f"Ambiguous or changed label group {owner!r}/{key}")
+        current = hits[0]
+    projected = {k: v for k, v in current.items() if k in _SNAPSHOT_FIELDS}
+    if set(projected) != set(before):
+        raise ValueError(f"Changed label fields {owner!r}/{key}")
+    for field, value in projected.items():
+        other = before[field]
+        if type(value) in (int, float) and type(other) in (int, float):
+            # Generated Lua rounds floating-point values to six places.
+            matches = other == value or other == round(value, 6)
+        else:
+            matches = type(value) is type(other) and value == other
+        if not matches:
+            raise ValueError(f"Stale removal {owner!r}/{key}: {field}")
+    if scope == "vanilla":
+        del target["overrides"][owner]
+    else:
+        labels.remove(current)
+        if not labels:
+            group["allowEmptyLabels"] = True
+
+
 def merge_drafts_into_mods(
     mods: list[dict[str, Any]], drafts: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -248,9 +320,14 @@ def merge_drafts_into_mods(
         "mods_updated": 0,
         "labels_added": 0,
         "labels_updated": 0,
+        "removals": 0,
     }
 
     for raw_rec in drafts:
+        if raw_rec.get("action") == "deleteLabel":
+            _remove_label(merged, raw_rec, "mod")
+            stats["removals"] += 1
+            continue
         rec = normalize_draft_record(raw_rec)
         if rec["scope"] != "mod":
             raise ValueError("Native drafts cannot be merged into mods.json")
@@ -297,14 +374,14 @@ def merge_drafts_into_mods(
                 if existing_lbl.get("key") == rec["label"]["key"]:
                     # I4: Field-level update preserves existing custom styles (rotation, anchor, color, zoom, etc.)!
                     merged_lbl = dict(existing_lbl)
-                    for field_key in ("key", "x", "y", "type", "scale", "text"):
-                        merged_lbl[field_key] = rec["label"][field_key]
+                    merged_lbl.update(rec["label"])
                     labels[idx] = merged_lbl
                     stats["labels_updated"] += 1
                     updated_label = True
                     break
             if not updated_label:
                 labels.append(rec["label"])
+                target_mod.pop("allowEmptyLabels", None)
                 stats["labels_added"] += 1
 
     return merged, stats
@@ -448,12 +525,16 @@ def _sync_once_locked(
             path = mods_path.with_name(filename)
             target = read_data(path)
             for raw in by_scope[scope]:
+                if raw.get("action") == "deleteLabel":
+                    _remove_label(target, raw, scope)
+                    stats["removals"] += 1
+                    continue
                 rec = normalize_draft_record(raw)
                 owner, lbl = rec["id"], rec["label"]
                 if scope == "vanilla":
                     if owner not in target["sites"] or lbl["key"] != f"MapLabel_CML_Vanilla_{owner}":
                         raise ValueError(f"Unknown or mismatched native site {owner!r}")
-                    target["overrides"][owner] = lbl
+                    target["overrides"].setdefault(owner, {}).update(lbl)
                 else:
                     matches = [item for group in target if group["id"] == owner
                                for item in group["labels"] if item["key"] == lbl["key"]]
@@ -531,7 +612,8 @@ def _sync_once_locked(
     print(
         f"[OK] Synced {len(all_recs)} draft(s): "
         f"+{stats['mods_added']} new mod(s), ~{stats['mods_updated']} updated mod(s), "
-        f"+{stats['labels_added']} new label(s), ~{stats['labels_updated']} updated label(s)."
+        f"+{stats['labels_added']} new label(s), ~{stats['labels_updated']} updated label(s), "
+        f"{stats['removals']} removal request(s)."
     )
     print(f"[OK] Archived drafts to {archive_file}")
     return stats

@@ -134,6 +134,114 @@ class SyncModDraftsTests(unittest.TestCase):
         self.assertEqual(merged[0]["labels"][0]["text"]["cn"], "已有城镇(新)")
         self.assertEqual(merged[0]["labels"][1]["key"], "MapLabel_ExistingTown_Hospital")
 
+    def test_workbench_style_patch_and_limits(self):
+        import build
+        base = self.base_mods[0]
+        old = base["labels"][0]
+        old.update(rotation=47, anchorY=0.65, custom="untouched")
+        record = {**base, "label": {**old, "minZoom": 8, "maxZoom": 15, "r": 0, "g": 1,
+                                       "b": 0.125, "a": 0.45, "anchorX": 0, "scale": 0.123456}}
+        del record["label"]["rotation"]
+        del record["label"]["anchorY"]
+        record["label"]["userDefined"] = True
+        result, _ = sync_mod_drafts.merge_drafts_into_mods(self.base_mods, [record])
+        final = result[0]["labels"][0]
+        self.assertEqual((final["rotation"], final["anchorY"], final["custom"]), (47, 0.65, "untouched"))
+        self.assertNotIn("userDefined", final)
+        self.assertEqual(final["scale"], 0.123456)
+        generated = build.render_label_lua(final)
+        for fragment in ("minZoom = 8", "maxZoom = 15", "anchorX = 0", "a = 0.45", "b = 0.125"):
+            self.assertIn(fragment, generated)
+        for k, v in (("minZoom", 16), ("maxZoom", 25), ("anchorY", -1), ("rotation", 361),
+                     ("a", False), ("r", float("nan")), ("g", float("inf")), ("b", "red")):
+            with self.subTest(field=k), self.assertRaises(ValueError):
+                sync_mod_drafts.normalize_draft_record({**record, "label": {**record["label"], k: v}})
+        del record["label"]["maxZoom"]
+        with self.assertRaises(ValueError):
+            sync_mod_drafts.normalize_draft_record(record)
+
+    def test_exact_removal_is_guarded_and_preserves_the_map(self):
+        owner = self.base_mods[0]
+        before = owner["labels"][0]
+        delete = dict(action="deleteLabel", scope="mod", id=owner["id"], before=before, last=True)
+        sibling = dict(owner, id="neighbor", modIds=["Other"], labels=[dict(before, x=42)])
+        merged, stats = sync_mod_drafts.merge_drafts_into_mods([owner, sibling], [delete, delete])
+        self.assertEqual(merged[0]["labels"], [])
+        self.assertTrue(merged[0]["allowEmptyLabels"])
+        self.assertEqual(merged[0]["modIds"], owner["modIds"])
+        self.assertEqual(merged[1], sibling)
+        self.assertEqual(stats["removals"], 2)
+        self.assertEqual(owner["labels"], [before])
+        restored, _ = sync_mod_drafts.merge_drafts_into_mods(merged, [dict(owner, label=before)])
+        self.assertEqual(restored[0], owner)
+        for bad in (dict(delete, id="wrong"), dict(delete, last=False), dict(delete, scope="extra"),
+                    dict(delete, before=dict(before, x=5001)), dict(delete, before=dict(before, rotation=10)),
+                    dict(delete, before=dict(before, text=dict(before["text"], en="Changed")))):
+            with self.assertRaises(ValueError):
+                sync_mod_drafts.merge_drafts_into_mods([owner], [bad])
+        with self.assertRaises(ValueError):
+            sync_mod_drafts.merge_drafts_into_mods([dict(owner, labels=[before, before])], [dict(delete, last=False)])
+
+    def test_last_label_still_builds_with_explicit_empty_group(self):
+        import validate
+        import build
+        from unittest.mock import patch
+
+        load_json = validate.load_json
+        owner = self.base_mods[0]
+        draft = dict(action="deleteLabel", id=owner["id"], scope="mod", last=True, before=owner["labels"][0])
+        changed, _ = sync_mod_drafts.merge_drafts_into_mods(load_json("mods.json") + [owner], [draft])
+
+        def load(path):
+            return changed if path == "mods.json" else load_json(path)
+
+        with patch.object(validate, "load_json", side_effect=load):
+            errors, data = validate.validate_all()
+            self.assertEqual(errors, [])
+            self.assertTrue(build.build_artifacts(data))
+            entry = next(m for m in changed if m["id"] == owner["id"])
+            del entry["allowEmptyLabels"]
+            errors, _ = validate.validate_all()
+            self.assertTrue(any("allowEmptyLabels" in err for err in errors))
+
+    def test_remove_site_and_extra_is_atomic_and_ordered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            queue = root / "queue"
+            queue.mkdir()
+            owner = self.base_mods[0]
+            before = owner["labels"][0]
+            mods = root / "mods.json"
+            mods.write_text(json.dumps(self.base_mods), encoding="utf8")
+            extra, native = root / "vanilla_extra.json", root / "vanilla_sites.json"
+            extra.write_text(json.dumps([dict(id="g", labels=[before, dict(before, key="MapLabel_Second")])]), encoding="utf8")
+            site = dict(before, key="MapLabel_CML_Vanilla_1_2")
+            sites = {"1_2": {"sourceKey": "MapLabel_River"}, "3_4": {"sourceKey": "MapLabel_River"}}
+            native.write_text(json.dumps(dict(sites=sites, overrides={"1_2": site})), encoding="utf8")
+            changed = dict(before, rotation=22)
+            records = [dict(owner, label=changed),
+                       dict(action="deleteLabel", scope="mod", id=owner["id"], before=changed, last=True),
+                       dict(action="deleteLabel", scope="extra", id="g", before=before, last=False),
+                       dict(action="deleteLabel", scope="vanilla", id="1_2", before=site,
+                            sourceKey="MapLabel_Wrong", last=False)]
+            def put(idx, rec):
+                path = queue / f"draft_300_{idx}.json"
+                payload = json.dumps(rec)
+                path.write_text(payload, encoding="utf8")
+                path.with_suffix(".ready").write_text(f"ready:{len(payload)}", encoding="ascii")
+            for i, rec in enumerate(records, 9):
+                put(i, rec)
+            baseline = [p.read_bytes() for p in (mods, extra, native)]
+            with self.assertRaises(ValueError):
+                sync_mod_drafts.sync_once([queue], mods, root / "archive", run_build=False)
+            self.assertEqual([p.read_bytes() for p in (mods, extra, native)], baseline)
+            self.assertEqual(len(list(queue.glob("*.ready"))), 4)
+            put(12, dict(records[-1], sourceKey="MapLabel_River"))
+            sync_mod_drafts.sync_once([queue], mods, root / "archive", run_build=False)
+            self.assertEqual(json.loads(mods.read_text(encoding="utf8"))[0]["labels"], [])
+            self.assertEqual(json.loads(extra.read_text(encoding="utf8"))[0]["labels"], [dict(before, key="MapLabel_Second")])
+            self.assertEqual(json.loads(native.read_text(encoding="utf8")), dict(sites=sites, overrides={}))
+
     def test_invalid_draft_rejected_without_touching_mods(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
@@ -384,6 +492,18 @@ class SyncModDraftsTests(unittest.TestCase):
             self.assertEqual(mods.read_text(), "[]")
             self.assertEqual(json.loads(native.read_text(encoding="utf8"))["overrides"]["10754_9926"]["scale"], 7)
             self.assertEqual(json.loads(extra.read_text(encoding="utf8"))[0]["labels"][0]["scale"], 0.75)
+            records[1]["label"].update(rotation=-33.75, a=0.45, anchorX=0)
+            records[0]["label"].update(minZoom=5, maxZoom=17)
+            src.write_text(json.dumps(records), encoding="utf8")
+            sync_mod_drafts.sync_once([src], mods, root / "archive", run_build=False)
+            self.assertEqual(json.loads(extra.read_text(encoding="utf8"))[0]["labels"][0]["maxZoom"], 17)
+            for k in ("rotation", "a", "anchorX"):
+                del records[1]["label"][k]
+            records[1]["label"]["scale"] = 2
+            src.write_text(json.dumps(records), encoding="utf8")
+            sync_mod_drafts.sync_once([src], mods, root / "archive", run_build=False)
+            merged = json.loads(native.read_text(encoding="utf8"))["overrides"]["10754_9926"]
+            self.assertEqual((merged["rotation"], merged["a"], merged["anchorX"], merged["scale"]), (-33.75, 0.45, 0, 2))
             records[1]["label"]["key"] = "MapLabel_Wrong"
             src.write_text(json.dumps(records), encoding="utf8")
             with self.assertRaises(ValueError):

@@ -481,6 +481,8 @@ do
     badStyle({rotation=361})
     badStyle({minZoom=12,maxZoom=11})
     badStyle({maxZoom=10})
+    badStyle({minZoom=0,maxZoom=24})
+    badStyle({minZoom=12,maxZoom=13.1})
     badStyle({anchorX=-1})
     badStyle({a=2})
     badStyle({g="0"})
@@ -488,7 +490,7 @@ do
     local okDraft, errDraft, rec = DebugTool.saveModLabelDraft({
         id = "brand_new_map", modId = "BrandNewMapB42", workshopId = "3999999999",
         key = "BrandNewMap", x = 9794, y = 8731, type = "Town", scale = 3.2,
-        style={rotation=-27.5,minZoom=3,maxZoom=14,r=0,g=0.75,b=0.5,a=0.4,anchorY=0},
+        style={rotation=-27.5,minZoom=3,maxZoom=13,r=0,g=0.75,b=0.5,a=0.4,anchorY=0},
         textCn = cnSample, textEn = "Brand New Map",
     }, ISWorldMap_instance)
     assertTrue(okDraft, "Valid author draft must save & preview: " .. tostring(errDraft))
@@ -496,7 +498,7 @@ do
     assertTrue(savedDraftContent:find('"rotation":-27.5',1,true)~=nil)
     assertTrue(DebugTool.formatModEntryJson(rec):find('"anchorY":0',1,true)~=nil)
     local registry=require("CML_Registry")
-    assertEq(registry.mods[registry.modsById.brand_new_map].labels[1].maxZoom,14)
+    assertEq(registry.mods[registry.modsById.brand_new_map].labels[1].maxZoom,13)
     assertTrue(savedDraftContent ~= nil and savedDraftContent:find("\\u65b0\\u57ce", 1, true) ~= nil,
         "Saved draft JSON must contain lossless \\uXXXX Chinese text")
     assertTrue(savedDraftContent:find('"workshopId":"3999999999"', 1, true) ~= nil, "Saved draft JSON must contain workshopId")
@@ -994,4 +996,21 @@ do
     assertFalse(native:isUserDefined())
     reloadLuaFile=read
 end
-print("ALL 14 RUNTIME TESTS PASSED!")
+do
+    local T=require("CML_AuthorTemplates")
+    local A=require("CML_AuthorStyle")
+    local expected={Town={0,13},Forest={0,13},POI={13.5,16.5},Building={13.5,16.5},
+        Street={13.5,24},Lake={0,14.5},Pond={0,16},River={0,24}}
+    assertEq(#T.order,8)
+    local registry=require("CML_Registry")
+    for _,id in ipairs(T.order) do
+        local lo,hi=T.bounds(id)
+        assertEq(lo,expected[id][1])
+        assertEq(hi,expected[id][2])
+        assertEq(T.fromLayer(registry.resolveTemplate(id).layerID),id)
+        assertTrue(A.validate({type=id},{minZoom=lo,maxZoom=hi}))
+        assertFalse(A.validate({type=id},{minZoom=lo-0.1,maxZoom=hi}))
+        assertFalse(A.validate({type=id},{minZoom=lo,maxZoom=hi+0.1}))
+    end
+end
+print("ALL 15 RUNTIME TESTS PASSED!")

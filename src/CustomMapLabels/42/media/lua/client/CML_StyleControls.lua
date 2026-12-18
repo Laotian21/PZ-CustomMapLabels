@@ -49,12 +49,14 @@ function Controls.move(w,x,y)
     elseif k=="rotation" then p.rotation=math.floor(720*u+0.5)-360
     elseif k=="a" then p.a=math.floor(u*100+0.5)/100
     else
-        local min,max=0,24
+        local lo,hi=w.zoomLo or 0,w.zoomHi or 24
+        local min,max=lo,hi
         for _,i in ipairs(w.model.selection) do
             if k=="minZoom" then max=math.min(max,w.model:value(i,"maxZoom"))
             else min=math.max(min,w.model:value(i,"minZoom")) end
         end
-        p[k]=math.max(min,math.min(max,math.floor(u*240+0.5)/10))
+        if min>max then return end
+        p[k]=math.max(min,math.min(max,math.floor((lo+u*(hi-lo))*10+0.5)/10))
     end
     if w.model:stage(p) then w:changed(false) end
 end

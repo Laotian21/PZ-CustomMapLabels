@@ -12,7 +12,7 @@ from typing import Any
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA_DIR = REPO_ROOT / "data"
 
-VALID_CATEGORIES = {"Town", "POI", "Building", "Water"}
+VALID_CATEGORIES = {"Town", "POI", "Building", "Water", "Forest", "Street"}
 KEY_PATTERN = re.compile(r"^MapLabel_[A-Za-z0-9_]+$")
 UI_KEY_PATTERN = re.compile(r"^UI_CML_[A-Za-z0-9_]+$")
 

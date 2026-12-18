@@ -51,6 +51,7 @@ end
 local fields={
     doc={version=true,scope=true,maps=true},
     entry={dir=true,id=true,ops=true},
+    ordered={dir=true,id=true,ops=true,priority=true},
     rect={kind=true,mode=true,x1=true,x2=true,y1=true,y2=true},
     poly={kind=true,mode=true,points=true},
     point={x=true,y=true}
@@ -64,12 +65,14 @@ end
 -- Rebuild limits, geometry and bounds rather than trusting serialized AABBs.
 local function decode(raw,ctx)
     local doc=Json.decode(raw,{maxDepth=12})
-    if not object(doc,fields.doc) or doc.version~=1
+    if not object(doc,fields.doc) or (doc.version~=1 and doc.version~=2)
         or Json.encode(doc.scope)~=ctx.key or Json.getContainerType(doc.maps)~="array"
         or #doc.maps>MAX_DIRS then return nil end
     local entries,shapes,vertices={},0,0
     for _,entry in ipairs(doc.maps) do
-        if not object(entry,fields.entry) or not validText(entry.dir) or not validText(entry.id) or entries[entry.dir]
+        if not object(entry,doc.version==2 and fields.ordered or fields.entry)
+            or (doc.version==2 and entry.priority~="keep" and entry.priority~="last")
+            or not validText(entry.dir) or not validText(entry.id) or entries[entry.dir]
             or Json.getContainerType(entry.ops)~="array" or #entry.ops<1
             or #entry.ops>Exporter.MAX_OPS then return nil end
         shapes=shapes+#entry.ops
@@ -93,12 +96,17 @@ local function decode(raw,ctx)
             if not op then return nil end
             ops[i]=op
         end
-        entries[entry.dir]={dir=entry.dir,id=entry.id,ops=ops}
+        entries[entry.dir]={dir=entry.dir,id=entry.id,ops=ops,priority=entry.priority or "keep"}
     end
     return entries
 end
 
 local function encode(ctx,entries)
+    -- Keep the original file format whenever every map uses the legacy policy.
+    local version=1
+    for _,entry in pairs(entries) do
+        if entry.priority=="last" then version=2 end
+    end
     local maps=Json.array({})
     for _,entry in pairs(entries) do
         local ops=Json.array({})
@@ -110,10 +118,12 @@ local function encode(ctx,entries)
                 ops[i]={kind="poly",mode=op.mode,points=op.points}
             end
         end
-        maps[#maps+1]={dir=entry.dir,id=entry.id,ops=ops}
+        local item={dir=entry.dir,id=entry.id,ops=ops}
+        if version==2 then item.priority=entry.priority end
+        maps[#maps+1]=item
     end
     table.sort(maps,function(a,b) return a.dir<b.dir end)
-    return Json.encode({version=1,scope=ctx.scope,maps=maps})
+    return Json.encode({version=version,scope=ctx.scope,maps=maps})
 end
 
 function Store.load(ctx)
@@ -143,7 +153,8 @@ local function writeVerified(ctx,backup,text)
 end
 
 -- No change to the active predicate until the new document verifies.
-function Store.save(snapshot,target,ops)
+function Store.save(snapshot,target,ops,priority)
+    if priority~=nil and priority~="keep" and priority~="last" then return nil,"Stale" end
     local ctx=Store.context()
     if snapshot.error or not ctx or ctx.key~=snapshot.ctx.key then return nil,"Stale" end
     local existing=snapshot.entries[target.dir]
@@ -152,7 +163,10 @@ function Store.save(snapshot,target,ops)
     for dir,entry in pairs(snapshot.entries) do
         if dir~=target.dir then entries[dir]=entry end
     end
-    if #ops>0 then entries[target.dir]={dir=target.dir,id=target.id,ops=ops} end
+    if #ops>0 then
+        entries[target.dir]={dir=target.dir,id=target.id,ops=ops,
+            priority=priority or (existing and existing.priority) or "keep"}
+    end
     local text=encode(ctx,entries)
     if not text or #text>Json.DEFAULT_MAX_LENGTH then return nil,"Limit" end
     local ok,verified=pcall(decode,text,ctx)

@@ -13,6 +13,8 @@ local MapIndex = require("CML_MapIndex")
 local Options = require("CML_Options")
 local ModIndex = require("CML_ModIndex")
 local SymbolTracker = require("CML_SymbolTracker")
+local Layers=require("CML_ConstantLayers")
+local Visibility=require("CML_Visibility")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -70,6 +72,9 @@ local function safeCall(obj, methodName)
     end
     return true, res
 end
+
+local syncRevision=0
+function Engine.getSyncRevision() return syncRevision end
 
 function Engine.isDirty()
     return Engine._dirty
@@ -267,13 +272,24 @@ function Engine.unregisterReloadHook(id)
 end
 
 function Engine.resetSession()
+    syncRevision=syncRevision+1
+    Visibility.reset()
     MapIndex.invalidate(true)
     boundSymbolsAPI = nil
     Engine.activeSites = {}
     Engine._hiddenTowns = {}
     warnedUnmatched = false
     Engine._dirty = true
-    Engine._tracker:invalidate()
+    -- A menu transition can bypass ISWorldMap:close. Drop only this
+    -- editor's verified sample while the old API binding is still valid.
+    local panel=ISWorldMap_instance and ISWorldMap_instance._cmlAuthorStyle
+    local tracker=Engine._tracker
+    if panel and tracker.api and Engine._resolveMapSymbolsAPI(ISWorldMap_instance)==tracker.api then
+        pcall(tracker.cleanup,tracker,tracker.api,function(rec)
+            return rec.packId=="__author__" and rec.styleToken~=nil
+        end)
+    end
+    tracker:invalidate()
     Engine._rewritesBySymbol = {}
     Engine._rewriteFallbackByKeyPos = {}
     Engine._suppressedOriginals = {}
@@ -720,13 +736,13 @@ local function getVanillaSite(sym, text, previous, plain)
     return id,original
 end
 
--- Native sites keep their layer and player flags. Only touch a style group
+-- Native sites keep their player flags. Only touch a style group
 -- if this or the preceding override supplied it. Inherit from the original,
 -- never from the last edited value, including when reverting a partial write.
-local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain)
+local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain, pinned)
     local text = original.text
     local usePlain = original.plain
-    if edit then
+    if edit and not edit.keepText then
         local preview = Engine.getDraftDisplayText(edit.key)
         usePlain = preview ~= nil
         text = preview or edit.key
@@ -740,7 +756,11 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain)
     local function changed(k)
         return (edit and edit[k]~=nil) or (prior and prior[k]~=nil)
     end
-    local function write(target, label, plain)
+    local function write(target, label, plain, layer)
+        if layer or (previous and previous.constantLayer) or pinned then
+            local restore=target==old and old.layerID or original.layerID
+            sym:setLayerID(layer or restore)
+        end
         if plain then sym:setTranslatedText(label) else sym:setUntranslatedText(label) end
         if changed("rotation") then sym:setRotation(target.rotation or original.rotation) end
         if changed("anchorX") or changed("anchorY") then
@@ -749,15 +769,15 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain)
         if changed("r") or changed("g") or changed("b") or changed("a") then
             sym:setRGBA(target.r or original.r,target.g or original.g,target.b or original.b,target.a or original.a)
         end
-        if changed("minZoom") or changed("maxZoom") then
-            sym:setMinZoom(target.minZoom or original.minZoom)
-            sym:setMaxZoom(target.maxZoom or original.maxZoom)
+        if pinned or (previous and previous.constantLayer) or changed("minZoom") or changed("maxZoom") then
+            sym:setMinZoom(layer and 0 or target.minZoom or original.minZoom)
+            sym:setMaxZoom(layer and 24 or target.maxZoom or original.maxZoom)
         end
         sym:setScale(target.scale)
         sym:setPosition(target.x, target.y)
     end
     local success, fp = pcall(function()
-        write(dest, text, usePlain)
+        write(dest, text, usePlain, pinned)
         local current = SymbolTracker.buildFingerprint(sym)
         if not current then error("unreadable site after change") end
         return current
@@ -770,7 +790,7 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain)
     if edit then
         Engine._rewritesBySymbol[sym] = {
             api = symAPI, originalText = original.text, rewriteKey = edit.key,
-            fingerprint = fp, siteId = id, originalSite = original, siteStyle = edit,
+            fingerprint = fp, siteId = id, originalSite = original, siteStyle = edit, constantLayer=pinned,
         }
     else
         Engine._rewritesBySymbol[sym] = nil
@@ -965,14 +985,14 @@ local function visitGroups(activatedIndex, modLabelsOn, vanillaExtraOn, visit)
     if modLabelsOn then
         for _, modEntry in ipairs(Registry.mods) do
             if Engine.isAnyModIdActivated(modEntry.modIds, activatedIndex) then
-                visit(modEntry.labels, modEntry.modIds)
+                visit(modEntry.labels, modEntry.modIds,"mod",modEntry.id)
             end
         end
     end
     if vanillaExtraOn then
         for _, grp in ipairs(Registry.vanillaGroups) do
             if grp.defaultEnabled ~= false then
-                visit(grp.labels)
+                visit(grp.labels,nil,"extra",grp.id)
             end
         end
     end
@@ -984,7 +1004,7 @@ function Engine.visitCoverageLabels(visit)
     if Options.get("masterSwitch") ~= true then return "MasterOff" end
     local index = Engine.buildActivatedModsIndex()
     visitGroups(index, Options.get("enableModLabels") == true, Options.get("enableVanillaExtra") == true,
-        function(labels, ids)
+        function(labels, ids,scope,owner)
             for _, raw in ipairs(labels) do
                 local full = Registry.buildLabelProps(raw)
                 if full and full.key and Options.isCategoryEnabled(full.category) then
@@ -993,7 +1013,9 @@ function Engine.visitCoverageLabels(visit)
                         if getTextOrNull then text = getTextOrNull(full.key) else text = full.key end
                     end
                     if text then
-                        visit(full.x,full.y,ids,text,full.key,nil,nil,"text",nil,nil,full.minZoom,full.maxZoom)
+                        local pinned=Visibility.get(scope,owner,full.key)
+                        visit(full.x,full.y,ids,text,full.key,nil,nil,"text",nil,nil,
+                            pinned and 0 or full.minZoom,pinned and 24 or full.maxZoom)
                     end
                 end
             end
@@ -1010,6 +1032,7 @@ function Engine.visitCoverageLabels(visit)
 end
 
 function Engine.sync(mapUI)
+    syncRevision=syncRevision+1
     mapUI=mapUI or ISWorldMap_instance
     if mapUI then mapUI._cmlTownFacts=nil end
     local symAPI = Engine._resolveMapSymbolsAPI(mapUI)
@@ -1048,13 +1071,14 @@ function Engine.sync(mapUI)
     local colorMode = Options.getColorMode()
 
     local activatedIndex = Engine.buildActivatedModsIndex()
+    local usedLayers={}
 
     -- Step 1: Compute the exact set of active built-in labels to insert
     local labelsToInsert = {}
     local activeBuiltInKeys, townKeys = {}, {}
     local seenPlacement = {}
 
-    local function enqueueBuiltInLabels(labels, modIds)
+    local function enqueueBuiltInLabels(labels, modIds,scope,owner)
         for _, rawLabel in ipairs(labels) do
             local author=mapUI and mapUI._cmlAuthorStyle
             local full = (not author or author.source~=rawLabel) and Registry.buildLabelProps(rawLabel)
@@ -1072,6 +1096,7 @@ function Engine.sync(mapUI)
                             full.townIds = modIds
                             townKeys[full.key] = true
                         end
+                        full.localPin=scope and Visibility.get(scope,owner,full.key)
                         labelsToInsert[#labelsToInsert + 1] = full
                     end
                 end
@@ -1195,8 +1220,8 @@ function Engine.sync(mapUI)
                     local siteId, originalSite = getVanillaSite(sym, untranslated, previous, plain)
                     local site=siteId and Engine.vanillaSites[siteId]
                     if site then activeSites[siteId] = originalSite end
-                    if spatialTown and townEnabled then
-                        Town.observe(towns,sym,untranslated,siteId,originalSite)
+                    if spatialTown and townEnabled and not site then
+                        Town.observe(towns,sym,untranslated)
                     end
                     local override = site and vanillaRewriteOn and site.override
                     if not override and vanillaRewriteOn and site and originalSite.plain then
@@ -1205,8 +1230,22 @@ function Engine.sync(mapUI)
                             override = { key = key, x = originalSite.x, y = originalSite.y, scale = originalSite.scale }
                         end
                     end
+                    local pinned
+                    if site and vanillaRewriteOn and Visibility.get("vanilla",siteId) and sym.setLayerID then
+                        pinned=Layers.resolve(mapUI,originalSite.layerID,usedLayers,addRenderDiag)
+                        if pinned and not override then
+                            -- Preserve native text (including its localized key) unless
+                            -- the normal rewrite path would have supplied a translation.
+                            local key=Registry.findRewriteKey(originalSite.text)
+                            if not key or not (Engine.getDraftDisplayText(key) or (getTextOrNull and getTextOrNull(key))) then
+                                key=nil
+                            end
+                            override={key=key or originalSite.text,keepText=not key,
+                                x=originalSite.x,y=originalSite.y,scale=originalSite.scale}
+                        end
+                    end
                     if override or (previous and previous.siteId) then
-                        if applySite(symAPI, sym, siteId, originalSite, override, untranslated, plain) then
+                        if applySite(symAPI, sym, siteId, originalSite, override, untranslated, plain, pinned) then
                             presentRewrites[sym] = override and true or nil
                         else
                             rewriteEnumErrors = rewriteEnumErrors + 1
@@ -1282,6 +1321,11 @@ function Engine.sync(mapUI)
                             end
                         end
                     end
+                    -- A local zoom override changes both layer ID and fingerprint.
+                    -- Reconcile the original town role against the final symbol.
+                    if site and spatialTowns and townEnabled and originalSite.layerID=="text-town" then
+                        Town.observe(towns,sym,untranslated,siteId,originalSite)
+                    end
                 end
             end
         end
@@ -1329,6 +1373,8 @@ function Engine.sync(mapUI)
 
     for _, data in ipairs(labelsToInsert) do
         local draftDisplayText = data.autoText or Engine.getDraftDisplayText(data.key)
+        local layer=data.layerID or "text-place"
+        local pinned=data.localPin==true and Layers.resolve(mapUI,layer,usedLayers,addRenderDiag)
         local trackableText = draftDisplayText or data.key
         if SymbolTracker.isTrackableText(trackableText) then
             local okTx, txErr, rbFailed = Engine._tracker:applyTransaction(symAPI, function(tx)
@@ -1341,9 +1387,9 @@ function Engine.sync(mapUI)
                 }
                 local sym
                 if draftDisplayText then
-                    sym = tx.createTranslatedText(draftDisplayText, data.layerID or "text-place", data.x, data.y, meta)
+                    sym = tx.createTranslatedText(draftDisplayText, pinned or layer, data.x, data.y, meta)
                 else
-                    sym = tx.createUntranslatedText(data.key, data.layerID or "text-place", data.x, data.y, meta)
+                    sym = tx.createUntranslatedText(data.key, pinned or layer, data.x, data.y, meta)
                 end
                 if not sym then
                     return false, "failed to create built-in label"
@@ -1372,8 +1418,8 @@ function Engine.sync(mapUI)
                     anchorY = data.anchorY or 0.5,
                     matchPerspective = data.matchPerspective ~= false,
                     applyZoom = data.applyZoom ~= false,
-                    minZoom = data.minZoom or 0.0,
-                    maxZoom = data.maxZoom or 24.0,
+                    minZoom = pinned and 0 or data.minZoom or 0.0,
+                    maxZoom = pinned and 24 or data.maxZoom or 24.0,
                 })
                 tx.finalize(sym)
                 return true
@@ -1519,6 +1565,9 @@ function Engine.sync(mapUI)
         addRenderDiag("error", "ROLLBACK_FAILED", "", "", tostring(rollbackFailures) .. " rollback removal(s) failed")
     end
 
+    if mapUI and rollbackFailures==0 and rewriteEnumComplete and rewriteEnumErrors==0 then
+        Layers.prune(mapUI._cmlConstantLayers,usedLayers)
+    end
     Engine._lastSyncStats = syncStats
     if mapUI and townsComplete and index and not index.unresolved and hideFailures==0 and rollbackFailures==0 then
         mapUI._cmlTownFacts=facts
@@ -1536,6 +1585,7 @@ end
 
 -- Unified hot-reload entry point used by ModOptions Force Refresh, DebugTool Force Sync, and addons.
 function Engine.reloadAll(mapUI)
+    Visibility.reload()
     MapIndex.invalidate(false)
     local reloadOk = true
     local reloadErr = nil

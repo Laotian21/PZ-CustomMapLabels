@@ -1457,6 +1457,21 @@ runTest("12. Town ownership, exact native sites, distant aliases and reversible 
     other:setVisible(false)
     assertTrue(Engine.sync(ISWorldMap_instance))
     assertFalse(stock:isVisible(),"covered vanilla town")
+    local prefs,layers=require("CML_Visibility"),require("CML_ConstantLayers")
+    local read,resolve=prefs.get,layers.resolve
+    stock.setLayerID=function(self,id) self._layerID=id end
+    stock.setPosition=function(self,x,y) self._x,self._y=x,y end
+    prefs.get=function(scope,id) return scope=="vanilla" and id=="10754_9926" end
+    layers.resolve=function() return "cml-always-text-town" end
+    for i=1,2 do
+        assertTrue(Engine.sync(ISWorldMap_instance))
+        assertEq(stock:getLayerID(),"cml-always-text-town")
+        assertFalse(stock:isVisible(),"local pin must respect town suppression")
+    end
+    prefs.get,layers.resolve=read,resolve
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertEq(stock:getLayerID(),"text-town")
+    assertFalse(stock:isVisible(),"unpin must respect town suppression")
     assertTrue(Engine.activeSites["10754_9926"]~=nil,"editor keeps exact site")
     assertTrue(wrong:isVisible(),"offset stock key is not a native site")
     assertFalse(near:isVisible())

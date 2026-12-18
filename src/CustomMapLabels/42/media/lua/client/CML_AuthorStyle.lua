@@ -1,6 +1,8 @@
 -- Transient workbench editor. Changes return to the form only on Apply.
 -- The sample is a tracker-owned symbol, never the player's or a native one.
 local Style=require("CML_Style")
+local Templates=require("CML_AuthorTemplates")
+local Pan=require("CML_MapPan")
 local Controls=require("CML_StyleControls")
 local Sample=require("CML_LiveSample")
 local Registry=require("CML_Registry")
@@ -20,6 +22,7 @@ function Author.validate(label,patch)
     for key in pairs(patch) do if not allowed[key] then return false end end
     if (patch.minZoom==nil)~=(patch.maxZoom==nil) then return false end
     if not Style.new({Style.defaults}):stage(patch) then return false end
+    if patch.minZoom and not Templates.valid(label.type,patch.minZoom,patch.maxZoom) then return false end
     for key,v in pairs(patch) do label[key]=v end
     return true
 end
@@ -35,7 +38,8 @@ local function baseSymbol(rec,row)
     end
     if row and row.rawLabel then
         for k,v in pairs(row.rawLabel) do
-            if allowed[k] or k=="applyZoom" or k=="matchPerspective" or k=="layerID" then base[k]=v end
+            if allowed[k] or k=="applyZoom" or k=="matchPerspective"
+                or (k=="layerID" and row.type==raw.type) then base[k]=v end
         end
     end
     for k,v in pairs(raw) do base[k]=v end
@@ -44,10 +48,30 @@ local function baseSymbol(rec,row)
     return base
 end
 
+-- Only the tracked sample uses this layer. Changing symbol bounds alone
+-- cannot override the fade stops of the original map text layer.
+local Layers=require("CML_ConstantLayers")
+local previewId="cml-author-preview"
+local function detach(w)
+    Layers.prune(w.previewLayers)
+end
+
+local function attach(w,source)
+    w.previewLayers=w.previewLayers or {}
+    return Layers.create(w.map.mapAPI:getStyleAPI(),source,previewId,w.previewLayers)
+end
+
 local function renderSample(ctx)
     local w=ctx.mapUI and ctx.mapUI._cmlAuthorStyle
     if not w then return end
     local s=w.model.base[1]
+    w.constantLayer=nil
+    if (w.always or w.pinned) and ctx.masterOn and w.map.mapAPI.getStyleAPI then
+        local ok,ready=pcall(attach,w,s.layerID)
+        if ok and ready then w.constantLayer=previewId end
+    end
+    if not w.constantLayer then detach(w) end
+    w.inheritColor=ctx.colorMode==2 and w.rec.scope~="vanilla"
     Sample.render(ctx,w,{uid=s.uid,kind="text",packId="__author__",regionId=w.rec.id,symbolId=s.key},
         w.rec.scope=="vanilla" and 1 or ctx.scaleMultiplier)
 end
@@ -99,6 +123,19 @@ local function build()
         end
         return true
     end
+    function Panel:setAlways(value)
+        if self.always==value then return end
+        self.always=value
+        self.live=nil
+        Engine.markDirty(false)
+    end
+    function Panel:useValue(k,s)
+        local actual=self.map.mapAPI:getZoomF()
+        if actual<self.zoomLo or actual>self.zoomHi then return end
+        local z=math.floor(actual*100+0.5)/100
+        if Templates.valid(self.rec.label.type,k=="minZoom" and z or s.minZoom,
+                k=="maxZoom" and z or s.maxZoom) then return z end
+    end
     function Panel:jump()
         local api=self.map.mapAPI
         if not api.centerOn then return end
@@ -117,6 +154,10 @@ local function build()
         local owner=self.owner
         if accept then
             local s=self.model:current()
+            if not Templates.valid(self.rec.label.type,s.minZoom,s.maxZoom) then
+                self.status=tr("Outside")
+                return
+            end
             local patch=owner.stylePatch or {}
             for k,v in pairs(self.model.changes[1] or {}) do
                 if allowed[k] then patch[k]=v end
@@ -138,24 +179,34 @@ local function build()
         if not closing then owner:setVisible(true); owner:bringToTop() end
         -- Map close can follow ESC before the next prerender.
         Engine.sync(self.map)
+        detach(self)
     end
     function Panel:action(k,arg)
-        if self.gesture or self.drag then return end
+        if self.gesture or self.drag or self.middlePan then return end
         if k=="Cancel" then self:finish(false); return end
         if k=="Undo" then self:blur(); self.model:undo(); self:changed(true); return end
         if not self:flush() then return end
         if k=="Apply" then self:finish(true)
         elseif k=="Tab" then
             self.tab,self.zones=arg,{}
+            self:setAlways(arg~="Range")
             self:bind()
-        elseif k=="Move" then self.placing=not self.placing
+        elseif k=="Preview" then
+            self:setAlways(not self.always)
+        elseif k=="ResetRange" then
+            self.model:commit({minZoom=self.zoomLo,maxZoom=self.zoomHi})
+            self:changed(true)
+        elseif k=="Move" then
+            self.placing=not self.placing
+            if self.placing then self:setAlways(true) end
         elseif k=="Jump" then self:jump()
         elseif k=="Anchor" then
             self.model:commit({anchorX=(arg%3)/2,anchorY=math.floor(arg/3)/2})
             self:changed(true)
         elseif k=="UseZoom" then
-            local v=math.floor(self.map.mapAPI:getZoomF()*100+0.5)/100
-            if self.model:commit({[arg]=v}) then self:changed(true) else self.status=tr("Invalid") end
+            local v=self:useValue(arg,self.model:current())
+            if not v then self.status=tr("Outside")
+            elseif self.model:commit({[arg]=v}) then self:changed(true) end
         end
     end
     function Panel:label(x,y,w,t)
@@ -173,14 +224,15 @@ local function build()
         self:drawRect(x,y,w,h,1,0.11,on and 0.4 or 0.18,on and 0.37 or 0.21)
         self:drawRectBorder(x,y,w,h,hover and 1 or 0.4,0.65,0.9,0.86)
         self:label(x,y,w,t)
-        Controls.zone(self,x,y,w,h,k,arg)
+        if k then Controls.zone(self,x,y,w,h,k,arg)
+        else self:drawRect(x,y,w,h,0.55,0,0,0) end
     end
     function Panel:render()
         self.zones,self.slot={},0
         local s=self.model:current()
         local x,y,w,h=12,self.top,self.width-24,self.h
         local bw=math.floor((w-12)/3)
-        self:label(x,10,w,Registry.singleLine(s.text).."   ("..s.x..", "..s.y..")")
+        self:label(x,10,w,Templates.name(self.rec.label.type).."  /  "..Registry.singleLine(s.text).."   ("..s.x..", "..s.y..")")
         for i,k in ipairs({"Color","Size","Range"}) do
             self:button(x+(i-1)*(bw+6),y-h,bw,tr(k),"Tab",k,self.tab==k)
         end
@@ -205,21 +257,30 @@ local function build()
             for i,k in ipairs({"minZoom","maxZoom"}) do
                 local row=y+(i-1)*2*h
                 self:label(x,row,w*0.6,tr(k).."  "..s[k])
-                self:button(x+w*0.6,row,w*0.4,tr("UseZoom"),"UseZoom",k)
-                Controls.slider(self,x,row+h,w,h,k,math.min(1,math.max(0,s[k]/24)))
+                local enabled=self:useValue(k,s)
+                self:button(x+w*0.6,row,w*0.4,tr("UseZoom"),enabled and "UseZoom",k)
+                local u=(s[k]-self.zoomLo)/math.max(0.001,self.zoomHi-self.zoomLo)
+                Controls.slider(self,x,row+h,w,h,k,math.min(1,math.max(0,u)))
             end
             self:label(x,y+4*h,w,tr("Zoom").." "..round(self.map.mapAPI:getZoomF()*100)/100)
-            self:label(x,y+5*h,w,tr("RangeHint"))
+            self:label(x,y+5*h,w*0.6,tr("Bounds").."  "..self.zoomLo.." - "..self.zoomHi)
+            self:button(x+w*0.6,y+5*h,w*0.4,tr("Reset"),"ResetRange")
+            self:label(x,y+6*h,w,tr("RangeHint"))
         end
-        if self.tab~="Size" then
+        if self.tab=="Color" then
             local info=self.rec.scope=="vanilla" and "Native" or (Options.getColorMode()==2 and "Layer" or "Hint")
             self:label(x,y+6*h,w,tr(info))
         end
         self:button(x,y+7*h,bw,tr("Jump"),"Jump")
-        self:button(x+bw+6,y+7*h,w-bw-6,tr(self.placing and "Drag" or "Move"),"Move",nil,self.placing)
+        self:button(x+bw+6,y+7*h,bw,tr(self.placing and "Drag" or "Move"),"Move",nil,self.placing)
+        local fixed=self.pinned
+        local mode=fixed and "Pinned" or (self.always and "Always" or "Actual")
+        self:button(x+2*(bw+6),y+7*h,bw,tr(mode),not fixed and "Preview",nil,fixed or self.always)
         local z=self.map.mapAPI:getZoomF()
         local hint=self.status or (not self.live and tr("Pending")) or
-            ((z<s.minZoom or z>s.maxZoom) and tr("Hidden")) or tr("Local")
+            ((fixed or self.always) and not self.constantLayer and tr("Unavailable")) or
+            (fixed and tr("PinnedHint")) or
+            (not self.always and (z<s.minZoom or z>s.maxZoom) and tr("Hidden")) or tr("PanHint")
         self:label(x,y+8*h,w,hint)
         for i,k in ipairs({"Undo","Apply","Cancel"}) do
             self:button(x+(i-1)*(bw+6),y+9*h,bw,tr(k),k,nil,k=="Apply")
@@ -257,13 +318,16 @@ function Author.open(owner,rec,fh,fit)
     local symbol=baseSymbol(rec,owner.boundRow)
     if not symbol then return false,tr("Invalid") end
     local h=math.max(28,fh+12)
-    local width=math.min(ui.width-160,math.max(410,fh*18))
+    local width=math.min(ui.width-160,math.max(440,fh*20))
     if width<340 or h*12+40>ui.height then return false,tr("Screen") end
     local cls=build()
     local w=ISPanel.new(cls,10,10,width,h*12+20)
     w.owner,w.map,w.rec=owner,ui,rec
+    w.pinned=owner.boundRow and require("CML_Visibility").get(rec.scope,rec.id,rec.label.key)
     w.source=owner.boundRow and owner.boundRow.rawLabel
     w.model,w.fit,w.tab=Style.new({symbol}),fit,"Color"
+    w.always=true
+    w.zoomLo,w.zoomHi=Templates.bounds(rec.label.type)
     w.h,w.top,w.labels=h,h*2+10,{}
     if w.backgroundColor then w.backgroundColor.a=0.97 end
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
@@ -283,7 +347,7 @@ function Author.open(owner,rec,fh,fit)
 end
 
 local function mouse(w,phase,x,y)
-    if w.gesture then return true end
+    if w.gesture or w.middlePan then return true end
     local api=w.map.mapAPI
     local over=w.isMouseOver and w:isMouseOver()
     if phase=="down" then
@@ -326,7 +390,18 @@ end
 function Author.install(cls)
     if cls._cmlAuthorInstalled then return end
     cls._cmlAuthorInstalled=true
-    Engine.registerSyncProvider("core_author_sample",{render=renderSample})
+    Engine.registerSyncProvider("core_author_sample",{render=renderSample,resetSession=function()
+        local w=ISWorldMap_instance and ISWorldMap_instance._cmlAuthorStyle
+        if w then
+            detach(w)
+            w.live,w.middlePan,w.drag=nil,nil,nil
+            w.map._cmlAuthorStyle=nil
+            if w.setCapture then w:setCapture(false) end
+            w:blur()
+            w:removeFromUIManager()
+            w.owner:close()
+        end
+    end})
     hook(cls,"onMouseDown","down")
     hook(cls,"onMouseMove","move")
     hook(cls,"onMouseUp","up")
@@ -336,7 +411,7 @@ function Author.install(cls)
     if wheel then
         function cls:onMouseWheel(delta,...)
             local w=self._cmlAuthorStyle
-            if w and (w.drag or w.gesture or (w.isMouseOver and w:isMouseOver())) then return true end
+            if w and (w.drag or w.gesture or w.middlePan or (w.isMouseOver and w:isMouseOver())) then return true end
             return wheel(self,delta,...)
         end
     end
@@ -346,6 +421,7 @@ function Author.install(cls)
             local result=render(self,...)
             local w=self._cmlAuthorStyle
             if w then
+                Pan.update(self,w,w.drag or w.gesture,Pan.overPanel)
                 local s=w.model:current()
                 local x,y=self.mapAPI:worldToUIX(s.x,s.y),self.mapAPI:worldToUIY(s.x,s.y)
                 if w.drag and w.drag.place then x,y=self:getMouseX(),self:getMouseY() end

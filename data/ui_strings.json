@@ -525,11 +525,11 @@
   },
   "UI_CML_AStyle_Move": {
     "cn": "拖动定位",
-    "en": "Place on map"
+    "en": "Move label"
   },
   "UI_CML_AStyle_Drag": {
-    "cn": "在地图上拖动后松开",
-    "en": "Drag on the map and release"
+    "cn": "松开定位",
+    "en": "Release to set"
   },
   "UI_CML_AStyle_Undo": {
     "cn": "撤销",
@@ -548,8 +548,8 @@
     "en": "Enter #RRGGBB or R,G,B."
   },
   "UI_CML_AStyle_Layer": {
-    "cn": "已启用地图图层配色，保存后可能忽略自定颜色。",
-    "en": "Map layer colors can override custom colors."
+    "cn": "已启用图层配色，实际颜色跟随地图。",
+    "en": "Map colors apply outside preview."
   },
   "UI_CML_AStyle_Native": {
     "cn": "原版点保留作参照，写入草稿后更新。",
@@ -982,5 +982,233 @@
   "UI_CML_Coverage_AreaBusy": {
     "en": "Finish editing, then refresh",
     "cn": "请先退出其他编辑，再刷新"
+  },
+  "UI_CML_Template_Town": {
+    "en": "Town",
+    "cn": "城镇"
+  },
+  "UI_CML_Template_Use_Town": {
+    "en": "Cities, towns and settlements",
+    "cn": "城市、乡镇和大型聚落"
+  },
+  "UI_CML_Template_Forest": {
+    "en": "Forest",
+    "cn": "森林"
+  },
+  "UI_CML_Template_Use_Forest": {
+    "en": "Forests and nature reserves",
+    "cn": "森林和自然保护区"
+  },
+  "UI_CML_Template_Building": {
+    "en": "Building",
+    "cn": "建筑"
+  },
+  "UI_CML_Template_Use_Building": {
+    "en": "Hospitals, warehouses and facilities",
+    "cn": "医院、仓库和大型建筑"
+  },
+  "UI_CML_Template_POI": {
+    "en": "Landmark",
+    "cn": "兴趣点"
+  },
+  "UI_CML_Template_Use_POI": {
+    "en": "Parks, landmarks and open sites",
+    "cn": "公园、地标和露天场地"
+  },
+  "UI_CML_Template_Street": {
+    "en": "Street",
+    "cn": "街道"
+  },
+  "UI_CML_Template_Use_Street": {
+    "en": "Streets and roads at close zoom",
+    "cn": "街道和近景道路名称"
+  },
+  "UI_CML_Template_Pond": {
+    "en": "Pond",
+    "cn": "小型水域"
+  },
+  "UI_CML_Template_Use_Pond": {
+    "en": "Ponds and small lakes",
+    "cn": "池塘和小型湖泊"
+  },
+  "UI_CML_Template_Lake": {
+    "en": "Lake",
+    "cn": "湖泊"
+  },
+  "UI_CML_Template_Use_Lake": {
+    "en": "Lakes and reservoirs",
+    "cn": "湖泊和水库"
+  },
+  "UI_CML_Template_River": {
+    "en": "River",
+    "cn": "河流"
+  },
+  "UI_CML_Template_Use_River": {
+    "en": "Rivers visible at all zoom levels",
+    "cn": "各级缩放下的常显河流"
+  },
+  "UI_CML_Template_Guide": {
+    "en": "Template guide",
+    "cn": "模板说明"
+  },
+  "UI_CML_Template_Apply": {
+    "en": "Use template",
+    "cn": "使用此模板"
+  },
+  "UI_CML_Template_Back": {
+    "en": "Back",
+    "cn": "返回"
+  },
+  "UI_CML_Template_Default": {
+    "en": "Default scale",
+    "cn": "默认倍率"
+  },
+  "UI_CML_Template_Layer": {
+    "en": "Map layer",
+    "cn": "地图图层"
+  },
+  "UI_CML_Template_Allowed": {
+    "en": "Zoom limits",
+    "cn": "缩放范围"
+  },
+  "UI_CML_Template_FadeIn": {
+    "en": "Fade in",
+    "cn": "淡入"
+  },
+  "UI_CML_Template_FadeOut": {
+    "en": "Fade out",
+    "cn": "淡出"
+  },
+  "UI_CML_Template_NoFade": {
+    "en": "No fading",
+    "cn": "无淡入淡出"
+  },
+  "UI_CML_Template_Reset": {
+    "en": "Zoom reset to template limits",
+    "cn": "缩放已重设为模板范围，请核对"
+  },
+  "UI_CML_AStyle_Always": {
+    "cn": "临时常显",
+    "en": "Always on"
+  },
+  "UI_CML_AStyle_Actual": {
+    "cn": "实际效果",
+    "en": "Actual zoom"
+  },
+  "UI_CML_AStyle_Unavailable": {
+    "cn": "常显不可用，按实际范围预览",
+    "en": "Using actual zoom. Preview unavailable."
+  },
+  "UI_CML_AStyle_Bounds": {
+    "en": "Allowed zoom",
+    "cn": "允许范围"
+  },
+  "UI_CML_AStyle_Outside": {
+    "cn": "超出模板范围，请在显示范围页重设",
+    "en": "Out of bounds. Reset the zoom range."
+  },
+  "UI_CML_AStyle_Reset": {
+    "en": "Reset range",
+    "cn": "重设范围"
+  },
+  "UI_CML_AStyle_PanHint": {
+    "en": "Middle drag to pan",
+    "cn": "按住中键拖图"
+  },
+  "UI_CML_Coverage_BaseMap": {
+    "en": "Vanilla map",
+    "cn": "原版地图"
+  },
+  "UI_CML_Draft_SourceLabel": {
+    "en": "Map label",
+    "cn": "所属大标签"
+  },
+  "UI_CML_Draft_AllSources": {
+    "en": "All map sources",
+    "cn": "全部地图来源"
+  },
+  "UI_CML_Draft_NewChoice": {
+    "en": "+ New label",
+    "cn": "＋ 新增大标签"
+  },
+  "UI_CML_Draft_NotMod": {
+    "en": "Select a mod map first",
+    "cn": "请先选择模组地图"
+  },
+  "UI_CML_Draft_WrongMap": {
+    "en": "Outside this map at %1. Save again to confirm.",
+    "cn": "坐标 %1 在所选地图外，再点保存确认。"
+  },
+  "UI_CML_Draft_DiscardChanges": {
+    "en": "Unsaved changes. Select again to switch.",
+    "cn": "表单有未保存的修改，再选一次以切换。"
+  },
+  "UI_CML_Draft_WrongId": {
+    "en": "Logical ID belongs to another mod.",
+    "cn": "逻辑 ID 已属于其他地图，请更改。"
+  },
+  "UI_CML_Template_Note": {
+    "en": "Map note",
+    "cn": "手写笔记"
+  },
+  "UI_CML_Template_Use_Note": {
+    "en": "Player notes are for comparison only",
+    "cn": "玩家手写笔记，仅供对照"
+  },
+  "UI_CML_Template_Axis": {
+    "en": "Zoom",
+    "cn": "地图缩放"
+  },
+  "UI_CML_Template_Current": {
+    "en": "Current",
+    "cn": "当前缩放"
+  },
+  "UI_CML_Draft_AlwaysTag": {
+    "en": "[Always]",
+    "cn": "[常显]"
+  },
+  "UI_CML_AStyle_Pinned": {
+    "en": "Always on",
+    "cn": "已设常显"
+  },
+  "UI_CML_AStyle_PinnedHint": {
+    "en": "Zoom limits apply when switched off.",
+    "cn": "关闭常显后使用设置的缩放范围。"
+  },
+  "UI_CML_Coverage_Pins": {
+    "en": "Always visible",
+    "cn": "大标签常显"
+  },
+  "UI_CML_Draft_PinTitle": {
+    "en": "Always visible  /  Local settings",
+    "cn": "大标签常显 · 仅本机"
+  },
+  "UI_CML_Draft_PinOn": {
+    "en": "Always show",
+    "cn": "开启常显"
+  },
+  "UI_CML_Draft_PinOff": {
+    "en": "Use zoom range",
+    "cn": "关闭常显"
+  },
+  "UI_CML_Draft_PinHelp": {
+    "en": "Show this label at all zoom levels on this device. Other map filters still apply.",
+    "cn": "仅本机生效。让选中的大标签在全部缩放级别显示，仍受分类和地图覆盖规则限制。"
+  },
+  "UI_CML_Draft_PinError": {
+    "en": "Could not save local settings",
+    "cn": "未能保存本机常显设置"
+  },
+  "UI_CML_Coverage_Global": {
+    "en": "All maps",
+    "cn": "全图通用"
+  },
+  "UI_CML_Coverage_KeepWins": {
+    "en": "Keep wins",
+    "cn": "保留优先"
+  },
+  "UI_CML_Coverage_LastWins": {
+    "en": "Last drawn wins",
+    "cn": "后画优先"
   }
 }

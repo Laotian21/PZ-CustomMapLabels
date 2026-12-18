@@ -193,8 +193,8 @@ local function validateScope(raw, path)
         return nil, path .. " must be an object"
     end
     local stype = raw.type
-    if stype ~= "vanilla" and stype ~= "mod" then
-        return nil, path .. ".type must be 'vanilla' or 'mod'"
+    if stype ~= "vanilla" and stype ~= "mod" and stype ~= "global" then
+        return nil, path .. ".type must be 'vanilla', 'mod' or 'global'"
     end
 
     local modIds = {}
@@ -228,6 +228,9 @@ local function validateScope(raw, path)
         wid = raw.workshopId
     end
 
+    if stype == "global" and (#modIds > 0 or wid ~= "") then
+        return nil, path .. " cannot bind global regions to modIds or workshopId"
+    end
     local center = nil
     if not isNullOrNil(raw.center) then
         if type(raw.center) ~= "table" or raw.center == Json.null then

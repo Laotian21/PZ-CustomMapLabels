@@ -295,6 +295,7 @@ function Tracker:claim(symAPI, sym, meta)
         regionId = m.regionId or "",
         symbolId = m.symbolId or "",
         uid = m.uid or "",
+        provider = m.provider,
         kind = m.kind or "",
         finalized = false,
         pendingRollback = false,
@@ -462,6 +463,17 @@ end
 -- non-player. Never use this for deletion or to authorize an export.
 function Tracker:hasRecord(symAPI,sym)
     return self.api==symAPI and self.owned[sym]~=nil
+end
+
+-- Return only immutable identifiers for the requested provider. A pooled
+-- object with changed content must never be attributed to the prior owner.
+function Tracker:verifiedSource(symAPI,sym,provider)
+    local rec=self.api==symAPI and self.owned[sym]
+    if not rec or not provider or rec.provider~=provider then return nil end
+    if not rec.finalized or rec.pendingRollback or not matchesOwnedRecord(self,symAPI,sym,rec,false) then
+        return nil,true
+    end
+    return rec.uid,false
 end
 
 function Tracker:isOwned(symAPI, sym)

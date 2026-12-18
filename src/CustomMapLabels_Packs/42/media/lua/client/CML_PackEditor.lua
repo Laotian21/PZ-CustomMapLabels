@@ -1390,7 +1390,7 @@ local function buildUpdatedJsonFromLock(lockObj, diff)
         regionNameCn = type(regionName) == "table" and (regionName.cn or regionName.en) or tostring(regionName),
         author = (basePack and basePack.author) or lockObj.author or "",
         version = nextVersion,
-        scopeType = (scope.type == "mod") and "mod" or "vanilla",
+        scopeType = scope.type or "vanilla",
         modIds = scope.modIds or {},
         workshopId = scope.workshopId or "",
         center = center,
@@ -1864,6 +1864,7 @@ local function buildEditBannerClass()
         self:addChild(self.jumpBtn)
 
         self.layoutPad = pad
+        self.buttonY,self.buttonBlockH=btnStartY,btnBlockH
         self.statusLineY = btnStartY + btnBlockH + 6
         local desiredH = self.statusLineY + fontH + pad
         if self.setHeight then
@@ -2074,7 +2075,17 @@ local function buildEditBannerClass()
         else
             header = "[EDIT] " .. pName .. " / " .. rName
         end
-        self:drawText(UIUtil.truncateText(fontS, header, innerW), pad, pad, 1.0, 0.90, 0.50, 1, fontS)
+        local title=UIUtil.hudLines(self,"headerLayout",header,innerW)
+        local buttonY=pad+title.height+5
+        if buttonY~=self.buttonY then
+            for _,b in ipairs({self.saveBtn,self.copyBtn,self.discardBtn,self.keepBtn,self.jumpBtn}) do
+                local top=b.y+buttonY-self.buttonY
+                if b.setY then b:setY(top) else b.y=top end
+            end
+            self.buttonY=buttonY
+            self.statusLineY=buttonY+self.buttonBlockH+6
+        end
+        UIUtil.drawLines(self,title,pad,pad,1.0,0.90,0.50)
 
         local statusTxt = self.statusMsg or ""
         local isErr = self.statusIsError == true
@@ -2110,7 +2121,9 @@ local function buildEditBannerClass()
             local sr = isErr and 1.0 or 0.85
             local sg = isErr and 0.45 or 0.92
             local sb = isErr and 0.40 or 0.78
-            self:drawText(UIUtil.truncateText(fontS, statusTxt, innerW), pad, self.statusLineY or (self.height - 22), sr, sg, sb, 1, fontS)
+            local lines=UIUtil.hudLines(self,"statusLayout",statusTxt,innerW)
+            UIUtil.fitHud(self,self.statusLineY+lines.height+pad)
+            UIUtil.drawLines(self,lines,pad,self.statusLineY,sr,sg,sb)
         end
     end
 

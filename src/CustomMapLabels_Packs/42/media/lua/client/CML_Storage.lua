@@ -1361,7 +1361,7 @@ local function serializeEditingLockDto(lockObj)
         end
     end
     local scopeDto = Json.object({
-        type = (scope.type == "mod") and "mod" or "vanilla",
+        type = scope.type or "vanilla",
         modIds = modIdsArr,
     })
     if type(scope.workshopId) == "string" and scope.workshopId ~= "" then

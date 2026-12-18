@@ -309,6 +309,13 @@ def build_artifacts(data: dict[str, Any]) -> dict[pathlib.Path, str]:
     cn_ui, en_ui = collect_ui_translations(data["ui_strings"])
     cn_ui_packs, en_ui_packs = collect_ui_translations(data["ui_strings_packs"])
     cn_doc, en_doc = generate_workshop_docs(data["mods"])
+    # The map's name is independent of its towns. A workshop item may ship
+    # several logical maps, each with multiple or no town labels.
+    map_names = {f"UI_CML_MapName_{m['id']}": m["name"] for m in data["mods"]}
+    for field, pair in map_names.items():
+        if field in cn_ui or field in cn_ui_packs:
+            raise ValueError(f"Map translation key already in use: {field}")
+        cn_ui[field], en_ui[field] = pair["cn"], pair["en"]
     # Author fields need both languages even when the game runs in a third locale.
     # Keep names in B42 UTF-8 JSON, without overriding the game's own MapLabel keys.
     for lang, labels in (("cn", cn_map), ("en", en_map)):
@@ -327,6 +334,7 @@ def build_artifacts(data: dict[str, Any]) -> dict[pathlib.Path, str]:
     # B42 caches translations independently of Lua. Only build this lookup
     # during explicit author reloads. Ordinary require() still returns pure data.
     names = {**data["vanilla_sites"]["names"], **{k: {"cn": v, "en": en_map[k]} for k, v in cn_map.items()}}
+    names.update(map_names)
     pairs = "\n".join(
         f"        [{lua_str(k)}] = {{cn={lua_str(v['cn'])}, en={lua_str(v['en'])}"
         + ("" if k in cn_map else ", authorOnly=true") + "},"

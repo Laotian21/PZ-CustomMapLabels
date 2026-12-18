@@ -538,6 +538,7 @@ local function buildPackManagerClass()
                 { w = fullMapW },
                 { w = pinsW },
                 { w = calcButtonWidth(tr("UI_CML_ToolsOpen"), 60, 20) },
+                { w = calcButtonWidth(tr("UI_CML_ToolsGuide"), 60, 20) },
                 { w = closeW, alignRight = true },
             },
             pad, topY, availTopW, btnH, gap, 6
@@ -567,7 +568,12 @@ local function buildPackManagerClass()
         self.quickPinsBtn:initialise()
         self:addChild(self.quickPinsBtn)
 
-        self.closeBtn = ISButton:new(topPos[7].x, topPos[7].y, topPos[7].w, topPos[7].h, tr("UI_CML_Btn_Close"), self, self.close)
+        local guide=topPos[7]
+        self.guideBtn=ISButton:new(guide.x,guide.y,guide.w,guide.h,tr("UI_CML_ToolsGuide"),self,Desk.guide)
+        self.guideBtn:initialise()
+        self:addChild(self.guideBtn)
+
+        self.closeBtn = ISButton:new(topPos[8].x, topPos[8].y, topPos[8].w, topPos[8].h, tr("UI_CML_Btn_Close"), self, self.close)
         self.closeBtn:initialise()
         self:addChild(self.closeBtn)
 
@@ -576,9 +582,9 @@ local function buildPackManagerClass()
         self.manageBtn:initialise()
         self:addChild(self.manageBtn)
         self.normalButtons = {self.reloadBtn,self.importBtn,self.exportAreaBtn,self.exportFullMapBtn,
-            self.quickPinsBtn,self.closeBtn,self.manageBtn}
+            self.quickPinsBtn,self.closeBtn,self.manageBtn,self.guideBtn}
         self.toolButtons, self.toolFields = {}, {}
-        local actions = {"Compose","Style","Manage","Rename","Remove",1,2,3,"Back"}
+        local actions = {"Compose","Style","Manage","Rename","Remove",1,2,3,"Back","Guide","Overlap"}
         local specs = {}
         for i, action in ipairs(actions) do
             local label = tr("UI_CML_Tools" .. action)
@@ -932,7 +938,9 @@ local function buildPackManagerClass()
         local maxNameW = math.max(60, listW - textX - rightReserve)
 
         local rName = PackManagerUI.resolveLocalizedName(reg.name)
-        local scopeTag = (reg.scope and reg.scope.type == "mod") and tr("UI_CML_Tag_Mod") or tr("UI_CML_Tag_Vanilla")
+        local kind=reg.scope and reg.scope.type
+        local scopeTag = kind=="global" and tr("UI_CML_Export_ScopeGlobal")
+            or (kind=="mod" and tr("UI_CML_Tag_Mod") or tr("UI_CML_Tag_Vanilla"))
         local fullRowText = truncateText(fontS, rName .. " (" .. tostring(reg.symbolCount) .. ", " .. scopeTag .. ")", maxNameW)
         listSelf:drawText(fullRowText, textX, textY, 1, 1, 1, 1, fontS)
 
@@ -1145,6 +1153,12 @@ local function buildPackManagerClass()
     function PackManagerWindow:runTool(action)
         if not self.toolMode or self:isBlockedByModal() then return end
         self:blurTools()
+        if action == "Guide" then Desk.guide(self); return end
+        if action == "Overlap" then
+            local ok,err=Desk.overlap(self)
+            if not ok then self:setStatus(message(err),true) end
+            return
+        end
         if action == "Back" then self:setToolMode(false); return end
         local preview, why
         local entry = self:getSelectedPackEntry()
@@ -1443,8 +1457,10 @@ function PackManagerUI.open(worldMap)
             calcButtonWidth(tr("UI_CML_Btn_QuickPinsOn"), 96, 20),
             calcButtonWidth(tr("UI_CML_Btn_QuickPinsOff"), 96, 20)
         )
+        + calcButtonWidth(tr("UI_CML_ToolsOpen"), 60, 20)
+        + calcButtonWidth(tr("UI_CML_ToolsGuide"), 60, 20)
         + calcButtonWidth(tr("UI_CML_Btn_Close"), 68, 20)
-        + 80
+        + 88
     local w = math.min(sw - 40, math.max(760, topNeedW))
     local h = math.min(sh - 40, math.max(500, fontH * 19 + 160))
     local x = math.max(12, math.floor((sw - w) / 2))

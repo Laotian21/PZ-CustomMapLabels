@@ -216,8 +216,8 @@
     "cn": "钢笔"
   },
   "UI_CML_Sel_ModePan": {
-    "en": "Pan",
-    "cn": "漫游"
+    "en": "Pan map",
+    "cn": "拖动地图"
   },
   "UI_CML_Sel_ClosePoly": {
     "en": "Close",
@@ -253,7 +253,7 @@
   },
   "UI_CML_Sel_StatusBar": {
     "en": "Selected: %1 text, %2 icons (%3 custom) | Shift:+ Alt:- MMB/Space:Pan RClick:Undo",
-    "cn": "已选中：%1 文字、%2 图标（%3 扩展）| Shift加选 Alt减选 中键/空格拖图 右键撤点"
+    "cn": "已选中：%1 文字、%2 图标（%3 扩展）| Shift加选 Alt减选 中键或空格+左键拖图 右键撤点"
   },
   "UI_CML_Sel_ErrPolyMin": {
     "en": "Polygon needs at least 3 vertices to close.",
@@ -1196,8 +1196,8 @@
     "cn": "取消"
   },
   "UI_CML_Area_Preview": {
-    "en": "Preview  +%1 kept  -%2 hidden  /  %3 areas  /  Keep wins",
-    "cn": "预览  +%1 显示  -%2 隐藏  /  %3 个范围  /  保留优先"
+    "en": "Changes  +%1 shown  -%2 hidden  /  %3 areas",
+    "cn": "变化  +%1 显示  -%2 隐藏  /  %3 个范围"
   },
   "UI_CML_Area_Stale": {
     "en": "Map or rules changed. Cancel and reopen.",
@@ -1210,5 +1210,377 @@
   "UI_CML_Area_Empty": {
     "en": "Draw a rectangle with non-zero width and height.",
     "cn": "矩形的宽和高都必须大于零。"
+  },
+  "UI_CML_Export_FullMapName": {
+    "en": "Full Map",
+    "cn": "全图标记"
+  },
+  "UI_CML_Export_ScopeGlobal": {
+    "en": "All maps",
+    "cn": "全图通用"
+  },
+  "UI_CML_Export_ScopeGrouped": {
+    "en": "By region",
+    "cn": "自动分组"
+  },
+  "UI_CML_Export_ScopeGlobalHelp": {
+    "en": "No map mod required. Marks also show in areas replaced by map mods. Click to change.",
+    "cn": "不依赖地图模组，覆盖区也显示。点击可切换归属。"
+  },
+  "UI_CML_Export_ScopeGroupedHelp": {
+    "en": "Each region uses its own map. Turn off auto-grouping to choose one scope.",
+    "cn": "各地区分别判断地图归属。取消自动分组后可手动选择。"
+  },
+  "UI_CML_Export_ScopeVanillaHelp": {
+    "en": "Vanilla marks follow map coverage rules. Click to change.",
+    "cn": "原版标记遵循地图覆盖规则。点击可切换归属。"
+  },
+  "UI_CML_Export_ScopeModHelp": {
+    "en": "Requires the selected map mod. Click to change.",
+    "cn": "仅在指定地图模组启用时生效。点击可切换归属。"
+  },
+  "UI_CML_Manage_globalAliases": {
+    "en": "Leave blank for all maps, or enter a Mod ID.",
+    "cn": "留空保持全图通用，填写 Mod ID 可绑定模组。"
+  },
+  "UI_CML_Export_ReplaceRegion": {
+    "en": "Player notes will replace all marks in %1.",
+    "cn": "仅自绘会替换该地区的全部旧标记（%1）。"
+  },
+  "UI_CML_Export_GlobalTarget": {
+    "en": "All player notes on the map will merge into %1.",
+    "cn": "全图自绘标记只合入一个地区（%1）。"
+  },
+  "UI_CML_ToolsGuide": {
+    "cn": "说明",
+    "en": "Help"
+  },
+  "UI_CML_Guide_Title": {
+    "cn": "CML 操作说明",
+    "en": "CML guide"
+  },
+  "UI_CML_Guide_Keys": {
+    "cn": "快捷操作",
+    "en": "Shortcuts"
+  },
+  "UI_CML_Guide_Keys1Title": {
+    "cn": "Shift + 右键 · 地图覆盖查询",
+    "en": "Shift + right-click"
+  },
+  "UI_CML_Guide_Keys1": {
+    "cn": "退出框选和绘图工具，关闭 CML 窗口。在大地图空白处按住 Shift 再点右键。开启坐标采集后也可在 CML 右键菜单中打开查询。",
+    "en": "Exit selection and drawing tools. Close CML and Shift + right-click empty map space. With coordinate picking enabled, use the CML context menu."
+  },
+  "UI_CML_Guide_Keys2Title": {
+    "cn": "框选与钢笔",
+    "en": "Select an area"
+  },
+  "UI_CML_Guide_Keys2": {
+    "cn": "开始绘制时按 Shift 加选，按 Alt 减选。不按键会替换选区。钢笔模式下右键撤回最后一个点，点「闭合」完成多边形。",
+    "en": "Hold Shift to add or Alt to subtract as you start drawing. Without a modifier, you replace the selection. In Pen mode, right-click to undo a point. Choose Close to finish."
+  },
+  "UI_CML_Guide_Keys3Title": {
+    "cn": "拖动地图",
+    "en": "Pan the map"
+  },
+  "UI_CML_Guide_Keys3": {
+    "cn": "框选时按住中键拖图，或按住空格再用左键拖图。「拖动地图」模式可连续用左键平移。",
+    "en": "Drag with the middle button or hold Space and drag with the left button. Pan map mode keeps left-drag available."
+  },
+  "UI_CML_Guide_Coverage": {
+    "cn": "重叠定位",
+    "en": "Overlaps"
+  },
+  "UI_CML_Guide_Coverage1Title": {
+    "cn": "Shift + 右键 → 全图诊断",
+    "en": "Shift + right-click"
+  },
+  "UI_CML_Guide_Coverage1": {
+    "cn": "在地图空白处打开覆盖查询，点「全图诊断」。选择有结果的分类，点列表中的条目跳转，点首行回总览。",
+    "en": "Open the inspector on empty map space and choose Map diagnostics. Open a nonempty category, click a result to locate it, or use the first row to return."
+  },
+  "UI_CML_Guide_Coverage2Title": {
+    "cn": "重叠范围",
+    "en": "Overlapping grids"
+  },
+  "UI_CML_Guide_Coverage2": {
+    "cn": "这里列出多个地图共用的网格，靠前的地图优先。点击可定位代表点，再点「查询定位点」核对实际归属。网格外框不等于每一格都被覆盖。",
+    "en": "Maps sharing an area appear in priority order. Click a row, then Inspect selected point. The bounding box can include gaps."
+  },
+  "UI_CML_Guide_Coverage3Title": {
+    "cn": "疑似重复标记",
+    "en": "Possible duplicates"
+  },
+  "UI_CML_Guide_Coverage3": {
+    "cn": "检查参与显示的 CML 标记。同类、同坐标、同内容且缩放区间相交才列出。这里只定位，不删除，也不检查个人手绘。",
+    "en": "Lists CML marks of the same kind and content at identical coordinates with overlapping zoom ranges. This read-only check excludes personal drawings."
+  },
+  "UI_CML_Guide_Duplicates": {
+    "cn": "包内去重",
+    "en": "Duplicates"
+  },
+  "UI_CML_Guide_Duplicates1Title": {
+    "cn": "整理 → 管理 → 疑似重复",
+    "en": "Organize / Manage"
+  },
+  "UI_CML_Guide_Duplicates1": {
+    "cn": "选中一个本地文件包，在「管理」里点「疑似重复」。逐对查看整个包内各地区的标记，点 A 或 B 跳转到对应位置。",
+    "en": "Select a local file pack, then open Duplicates in Manage. Review pairs across its regions and click A or B to locate each mark."
+  },
+  "UI_CML_Guide_Duplicates2Title": {
+    "cn": "哪些点会配对",
+    "en": "How pairs are found"
+  },
+  "UI_CML_Guide_Duplicates2": {
+    "cn": "两个标记须同类，文字或图标 ID 相同，缩放区间相交，且距离不超过 1.25 格。颜色和大小可以不同。",
+    "en": "Marks must have the same kind and text or icon ID, overlap in zoom and be within 1.25 squares. Their colors and sizes can differ."
+  },
+  "UI_CML_Guide_Duplicates3Title": {
+    "cn": "先定位，再决定保留哪一个",
+    "en": "Check before removing"
+  },
+  "UI_CML_Guide_Duplicates3": {
+    "cn": "「保留 A」会预览移除 B，确认覆盖后才写入。「都保留」只跳过本轮。怀疑是手绘重影时，先关闭该地区观察。",
+    "en": "Keep A previews removing B. Confirm the overwrite to save. Keep both skips this pair for now. To check for a personal drawing, turn the region off briefly."
+  },
+  "UI_CML_Guide_Export": {
+    "cn": "全图导出",
+    "en": "Export"
+  },
+  "UI_CML_Guide_Export1Title": {
+    "cn": "全图还是框选",
+    "en": "Whole map or area"
+  },
+  "UI_CML_Guide_Export1": {
+    "cn": "全图扫描各地的自绘标记。只分享一个城镇时，用「框选导出」圈住目标。单包最多 2,000 条，超限请缩小范围。",
+    "en": "Full Map scans personal marks everywhere. Use Export Area for one town. Select a smaller area if the pack would exceed 2,000 marks."
+  },
+  "UI_CML_Guide_Export2Title": {
+    "cn": "导出来源",
+    "en": "Source"
+  },
+  "UI_CML_Guide_Export2": {
+    "cn": "默认仅取玩家自绘。也可选一个包的一个地区取材，或与自绘合并。分享前核对作者名与包 ID。",
+    "en": "Defaults to your drawings. You can also select one region of a source pack, alone or merged with drawings. Check the author and pack ID before sharing."
+  },
+  "UI_CML_Guide_Export3Title": {
+    "cn": "全图通用",
+    "en": "All maps"
+  },
+  "UI_CML_Guide_Export3": {
+    "cn": "全图新建默认不绑定模组，在覆盖区也显示。可切换原版或模组归属，也可将自绘按城镇自动分组。旧版拓展不识别全图通用。",
+    "en": "New full-map packs also show in replaced areas. Choose vanilla or mod scope, or group drawings by town. Older versions cannot read All maps."
+  },
+  "UI_CML_Guide_Update": {
+    "cn": "增量更新",
+    "en": "Update"
+  },
+  "UI_CML_Guide_Update1Title": {
+    "cn": "选好包和地区",
+    "en": "Select the destination"
+  },
+  "UI_CML_Guide_Update1": {
+    "cn": "增量更新默认把自绘合入一个地区，其他地区保留。全图会把各地自绘放进同一地区，更新单个城镇建议框选。",
+    "en": "The default merge updates one region and keeps the others. Full Map brings drawings from everywhere into that one region. Select an area to update a single town."
+  },
+  "UI_CML_Guide_Update2Title": {
+    "cn": "合并不等于查重",
+    "en": "Merge rules"
+  },
+  "UI_CML_Guide_Update2": {
+    "cn": "距离不超过 1.25 格时，新点替换最近的匹配旧点。文字看图层，图标看图标 ID。文字内容不同也可能被替换。",
+    "en": "Within 1.25 squares, a drawing replaces the nearest match. Text matches by layer, icons by icon ID. Different wording can still replace a note."
+  },
+  "UI_CML_Guide_Update3Title": {
+    "cn": "注意「仅玩家自绘」",
+    "en": "Player drawings only"
+  },
+  "UI_CML_Guide_Update3": {
+    "cn": "增量更新时切到「仅玩家自绘」会重建整个目标地区。确认覆盖前核对地区、来源和标记数量。",
+    "en": "This source replaces the entire target region during an update. Check the region, source and counts before confirming an overwrite."
+  },
+  "UI_CML_Guide_Edit": {
+    "cn": "编辑回退",
+    "en": "Editing"
+  },
+  "UI_CML_Guide_Edit1Title": {
+    "cn": "编辑地区",
+    "en": "Edit a region"
+  },
+  "UI_CML_Guide_Edit1": {
+    "cn": "点击地区旁的「编辑」，用原版工具在琥珀色框内修改。保存前核对新增、修改和删除数量，再保存并锁定。",
+    "en": "Click Edit beside a region and use the map tools inside the amber outline. Check the counts before saving and relocking."
+  },
+  "UI_CML_Guide_Edit2Title": {
+    "cn": "只改外观",
+    "en": "Change appearance"
+  },
+  "UI_CML_Guide_Edit2": {
+    "cn": "在「整理」中勾选本地包的一个地区，点「属性」。可批量改颜色、大小和显示范围。先预览再确认。",
+    "en": "In Organize, select one local region and choose Style. Preview changes to colors, size and zoom range before confirming."
+  },
+  "UI_CML_Guide_Edit3Title": {
+    "cn": "回退到旧版本",
+    "en": "Restore a backup"
+  },
+  "UI_CML_Guide_Edit3": {
+    "cn": "在「整理」中选中本地包，选可用的回退版本。先看「地图差异」，确认后才覆盖。回退只影响包文件，不会还原手绘笔记。",
+    "en": "In Organize, select a local pack and an available backup. Check map changes before confirming. This restores the pack file only, not personal drawings."
+  },
+  "UI_CML_Area_PriorityHelp": {
+    "en": "Click to switch. Keep wins protects green areas. Last drawn wins uses the newest shape at each point. Dots show the resulting rule for lower labels.",
+    "cn": "点击切换。保留优先保护绿区，后画优先采用该点最后画的范围。绿点保留下层，红点隐藏下层。"
+  },
+  "UI_CML_Area_Cursor_keep": {
+    "en": "Cursor: Keep lower labels",
+    "cn": "指针处：保留下层"
+  },
+  "UI_CML_Area_Cursor_hide": {
+    "en": "Cursor: Hide lower labels",
+    "cn": "指针处：隐藏下层"
+  },
+  "UI_CML_Area_Cursor_auto": {
+    "en": "Cursor: No local override",
+    "cn": "指针处：未命中本次范围"
+  },
+  "UI_CML_Guide_Areas": {
+    "en": "Area rules",
+    "cn": "覆盖范围"
+  },
+  "UI_CML_Guide_Areas1Title": {
+    "en": "Shift + right-click / Edit coverage areas",
+    "cn": "Shift + 右键 → 编辑覆盖范围"
+  },
+  "UI_CML_Guide_Areas1": {
+    "en": "Open the inspector on empty space in the upper map. Draw rectangles or polygons to keep or hide managed marks on lower maps.",
+    "cn": "在上层地图空白处打开查询，选择编辑。用矩形或钢笔画出保留区或隐藏区。只影响该地图下方的托管标记。"
+  },
+  "UI_CML_Guide_Areas2Title": {
+    "en": "Click the priority button to switch",
+    "cn": "点击优先级按钮切换"
+  },
+  "UI_CML_Guide_Areas2": {
+    "en": "Keep wins by default. To hide part of a green area, choose Last drawn wins and draw a red box inside. Switching affects all shapes on this map. You can undo it.",
+    "cn": "默认保留优先。想在绿区挖一个隐藏区，切到后画优先，再在里面画红框。切换对当前地图全部范围生效，可撤销。"
+  },
+  "UI_CML_Guide_Areas3Title": {
+    "en": "Read the preview before saving",
+    "cn": "看预览，再决定是否保存"
+  },
+  "UI_CML_Guide_Areas3": {
+    "en": "Green dots keep, red dots hide. Check edges at the cursor. Plus and minus signs show only marks that change. Try the temporary rule first, then reopen to save it for this world.",
+    "cn": "绿点保留，红点隐藏。边界看指针处提示。加减号只标出有变化的标记。先本次应用，确认后可重新打开编辑并保存到此存档。"
+  },
+  "UI_CML_ToolsOverlap": {
+    "cn": "手绘重影",
+    "en": "Note overlaps"
+  },
+  "UI_CML_Overlap_Title": {
+    "cn": "手绘重影 · 只读对比",
+    "en": "Note overlaps / Read only"
+  },
+  "UI_CML_Overlap_Disabled": {
+    "cn": "请先开启 CML 总开关。",
+    "en": "Enable CML first."
+  },
+  "UI_CML_Overlap_Stale": {
+    "cn": "地图已变化，请刷新。",
+    "en": "Map changed. Refresh to scan again."
+  },
+  "UI_CML_Overlap_Failed": {
+    "cn": "无法读取地图，请重开地图。",
+    "en": "Cannot read marks. Reopen the map."
+  },
+  "UI_CML_Overlap_Editing": {
+    "cn": "请先结束编辑或检查编辑锁。",
+    "en": "Finish editing or check the edit lock."
+  },
+  "UI_CML_Overlap_Reading": {
+    "cn": "读取地图",
+    "en": "Reading marks"
+  },
+  "UI_CML_Overlap_Matching": {
+    "cn": "对比手绘",
+    "en": "Checking notes"
+  },
+  "UI_CML_Overlap_Matches": {
+    "cn": "疑似重影",
+    "en": "Possible overlaps"
+  },
+  "UI_CML_Overlap_Hint": {
+    "cn": "每条手绘只列最近匹配 · 距离单位为格",
+    "en": "Closest match per note / distance in squares"
+  },
+  "UI_CML_Overlap_Skipped": {
+    "cn": "结果不完整，无法核对的标记数",
+    "en": "Partial results / unchecked marks"
+  },
+  "UI_CML_Overlap_Partial": {
+    "cn": "已核对部分未发现重影。",
+    "en": "No matches in checked marks."
+  },
+  "UI_CML_Overlap_NoPacks": {
+    "cn": "地图上没有已渲染的包标记。",
+    "en": "No rendered pack marks."
+  },
+  "UI_CML_Overlap_Empty": {
+    "cn": "未发现手绘与包标记重影。",
+    "en": "No matching private notes found."
+  },
+  "UI_CML_Overlap_Pick": {
+    "cn": "点一行定位并对比 A、B。",
+    "en": "Select a row to locate and compare."
+  },
+  "UI_CML_Overlap_Compare": {
+    "cn": "外框为手绘，内框为包标记。",
+    "en": "Larger frame: note. Smaller: pack."
+  },
+  "UI_CML_Overlap_Note": {
+    "cn": "手绘",
+    "en": "Note"
+  },
+  "UI_CML_Overlap_Pack": {
+    "cn": "包",
+    "en": "Pack"
+  },
+  "UI_CML_Overlap_Text": {
+    "cn": "文字",
+    "en": "Text"
+  },
+  "UI_CML_Overlap_Icon": {
+    "cn": "图标",
+    "en": "Icon"
+  },
+  "UI_CML_Overlap_Refresh": {
+    "cn": "刷新",
+    "en": "Refresh"
+  },
+  "UI_CML_Guide_Overlap": {
+    "cn": "手绘重影",
+    "en": "Note overlaps"
+  },
+  "UI_CML_Guide_Overlap1Title": {
+    "cn": "整理 → 手绘重影",
+    "en": "Organize / Note overlaps"
+  },
+  "UI_CML_Guide_Overlap1": {
+    "cn": "导出后启用标签包，原来的手绘可能还在。这里按需对比个人手绘与地图上已渲染的包标记。共享笔记不参与，编辑期间暂停检查。",
+    "en": "After export, drawings can overlap the enabled pack. Compare private drawings with rendered pack marks on demand. Shared notes are excluded. Finish editing before scanning."
+  },
+  "UI_CML_Guide_Overlap2Title": {
+    "cn": "每条手绘取最近一项",
+    "en": "Nearest match per drawing"
+  },
+  "UI_CML_Guide_Overlap2": {
+    "cn": "同类、同内容、相距不超过 1.25 格且缩放区间相交才列出。颜色和大小可以不同。滚轮翻页，点击一行查看来源和坐标。",
+    "en": "Matches share a kind, text or icon ID, overlapping zoom ranges and a distance of at most 1.25 squares. Scroll to change pages. Select a row for its source and coordinates."
+  },
+  "UI_CML_Guide_Overlap3Title": {
+    "cn": "定位后手动核对",
+    "en": "Inspect the two marks"
+  },
+  "UI_CML_Guide_Overlap3": {
+    "cn": "点击 A、B 分别定位。记下包和地区，返回管理器关闭对应地区核对。检查不会删除、复制或保存手绘内容。",
+    "en": "Click A or B to locate each mark. Note the pack and region, then disable that region in the manager to compare. This check never deletes, copies or saves drawings."
   }
 }

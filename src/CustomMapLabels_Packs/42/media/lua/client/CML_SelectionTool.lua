@@ -14,6 +14,7 @@ local Schema = require("CML_PackSchema")
 local Engine = require("CML_Engine")
 local SymbolTracker = require("CML_SymbolTracker")
 local UIUtil = require("CML_Packs_UIUtil")
+local Pan = require("CML_MapPan")
 local Areas = require("CML_CoverageAreas")
 
 CustomMapLabels = CustomMapLabels or {}
@@ -300,6 +301,8 @@ local function computeExportModalMetrics(sw, sh, fullMapMode)
 
     local scopeBtnW = math.max(
         calcButtonWidth(tr("UI_CML_Export_ScopeVanilla"), 96, 28),
+        calcButtonWidth(tr("UI_CML_Export_ScopeGlobal"), 96, 28),
+        calcButtonWidth(tr("UI_CML_Export_ScopeGrouped"), 96, 28),
         calcButtonWidth(tr("UI_CML_Export_ScopeMod"), 96, 28)
     )
     local targetBtnW = math.max(
@@ -396,6 +399,18 @@ local function loadExistingPacksWithSnapshots()
     return out
 end
 
+-- Suggest an unused ID. Explicit IDs still use the normal overwrite checks.
+local function unusedPackId(root,entries)
+    local used={}
+    for _,entry in ipairs(entries) do used[entry.packId:lower()]=true end
+    local id,suffix=root,1
+    while used[id:lower()] do
+        suffix=suffix+1
+        id=root.."_"..tostring(suffix)
+    end
+    return id
+end
+
 local function buildExportModalClass()
     if ExportPackWindow then
         return ExportPackWindow
@@ -431,13 +446,17 @@ local function buildExportModalClass()
         o.fallbackScopeModIds = nil
         o.fallbackScopeWorkshopId = ""
         o.multiRegions = nil
-        o.activatedModChoices = Exporter.getActivatedModMapChoices(Engine.buildActivatedModsIndex())
+        local active=Engine.buildActivatedModsIndex()
+        o.activatedModChoices = Exporter.getActivatedModMapChoices(active)
         o.selectedModIdx = 1
-        o.suggestion = Exporter.suggestScopeFromCenter(
-            initialScan and initialScan.center and initialScan.center.x or 10680,
-            initialScan and initialScan.center and initialScan.center.y or 9850,
-            Engine.buildActivatedModsIndex()
-        )
+        local center=initialScan and initialScan.center
+        if o.fullMapMode then
+            o.suggestion=Exporter.suggestFullMap(center,tr("UI_CML_Export_FullMapName"))
+            o.suggestion.packId=unusedPackId(o.suggestion.packId,o.existingPacks)
+        else
+            o.suggestion=Exporter.suggestScopeFromCenter(
+                center and center.x or 10680,center and center.y or 9850,active)
+        end
         o.scopeType = o.suggestion.scopeType or "vanilla"
         if o.scopeType == "mod" and #o.activatedModChoices > 0 then
             for i, ch in ipairs(o.activatedModChoices) do
@@ -599,7 +618,7 @@ local function buildExportModalClass()
                 end
                 self.selectedModIdx = matchedIdx
             else
-                self.scopeType = "vanilla"
+                self.scopeType = (reg.scope and reg.scope.type) or "vanilla"
                 self.fallbackScopeModIds = nil
                 self.fallbackScopeWorkshopId = ""
             end
@@ -621,6 +640,10 @@ local function buildExportModalClass()
             or (prevRegion and prevRegion.id) or nil
 
         self.existingPacks = loadExistingPacksWithSnapshots()
+        if self.fullMapMode then
+            local root=Exporter.suggestFullMap().packId
+            self.suggestion.packId=unusedPackId(root,self.existingPacks)
+        end
         if self.targetPackCombo and type(self.targetPackCombo.clear) == "function" then
             self.targetPackCombo:clear()
             if #self.existingPacks > 0 then
@@ -638,7 +661,7 @@ local function buildExportModalClass()
             end
         end
 
-        if (self.targetMode == "update" or prevEntry) and #self.existingPacks > 0 then
+        if desiredPackId and #self.existingPacks > 0 then
             local foundIdx = nil
             if desiredPackId then
                 for i, ent in ipairs(self.existingPacks) do
@@ -696,11 +719,29 @@ local function buildExportModalClass()
         end
     end
 
+    -- When creating from a source, suggest its author without locking the field
+    -- or replacing a manual edit. Remember the original player-only credit.
+    function ExportPackWindow:syncSourceAuthor(entry)
+        if self.targetMode ~= "new" or not self.authorBox then return end
+        local id=entry and entry.packId
+        if self.authorSourceId==id then return end
+        local text=self:readBoxText(self.authorBox)
+        if not self.authorSourceId then self.playerAuthor=text end
+        if not entry then
+            self:writeBoxText(self.authorBox,self.playerAuthor or "")
+        elseif not self.authorSourceId or text==self.sourceAuthor then
+            self.sourceAuthor=entry.pack.author or ""
+            self:writeBoxText(self.authorBox,self.sourceAuthor)
+        end
+        self.authorSourceId=id
+    end
+
     function ExportPackWindow:recomputeEffectiveExport()
         local baseEntry = self:getSelectedBasePackEntry()
         local baseReg = self:getSelectedBaseRegion()
         local useUpdate = (self.targetMode == "update" and baseEntry ~= nil)
         local srcMode = self.sourceMode
+        self:syncSourceAuthor(baseEntry)
 
         self.multiRegions = nil
 
@@ -1357,41 +1398,44 @@ local function buildExportModalClass()
             end
         end
 
+        local grouped=self.autoGroupFullMap and not usesPack
+        local modScope=not grouped and self.scopeType=="mod"
         if self.scopeBtn then
-            local scopeLabel = (self.scopeType == "mod") and tr("UI_CML_Export_ScopeMod") or tr("UI_CML_Export_ScopeVanilla")
-            self.scopeBtn:setTitle(scopeLabel)
+            local caption=grouped and "ScopeGrouped" or (modScope and "ScopeMod")
+                or (self.scopeType=="global" and "ScopeGlobal") or "ScopeVanilla"
+            self.scopeBtn:setTitle(tr("UI_CML_Export_"..caption))
+            self.scopeBtn:setEnable(not grouped)
+            if self.scopeBtn.setTooltip then
+                self.scopeBtn:setTooltip(tr("UI_CML_Export_"..caption.."Help"))
+            end
         end
         if self.modCombo then
-            local enabled = (self.scopeType == "mod" and #self.activatedModChoices > 0)
+            local enabled = modScope and #self.activatedModChoices > 0
             if type(self.modCombo.setEnabled) == "function" then
                 self.modCombo:setEnabled(enabled)
             else
                 self.modCombo.disabled = not enabled
             end
-            if self.scopeType == "mod" then
-                if self.selectedModIdx and enabled then
-                    self.modCombo.noSelectionText = ""
-                    if type(self.modCombo.setSelected) == "function" then
-                        self.modCombo:setSelected(self.selectedModIdx)
-                    end
-                else
-                    -- N1: Clear vanilla ComboBox default selected=1 so unactivated base mod never displays wrong active mod!
-                    local fallbackLabel = (self.fallbackScopeModIds and self.fallbackScopeModIds[1])
-                        or tr("UI_CML_Export_NoActiveModMaps")
-                    self.modCombo.noSelectionText = tostring(fallbackLabel)
-                    if type(self.modCombo.setSelected) == "function" then
-                        self.modCombo:setSelected(0)
-                    else
-                        self.modCombo.selected = 0
-                    end
-                end
+            if not modScope then
+                self.modCombo.noSelectionText="-"
+                if self.modCombo.setSelected then self.modCombo:setSelected(0)
+                else self.modCombo.selected=0 end
+            elseif self.selectedModIdx and enabled then
+                self.modCombo.noSelectionText=""
+                if self.modCombo.setSelected then self.modCombo:setSelected(self.selectedModIdx)
+                else self.modCombo.selected=self.selectedModIdx end
+            else
+                local alias=self.fallbackScopeModIds and self.fallbackScopeModIds[1]
+                self.modCombo.noSelectionText=alias or tr("UI_CML_Export_NoActiveModMaps")
+                if self.modCombo.setSelected then self.modCombo:setSelected(0)
+                else self.modCombo.selected=0 end
             end
             if not enabled then
                 closeSingleOwnedCombo(self.modCombo)
             end
         end
         if self.modCycleBtn then
-            if self.scopeType == "mod" then
+            if modScope then
                 local ch = self.selectedModIdx and self.activatedModChoices[self.selectedModIdx] or nil
                 if (not self.scopeModifiedByUser) and self.fallbackScopeModIds and #self.fallbackScopeModIds > 0 and not ch then
                     self.modCycleBtn:setTitle(tostring(self.fallbackScopeModIds[1]))
@@ -1458,6 +1502,7 @@ local function buildExportModalClass()
             self.sourceMode = "player_only"
         end
         self:invalidateOverwriteConfirm()
+        self.authorSourceId=nil
         self:applySelectedBasePackToForm()
         self:recomputeEffectiveExport()
         self:syncToggleTitles()
@@ -1531,6 +1576,7 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:onModComboChanged(combo)
+        if self.autoGroupFullMap or self.scopeType~="mod" then return end
         if not combo or #self.activatedModChoices == 0 then
             return
         end
@@ -1554,18 +1600,25 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:onToggleScope()
-        if self.scopeType == "vanilla" then
-            if #self.activatedModChoices == 0 and not (self.fallbackScopeModIds and #self.fallbackScopeModIds > 0) then
-                self.statusMsg = tr("UI_CML_Export_NoActiveModMaps")
-                self.statusIsError = true
-                return
-            end
-            self.scopeType = "mod"
-            if not self.selectedModIdx and #self.activatedModChoices > 0 then
-                self.selectedModIdx = 1
-            end
+        if self.autoGroupFullMap then return end
+        -- Selection exports keep the original two choices unless updating
+        -- a global region, whose scope must remain reachable after cycling.
+        local base=self.targetMode=="update" and self:getSelectedBaseRegion()
+        local global=self.fullMapMode or (base and base.scope.type=="global")
+        local hasMods=#self.activatedModChoices>0 or (self.fallbackScopeModIds and #self.fallbackScopeModIds>0)
+        if self.scopeType=="global" then
+            self.scopeType="vanilla"
+        elseif self.scopeType=="vanilla" and hasMods then
+            self.scopeType="mod"
+            if not self.selectedModIdx and #self.activatedModChoices>0 then self.selectedModIdx=1 end
+        elseif global then
+            self.scopeType="global"
+        elseif self.scopeType=="mod" then
+            self.scopeType="vanilla"
         else
-            self.scopeType = "vanilla"
+            self.statusMsg=tr("UI_CML_Export_NoActiveModMaps")
+            self.statusIsError=true
+            return
         end
         self.scopeModifiedByUser = true
         self:invalidateOverwriteConfirm()
@@ -1573,6 +1626,7 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:onCycleModMap()
+        if self.autoGroupFullMap or self.scopeType~="mod" then return end
         if #self.activatedModChoices == 0 then
             return
         end
@@ -1618,7 +1672,8 @@ local function buildExportModalClass()
             if not symAPI then
                 return nil
             end
-            local scanOps = self.fullMapMode and nil or (self.session and self.session.ops)
+            local scanOps
+            if not self.fullMapMode and self.session then scanOps=self.session.ops end
             if not self.fullMapMode and not scanOps then
                 return nil
             end
@@ -1913,6 +1968,18 @@ local function buildExportModalClass()
             if sc.truncated and not sc.incrementalBlocked then
                 drawLine(tr("UI_CML_Export_TruncatedWarn", sc.matchedTotal, sc.exportedCount), 1.0, 0.78, 0.25, 2)
             end
+            local customCount = self.iconAnalysis and #(self.iconAnalysis.customIcons or {}) or 0
+            local targetHint=false
+            if self.targetMode=="update" and sc.complete and not sc.truncated and not sc.incrementalBlocked then
+                local target=self:getSelectedBaseRegion()
+                if target and self.sourceMode=="player_only" then
+                    targetHint=true
+                    drawLine(tr("UI_CML_Export_ReplaceRegion",target.id),1,0.78,0.25,1)
+                elseif target and self.fullMapMode and self.sourceMode=="merge_pack" then
+                    targetHint=true
+                    drawLine(tr("UI_CML_Export_GlobalTarget",target.id),1,0.83,0.42,1)
+                end
+            end
             if self.sourceMode == "merge_pack" and sc.baseCount ~= nil then
                 drawLine(
                     tr("UI_CML_Export_MergeSummary", sc.baseCount, sc.addedCount or 0, sc.replacedCount or 0, sc.exportedCount),
@@ -1924,13 +1991,13 @@ local function buildExportModalClass()
             if self.targetMode == "update" then
                 local ent = self:getSelectedBasePackEntry()
                 local otherCnt = ent and ent.pack and math.max(0, #(ent.pack.regions or {}) - 1) or 0
-                if otherCnt > 0 then
+                -- Keep a line for unknown icon IDs in the three-line footer.
+                if otherCnt > 0 and not (targetHint and customCount>0) then
                     drawLine(tr("UI_CML_Export_KeepRegionsHint", otherCnt, tostring(self.exportVersion or "1.0.1")), 0.72, 0.88, 1.0, 1)
                 end
             elseif self.multiRegions and #self.multiRegions > 0 then
                 drawLine(tr("UI_CML_Export_AutoGroupSummary", #self.multiRegions), 0.72, 0.88, 1.0, 1)
             end
-            local customCount = self.iconAnalysis and #(self.iconAnalysis.customIcons or {}) or 0
             if customCount > 0 then
                 local attrCount = #(self.iconAnalysis.requiredIconMods or {})
                 local unattrList = self.iconAnalysis.unattributedIcons or {}
@@ -2009,6 +2076,7 @@ local function computeToolbarMetrics(mapWidth,area)
             {key="UI_CML_Area_Reset",minW=64},
             {key="UI_CML_Area_Keep",minW=66,activePrefix=true},
             {key="UI_CML_Area_Hide",minW=66,activePrefix=true},
+            {key="UI_CML_Coverage_KeepWins",minW=80},
             {key="UI_CML_Area_Apply",minW=66},
             {key="UI_CML_Area_Save",minW=66},
             {key="UI_CML_Area_Cancel",minW=60}}
@@ -2017,7 +2085,9 @@ local function computeToolbarMetrics(mapWidth,area)
         local def = defs[i]
         local sample = (def.activePrefix and "* " or "") .. tr(def.key)
         local w = calcButtonWidth(sample, def.minW, 18)
-        if def.key=="UI_CML_Area_Save" then
+        if def.key=="UI_CML_Coverage_KeepWins" then
+            w=math.max(w,calcButtonWidth(tr("UI_CML_Coverage_LastWins"),def.minW,18))
+        elseif def.key=="UI_CML_Area_Save" then
             w=math.max(w,calcButtonWidth(tr("UI_CML_Area_ConfirmReset"),def.minW,18))
         end
         specs[i] = { w = w }
@@ -2096,12 +2166,19 @@ local function buildToolbarClass()
             self.clearBtn = addBtn(6,tr("UI_CML_Area_Reset"),function(t) SelectionTool.clear(t.mapUI) end)
             self.keepBtn = addBtn(7,tr("UI_CML_Area_Keep"),function(t) t:setBrush("add") end)
             self.hideBtn = addBtn(8,tr("UI_CML_Area_Hide"),function(t) t:setBrush("sub") end)
-            self.applyBtn = addBtn(9,tr("UI_CML_Area_Apply"),function(t) SelectionTool.applyAreas(t.mapUI) end)
-            self.saveBtn = addBtn(10,tr("UI_CML_Area_Save"),function(t) SelectionTool.applyAreas(t.mapUI,true) end)
+            self.priorityBtn=addBtn(9,tr("UI_CML_Coverage_KeepWins"),function(t)
+                if Areas.togglePriority(t.session) then
+                    setSessionStatus(t.session,"",false)
+                    t:syncButtons()
+                end
+            end)
+            if self.priorityBtn.setTooltip then self.priorityBtn:setTooltip(tr("UI_CML_Area_PriorityHelp")) end
+            self.applyBtn = addBtn(10,tr("UI_CML_Area_Apply"),function(t) SelectionTool.applyAreas(t.mapUI) end)
+            self.saveBtn = addBtn(11,tr("UI_CML_Area_Save"),function(t) SelectionTool.applyAreas(t.mapUI,true) end)
             if not self.session.area.canSave and self.saveBtn.setTooltip then
                 self.saveBtn:setTooltip(tr("UI_CML_Coverage_" .. (self.session.area.snapshot.error or "AreaReview")))
             end
-            self.exitBtn = addBtn(11,tr("UI_CML_Area_Cancel"),function(t) SelectionTool.stop(t.mapUI) end)
+            self.exitBtn = addBtn(12,tr("UI_CML_Area_Cancel"),function(t) SelectionTool.stop(t.mapUI) end)
         else
             self.clearBtn = addBtn(6, tr("UI_CML_Sel_Clear"), function(t) SelectionTool.clear(t.mapUI) end)
             self.exportBtn = addBtn(7, tr("UI_CML_Sel_Export"), function(t) SelectionTool.openExportModal(t.mapUI) end)
@@ -2135,13 +2212,16 @@ local function buildToolbarClass()
             self.hideBtn:setTitle(mark(s.area.brush=="sub","UI_CML_Area_Hide"))
             self.keepBtn:setEnable(free)
             self.hideBtn:setEnable(free)
+            self.priorityBtn:setEnable(free)
+            self.priorityBtn:setTitle(tr(s.area.priority=="last" and "UI_CML_Coverage_LastWins" or "UI_CML_Coverage_KeepWins"))
             local ready=free and s.area.preview~=nil and (#s.ops>0 or s.area.initialCount>0 or s.area.target.saved)
             self.applyBtn:setEnable(ready)
             self.saveBtn:setEnable(ready and s.area.canSave)
             self.saveBtn:setTitle(tr(s.area.confirmReset and "UI_CML_Area_ConfirmReset" or "UI_CML_Area_Save"))
         end
-        if self.undoBtn then self.undoBtn:setEnable(#s.penVertices>0 or #s.ops>0 or (s.area~=nil and #s.area.resets>0)) end
-        if self.clearBtn then self.clearBtn:setEnable(#(s.penVertices or {}) > 0 or #(s.ops or {}) > 0) end
+        if self.undoBtn then self.undoBtn:setEnable(#s.penVertices>0 or #s.ops>0 or (s.area~=nil and #s.area.history>0)) end
+        if self.clearBtn then self.clearBtn:setEnable(#(s.penVertices or {})>0 or #(s.ops or {})>0
+            or (s.area~=nil and s.area.priority=="last")) end
         -- I2: Allow opening Export Modal whenever a valid selection area exists (#ops > 0),
         -- even if default non-shared scan matched 0 symbols (e.g. player only drew shared notes!).
         if self.exportBtn then self.exportBtn:setEnable(#(s.ops or {}) > 0) end
@@ -2165,6 +2245,7 @@ local function buildToolbarClass()
         elseif s.area then
             local p=s.area.preview
             hint=tr("UI_CML_Area_Preview",p and p.show or 0,p and p.hide or 0,#s.ops) .. "  /  " .. s.area.target.dir
+            if p and p.cursor then hint=hint.."  /  "..tr("UI_CML_Area_Cursor_"..p.cursor) end
         else
             hint = tr("UI_CML_Sel_StatusBar", tCnt, iCnt, cCnt)
             if scan and scan.pending then
@@ -2182,8 +2263,9 @@ local function buildToolbarClass()
         local font = UIFont and UIFont.Small
         local padX = (self.metrics and self.metrics.padX) or 10
         local statusY = (self.metrics and self.metrics.statusY) or 36
-        local safeText = truncateText(font, hint, self.width - padX * 2)
-        self:drawText(safeText, padX, statusY, r, g, b, 1, font)
+        local lines = UIUtil.hudLines(self,"hintLayout",hint,self.width-padX*2)
+        UIUtil.fitHud(self,statusY+lines.height+padX)
+        UIUtil.drawLines(self,lines,padX,statusY,r,g,b)
     end
 
     return SelectionToolbar
@@ -2540,41 +2622,6 @@ local function isPointOverToolbar(session, x, y)
     return x >= tb.x and y >= tb.y and x < (tb.x + tb.width) and y < (tb.y + tb.height)
 end
 
--- B42 exposes the middle button as index 2. Poll only during selection:
--- ISWorldMap has no corresponding down/up callbacks. Use the native map's
--- fixed start projection without dispatching a synthetic left click.
-local function updateMiddlePan(ui, s, api)
-    if not isMouseButtonDown then return end
-    local down = isMouseButtonDown(2)
-    local pressed = down and not s.middleHeld
-    s.middleHeld = down
-    if not down or s.dragOwner or SelectionTool.isExportModalOpen(ui)
-        or (ui.symbolsUI and ui.symbolsUI.currentTool) then
-        s.middlePan = nil
-        return
-    end
-    if not pressed and not s.middlePan then return end
-    local x, y = ui:getMouseX(), ui:getMouseY()
-    if x < 0 or y < 0 or x >= ui.width or y >= ui.height then
-        s.middlePan = nil
-        return
-    end
-    if pressed then
-        if isPointOverToolbar(s,x,y) or (ui.isMouseOver and not ui:isMouseOver())
-            or not api.getCenterWorldX or not api.getCenterWorldY or not api.getZoomF
-            or not api.centerOn or not api.uiToWorldX or not api.uiToWorldY then return end
-        s.middlePan = { x=x, y=y, cx=api:getCenterWorldX(), cy=api:getCenterWorldY(),
-            zoom=api:getZoomF(), wx=api:uiToWorldX(x,y), wy=api:uiToWorldY(x,y) }
-        return
-    end
-    local pan = s.middlePan
-    if x == pan.x and y == pan.y then return end
-    pan.x, pan.y = x, y
-    local wx = api:uiToWorldX(x,y,pan.zoom,pan.cx,pan.cy)
-    local wy = api:uiToWorldY(x,y,pan.zoom,pan.cx,pan.cy)
-    api:centerOn(pan.cx + pan.wx - wx, pan.cy + pan.wy - wy)
-end
-
 function SelectionTool.render(mapUI)
     local s = getSession(mapUI)
     if not s or not s.active then
@@ -2585,7 +2632,7 @@ function SelectionTool.render(mapUI)
         return
     end
 
-    updateMiddlePan(mapUI, s, mapAPI)
+    Pan.update(mapUI,s,s.dragOwner or SelectionTool.isExportModalOpen(mapUI),isPointOverToolbar)
     -- Keep toolbar horizontally centered if map resized
     if s.toolbar and s.toolbar.setX then
         local desiredX = math.max(12, math.floor(((mapUI.width or 1280) - s.toolbar.width) / 2))

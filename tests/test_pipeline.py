@@ -26,6 +26,27 @@ class PipelineTests(unittest.TestCase):
         self.assertGreaterEqual(len(data["mods"]), 98)
         self.assertEqual(len(data["vanilla_rewrites"]), 42)
 
+    def test_map_names_are_per_logical_id(self) -> None:
+        _, data = validate.validate_all()
+        files = build.build_artifacts(data)
+        for lang in ("CN", "EN"):
+            ui = next(json.loads(text) for path, text in files.items()
+                      if path.name == "UI.json" and lang in path.parts and "CustomMapLabels" in path.parts)
+            for entry in data["mods"]:
+                self.assertEqual(ui["UI_CML_MapName_" + entry["id"]], entry["name"][lang.lower()])
+
+    def test_author_template_names_and_ranges(self) -> None:
+        _, data = validate.validate_all()
+        limits = {"Town": (0,13), "Forest": (0,13), "Building": (13.5,16.5),
+                  "POI": (13.5,16.5), "Street": (13.5,24), "Lake": (0,14.5),
+                  "Pond": (0,16), "River": (0,24)}
+        for key, pair in limits.items():
+            template = data["templates"][key]
+            self.assertEqual((template["minZoom"], template["maxZoom"]), pair)
+            for prefix in ("UI_CML_Template_", "UI_CML_Template_Use_"):
+                for language in ("cn", "en"):
+                    self.assertTrue(data["ui_strings"][prefix + key][language].strip())
+
     def test_ascii_lua_preserves_unicode_map_ids(self) -> None:
         encoded = build.lua_str("Survivors\u2019 \U0001f3e0")
         self.assertTrue(encoded.isascii())

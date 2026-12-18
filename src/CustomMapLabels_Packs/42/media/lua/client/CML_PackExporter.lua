@@ -1116,6 +1116,18 @@ function Exporter.getActivatedModMapChoices(activatedInput)
     return out
 end
 
+-- The center of a whole-map scan is only a navigation hint. Even if all
+-- symbols happen to be in one town, do not infer its activation policy.
+function Exporter.suggestFullMap(center, localizedName)
+    local title=localizedName or "Full Map"
+    return {
+        scopeType="global", modIds={}, workshopId="",
+        regionId="full_map", regionNameEn="Full Map", regionNameCn=title,
+        packId="full_map_pack", packNameEn="Full Map", packNameCn=title,
+        center={x=center and center.x or 10680, y=center and center.y or 9850},
+    }
+end
+
 -- Suggests scope ("mod" vs "vanilla"), regionId, and localized names from selection center.
 function Exporter.suggestScopeFromCenter(cx, cy, activatedInput)
     cx = isFinite(cx) and cx or 10680
@@ -1632,7 +1644,7 @@ local function cloneExistingRegionDto(reg)
     if nameEn == "" then nameEn = reg.id end
     if nameCn == "" then nameCn = nameEn end
 
-    local scopeType = (reg.scope and reg.scope.type == "mod") and "mod" or "vanilla"
+    local scopeType = (reg.scope and reg.scope.type) or "vanilla"
     local modIdsArr = Json.array()
     if scopeType == "mod" and reg.scope and reg.scope.modIds then
         for _, m in ipairs(reg.scope.modIds) do
@@ -1688,7 +1700,7 @@ local function buildSingleRegionDto(regionId, nameEn, nameCn, scopeType, modIds,
         rCn = rEn
     end
 
-    local st = (scopeType == "mod") and "mod" or "vanilla"
+    local st = scopeType or "vanilla"
     local modIdsArr = Json.array()
     if st == "mod" then
         for _, rawMid in ipairs(modIds or {}) do

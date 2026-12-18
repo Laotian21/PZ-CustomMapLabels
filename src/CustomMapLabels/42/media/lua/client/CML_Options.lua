@@ -25,6 +25,8 @@ Options.CATEGORY_ORDER = {
     { key = "POI", uiKey = "UI_CML_Category_POI", default = true },
     { key = "Building", uiKey = "UI_CML_Category_Building", default = true },
     { key = "Water", uiKey = "UI_CML_Category_Water", default = true },
+    { key = "Forest", uiKey = "UI_CML_Template_Forest", default = true },
+    { key = "Street", uiKey = "UI_CML_Template_Street", default = true },
 }
 
 Options.panel = nil

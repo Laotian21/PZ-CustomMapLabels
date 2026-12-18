@@ -476,10 +476,12 @@ function Editor.open(manager,row)
     return true
 end
 
+local Pan=require("CML_MapPan")
+
 function Editor.mouse(ui,phase,x,y)
     local w=ui._cmlDesk or ui._cmlStyle
     if not w then return false end
-    if (w.manager.previewModal and not w.modal) or w.gesture then return true end
+    if (w.manager.previewModal and not w.modal) or w.gesture or w.middlePan then return true end
     if phase=="down" and w.isMouseOver and w:isMouseOver() then return true end
     local api=ui.mapAPI
     if not x then x,y=ui:getMouseX(),ui:getMouseY() end
@@ -516,7 +518,8 @@ function Editor.mouse(ui,phase,x,y)
 end
 
 function Editor.overlay(ui)
-    local w=ui._cmlStyle
+    local w=ui._cmlDesk or ui._cmlStyle
+    if w then Pan.update(ui,w,w.drag or w.gesture or w.manager.previewModal,Pan.overPanel) end
     if ui._cmlDesk or not w or w.manager.previewModal then return end
     local d=w.drag
     if d and d.mode=="Box" and d.ex then

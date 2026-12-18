@@ -4,6 +4,7 @@ local Map=require("CML_MapIndex")
 local Registry=require("CML_Registry")
 local Engine=require("CML_Engine")
 local Tracker=require("CML_SymbolTracker")
+local Names=require("CML_MapNames")
 local Diagnostics={}
 local order={"Maps","UnknownMaps","Stacks","Scopes","Icons","Duplicates","Bounds"}
 local PAGE=40
@@ -51,29 +52,38 @@ local function insideFirstLot(cell)
 end
 
 local function inventory(r,j)
-    local anchors={}
+    local anchors,names={},{}
+    for _,entry in ipairs(j.maps) do
+        names[entry]=Names.directory(entry.dir,entry.modId,entry.ambiguous)
+    end
     if j.unresolved or #j.maps==0 then warn(r,"IndexIncomplete") end
     if not j.unresolved then
         Map.visitStacks(function(part)
-            local dirs={}
+            local dirs,titles={},{}
+            local function push(entry)
+                dirs[#dirs+1]=entry.dir
+                titles[#titles+1]=names[entry]
+            end
             local cell=part.first
             local a={x=insideFirstLot(cell.x),y=insideFirstLot(cell.y)}
             for _,entry in ipairs(cell.maps) do
                 anchors[entry]=anchors[entry] or a
-                if not j.vanilla or entry.rank<j.vanilla.rank then dirs[#dirs+1]=entry.dir end
+                if not j.vanilla or entry.rank<j.vanilla.rank then push(entry) end
             end
-            if #dirs>0 and j.vanilla then dirs[#dirs+1]=j.vanilla.dir end
+            if #dirs>0 and j.vanilla then push(j.vanilla) end
             if #dirs>=2 then
-                row(r.Stacks,table.concat(dirs," > "),
-                    part.count.." "..tr("GridCount").."  /  "..tr("GridBox").." "..
-                    point(part.x1,part.y1).." - "..point(part.x2,part.y2),a)
+                local raw,title=table.concat(dirs," > "),table.concat(titles," > ")
+                local detail=part.count.." "..tr("GridCount").."  /  "..tr("GridBox").." "..
+                    point(part.x1,part.y1).." - "..point(part.x2,part.y2)
+                if raw~=title then detail=detail.."  /  "..raw end
+                row(r.Stacks,title,detail,a)
             end
         end)
     end
     local byId={}
     for _,entry in ipairs(j.maps) do
         if entry.lots or entry.issue or entry==j.vanilla then
-            local title="#"..entry.rank.."  "..entry.dir
+            local title="#"..entry.rank.."  "..Names.caption(names[entry],entry.dir)
             local a=anchors[entry] or entry.lotAnchor
             local detail=entry.modId or ""
             if entry.workshopId then detail=detail.." / "..entry.workshopId end
@@ -177,7 +187,7 @@ local function scan(r,j,api,byId)
             return
         end
         local a={x=x,y=y,source=source or "",name=name}
-        if pid and ids and not j.unresolved and #j.maps>0 then checkScope(ids,pid,rid,a) end
+        if pid and ids and ids~=Map.GLOBAL_SCOPE and not j.unresolved and #j.maps>0 then checkScope(ids,pid,rid,a) end
         if Map.hidden(x,y,ids) then return end
         if pid and kind=="text" and not Tracker.isTrackableText(name) then return end
         if kind=="texture" then

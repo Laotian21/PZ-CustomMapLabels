@@ -997,7 +997,7 @@ function PackManager.setPackAndRegionEnabled(packId, packEnabled, regionId, regi
 end
 
 local function isScopeActive(scope, index)
-    if scope.type == "vanilla" then
+    if scope.type == "vanilla" or scope.type == "global" then
         return true
     end
     if scope.type ~= "mod" then
@@ -1023,6 +1023,9 @@ local function visitActiveSymbols(activatedInput, visit)
                         and isEditingLockForCurrentSave(editingLock))
                     if (not isEditingThis) and PackManager.isRegionEnabled(pid, region.id) and isScopeActive(region.scope, index) then
                         local ids = region.scope.type == "mod" and region.scope.modIds or nil
+                        if region.scope.type=="global" and CML.MapIndex then
+                            ids=CML.MapIndex.GLOBAL_SCOPE
+                        end
                         for _, sym in ipairs(region.symbols) do
                             visit(sym,ids,pid,region.id)
                         end

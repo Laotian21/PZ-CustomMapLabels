@@ -65,7 +65,7 @@ local function read()
         check(v.userDefined==nil or v.userDefined==false,"userDefined")
     end
     for k,v in pairs(templates) do check(r.registerTemplate(k,v),k) end
-    for _,k in ipairs({"Town","POI","Building","Lake","River"}) do check(templates[k],k) end
+    for _,k in ipairs(require("CML_AuthorTemplates").order) do check(templates[k],k) end
     for key in pairs(templates) do
         local props=r.resolveTemplate(key)
         check(props and text(props.layerID) and text(props.category),key)

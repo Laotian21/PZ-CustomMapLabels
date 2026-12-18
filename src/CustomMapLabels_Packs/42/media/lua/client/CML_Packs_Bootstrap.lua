@@ -99,6 +99,7 @@ local vectorPacksProvider = {
                     regionId = item.regionId,
                     symbolId = s.id,
                     uid = item.uid,
+                    provider = "vector_packs",
                     kind = s.kind,
                 }
 
@@ -232,6 +233,8 @@ local function installSymbolChangeHook()
     function ISWorldMapSymbolTool:syncMapItem(...)
         local banner = self.mapUI and self.mapUI._cmlEditBanner
         if banner then banner:markChanged() end
+        local desk=self.mapUI and self.mapUI._cmlDesk
+        if desk and desk.mode=="overlap" then desk.noteChanged=true end
         return original(self, ...)
     end
     CML._packsSymbolHookInstalled = true
@@ -321,11 +324,11 @@ function Bootstrap.installHooks()
         function ISWorldMap:onMouseWheel(del, ...)
             local desk=self._cmlDesk
             if desk then
-                if desk.drag or (desk.isMouseOver and desk:isMouseOver()) then return true end
+                if desk.drag or desk.middlePan or (desk.isMouseOver and desk:isMouseOver()) then return true end
                 return origOnMouseWheel(self,del,...)
             end
             local w=self._cmlStyle
-            if w and (w.manager.previewModal or w.gesture or w.drag or (w.isMouseOver and w:isMouseOver())) then return true end
+            if w and (w.manager.previewModal or w.gesture or w.drag or w.middlePan or (w.isMouseOver and w:isMouseOver())) then return true end
             if isInGameSession() and SelectionTool.onWorldMapMouseWheel(self) then
                 return true
             end

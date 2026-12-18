@@ -3,6 +3,14 @@
 local Engine=require("CML_Engine")
 local Preview={}
 
+-- Style:current returns a detached copy on both initial render and drag.
+local function snapshot(w)
+    local s=w.model:current()
+    if w.constantLayer then s.layerID,s.minZoom,s.maxZoom=w.constantLayer,0,24 end
+    if w.inheritColor and (not w.constantLayer or w.pinned) then s.r,s.g,s.b,s.a=0,0,0,0 end
+    return s
+end
+
 local function apply(sym,s,mult)
     s.scale=s.scale*mult
     Engine.applySymbolProps(sym,s)
@@ -11,7 +19,7 @@ end
 function Preview.render(ctx,w,meta,mult)
     w.live,w.missing=nil,nil
     if not ctx.masterOn then return end
-    local s=w.model:current()
+    local s=snapshot(w)
     w.missing=s.kind=="texture" and not ctx.isTextureSymbolDefined(s.symbolId)
     if w.missing then return end
     local index
@@ -64,7 +72,7 @@ local function update(w,s)
 end
 
 function Preview.change(w,finish)
-    local s=w.model:current()
+    local s=snapshot(w)
     local h=w.live
     if h and h.uid==s.uid and h.x==s.x and h.y==s.y then
         local ok,updated=pcall(update,w,s)

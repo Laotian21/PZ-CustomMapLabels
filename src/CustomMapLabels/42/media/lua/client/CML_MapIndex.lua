@@ -3,7 +3,9 @@
 local ModIndex = require("CML_ModIndex")
 local Registry = require("CML_Registry")
 local Options = require("CML_Options")
-local Map = {}
+-- A nil owner list means vanilla. This identity marks explicitly unbound
+-- regions in the shared rendering, point inspector and area preview path.
+local Map = { GLOBAL_SCOPE = {} }
 local vanilla = "Muldraugh, KY"
 -- Stock B42 spawn directories reference Muldraugh's lots. Never skip a
 -- mod claiming one of these names or assume every ", KY" dir is stock.
@@ -360,8 +362,20 @@ end
 
 function Map.copyAreas(target)
     local rule = activeRule(target.dir)
-    if rule and rule.id == target.id then return rule.copy() end
-    return {}
+    if rule and rule.id == target.id then return rule.copy(),rule.priority or "keep" end
+    return {},"keep"
+end
+
+-- Preview the winning brush only in the edited map's effective grid.
+-- Eligibility of a specific label still goes through Map.decision.
+function Map.areaSample(rule,x,y)
+    local action=rule.sample(x,y)
+    if not action then return nil end
+    local owner,cell=Map.at(x,y)
+    local target=targetAt(owner,cell,x,y)
+    if target and target.dir==rule.dir and target.modId==rule.id and not exceptions[target.dir] then
+        return action
+    end
 end
 
 -- Predicates are built by the optional editor from validated, private shapes.
@@ -402,6 +416,7 @@ local function managedDecision(owner,cell,x,y,modIds,preview)
 end
 
 function Map.decision(x,y,modIds,preview)
+    if modIds==Map.GLOBAL_SCOPE then return false,"Global" end
     if Options.get("hideCovered") ~= true then return false, "Disabled" end
     local owner,cell=Map.at(x,y)
     return managedDecision(owner,cell,x,y,modIds,preview)
@@ -446,6 +461,7 @@ function Map.describePoint(x,y)
     if target then
         local rule=activeRule(target.dir)
         if rule and rule.id==target.modId then
+            info.areaPriority=rule.priority or "keep"
             info.areaSource=localRules[target.dir] and "AreaTemporary" or "AreaSaved"
         elseif rule==false and savedRules[target.dir] then
             info.areaSource="AreaReset"

@@ -277,7 +277,7 @@ local function update(dto,regions,entry,cmd,info,uniqueId)
                     else ids[1]=text end
                 end
                 scope.modIds=#ids>0 and ids or nil
-                scope.type=#ids>0 and "mod" or "vanilla"
+                scope.type=#ids>0 and "mod" or (scope.type=="global" and "global" or "vanilla")
                 scope.workshopId=nil
             end
             if cmd.wid and cmd.wid~="" then

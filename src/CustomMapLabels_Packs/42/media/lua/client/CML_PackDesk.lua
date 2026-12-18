@@ -6,6 +6,8 @@ local Json=require("CML_Json")
 local Util=require("CML_Packs_UIUtil")
 local Registry=require("CML_Registry")
 local Style=require("CML_Style")
+local Guide=require("CML_PackGuide")
+local Overlap=require("CML_NoteOverlap")
 local Desk={}
 local Panel
 local colors={added={"+",0.42,1,0.54},changed={"~",1,0.83,0.22},removed={"-",1,0.4,0.37},
@@ -60,6 +62,7 @@ local function build()
 
     function Panel:createChildren()
         self.boxes={}
+        if self.mode=="guide" or self.mode=="overlap" then return end
         if not self.modal then
             for i=1,5 do
                 local box=ISTextEntryBox:new("",self.left,self.top+i*self.h,self.width-self.left-12,self.h-5)
@@ -164,6 +167,7 @@ local function build()
 
     function Panel:close()
         self:hide()
+        if self.mode=="overlap" then self.scan,self.selected,self.sourceLines=nil,nil,nil end
         self:removeFromUIManager()
         local back=self.modal or self.style or self.manager
         back:setVisible(true)
@@ -186,6 +190,10 @@ local function build()
         self.status=nil
         if self.ui._cmlDesk~=self or self.drag then return end
         if k=="back" then self:close()
+        elseif self.mode=="overlap" then Overlap.action(self,k,arg,focus)
+        elseif self.mode=="guide" then
+            if k=="topic" then Guide.select(self,arg)
+            elseif k=="turn" then Guide.turn(self,arg) end
         elseif k=="tab" then self:setPage(arg)
         elseif k=="region" then self:setPage("region",arg)
         elseif k=="other" then self.target=arg
@@ -248,6 +256,8 @@ local function build()
     end
 
     function Panel:onMouseWheel(delta)
+        if self.mode=="overlap" then self:action("page",self.page+(delta>0 and 1 or -1)); return true end
+        if self.mode=="guide" then Guide.turn(self,delta>0 and 1 or -1); return true end
         if self.modal then self:action("page",math.max(1,math.min(self.page+(delta>0 and 1 or -1),math.ceil(#self.rows/5)))) end
         return true
     end
@@ -312,6 +322,8 @@ local function build()
     function Panel:render()
         self.zones,self.slot={},0
         if self.getMouseX then self.mx,self.my=self:getMouseX(),self:getMouseY() end
+        if self.mode=="overlap" then Overlap.render(self); return end
+        if self.mode=="guide" then Guide.render(self); return end
         local x,y,w,h=12,self.top,self.width-24,self.h
         local mode=self.mode
         self:label(x,y-2*h,w,tr(mode).." / "..self.pack.packId)
@@ -355,7 +367,10 @@ local function build()
                     self:btn(x,y+9*h,w*0.6,tr("preview"),"replace")
                 else
                     if mode=="region" then self:step(y,self.pack.regions[self.index].id,"region",self.index,#self.pack.regions) end
-                    if mode~="pack" then self:label(x,y+6*h,w,tr("aliases")) end
+                    if mode~="pack" then
+                        local global=mode=="region" and self.pack.regions[self.index].scope.type=="global"
+                        self:label(x,y+6*h,w,tr(global and "globalAliases" or "aliases"))
+                    end
                     self:label(x,y+7*h,w,tr("pageOnly"))
                     self:btn(x,y+9*h,w*0.6,tr("preview"),"submit")
                 end
@@ -367,20 +382,25 @@ local function build()
     return Panel
 end
 
-local function open(manager,entry,modal,style)
+local function open(manager,entry,modal,style,overlap)
     local ui=manager.worldMap
     if not ui or not ui.mapAPI or ui._cmlDesk or manager.previewModal~=modal then return false,"UI_CML_Style_Busy" end
-    if not modal and (not entry or entry.source~="file") then return false,"UI_CML_ToolsLocal" end
+    if not overlap and not modal and (not entry or entry.source~="file") then return false,"UI_CML_ToolsLocal" end
     local fh=Util.getFontHeight(UIFont.Small)
     local h=math.max(28,fh+12)
-    local width=math.min(ui.width-160,math.max(470,fh*19))
+    local width=math.min(ui.width-160,math.max(470,fh*(overlap and 24 or 19)))
     if width<380 or h*12+40>ui.height then return false,"UI_CML_Style_Screen" end
     local cls=build()
     local w=ISPanel.new(cls,10,10,width,h*12+20)
     w.ui,w.manager,w.modal,w.style,w.entry=ui,manager,modal,style,entry
     w.h,w.left,w.top=h,math.floor(width*0.32),10+h*2
-    w.pack=modal and modal.preview.pack or entry.pack
-    w.mode=modal and "review" or (style and "transfer" or "pack")
+    if overlap then
+        w.mode="overlap"
+        Overlap.start(w)
+    else
+        w.pack=modal and modal.preview.pack or entry.pack
+        w.mode=modal and "review" or (style and "transfer" or "pack")
+    end
     w.index,w.target,w.icon=1,1,1
     w.drafts,w.labels,w.zones,w.others={},{},{},{}
     if style then
@@ -405,6 +425,8 @@ local function open(manager,entry,modal,style)
     return true
 end
 
+function Desk.overlap(manager) return open(manager,nil,nil,nil,true) end
+function Desk.guide(manager) return Guide.open(manager,build()) end
 function Desk.manage(manager,entry) return open(manager,entry) end
 function Desk.review(modal) return open(modal.parentManager,nil,modal) end
 function Desk.batch(style)
@@ -416,6 +438,7 @@ end
 -- includes every mark, even if several marks project to the same cell.
 function Desk.overlay(ui)
     local w=ui._cmlDesk
+    if w and w.mode=="overlap" then Overlap.overlay(ui,w); return end
     if not w or not w.modal or w.group=="meta" then return end
     local api=ui.mapAPI
     local key=table.concat({ui.width,ui.height,api:worldToUIX(0,0),api:worldToUIY(0,0),

@@ -21,7 +21,10 @@ DebugTool._installed = DebugTool._installed or false
 DebugTool.DRAFT_DIR = "drafts"
 DebugTool.DRAFT_FILENAME = "draft_mod_labels.json"
 DebugTool.LEGACY_DRAFT_PATH = "CustomMapLabels/draft_mod_labels.json"
-DebugTool.TEMPLATE_ORDER = { "Town", "POI", "Building", "Lake", "River" }
+local Templates=require("CML_AuthorTemplates")
+local Sources=require("CML_AuthorSources")
+local Visibility=require("CML_Visibility")
+DebugTool.TEMPLATE_ORDER = Templates.order
 
 local INSPECT_RADIUS = 350
 local HUGE = math.huge or (1 / 0)
@@ -353,12 +356,6 @@ local function makeLabelRow(scope, id, label, source, displayKey)
     }
 end
 
-local nativeTemplates = {
-    ["text-town"] = "Town", ["text-building"] = "Building",
-    ["text-water-nofade"] = "River", ["text-water-medium"] = "Lake",
-    ["text-water-small"] = "Lake", ["text-water"] = "Lake",
-}
-
 function DebugTool.listMapLabels(scope, x, y, owner)
     local rows = {}
     local function add(row)
@@ -386,10 +383,11 @@ function DebugTool.listMapLabels(scope, x, y, owner)
             local site = Engine.vanillaSites[id]
             local label = site.override or {
                 key = "MapLabel_CML_Vanilla_" .. id, x = orig.x, y = orig.y,
-                type = nativeTemplates[site.layerID] or "POI", scale = orig.scale,
+                type = Templates.fromLayer(site.layerID), scale = orig.scale,
             }
             local sourceLabel = not site.override and { key = site.sourceKey } or nil
             local row = makeLabelRow(scope, id, label, site.sourceKey, sourceLabel)
+            row.type=Templates.fromLayer(site.layerID)
             row.minZoom, row.maxZoom = label.minZoom or orig.minZoom, label.maxZoom or orig.maxZoom
             add(row)
         end
@@ -939,6 +937,14 @@ function DebugTool.saveModLabelDraft(draft, mapUI)
         return false, valErr, nil
     end
 
+    -- Validate the effective range after merging sparse fields. Keep old
+    -- records readable so they can be corrected in the range editor.
+    local raw=draft.boundLabel or {}
+    local lo,hi=Templates.bounds(rec.label.type)
+    if not Templates.valid(rec.label.type,rec.label.minZoom or raw.minZoom or lo,
+            rec.label.maxZoom or raw.maxZoom or hi) then
+        return false,tr("UI_CML_AStyle_Outside"),nil
+    end
     local singleLine = encodeDraftSingleLine(rec)
     local ok,err=persistDraft(singleLine)
     if not ok then return false,err,nil end
@@ -1141,6 +1147,7 @@ local function buildDraftWindowClass()
 
     local FIELD_DEFS = {
         { key = "mod", labelKey = "UI_CML_Draft_Field_Mod" },
+        { key = "sourceLabel", labelKey = "UI_CML_Draft_SourceLabel" },
         { key = "logicalId", labelKey = "UI_CML_Draft_Field_LogicalId" },
         { key = "modId", labelKey = "UI_CML_Draft_Field_ModId" },
         { key = "workshopId", labelKey = "UI_CML_Draft_Field_WorkshopId" },
@@ -1204,6 +1211,9 @@ local function buildDraftWindowClass()
 
     function ModLabelDraftWindow:closeOwnedCombo()
         local combo = self.modCombo
+        if self.tplCombo and self.tplCombo.expanded then combo=self.tplCombo end
+        if self.labelCombo and self.labelCombo.expanded then combo=self.labelCombo end
+        if self.sourceCombo and self.sourceCombo.expanded then combo=self.sourceCombo end
         if combo and combo.expanded then
             local owns = (combo.popup == nil) or (combo.popup.parentCombo == combo)
             combo.expanded = false
@@ -1222,7 +1232,8 @@ local function buildDraftWindowClass()
         if self.mapUI then
             self.mapUI._cmlDraftEscCloseMs = nowCoreMs()
         end
-        if self.removal then self:showList(self.listScope)
+        if self.preferencesOnly then self:close()
+        elseif self.removal then self:showList(self.listScope)
         elseif self.browsing then self:showForm() else self:close() end
         return true
     end
@@ -1255,7 +1266,9 @@ local function buildDraftWindowClass()
             if box.setEditable then box:setEditable(row == nil) end
         end
         if self.workshopIdBox.setEditable then self.workshopIdBox:setEditable(not native and (not row or self:readBox(self.workshopIdBox) == "")) end
-        self.tplBtn:setEnable(not (row and row.scope == "vanilla"))
+        local editable=not (row and row.scope=="vanilla")
+        if self.tplCombo then self.tplCombo:setEnabled(editable)
+        else self.tplBtn:setEnable(editable) end
         self.statusIsError = false
         self.statusMsg = tr(row and row.scope == "vanilla" and "UI_CML_Draft_NativeInfo" or "UI_CML_Draft_Hint")
     end
@@ -1263,7 +1276,7 @@ local function buildDraftWindowClass()
     function ModLabelDraftWindow:loadRow(row, idx)
         if row.scope == "mod" and not idx then
             for i, cand in ipairs(self.candidates) do
-                if cand.logicalId == row.id then idx = i; break end
+                if cand.isCataloged and cand.logicalId == row.id then idx = i; break end
             end
             if not idx then return end
         end
@@ -1285,11 +1298,10 @@ local function buildDraftWindowClass()
         self:writeBox(self.textCnBox, row.textCn)
         self:writeBox(self.textEnBox, row.textEn)
         self.lastAutoCn, self.lastAutoEn = row.textCn, row.textEn
-        for i, name in ipairs(DebugTool.TEMPLATE_ORDER) do
-            if name == row.type then self.tplIdx = i end
-        end
-        self.tplBtn:setTitle(row.type)
+        self:setTemplate(row.type)
         self:setBinding(row)
+        Sources.refresh(self)
+        Sources.remember(self)
         if row.textCn == "" or row.textEn == "" then self.statusMsg = tr("UI_CML_Draft_ReadOnly") end
         if self.formScrollPanel then self.formScrollPanel:setYScroll(0) end
     end
@@ -1299,9 +1311,14 @@ local function buildDraftWindowClass()
         if not idx then return end
         if self.modCombo then self.modCombo:setSelected(idx) end
         self:applyCandidate(idx, true)
-        self:writeBox(self.keyBox, "MapLabel_New_" .. math.abs(self.initX) .. "_" .. math.abs(self.initY))
+        local base="MapLabel_New_" .. math.abs(self.initX) .. "_" .. math.abs(self.initY)
+        local key,n=base,1
+        local _,used=Registry.getAllManagedKeys()
+        while used[key:lower()] do n=n+1;key=base.."_"..n end
+        self:writeBox(self.keyBox,key)
         self:writeBox(self.textCnBox, "")
         self:writeBox(self.textEnBox, "")
+        Sources.remember(self)
     end
 
     function ModLabelDraftWindow:applyCandidate(idx, createNew)
@@ -1314,8 +1331,7 @@ local function buildDraftWindowClass()
             if rows[1] then self:loadRow(rows[1], idx); return end
         end
         if self.boundRow or createNew then
-            self.tplIdx = 1
-            self.tplBtn:setTitle("Town")
+            self:setTemplate("Town")
             self:writeBox(self.scaleBox, formatNumberCompact(Registry.resolveTemplate("Town").scale))
             self:writeBox(self.xBox, self.initX)
             self:writeBox(self.yBox, self.initY)
@@ -1340,6 +1356,8 @@ local function buildDraftWindowClass()
         end
         self.lastAutoEn = candName
         self.lastAutoCn = candName
+        Sources.refresh(self)
+        Sources.remember(self)
     end
 
     function ModLabelDraftWindow:createLabelList(pad, top, width, bh, fontH)
@@ -1355,7 +1373,7 @@ local function buildDraftWindowClass()
         local col = math.floor((width - 24) / 4)
         self.listButtonWidth=col
         local function button(idx, y, title, callback)
-            local w=y==top and math.floor((width-32)/5) or col
+            local w=y==top and (self.preferencesOnly and math.floor((width-16)/3) or math.floor((width-32)/5)) or col
             local caption=fitListLine(UIFont.Small,tr("UI_CML_Draft_"..title),w-16)
             return add(ISButton:new(pad + (idx - 1) * (w + 8), y, w, bh, caption, self, callback))
         end
@@ -1363,9 +1381,11 @@ local function buildDraftWindowClass()
             mod = button(1, top, "Mods", function(win) win:showList("mod") end),
             vanilla = button(2, top, "Native", function(win) win:showList("vanilla") end),
             extra = button(3, top, "Extra", function(win) win:showList("extra") end),
-            unknown = button(4, top, "Unknown", function(win) win:showList("unknown") end),
         }
-        self.tabs.audit=button(5,top,"Audit",function(win) win:showList("audit") end)
+        if not self.preferencesOnly then
+            self.tabs.unknown=button(4,top,"Unknown",function(win) win:showList("unknown") end)
+            self.tabs.audit=button(5,top,"Audit",function(win) win:showList("audit") end)
+        end
         local bottom = self.height - pad - bh
         self.auditRefresh=button(1,bottom,"Refresh",function(win) win:showList("audit") end)
         self.auditCopy=button(2,bottom,"AuditCopy",function(win)
@@ -1374,6 +1394,15 @@ local function buildDraftWindowClass()
         end)
         self.dataBtn=button(3,bottom,"ReadBuild",self.reloadBuild)
         local listY = top + bh + 8
+        local pinW=math.min(math.floor(width*0.45),math.max(124,
+            measureCoreTextW(UIFont.Small,tr("UI_CML_Draft_PinOn"))+24,
+            measureCoreTextW(UIFont.Small,tr("UI_CML_Draft_PinOff"))+24))
+        self.pinBtn=add(ISButton:new(pad+width-pinW,listY,pinW,bh,"",self,self.togglePin))
+        self.pinBtn:setTooltip(tr("UI_CML_Draft_PinHelp"))
+        if ISComboBox and ISComboBox.new then
+            self.sourceCombo=add(ISComboBox:new(pad,listY,width-pinW-8,bh,self,Sources.chooseFilter))
+        end
+        self.listTop,self.listHeight=listY,bottom-listY-8
         local list = add(ISScrollingListBox:new(pad, listY, width, bottom - listY - 8))
         self.labelList = list
         list.itemheight = fontH * 2 + 16
@@ -1402,18 +1431,21 @@ local function buildDraftWindowClass()
             win:showList("unknown",true)
         end)
         self.backBtn = button(4, bottom, "Back", function(win)
-            if win.removal then win:showList(win.listScope) else win:showForm() end
+            if win.preferencesOnly then win:close() elseif win.removal then win:showList(win.listScope) else win:showForm() end
         end)
         self.confirmRemovalBtn=add(ISButton:new(pad,bottom,col*2+8,bh,tr("UI_CML_Remove_Confirm"),self,self.confirmRemoval))
     end
 
     function ModLabelDraftWindow:setPage(browse)
+        self.templatePage=nil
+        for _,button in ipairs(self.guideButtons or {}) do button:setVisible(false) end
         self.browsing = browse
         self.loadConfirm=nil
         self.removal=nil
         for _, widget in ipairs(self.formWidgets) do widget:setVisible(not browse) end
         for _, widget in ipairs(self.listWidgets) do widget:setVisible(browse) end
         self.confirmRemovalBtn:setVisible(false)
+        self.pinBtn:setVisible(false)
         self.filterBtn:setVisible(false)
         self.auditRefresh:setVisible(false)
         self.auditCopy:setVisible(false)
@@ -1507,8 +1539,52 @@ local function buildDraftWindowClass()
         self:writeBox(self.textCnBox,p.text)
         self.lastAutoCn,self.lastAutoEn=p.text,p.text
         self.mapOrigin=row
+        Sources.remember(self)
         self.statusMsg=tr("UI_CML_Draft_Suggested")
         if self.formScrollPanel then self.formScrollPanel:setYScroll(0) end
+    end
+
+    function ModLabelDraftWindow:refreshPin()
+        local list=self.labelList
+        local item=list.items[list.selected]
+        local row=item and item.item
+        local active=row and row.key and Visibility.get(row.scope,row.id,row.key)
+        self.pinBtn:setEnable(row~=nil and row.key~=nil)
+        local key=active and "UI_CML_Draft_PinOff" or "UI_CML_Draft_PinOn"
+        self.pinBtn:setTitle(fitListLine(UIFont.Small,tr(key),self.pinBtn.width-16))
+        self.pinSelection=list.selected
+    end
+
+    function ModLabelDraftWindow:togglePin()
+        if self.removal or not self.browsing or self.templatePage then return end
+        local list=self.labelList
+        local item=list.items[list.selected]
+        local row=item and item.item
+        if not row or not row.key or not row.scope then return end
+        local enabled=not Visibility.get(row.scope,row.id,row.key)
+        if not Visibility.set(row.scope,row.id,row.key,enabled) then
+            self.title=tr("UI_CML_Draft_PinError")
+            return
+        end
+        local ok=Engine.sync(self.mapUI)
+        local scroll=list.getYScroll and list:getYScroll()
+        self:showList(row.scope,true)
+        for i,it in ipairs(list.items) do
+            if it.item.id==row.id and it.item.key==row.key then list.selected=i;break end
+        end
+        if scroll and list.setYScroll then list:setYScroll(scroll) end
+        self:refreshPin()
+        Sources.refresh(self)
+        if not ok then self.title=tr("UI_CML_Draft_SyncFailed")
+        elseif enabled then
+            local site=row.scope=="vanilla" and Engine.vanillaSites[row.id]
+            local layer=site and site.layerID or Registry.buildLabelProps(row.rawLabel).layerID
+            for _,d in ipairs(Engine.getRenderDiagnostics()) do
+                if d.code=="ALWAYS_VISIBLE_UNAVAILABLE" and d.uid==layer then
+                    self.title=tr("UI_CML_AStyle_Unavailable")
+                end
+            end
+        end
     end
 
     function ModLabelDraftWindow:showList(scope,keepFilter)
@@ -1516,7 +1592,21 @@ local function buildDraftWindowClass()
         for _, box in ipairs(self.textBoxes) do if box.unfocus then box:unfocus() end end
         self:setPage(true)
         self.listScope=scope
-        self.title = tr("UI_CML_Draft_List") .. "  /  " .. tr("UI_CML_Draft_ListHelp")
+        local labels=scope=="mod" or scope=="extra" or scope=="vanilla"
+        if self.sourceCombo then self.sourceCombo:setVisible(scope=="mod") end
+        self.pinBtn:setVisible(labels)
+        local offset=labels and self.pinBtn.height+8 or 0
+        self.labelList:setY(self.listTop+offset)
+        if self.labelList.setHeight then self.labelList:setHeight(self.listHeight-offset)
+        else self.labelList.height=self.listHeight-offset end
+        if self.preferencesOnly then
+            self.title=tr("UI_CML_Draft_PinTitle")
+            self.editBtn:setVisible(false)
+            self.removeBtn:setVisible(false)
+            self.backBtn:setTitle(tr("UI_CML_Draft_Btn_Close"))
+        else
+            self.title = tr("UI_CML_Draft_List") .. "  /  " .. tr("UI_CML_Draft_ListHelp")
+        end
         for k, tab in pairs(self.tabs) do tab:setEnable(k ~= scope or k=="unknown") end
         local list = self.labelList
         list:clear()
@@ -1540,6 +1630,7 @@ local function buildDraftWindowClass()
         end
         self.editBtn:setTitle(fitListLine(font,tr("UI_CML_Draft_Edit"),self.listButtonWidth-16))
         local rows = DebugTool.listMapLabels(scope, self.initX, self.initY)
+        if scope=="mod" then rows=Sources.filter(self,rows) end
         for _, row in ipairs(rows) do
             local name = Registry.singleLine(row.textCn)
             local en = Registry.singleLine(row.textEn)
@@ -1547,7 +1638,10 @@ local function buildDraftWindowClass()
                 name = name ~= "" and (name .. "  /  " .. en) or en
             end
             if name == "" then name = row.key end
-            local detail = "(" .. row.x .. ", " .. row.y .. ")    " .. row.type .. "  x" ..
+            if Visibility.get(row.scope,row.id,row.key) then
+                name=tr("UI_CML_Draft_AlwaysTag").." "..name
+            end
+            local detail = "(" .. row.x .. ", " .. row.y .. ")    " .. Templates.name(row.type) .. "  x" ..
                 formatNumberCompact(row.scale) .. "    " .. Registry.singleLine(row.source)
             local caption = fitListLine(font, name, width)
             row.detail = fitListLine(font, detail, width)
@@ -1561,6 +1655,7 @@ local function buildDraftWindowClass()
         self.removeBtn:setEnable(#rows > 0)
         self.removeBtn:setTitle(tr(scope=="vanilla" and "UI_CML_Draft_Revert" or "UI_CML_Draft_Remove"))
         list.selected = 1
+        self:refreshPin()
     end
 
     function ModLabelDraftWindow:reviewRemoval()
@@ -1577,6 +1672,8 @@ local function buildDraftWindowClass()
         local plan=Removal.plan(row,DebugTool.escapeJsonString,readLabelName)
         if not plan then self.title=tr("UI_CML_Remove_Stale"); return end
         self.removal=plan
+        self.pinBtn:setVisible(false)
+        if self.sourceCombo then self.sourceCombo:setVisible(false) end
         self.title=tr(native and "UI_CML_Remove_Native" or "UI_CML_Remove_Review")
         self.jumpBtn:setVisible(false)
         self.editBtn:setVisible(false)
@@ -1621,6 +1718,7 @@ local function buildDraftWindowClass()
                 self:writeBox(self.textEnBox,"")
             end
         end
+        Sources.refresh(self)
         self:showList(row.scope)
         self.title=why:sub(1,7)=="UI_CML_" and tr(why) or tostring(why)
     end
@@ -1660,6 +1758,13 @@ local function buildDraftWindowClass()
         local btnH = math.max(28, fontH + 10)
         local innerW = self.width - pad * 2
 
+        if self.preferencesOnly then
+            self:createLabelList(pad,self:titleBarHeight()+8,innerW,btnH,fontH)
+            self.formWidgets={}
+            self:showList("mod")
+            return
+        end
+
         -- I5: Flow-wrap bottom buttons & reserve a fixed non-overlapping footer (status + buttons)
         local saveW = math.max(130, math.ceil(measureCoreTextW(fontS, tr("UI_CML_Draft_Btn_SavePreview"))) + 22)
         local copyW = math.max(110, math.ceil(measureCoreTextW(fontS, tr("UI_CML_Draft_Btn_CopyEntry"))) + 22)
@@ -1676,7 +1781,7 @@ local function buildDraftWindowClass()
         local footerTopY = btnTopY - statusH - 10
         local formTopY = self:titleBarHeight() + 8
         local formViewH = math.max(96, footerTopY - formTopY - 4)
-        local estFormContentH = 6 + 9 * rowGap + 8
+        local estFormContentH = 6 + #FIELD_DEFS * rowGap + 8
         local scrollReserveW = (estFormContentH > formViewH) and 16 or 0
 
         self.layoutPad = pad
@@ -1768,6 +1873,14 @@ local function buildDraftWindowClass()
         end
         y = y + rowGap
 
+        if self.modCombo then
+            self.rowY.sourceLabel=y
+            self.labelCombo=ISComboBox:new(fieldX,y,fieldW,rowH,self,Sources.choose)
+            self.labelCombo:initialise()
+            formParent:addChild(self.labelCombo)
+            Sources.refresh(self)
+            y=y+rowGap
+        end
         self.rowY.logicalId = y
         self.logicalIdBox = self:attachBox(formParent, fieldX, y, fieldW, rowH, "new_map_mod")
         y = y + rowGap
@@ -1784,17 +1897,40 @@ local function buildDraftWindowClass()
         self.keyBox = self:attachBox(formParent, fieldX, y, fieldW, rowH, "MapLabel_NewLocation")
         y = y + rowGap
 
-        -- Template button + Scale input
         self.rowY.typeScale = y
-        local tplW = math.max(100, math.floor(fieldW * 0.48))
-        local scaleX = fieldX + tplW + 8
-        local scaleW = math.max(70, fieldW - tplW - 8)
-        self.tplBtn = ISButton:new(fieldX, y, tplW, rowH, DebugTool.TEMPLATE_ORDER[self.tplIdx], self, self.onCycleTemplate)
-        self.tplBtn:initialise()
-        formParent:addChild(self.tplBtn)
+        local guide=tr("UI_CML_Template_Guide")
+        local helpW=math.ceil(measureCoreTextW(fontS,guide))+24
+        local minTplW=100
+        for _,id in ipairs(Templates.order) do
+            minTplW=math.max(minTplW,math.ceil(measureCoreTextW(fontS,Templates.name(id)))+36)
+        end
+        local wrapGuide=fieldW<minTplW+helpW+92
+        local remaining=fieldW-(wrapGuide and 8 or helpW+16)
+        local scaleW=math.max(76,math.min(remaining-minTplW,math.floor(remaining*0.29)))
+        local tplW=remaining-scaleW
+        local scaleX=fieldX+tplW+8
+        if ISComboBox and type(ISComboBox.new)=="function" then
+            local combo=ISComboBox:new(fieldX,y,tplW,rowH,self,function(win,box)
+                win:chooseTemplate(box.selected)
+            end)
+            combo:initialise()
+            for _,id in ipairs(Templates.order) do combo:addOption(Templates.name(id)) end
+            combo:setSelected(1)
+            self.tplCombo=combo
+            formParent:addChild(combo)
+        else
+            self.tplBtn=ISButton:new(fieldX,y,tplW,rowH,Templates.name("Town"),self,self.onCycleTemplate)
+            self.tplBtn:initialise()
+            formParent:addChild(self.tplBtn)
+        end
+        local guideX=wrapGuide and fieldX or scaleX+scaleW+8
+        local guideY=wrapGuide and y+rowGap or y
+        self.guideBtn=ISButton:new(guideX,guideY,wrapGuide and fieldW or helpW,rowH,guide,self,Templates.open)
+        self.guideBtn:initialise()
+        formParent:addChild(self.guideBtn)
         local defTpl = Registry.resolveTemplate(DebugTool.TEMPLATE_ORDER[self.tplIdx])
         self.scaleBox = self:attachBox(formParent, scaleX, y, scaleW, rowH, formatNumberCompact(defTpl and defTpl.scale or 3.5))
-        y = y + rowGap
+        y = y + (wrapGuide and 2 or 1)*rowGap
 
         self.rowY.textCn = y
         self.textCnBox = self:attachBox(formParent, fieldX, y, fieldW, rowH, "")
@@ -1849,7 +1985,9 @@ local function buildDraftWindowClass()
 
         if self.formScrollPanel and ISScrollingListBox then
             self:createLabelList(pad, formTopY, innerW, btnH, fontH)
+            Templates.attach(self,pad,formTopY,innerW,btnH)
         else
+            self.guideBtn:setEnable(false)
             self.listBtn:setEnable(false)
         end
         if self.selectedCandIdx then
@@ -1864,7 +2002,11 @@ local function buildDraftWindowClass()
     function ModLabelDraftWindow:onModComboChanged(combo)
         if not combo or #self.candidates == 0 then return end
         local idx = (type(combo.getSelected) == "function" and combo:getSelected()) or combo.selected or 1
-        if idx >= 1 and idx <= #self.candidates then
+        if idx >= 1 and idx <= #self.candidates and idx~=self.selectedCandIdx then
+            if not Sources.maySwitch(self,"mod:"..idx) then
+                combo:setSelected(self.selectedCandIdx or 0)
+                return
+            end
             self:applyCandidate(idx)
         end
     end
@@ -1879,16 +2021,43 @@ local function buildDraftWindowClass()
         end
     end
 
+    function ModLabelDraftWindow:setTemplate(id)
+        self.tplIdx=nil
+        self.templateId=id
+        for i,name in ipairs(Templates.order) do
+            if name==id then self.tplIdx=i end
+        end
+        if self.tplCombo then
+            self.tplCombo.noSelectionText=Templates.name(id)
+            self.tplCombo:setSelected(self.tplIdx or 0)
+        else
+            self.tplBtn:setTitle(Templates.name(id))
+        end
+    end
+
+    function ModLabelDraftWindow:chooseTemplate(idx)
+        local id=Templates.order[idx]
+        if not id or self.tplIdx==idx or (self.boundRow and self.boundRow.scope=="vanilla") then return end
+        local t=Registry.resolveTemplate(id)
+        if not t then return end
+        local p=self.stylePatch or {}
+        local raw=self.boundRow and self.boundRow.rawLabel or {}
+        local lo,hi=p.minZoom or raw.minZoom,p.maxZoom or raw.maxZoom
+        self:setTemplate(id)
+        self:writeBox(self.scaleBox,formatNumberCompact(t.scale))
+        if lo or hi then
+            lo,hi=lo or t.minZoom,hi or t.maxZoom
+            if not Templates.valid(id,lo,hi) then
+                lo,hi=Templates.bounds(id)
+                self.statusMsg,self.statusIsError=tr("UI_CML_Template_Reset"),false
+            end
+            p.minZoom,p.maxZoom=lo,hi
+            self.stylePatch=p
+        end
+    end
+
     function ModLabelDraftWindow:onCycleTemplate()
-        self.tplIdx = (self.tplIdx % #DebugTool.TEMPLATE_ORDER) + 1
-        local tName = DebugTool.TEMPLATE_ORDER[self.tplIdx]
-        if self.tplBtn and self.tplBtn.setTitle then
-            self.tplBtn:setTitle(tName)
-        end
-        local tpl = Registry.resolveTemplate(tName)
-        if tpl and tpl.scale then
-            self:writeBox(self.scaleBox, formatNumberCompact(tpl.scale))
-        end
+        self:chooseTemplate((self.tplIdx or 0)%#Templates.order+1)
     end
 
     function ModLabelDraftWindow:collectDraftTable()
@@ -1900,9 +2069,10 @@ local function buildDraftWindowClass()
             modId = self:readBox(self.modIdBox),
             workshopId = self:readBox(self.workshopIdBox),
             key = self:readBox(self.keyBox),
-            type = DebugTool.TEMPLATE_ORDER[self.tplIdx] or "Town",
+            type = self.templateId or DebugTool.TEMPLATE_ORDER[self.tplIdx] or "Town",
             scale = self:readBox(self.scaleBox),
             style = self.stylePatch,
+            boundLabel = self.boundRow and self.boundRow.rawLabel,
             textCn = self:readBox(self.textCnBox),
             textEn = self:readBox(self.textEnBox),
             modNameEn = (cand and cand.name) or self:readBox(self.textEnBox),
@@ -1937,7 +2107,26 @@ local function buildDraftWindowClass()
 
     function ModLabelDraftWindow:onSaveDraft()
         if not self:checkMapOrigin() then return end
-        local ok, err, rec, synced = DebugTool.saveModLabelDraft(self:collectDraftTable(), self.mapUI)
+        local draft=self:collectDraftTable()
+        local check=DebugTool.validateDraftInput(draft)
+        local previous=self.confirmOutside
+        self.confirmOutside=nil
+        if check then
+            local issue,revision=Sources.check(self,check)
+            if issue=="WrongId" then
+                self.statusMsg,self.statusIsError=tr("UI_CML_Draft_WrongId"),true
+                return
+            elseif issue=="WrongMap" then
+                local token=revision.."|"..encodeDraftSingleLine(check)
+                if previous~=token then
+                    self.confirmOutside=token
+                    local xy="("..check.label.x..", "..check.label.y..")"
+                    self.statusMsg,self.statusIsError=tr("UI_CML_Draft_WrongMap",xy),true
+                    return
+                end
+            end
+        end
+        local ok, err, rec, synced = DebugTool.saveModLabelDraft(draft, self.mapUI)
         if ok then
             if not self.boundRow and rec.scope == "mod" then
                 self:setBinding({ scope = "mod", id = rec.id, key = rec.label.key })
@@ -1951,6 +2140,8 @@ local function buildDraftWindowClass()
             for _,row in ipairs(DebugTool.listMapLabels(rec.scope,rec.label.x,rec.label.y,rec.id)) do
                 if row.id==rec.id and row.key==rec.label.key then self.boundRow=row; self.stylePatch={}; break end
             end
+            Sources.refresh(self)
+            Sources.remember(self)
             local switch = rec.scope == "vanilla" and "enableVanillaRewrite"
                 or (rec.scope == "extra" and "enableVanillaExtra" or "enableModLabels")
             local hidden = not Options.get("masterSwitch") or not Options.get(switch)
@@ -1979,6 +2170,11 @@ local function buildDraftWindowClass()
                 if rec.label[k]==nil then rec.label[k]=raw[k] end
             end
         end
+        local lo,hi=Templates.bounds(rec.label.type)
+        if not Templates.valid(rec.label.type,rec.label.minZoom or lo,rec.label.maxZoom or hi) then
+            self.statusMsg,self.statusIsError=tr("UI_CML_AStyle_Outside"),true
+            return
+        end
         copyToClipboard(DebugTool.formatModEntryJson(rec))
         self.statusMsg = tr("UI_CML_Draft_CopiedOk")
         self.statusIsError = false
@@ -2002,6 +2198,9 @@ local function buildDraftWindowClass()
             end
         end
 
+        if self.browsing and not self.templatePage and not self.removal and self.pinBtn:isVisible()
+            and self.pinSelection~=self.labelList.selected then self:refreshPin() end
+        if self.templatePage and not self.isCollapsed then Templates.draw(self,fontS,fontH,fitListLine,measureCoreTextW) end
         if self.browsing or self.isCollapsed then return end
         if self.dividerY and self.drawRect then
             self:drawRect(pad, self.dividerY, self.width - pad * 2, 1, 0.45, 0.55, 0.62, 0.72)
@@ -2040,7 +2239,7 @@ function DebugTool.openCoverage(ui,x,y)
     return Coverage.open(ui,x,y,fitListLine)
 end
 
-function DebugTool.openModLabelWorkbench(mapUI, worldX, worldY)
+function DebugTool.openModLabelWorkbench(mapUI, worldX, worldY, preferencesOnly)
     local targetMap = mapUI or ISWorldMap_instance
     if targetMap and targetMap._cmlCoverage then targetMap._cmlCoverage:close() end
     if targetMap and targetMap._cmlDraftWindow then
@@ -2055,10 +2254,12 @@ function DebugTool.openModLabelWorkbench(mapUI, worldX, worldY)
     local sw = (getCore and getCore():getScreenWidth()) or (targetMap and targetMap.width) or 1280
     local sh = (getCore and getCore():getScreenHeight()) or (targetMap and targetMap.height) or 720
     local w = math.min(sw - 40, math.max(580, fontH * 32))
-    local h = math.min(sh - 40, math.max(410, math.max(24, fontH + 8) + 9 * rowGap + fontH * 2 + 86))
+    local h = math.min(sh - 40, math.max(410, math.max(24, fontH + 8) + 10 * rowGap + fontH * 2 + 86))
     local x = math.max(16, math.floor((sw - w) / 2))
     local y = math.max(16, math.floor((sh - h) / 2))
+    if preferencesOnly and not ISScrollingListBox then return nil end
     local win = Cls:new(x, y, w, h, targetMap, worldX, worldY)
+    win.preferencesOnly=preferencesOnly==true
     win:initialise()
     win:addToUIManager()
     if win.setAlwaysOnTop then win:setAlwaysOnTop(true) end

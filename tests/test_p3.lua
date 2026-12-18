@@ -745,6 +745,12 @@ runTest("4. P3b gestures: Space pan lock, isometric draw, Pen right-click blocks
         assertEq(y,9450,"middle pan Y")
     end
     local session = wm._cmlSelectionSession
+    session.statusMsg=string.rep("selection",30)
+    session.toolbar:render()
+    assertTrue(#session.toolbar.hintLayout.lines>1)
+    assertEq(table.concat(session.toolbar.hintLayout.lines),session.statusMsg)
+    session.statusMsg=nil
+    session.toolbar:render()
     held, wm._mx, wm._my = true, 260, 360
     wm:render()
     wm._mx,wm._my = 280,355
@@ -1471,7 +1477,9 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         -- Switch target to Update Existing Pack -> auto-selects multi_town_guide & merge_pack & bumps version to 1.2.4!
         -- New destination: choose a read-only source without populating target fields.
         local originalId = modal:readBoxText(modal.packIdBox)
+        modal:writeBoxText(modal.authorBox,"Me")
         modal:onCycleSourceMode()
+        assertEq(modal:readBoxText(modal.authorBox),"Mapper","source credit suggested")
         assertEq(modal.sourceMode, "merge_pack")
         assertEq(modal.scan.replacedCount, 1)
         assertEq(modal.scan.addedCount, 1)
@@ -1484,6 +1492,7 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         modal:writeBoxText(modal.packIdBox, "slice_guide")
         local slice = assert(PackExporter.buildPackDto(modal.scan.items, modal:collectMeta()))
         assertEq(#slice.regions, 1)
+        assertEq(slice.author,"Mapper")
         assertEq(slice.requiredIconMods[1].workshopId, "2701170568")
         modal:onCycleTargetRegion()
         local oldSession = modal.session
@@ -1504,6 +1513,7 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         modal.fullMapMode = true
         modal.session = oldSession
         modal:onCycleSourceMode()
+        assertEq(modal:readBoxText(modal.authorBox),"Me","restore player credit")
         modal:writeBoxText(modal.packIdBox, originalId)
         modal:onToggleTargetMode()
         assertEq(modal.targetMode, "update", "switched to update existing pack")
@@ -1996,7 +2006,7 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
             {
                 id = "r1",
                 name = { en = "Region 1", cn = "Region 1" },
-                scope = { type = "vanilla", modIds = Json.array(), center = { x = 10680, y = 9850 } },
+                scope = { type = "global", modIds = Json.array(), center = { x = 10680, y = 9850 } },
                 symbols = {
                     { id = "t1", kind = "text", text = "Gas Station", x = 10680, y = 9850, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
                     { id = "t2", kind = "text", text = "Old Clinic", x = 10720, y = 9880, layerID = "text-note", scale = 1.0, r = 0, g = 0, b = 0, a = 1 },
@@ -2043,6 +2053,13 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     do
         local banner = wm._cmlEditBanner
         assertTrue(banner and not banner.inUIManager, "HUD is not a floating top-level window")
+        local oldH=banner.height
+        banner.statusMsg=string.rep("abcdefgh",36)
+        banner:render()
+        assertTrue(banner.height>oldH)
+        assertEq(table.concat(banner.statusLayout.lines),banner.statusMsg)
+        banner.statusMsg=nil
+        banner.lastDiff=nil
         local function childCount()
             local n = 0
             for _, child in ipairs(wm.children) do if child == banner then n = n + 1 end end
@@ -2161,6 +2178,7 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     local savedPack = assert(Json.decode(memFiles["edit_pack.json"]))
     assertEq(savedPack.version, "1.0.1", "Patch version bumped to 1.0.1")
     assertEq(#savedPack.regions, 2, "Both regions preserved")
+    assertEq(savedPack.regions[1].scope.type,"global","editing lock retains global scope after restart")
     assertEq(savedPack.regions[2].symbols[1].text, "WP Preserve Me", "Unmodified r2 preserved")
     assertEq(savedPack.regions[2].symbols[1].x, 11905.25, "Unmodified r2 exact float preserved")
 
@@ -3586,10 +3604,60 @@ runTest("19. Local coverage preview, priority, native isolation and session clea
     ui:onMouseDown(520,310)
     ui:onMouseDown(450,310)
     assertFalse(SelectionTool.applyAreas(ui),"open pen cannot be applied")
+    tb.priorityBtn.onclick(tb)
+    assertEq(s.area.priority,"keep","cannot change priority in an open stroke")
     assertTrue(SelectionTool.finalizePenPolygon(ui))
     assertEq(#s.ops,2)
     assertEq(s.area.preview.hide,1)
     assertEq(s.area.preview.show,1,"keep wins even when hide drawn last")
+    ui._mx,ui._my=480,260
+    ui:render()
+    assertEq(s.area.preview.cursor,"keep")
+    assertEq(mi.areaSample(s.area.preview.rule,10501,10070),nil,"clip to the edited map")
+    assertEq(mi.areaSample(s.area.preview.rule,10470,10045),"keep","inclusive shared boundary")
+    tb.priorityBtn.onclick(tb)
+    assertEq(s.area.priority,"last")
+    assertEq(s.area.preview.show,0,"last hide keeps the currently hidden point hidden")
+    assertEq(s.area.preview.hide,1,"the lot gap still changes")
+    assertEq(mi.areaSample(s.area.preview.rule,10470,10045),"hide")
+    assertFalse(mi.decision(10480,10060,mi.GLOBAL_SCOPE,s.area.preview.rule))
+    assertFalse(mi.decision(10480,10060,{"Upper"},s.area.preview.rule))
+    assertFalse(mi.hidden(10497,10070,nil),"preview never publishes a draft")
+    for i=1,20 do ui:render() end
+    local g=s.area.preview.grid
+    assertEq(s.area.preview.cursor,"hide")
+    assertTrue(#g.dots>0)
+    for _,d in ipairs(g.dots) do
+        assertFalse(d.keep,"later polygon covers every green point")
+        assertTrue(d.x<500,"no tint across grid boundary")
+    end
+    local visited=g.cursor
+    ui:render()
+    assertEq(g.cursor,visited,"finished grid cached")
+    local prior=ui.mapAPI.uiToWorldX
+    ui.mapAPI.uiToWorldX=function(_,x,y) return x+10050 end
+    ui:render()
+    assertEq(s.area.preview.cursor,"auto")
+    assertTrue(s.area.preview.grid~=g and #s.area.preview.grid.dots==0,"pan drops stale dots")
+    ui.mapAPI.uiToWorldX=prior
+    tb.rectBtn.onclick(tb)
+    tb.keepBtn.onclick(tb)
+    rect(472,248,485,274)
+    assertEq(s.area.preview.show,1,"newer green wins within a newer red")
+    assertEq(mi.areaSample(s.area.preview.rule,10471,10060),"hide")
+    assertEq(mi.areaSample(s.area.preview.rule,10480,10060),"keep")
+    assertTrue(SelectionTool.undo(ui))
+    assertEq(s.area.priority,"last")
+    assertEq(s.area.preview.show,0)
+    tb.clearBtn.onclick(tb)
+    assertEq(s.area.priority,"keep")
+    assertTrue(SelectionTool.undo(ui))
+    assertEq(s.area.priority,"last")
+    assertEq(#s.ops,2)
+    assertTrue(SelectionTool.undo(ui),"undo priority first")
+    assertEq(s.area.priority,"keep")
+    assertEq(#s.ops,2)
+    assertEq(s.area.preview.show,1)
     ui:render()
     assertTrue(SelectionTool.applyAreas(ui))
     assertEq(ui._cmlSelectionSession,previous,"original export session restored")
@@ -3751,6 +3819,64 @@ runTest("20. Per-world coverage persistence, isolation and recovery",function()
     assertTrue(Areas.apply(draft,true))
     assertEq(files[bak],first)
     local both=files[path]
+    assertEq(Json.decode(both).version,1,"legacy policy stays in legacy format")
+    s=edit()
+    assertEq(s.area.priority,"keep")
+    s.toolbar.hideBtn.onclick(s.toolbar)
+    ui:onMouseDown(475,250)
+    ui._mx,ui._my=485,270
+    ui:onMouseMove(10,20)
+    ui:onMouseUp(485,270)
+    assertEq(#s.ops,2)
+    s.toolbar.priorityBtn.onclick(s.toolbar)
+    assertTrue(SelectionTool.applyAreas(ui,true))
+    assertEq(files[bak],both)
+    local ordered=files[path]
+    local doc=Json.decode(ordered)
+    assertEq(doc.version,2)
+    assertEq(doc.maps[1].priority,"keep")
+    assertEq(doc.maps[2].priority,"last")
+    Engine.resetSession()
+    Areas.sync(false)
+    assertEq(mi.describePoint(10480,10060).areaPriority,"last")
+    assertTrue(mi.hidden(10480,10060,nil),"newer hide survives restart")
+    assertFalse(mi.hidden(10471,10060,nil),"outer keep survives restart")
+    assertFalse(mi.hidden(10550,12380,nil),"other directory unchanged")
+    s=edit()
+    assertEq(s.area.priority,"last")
+    s.toolbar.priorityBtn.onclick(s.toolbar)
+    assertTrue(SelectionTool.applyAreas(ui))
+    assertFalse(mi.hidden(10480,10060,nil),"temporary keep wins")
+    assertEq(files[path],ordered)
+    s=edit()
+    assertEq(s.area.priority,"keep")
+    s.toolbar.priorityBtn.onclick(s.toolbar)
+    SelectionTool.stop(ui)
+    assertFalse(mi.hidden(10480,10060,nil),"cancel does not change applied policy")
+    Engine.resetSession()
+    Areas.sync(false)
+    assertTrue(mi.hidden(10480,10060,nil))
+    for _,bad in ipairs({"unknown",false,0,Json.null}) do
+        doc.maps[2].priority=bad
+        files[path]=Json.encode(doc)
+        assertEq(Store.load(ctx).error,"AreaInvalid")
+    end
+    doc.maps[2].priority=nil
+    files[path]=Json.encode(doc)
+    assertEq(Store.load(ctx).error,"AreaInvalid","missing explicit v2 priority")
+    doc.version=1
+    files[path]=Json.encode(doc)
+    assertEq(Store.load(ctx).error,"AreaInvalid","v1 must not contain priority")
+    files[path]=ordered
+    s=edit()
+    s.toolbar.priorityBtn.onclick(s.toolbar)
+    assertTrue(SelectionTool.undo(ui))
+    assertTrue(SelectionTool.undo(ui))
+    assertEq(#s.ops,1)
+    s.toolbar.priorityBtn.onclick(s.toolbar)
+    assertTrue(SelectionTool.applyAreas(ui,true))
+    assertEq(files[path],both,"last ordered map converted back to legacy")
+    assertEq(files[bak],ordered)
     Engine.resetSession()
     Areas.sync(false)
     assertEq(mi.describePoint(10480,10060).areaSource,"AreaSaved")
@@ -3967,6 +4093,15 @@ runTest("21. Whole-map diagnostics: inventory, ownership, zoom, dependencies and
         end
         error("missing diagnostic action "..field)
     end
+    for _,category in ipairs({"Stacks","Duplicates"}) do
+        click("group",category)
+        local target=r[category][1].anchor
+        assertTrue(target~=nil)
+        click("anchor",target)
+        assertEq(centered.x,target.x)
+        assertEq(centered.y,target.y)
+        click("home",true)
+    end
     click("group","Bounds")
     assertTrue(#win.rows<=42)
     win.list.smoothScrollY,win.list.smoothScrollTargetY=-1200,-1450
@@ -4066,6 +4201,32 @@ runTest("22. Style editor: precise patches, preview ownership, gestures and save
         return w
     end
     local w=open()
+    do
+        local oldMouse,oldCenter=isMouseButtonDown,mapAPI.centerOn
+        local held,moved=true,0
+        isMouseButtonDown=function(i) return held and i==2 end
+        mapAPI.centerOn=function() moved=moved+1 end
+        w.arm="Box"
+        ui._mx,ui._my=800,200
+        ui:render()
+        assertEq(w.middlePan,nil,"right edge excluded")
+        held=false
+        ui:render()
+        held=true
+        ui._mx,ui._my=700,200
+        ui:render()
+        ui._mx=720
+        ui:render()
+        ui:onMouseDown(720,200)
+        assertEq(w.drag,nil)
+        assertEq(moved,1,"style middle pan")
+        assertEq(w.arm,"Box")
+        held=false
+        ui:render()
+        assertEq(w.middlePan,nil)
+        w.arm=nil
+        isMouseButtonDown,mapAPI.centerOn=oldMouse,oldCenter
+    end
     local m=w.model
     local file=m.row.entry.sourceId
     local initial=memFiles[file]
@@ -4359,6 +4520,10 @@ runTest("23. Manage file packs, review map deltas, transfer, dedupe, replace and
     w:action("tab","duplicates")
     w:render()
     assertEq(#w.pairs,1)
+    local beforeJumps=jumps
+    w:action("locate",w.pairs[1].a)
+    w:action("locate",w.pairs[1].b)
+    assertEq(jumps,beforeJumps+2)
     w:action("both")
     assertEq(#w.pairs,0)
     w:close()
@@ -4697,6 +4862,786 @@ runTest("25. Dense preview bounded, export independent, read failures block writ
     ISWorldMap_instance=old
 end)
 
+local function installAuthorCombo()
+    ISComboBox=makeWidgetBase("ISComboBox")
+    local new=ISComboBox.new
+    function ISComboBox:new(x,y,w,h,target,callback)
+        local box=new(self,x,y,w,h)
+        box.options,box.target,box.onChange={},target,callback
+        return box
+    end
+    function ISComboBox:addOption(t) self.options[#self.options+1]=t end
+    function ISComboBox:setSelected(i) self.selected=i end
+    function ISComboBox:setEnabled(b) self.enabled=b end
+    function ISComboBox:hidePopup() self.hidden=true end
+end
+
+runTest("26. Template guide, native combo and current map label limits",function()
+    Engine.resetSession()
+    local oldCombo,oldMap,oldMods=ISComboBox,ISWorldMap_instance,mockActiveMods
+    local wm=makeMockWorldMap()
+    ISWorldMap_instance=wm
+    mockActiveMods={"Atlanta"}
+    mapSymbols={}
+    installAuthorCombo()
+    local oldCore,oldManager,oldText=getCore,getTextManager,getText
+    getCore=function() return {getScreenWidth=function() return 800 end,getScreenHeight=function() return 600 end} end
+    getTextManager=function() return {getFontHeight=function() return 28 end,
+        MeasureStringX=function(_,font,s) return #s*14 end} end
+    getText=function(k)
+        if k=="UI_CML_Template_Guide" then return "Template guide" end
+        if k=="UI_CML_Template_Street" then return "Street" end
+        if k=="UI_CML_Template_POI" then return "Landmark" end
+        if k=="UI_CML_Template_Building" then return "Building" end
+        if k=="UI_CML_Template_Town" then return "Town" end
+        return k:match("([^_]+)$")
+    end
+    local win=DebugTool.openModLabelWorkbench(wm,11556,12987)
+    local combo=win.tplCombo
+    assertTrue(combo.x+combo.width<=win.scaleBox.x)
+    assertTrue(win.guideBtn.y+win.guideBtn.height<=win.textCnBox.y)
+    assertTrue(win.guideBtn.y>=combo.y+combo.height or win.guideBtn.x>=win.scaleBox.x+win.scaleBox.width)
+    assertEq(combo.options[2],"Landmark")
+    assertEq(#combo.options,8)
+    local T=require("CML_AuthorTemplates")
+    local before=win:collectDraftTable()
+    T.open(win)
+    local zoom=mapAPI.getZoomF
+    mapAPI.getZoomF=function() return 15.5 end
+    local chart=win.guideChart
+    win:render()
+    local g=win.guideLayout
+    assertTrue(g.row>=28 and g.x1>g.x0 and g.finish+64<=win.guideUse.y)
+    for i,id in ipairs({1,6,2,3,7,8,4,5,0}) do
+        chart:onMouseDown(25,g.start+(i-0.5)*g.row)
+        win:render()
+        assertEq(win.templatePage,id)
+        assertEq(win.guideUse.enabled,id~=0)
+        assertEq(win:collectDraftTable().type,before.type)
+    end
+    win.guideUse.onclick(win)
+    assertEq(win.templatePage,0,"reference cannot be applied")
+    mapAPI.getZoomF=zoom
+    win:handleEscape()
+    assertEq(win.templatePage,nil)
+    assertEq(win:collectDraftTable().type,before.type)
+    assertEq(win:collectDraftTable().scale,before.scale)
+    combo.expanded=true
+    combo.popup={parentCombo=combo}
+    win:handleEscape()
+    assertTrue(combo.hidden)
+    win.stylePatch={minZoom=7,maxZoom=12,rotation=27}
+    combo.selected=2
+    combo.onChange(win,combo)
+    assertEq(win:collectDraftTable().type,"POI")
+    assertEq(win.stylePatch.minZoom,13.5)
+    assertEq(win.stylePatch.maxZoom,16.5)
+    assertEq(win.stylePatch.rotation,27)
+    assertEq(tonumber(win:collectDraftTable().scale),0.6)
+    win:chooseTemplate(3)
+    assertEq(win.stylePatch.maxZoom,16.5)
+    T.open(win)
+    win:render()
+    chart:onMouseDown(40,g.start+1.5*g.row)
+    win.guideUse.onclick(win)
+    assertEq(win.templateId,"Forest")
+    assertFalse(chart.visible)
+    win:close()
+    getCore,getTextManager,getText=oldCore,oldManager,oldText
+    ISComboBox,ISWorldMap_instance,mockActiveMods=oldCombo,oldMap,oldMods
+end)
+
+runTest("27. Isolated no-fade sample, actual range, pan, cleanup and fallback",function()
+    Engine.resetSession()
+    local oldMap,oldMods=ISWorldMap_instance,mockActiveMods
+    local wm=makeMockWorldMap()
+    ISWorldMap_instance=wm
+    mockActiveMods={"Atlanta"}
+    mapSymbols={}
+    local original={getFont=function() return "Sdf" end,getLineHeight=function() return 48 end,
+        getFillStops=function() return 2 end,getFillAlpha=function(_,i) return i*255 end,
+        getFillRed=function(_,i) return i*40 end,getFillGreen=function() return 2 end,getFillBlue=function() return 3 end}
+    local layers={["text-town"]=original}
+    local style={}
+    function style:getLayerByName(id) return layers[id] end
+    function style:newTextLayer(id)
+        assertFalse(layers[id])
+        local layer={}
+        function layer:setFont(font) self.font=font end
+        function layer:setLineHeight(h) self.h=h end
+        function layer:addFill(z,r,g,b,a) self.stop=z;self.r=r;self.a=a end
+        layers[id]=layer
+        return layer
+    end
+    function style:removeLayerById(id) layers[id]=nil end
+    local oldStyle,oldZoom=mapAPI.getStyleAPI,mapAPI.getZoomF
+    mapAPI.getStyleAPI=function() return style end
+    mapAPI.getZoomF=function() return 15.5 end
+    local win=DebugTool.openModLabelWorkbench(wm,11556,12987)
+    win:onStyle()
+    local w=wm._cmlAuthorStyle
+    local id="cml-author-preview"
+    assertTrue(Engine.sync(wm))
+    local function sample() return mapSymbols[w.live.index+1] end
+    assertEq(sample():getLayerID(),id)
+    assertEq(sample():getMaxZoom(),24)
+    assertEq(w.model:current().maxZoom,13)
+    assertEq(layers[id].a,255)
+    assertEq(layers[id].r,40)
+    assertEq(layers[id].font,"Sdf")
+    assertEq(layers[id].h,48)
+    w:action("Tab","Range")
+    assertTrue(Engine.sync(wm))
+    assertEq(layers[id],nil)
+    assertEq(sample():getLayerID(),"text-town")
+    assertEq(sample():getMaxZoom(),13)
+    w:render()
+    for _,zone in ipairs(w.zones) do assertFalse(zone.action=="UseZoom") end
+    w:action("UseZoom","maxZoom")
+    assertEq(w.model:current().maxZoom,13)
+    local function slide(key,u)
+        w:render()
+        for _,zone in ipairs(w.zones) do
+            if zone.key==key and zone.action=="slide" then
+                w:onMouseDown(zone.x+(zone.w-1)*u,zone.y)
+                w:onMouseUp()
+                return
+            end
+        end
+        error("missing range slider")
+    end
+    slide("minZoom",8/13)
+    slide("maxZoom",12/13)
+    assertEq(w.model:current().minZoom,8)
+    assertEq(w.model:current().maxZoom,12)
+    w:action("Tab","Size")
+    assertTrue(Engine.sync(wm))
+    assertEq(sample():getMaxZoom(),24)
+    w:action("Move")
+    local mouse,cx,cy,center=isMouseButtonDown,mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn
+    local held,moves=true,0
+    isMouseButtonDown=function(i) return held and i==2 end
+    mapAPI.getCenterWorldX=function() return 10000 end
+    mapAPI.getCenterWorldY=function() return 9000 end
+    mapAPI.centerOn=function() moves=moves+1 end
+    wm._mx,wm._my=780,300
+    wm:render()
+    wm._mx=810
+    wm:render()
+    wm:onMouseDown(810,300)
+    wm:onMouseUp(810,300)
+    held=false
+    wm:render()
+    assertEq(moves,1)
+    assertTrue(w.placing)
+    assertEq(w.model:current().x,11556)
+    isMouseButtonDown,mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn=mouse,cx,cy,center
+    w:finish(true)
+    assertEq(layers[id],nil)
+    assertEq(win.stylePatch.minZoom,8)
+    assertEq(win.stylePatch.maxZoom,12)
+    local dto=DebugTool.validateDraftInput(win:collectDraftTable())
+    assertEq(dto.label.maxZoom,12)
+    assertEq(dto.label.layerID,nil)
+    assertFalse(DebugTool.formatModEntryJson(dto):find(id,1,true))
+    layers[id]={foreign=true}
+    win:onStyle()
+    assertTrue(Engine.sync(wm))
+    w=wm._cmlAuthorStyle
+    assertEq(w.constantLayer,nil)
+    assertEq(sample():getLayerID(),"text-town")
+    w:finish(false)
+    assertTrue(layers[id].foreign)
+    assertEq(layers["text-town"],original)
+    layers[id]=nil
+    local raw=win.boundRow.rawLabel
+    local oldMax=raw.maxZoom
+    raw.maxZoom=24
+    win.stylePatch={}
+    win:onSaveDraft()
+    assertTrue(win.statusIsError,"legacy range blocked before write")
+    win:onStyle()
+    w=wm._cmlAuthorStyle
+    assertTrue(Engine.sync(wm))
+    w:action("Tab","Range")
+    w:action("ResetRange")
+    w:finish(true)
+    assertEq(win.stylePatch.maxZoom,13)
+    assertEq(raw.maxZoom,24,"range reset should not edit source")
+    raw.maxZoom=oldMax
+    win:onStyle()
+    assertTrue(Engine.sync(wm))
+    local preview=mapSymbols[wm._cmlAuthorStyle.live.index+1]
+    Engine.resetSession()
+    assertEq(wm._cmlAuthorStyle,nil)
+    assertEq(wm._cmlDraftWindow,nil)
+    assertEq(layers[id],nil)
+    for _,sym in ipairs(mapSymbols) do assertTrue(sym~=preview,"sample leaked at reset") end
+    mapAPI.getStyleAPI,mapAPI.getZoomF=oldStyle,oldZoom
+    ISWorldMap_instance,mockActiveMods=oldMap,oldMods
+end)
+
+runTest("28. Logical source selection, translated diagnostics and outside-map confirmation",function()
+    local R=require("CML_Registry")
+    local mi=require("CML_MapIndex")
+    local oldCombo,oldMap,oldMods=ISComboBox,ISWorldMap_instance,mockActiveMods
+    local oldDirs,oldFolders,oldFiles=getLotDirectories,getMapFoldersForMod,listFilesInModDirectory
+    local oldText=getTextOrNull
+    local a,b="atlanta","atlanta_safe_zone_chinese_survivors_community"
+    local first,second=R.mods[R.modsById[a]],R.mods[R.modsById[b]]
+    assertEq(first.workshopId,second.workshopId)
+    installAuthorCombo()
+    mockActiveMods={first.modIds[1],second.modIds[1]}
+    function getLotDirectories() return {"First","Other","Muldraugh, KY"} end
+    function getMapFoldersForMod(id)
+        if id==first.modIds[1] then return {"First"} end
+        if id==second.modIds[1] then return {"Other"} end
+    end
+    function listFilesInModDirectory(id,path)
+        if path:find("First",1,true) then return {"39_39.lotheader","40_39.lotheader"} end
+        return {"41_39.lotheader"}
+    end
+    getTextOrNull=function(k)
+        if k=="UI_CML_MapName_"..a then return "Translated A" end
+        if k=="UI_CML_MapName_"..b then return "Translated B" end
+        return oldText(k)
+    end
+    Engine.resetSession()
+    local wm=makeMockWorldMap()
+    ISWorldMap_instance=wm
+    mapSymbols={}
+    local raw=nil
+    DebugTool.setDraftStorageBackend({read=function()return raw end,write=function(s)raw=s;return true end})
+    local hot=Engine.buildNames
+    Engine.buildNames={}
+    local r=require("CML_Diagnostics").inspect(mapAPI)
+    Engine.buildNames=hot
+    assertTrue(r.Maps[1].title:find("Translated A / First",1,true)~=nil,r.Maps[1].title)
+    assertTrue(r.Maps[2].title:find("Translated B / Other",1,true)~=nil)
+    local win=DebugTool.openModLabelWorkbench(wm,10025,10025)
+    assertEq(win.boundRow.id,a)
+    local original=win.boundRow.key
+    local function choose(box,i)
+        box.selected=i
+        box.onChange(win,box)
+    end
+    choose(win.labelCombo,#win.labelCombo.options)
+    assertEq(win.boundRow,nil)
+    win:writeBox(win.keyBox,"MapLabel_TestSourceChoice")
+    win:writeBox(win.textEnBox,"New label")
+    win:writeBox(win.xBox,"10600")
+    win:onSaveDraft()
+    assertTrue(win.confirmOutside~=nil,win.statusMsg)
+    assertEq(raw,nil)
+    win:writeBox(win.textEnBox,"Changed")
+    win:onSaveDraft()
+    assertEq(raw,nil,"changed form cancels confirmation")
+    win:onSaveDraft()
+    assertTrue(raw~=nil,win.statusMsg)
+    assertEq(win.boundRow.key,"MapLabel_TestSourceChoice")
+    assertEq(#win.labelKeys,#first.labels+1)
+    local originalIndex
+    for i,k in ipairs(win.labelKeys) do if k==original then originalIndex=i end end
+    win:writeBox(win.textEnBox,"Unsaved")
+    choose(win.labelCombo,originalIndex)
+    assertEq(win.boundRow.key,"MapLabel_TestSourceChoice")
+    choose(win.labelCombo,originalIndex)
+    assertEq(win.boundRow.key,original)
+    win:showList("mod")
+    assertEq(#win.sourceCombo.options,3)
+    assertTrue(win.labelList.y>=win.sourceCombo.y+win.sourceCombo.height)
+    for i=2,3 do
+        local id=win.filterIds[i]
+        choose(win.sourceCombo,i)
+        assertEq(#win.labelList.items,#R.mods[R.modsById[id]].labels)
+        for _,it in ipairs(win.labelList.items) do assertEq(it.item.id,id) end
+    end
+    choose(win.sourceCombo,1)
+    assertEq(#win.labelList.items,#first.labels+1+#second.labels)
+    win:showList("extra")
+    assertFalse(win.sourceCombo.visible)
+    local source=require("CML_AuthorSources")
+    local rec={scope="mod",id=a,modIds=first.modIds,label={x=10025,y=10025}}
+    assertEq(source.check(win,rec),nil)
+    rec.modIds=second.modIds
+    assertEq(source.check(win,rec),"WrongId")
+    win:close()
+    DebugTool.resetDraftStorageBackend()
+    R.previewMod(first)
+    getLotDirectories,getMapFoldersForMod,listFilesInModDirectory=oldDirs,oldFolders,oldFiles
+    getTextOrNull=oldText
+    ISComboBox,ISWorldMap_instance,mockActiveMods=oldCombo,oldMap,oldMods
+    Engine.resetSession()
+end)
+
+runTest("29. Per-player label visibility, no draft, safe storage and native restore",function()
+    local V=require("CML_Visibility")
+    local R=require("CML_Registry")
+    local oldStorage,oldStyle,oldMap,oldMods,oldCombo=getModStorage,mapAPI.getStyleAPI,ISWorldMap_instance,mockActiveMods,ISComboBox
+    local store,files={},{}
+    local truncate,unreadable=false,false
+    function store:exists(path) return files[path]~=nil end
+    function store:reader(path)
+        if unreadable then return nil end
+        local lines={}
+        for line in files[path]:gmatch("[^\n]+") do lines[#lines+1]=line end
+        local i=0
+        return {readLine=function() i=i+1;return lines[i] end,close=function() end}
+    end
+    function store:writer(path)
+        assertTrue(path:find("^always_visible_")~=nil,"only local preferences")
+        return {write=function(_,text) files[path]=truncate and "CML1 2 1" or text end,close=function() end}
+    end
+    getModStorage=function() return store end
+    installAuthorCombo()
+    local original={getFont=function() return "Sdf" end,getLineHeight=function() return 48 end,
+        getFillStops=function() return 1 end,getFillRed=function() return 23 end,
+        getFillGreen=function() return 15 end,getFillBlue=function() return 50 end}
+    local layers={["text-town"]=original,["text-water-nofade"]=original}
+    local style={}
+    function style:getLayerByName(id) return layers[id] end
+    function style:newTextLayer(id)
+        assertFalse(layers[id])
+        layers[id]={setFont=function() end,setLineHeight=function() end,addFill=function() end}
+        return layers[id]
+    end
+    function style:removeLayerById(id) layers[id]=nil end
+    mapAPI.getStyleAPI=function() return style end
+    Engine.resetSession()
+    local wm=makeMockWorldMap()
+    ISWorldMap_instance=wm
+    mockActiveMods={"TestLocalMod"}
+    local a={type="Town",key="MapLabel_LocalOne",x=1200,y=1600,minZoom=8,maxZoom=12}
+    local b={type="Town",key="MapLabel_LocalTwo",x=1300,y=1600}
+    R.previewMod({id="local_test",modIds=mockActiveMods,labels={a,b}})
+    Engine.setDraftTranslation(a.key,"One","One")
+    Engine.setDraftTranslation(b.key,"Two","Two")
+    local function river(user)
+        local sym=makeSym("text",12511,6734,{user=user,layerID="text-water-nofade",untran="MapLabel_SaltRiver",scale=0.666})
+        function sym:setLayerID(id) self._layerID=id end
+        function sym:setPosition(x,y) self._x=x;self._y=y end
+        sym:setMinZoom(4)
+        return sym
+    end
+    local native,note=river(false),river(true)
+    mapSymbols={native,note}
+    local function find(x)
+        for _,sym in ipairs(mapSymbols) do if sym:getWorldX()==x then return sym end end
+        error("missing test label "..x)
+    end
+    assertTrue(Engine.sync(wm))
+    assertEq(find(1200):getMaxZoom(),12)
+    local coverage=DebugTool.openCoverage(wm,1200,1600)
+    coverage.pins.onclick(coverage)
+    local win=wm._cmlDraftWindow
+    assertTrue(win.preferencesOnly and win.browsing)
+    assertFalse(win.editBtn.visible)
+    assertFalse(win.removeBtn.visible)
+    assertEq(win.saveBtn,nil)
+    assertEq(win.tabs.audit,nil)
+    assertEq(win.labelList.items[1].item.key,a.key)
+    win.pinBtn.onclick(win)
+    local id="cml-always-text-town"
+    assertEq(find(1200):getLayerID(),id)
+    assertEq(find(1200):getMinZoom(),0)
+    assertEq(find(1200):getMaxZoom(),24)
+    assertEq(find(1300):getLayerID(),"text-town")
+    assertEq(a.maxZoom,12)
+    assertEq(a.alwaysVisible,nil)
+    local copy=layers[id]
+    assertTrue(copy~=nil)
+    local foreign={otherMod=true}
+    layers[id]=foreign
+    assertTrue(Engine.sync(wm))
+    assertEq(find(1200):getLayerID(),"text-town")
+    assertEq(find(1200):getMaxZoom(),12)
+    assertEq(layers[id],foreign)
+    layers[id]=nil
+    assertTrue(Engine.sync(wm))
+    copy=layers[id]
+    assertTrue(copy~=nil)
+    assertTrue(Engine.sync(wm))
+    assertEq(layers[id],copy)
+    assertEq(#mapSymbols,4)
+    truncate=true
+    win:togglePin()
+    assertEq(win.title,getText("UI_CML_Draft_PinError"))
+    V.reset()
+    assertTrue(V.get("mod","local_test",a.key))
+    assertFalse(V.get("mod","other",a.key))
+    assertFalse(V.get("extra","local_test",a.key))
+    truncate=false
+    unreadable=true
+    assertFalse(V.set("mod","local_test",a.key,false))
+    unreadable=false
+    win:togglePin()
+    V.reset()
+    assertFalse(V.get("mod","local_test",a.key))
+    assertEq(find(1200):getMinZoom(),8)
+    assertEq(find(1200):getMaxZoom(),12)
+    assertEq(layers[id],nil)
+    win:showList("vanilla")
+    assertTrue(win.labelList.items[1].item.key~=nil)
+    win:togglePin()
+    assertEq(native:getLayerID(),"cml-always-text-water-nofade")
+    assertEq(native:getMinZoom(),0)
+    assertEq(note:getLayerID(),"text-water-nofade")
+    assertEq(note:getMinZoom(),4)
+    win:togglePin()
+    assertEq(native:getLayerID(),"text-water-nofade")
+    assertEq(native:getMinZoom(),4)
+    win:handleEscape()
+    assertEq(wm._cmlDraftWindow,nil)
+    getModStorage,mapAPI.getStyleAPI,ISWorldMap_instance,mockActiveMods,ISComboBox=oldStorage,oldStyle,oldMap,oldMods,oldCombo
+    Engine.resetSession()
+end)
+
+runTest("30. Whole-map default, coverage, source choices and repeated incremental saves",function()
+    installMemoryBackend()
+    memFiles,memStates={},nil
+    PackManager.reset()
+    Engine.resetSession()
+    local mi=require("CML_MapIndex")
+    local opts=require("CML_Options")
+    local old,enabled,mods,prev=opts.controls.hideCovered,opts.controls.masterSwitch,mockActiveMods,ISWorldMap_instance
+    local dirs,folders,files=getLotDirectories,getMapFoldersForMod,listFilesInModDirectory
+    opts.controls.hideCovered={value=true}
+    opts.controls.masterSwitch={value=true}
+    mockActiveMods={"RaccoonCityB42"}
+    getLotDirectories=function() return {"City","Muldraugh, KY"} end
+    getMapFoldersForMod=function() return {"City"} end
+    listFilesInModDirectory=function()
+        local out={}
+        for i=38,40 do for j=38,41 do out[#out+1]=i.."_"..j..".lotheader" end end
+        return out
+    end
+    mi.invalidate(true)
+    local wm=makeMockWorldMap()
+    ISWorldMap_instance=wm
+    wm:createChildren()
+    mapSymbols={makeSym("text",10180,10191,{tran="Mine"})}
+    local other={schemaVersion=1,packId="another",name="Other",author="Friend",regions={
+        {id="town",name="Old",scope={type="vanilla"},symbols={
+            {id="old",kind="text",x=10180,y=10191,text="Old"}}}}}
+    assertTrue(PackManager.importFromJson(assert(Json.encode(other))))
+    local function open() return assert(SelectionTool.openFullMapExportModal(wm)) end
+    local win=open()
+    assertEq(win.sourceMode,"player_only")
+    assertEq(win.scopeType,"global")
+    assertEq(win:readBoxText(win.packIdBox),"full_map_pack")
+    assertEq(win:readBoxText(win.regionIdBox),"full_map")
+    assertFalse(win.autoGroupFullMap)
+    win:onToggleScope()
+    assertEq(win.scopeType,"vanilla")
+    win:onToggleScope()
+    assertEq(win.scopeType,"mod")
+    win:onToggleScope()
+    assertEq(win.scopeType,"global")
+    win:onToggleAutoGroup(true)
+    assertFalse(win.scopeBtn.enabled)
+    assertTrue(#win:collectMeta().multiRegions>=1)
+    win:onToggleAutoGroup(false)
+    assertTrue(win.scopeBtn.enabled)
+    assertEq(win:collectMeta().multiRegions,nil)
+    win:onCycleSourceMode()
+    assertEq(win:collectMeta().author,"Friend")
+    win:onCycleSourceMode()
+    assertEq(win.scan.items[1].text,"Old")
+    win:onCycleSourceMode()
+    assertEq(win.scan.items[1].text,"Mine")
+    win:writeBoxText(win.authorBox,"Me")
+    assertTrue(win:onSaveLocal(),win.statusMsg)
+    local raw=assert(Json.decode(memFiles["full_map_pack.json"]))
+    local scope=raw.regions[1].scope
+    assertEq(scope.type,"global")
+    assertEq(#scope.modIds,0)
+    assertEq(scope.workshopId,nil)
+    assertEq(scope.center.x,10180)
+    assertEq(#raw.regions[1].symbols,1)
+    scope.modIds={"RaccoonCityB42"}
+    assertEq(Schema.validatePack(raw),nil)
+    scope.modIds=nil
+    scope.workshopId="12345"
+    assertEq(Schema.validatePack(raw),nil)
+    win:onToggleTargetMode()
+    assertEq(win:getSelectedBasePackEntry().packId,"full_map_pack","just-saved target")
+    assertEq(win.scopeType,"global")
+    win:onToggleTargetMode()
+    assertEq(win.scopeType,"global")
+    assertEq(win:collectMeta().packId,"full_map_pack_2")
+    win:close()
+    PackManager.reset()
+    assertTrue(PackManager.reload())
+    assertTrue(PackManager.setPackAndRegionEnabled("another",true,"town",true))
+    assertTrue(PackManager.setPackAndRegionEnabled("full_map_pack",true,"full_map",true))
+    local report=require("CML_Coverage").inspect(10180,10191)
+    assertTrue(mi.hidden(10180,10191,nil),"vanilla covered")
+    local found=false
+    for _,label in ipairs(report.labels) do
+        if label.name=="Mine" then
+            assertFalse(label.hidden)
+            assertEq(label.reason,"Global")
+            found=true
+        end
+    end
+    assertTrue(found,"global point shown by inspector")
+    local active=PackManager.collectActiveSymbols({})
+    assertEq(#active,1)
+    assertEq(active[1].symbol.text,"Mine")
+    assertEq(PackManager.getQuickToggleRegions({})[1].regionId,"full_map")
+    mapSymbols={makeSym("text",10180.3,10191,{tran="Revised"}),makeSym("text",12000,7000,{tran="Added"})}
+    win=open()
+    assertEq(win:readBoxText(win.packIdBox),"full_map_pack_2","no implicit ID collision")
+    win:onToggleTargetMode()
+    if win:getSelectedBasePackEntry().packId~="full_map_pack" then win:onCycleTargetPack() end
+    assertEq(win:collectMeta().author,"Me")
+    assertEq(win.scan.replacedCount,1)
+    assertEq(win.scan.addedCount,1)
+    win:render()
+    assertFalse(win:onSaveLocal())
+    assertTrue(win.pendingOverwrite~=nil)
+    assertTrue(win:onSaveLocal(),win.statusMsg)
+    local updated=PackManager.getPack("full_map_pack")
+    assertEq(updated.symbolCount,2)
+    assertEq(updated.version,"1.0.1")
+    assertEq(updated.regions[1].scope.type,"global")
+    assertEq(updated.author,"Me")
+    assertEq(PackManager.getPack("another").regions[1].symbols[1].text,"Old")
+    win:onCycleTargetPack()
+    assertEq(win.scopeType,"vanilla","earlier file remains vanilla")
+    assertEq(win:collectMeta().author,"Friend")
+    win:close()
+    opts.controls.hideCovered,opts.controls.masterSwitch,mockActiveMods,ISWorldMap_instance=old,enabled,mods,prev
+    getLotDirectories,getMapFoldersForMod,listFilesInModDirectory=dirs,folders,files
+    mi.invalidate(true)
+    Engine.resetSession()
+end)
+
+runTest("31. Guide without packs, shortcuts, paging, organize form and ESC",function()
+    installMemoryBackend()
+    memFiles,memStates={},nil
+    PackManager.reset()
+    Engine.resetSession()
+    local prior,prevText,prevTM=ISWorldMap_instance,getText,getTextManager
+    local wm=makeMockWorldMap()
+    wm.width,wm.height=800,600
+    ISWorldMap_instance=wm
+    wm:createChildren()
+    local pm=assert(PackManagerUI.open(wm))
+    local revision=PackManager.getStateRevision()
+    getText=function(key,...)
+        if key=="UI_CML_Guide_Keys1" then return string.rep("Shift + right-click on empty map space. ",15) end
+        return prevText(key,...)
+    end
+    getTextManager=function()
+        return {getFontHeight=function() return 28 end,MeasureStringX=function(_,f,t) return #t*11 end}
+    end
+    pm.guideBtn.onclick(pm)
+    local guide=assert(wm._cmlDesk)
+    assertFalse(pm:isVisible())
+    assertTrue(pm:isBlockedByModal())
+    assertFalse(SelectionTool.start(wm))
+    assertEq(guide.topic,1)
+    local function press(k,arg)
+        guide:render()
+        for _,zone in ipairs(guide.zones) do
+            if zone.k==k and zone.arg==arg then
+                guide:onMouseDown(zone.x+1,zone.y+1)
+                return
+            end
+        end
+        error("missing guide action "..k)
+    end
+    assertTrue(#guide.guidePages>1)
+    press("turn",1)
+    assertEq(guide.page,2)
+    guide:onMouseWheel(-1)
+    assertEq(guide.page,1)
+    for index=1,8 do
+        press("topic",index)
+        assertEq(guide.topic,index)
+        assertEq(guide.page,1)
+        for i,page in ipairs(guide.guidePages) do
+            assertTrue(#page>0)
+            assertTrue(#page*guide.lineH<=guide.height-2*guide.h-38)
+            for _,row in ipairs(page) do assertTrue(#row.text*11<=guide.width-guide.left-28) end
+            guide:render()
+            guide:onMouseWheel(1)
+        end
+    end
+    wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(pm:isVisible() and not wm._cmlDesk)
+    pm:setToolMode(true)
+    pm.outputId:setText("my_unsaved_id")
+    pm:runTool("Guide")
+    guide=assert(wm._cmlDesk)
+    assertEq(guide.topic,3)
+    press("back")
+    assertTrue(pm.toolMode and pm:isVisible())
+    assertEq(pm.outputId:getText(),"my_unsaved_id")
+    assertEq(PackManager.getStateRevision(),revision)
+    pm:runTool("Guide")
+    pm:close()
+    assertEq(wm._cmlDesk,nil)
+    ISWorldMap_instance,getText,getTextManager=prior,prevText,prevTM
+end)
+
+runTest("32. Private drawings vs verified live marks, bounded read-only scan and stale navigation",function()
+    installMemoryBackend()
+    memFiles,memStates={},nil
+    PackManager.reset()
+    Engine.resetSession()
+    local oldWM,oldCenter,oldMods=ISWorldMap_instance,mapAPI.centerOn,mockActiveMods
+    local opts=require("CML_Options")
+    local oldMaster=opts.controls.masterSwitch
+    opts.controls.masterSwitch={value=true}
+    mockActiveMods={}
+    local ui=makeMockWorldMap()
+    ISWorldMap_instance=ui
+    ui:createChildren()
+    local lastX,jumps=nil,0
+    mapAPI.centerOn=function(_,x) lastX=x; jumps=jumps+1 end
+    local function mark(id,x,str,lo,hi)
+        return {id=id,kind="text",text=str,x=x,y=9800,minZoom=lo or 0,maxZoom=hi or 24}
+    end
+    local pack={schemaVersion=1,packId="overlap",name="Check",regions={
+        {id="on",name="Active",scope={type="global"},symbols={
+            mark("far",10101.2,"Fuel"),mark("near",10100.25,"Fuel"),
+            mark("edge",10201.25,"Edge",13,14),mark("zoom",10300,"Zoom",16,17),
+            mark("outside",10401.26,"Outside"),mark("shared",10500,"Shared"),
+            mark("native",10600,"Native"),mark("crowd",10700,"Crowd"),
+            {id="icon",kind="texture",symbolId="House",x=10800,y=9800},
+            {id="missing",kind="texture",symbolId="MissingIcon_zzz",x=10800,y=9800}}},
+        {id="off",name="Inactive",scope={type="global"},symbols={mark("off",10900,"Off")}}}}
+    local raw=assert(Json.encode(pack))
+    assertTrue(PackManager.importFromJson(raw))
+    assertTrue(PackManager.setPackAndRegionEnabled("overlap",true,"on",true))
+    assertTrue(PackManager.setRegionEnabled("overlap","off",false))
+    local note=makeSym("text",10100,9800,{tran="Fuel"})
+    mapSymbols={
+        note,makeSym("text",10200,9800,{tran="Edge",maxZ=13}),
+        makeSym("text",10300,9800,{tran="Zoom",maxZ=15}),
+        makeSym("text",10400,9800,{tran="Outside"}),
+        makeSym("text",10500,9800,{tran="Shared",shared=true}),
+        makeSym("text",10600,9800,{tran="Native",user=false}),
+        makeSym("texture",10800,9800,{symId="House"}),
+        makeSym("texture",10800,9800,{symId="MissingIcon_zzz"}),
+        makeSym("text",10900,9800,{tran="Off"}),makeSym("text",10100,9800,{tran="Other"}),
+    }
+    for i=1,80 do table.insert(mapSymbols,makeSym("text",10700,9800,{tran="Crowd"})) end
+    assertTrue(Engine.sync(ui))
+    local total,before,clip=#mapSymbols,PackManager.getStateRevision(),clipboardVal
+    local pm=assert(PackManagerUI.open(ui))
+    pm:setToolMode(true)
+    pm.outputId:setText("keep_draft")
+    pm:runTool("Overlap")
+    local w=assert(ui._cmlDesk)
+    local function finish()
+        for i=1,50 do
+            w:render()
+            if w.scan and w.scan.done then return w.scan end
+            if w.scanError then error(w.scanError) end
+        end
+        error("no result")
+    end
+    w:render()
+    assertTrue(w.scan and not w.scan.done and w.scan.offset==64,"split scan across frames")
+    local job=finish()
+    assertEq(#job.rows,83,"one nearest match per private drawing")
+    assertEq(job.missing,0)
+    assertEq(job.rows[1].b.uid,"overlap/on/near")
+    assertEq(job.rows[2].d,1.25,"radius and touching zoom inclusive")
+    assertTrue(job.rows[3].a.icon)
+    w:onMouseWheel(1)
+    assertEq(w.page,2)
+    w:onMouseWheel(-1)
+    w:render()
+    local function click(k)
+        for _,z in ipairs(w.zones) do
+            if z.k==k then w:onMouseDown(z.x+1,z.y+1); return end
+        end
+        error("button "..k)
+    end
+    click("row")
+    assertEq(lastX,10100)
+    w:render()
+    click("pack")
+    assertEq(lastX,10100.25)
+    local borders=0
+    ui.drawRectBorder=function() borders=borders+1 end
+    require("CML_PackDesk").overlay(ui)
+    assertEq(borders,2)
+    w:render()
+    note._tran="Edited"
+    click("note")
+    assertEq(jumps,2,"same-count personal edit must reject stale jump")
+    assertEq(w.scanError,"Stale")
+    note._tran="Fuel"
+    w:action("refresh")
+    ISWorldMapSymbolTool.syncMapItem({mapUI=ui})
+    w:render()
+    assertEq(w.scanError,"Stale")
+    w:action("refresh")
+    local realAPI=mapAPI.getSymbolsAPIv2
+    mapAPI.getSymbolsAPIv2=function() return {getSymbolCount=function() return total end} end
+    w:render()
+    assertEq(w.scanError,"Stale","API replacement invalidates the list even with identical counts")
+    mapAPI.getSymbolsAPIv2=realAPI
+    w:action("refresh")
+    local nearest=job.rows[1].b.index+1
+    local rendered=mapSymbols[nearest]
+    local prevScale=rendered._scale
+    rendered._scale=prevScale+1
+    local reused=finish()
+    assertEq(reused.rows[1].b.uid,"overlap/on/far","unverified pooled object excluded")
+    assertEq(reused.missing,1)
+    rendered._scale=prevScale
+    w:action("refresh")
+    local reader=symAPI.getSymbolByIndex
+    symAPI.getSymbolByIndex=function(self,i) if i==0 then error("unreadable") end return reader(self,i) end
+    local partial=finish()
+    assertEq(partial.missing,1)
+    assertEq(#partial.rows,82)
+    symAPI.getSymbolByIndex=reader
+    local lockStatus=PackManager.getEditingLockStatus
+    PackManager.getEditingLockStatus=function() return "corrupted" end
+    w:action("refresh")
+    assertEq(w.scanError,"Editing")
+    assertEq(w.scan,nil)
+    local lockSummary=PackManager.getCurrentEditingLockSummary
+    PackManager.getEditingLockStatus=function() return "ok" end
+    PackManager.getCurrentEditingLockSummary=function() return {packId="editing"} end
+    w:action("refresh")
+    assertEq(w.scanError,"Editing")
+    PackManager.getCurrentEditingLockSummary=lockSummary
+    PackManager.getEditingLockStatus=lockStatus
+    w:action("refresh")
+    assertTrue(Engine.sync(ui))
+    w:render()
+    assertEq(w.scanError,"Stale","same count map rebuild")
+    assertEq(#mapSymbols,total)
+    assertEq(PackManager.getStateRevision(),before)
+    assertEq(clipboardVal,clip)
+    assertEq(memFiles["overlap.json"],raw)
+    assertTrue(note:isUserDefined() and note._tran=="Fuel")
+    w:action("refresh")
+    assertTrue(PackManager.setPackEnabled("overlap",false))
+    w:render()
+    assertEq(w.scanError,"Stale")
+    assertTrue(Engine.sync(ui))
+    w:action("refresh")
+    assertEq(#finish().rows,0)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertEq(ui._cmlDesk,nil)
+    assertEq(w.scan,nil)
+    assertTrue(pm:isVisible() and pm.toolMode)
+    assertEq(pm.outputId:getText(),"keep_draft")
+    pm:close()
+    ISWorldMap_instance,mapAPI.centerOn,mockActiveMods=oldWM,oldCenter,oldMods
+    opts.controls.masterSwitch=oldMaster
+    Engine.resetSession()
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.10 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.11 RUNTIME TESTS PASSED!")

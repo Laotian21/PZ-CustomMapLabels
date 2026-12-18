@@ -3,6 +3,7 @@ local Map = require("CML_MapIndex")
 local Engine = require("CML_Engine")
 local Registry = require("CML_Registry")
 local Diagnostics = require("CML_Diagnostics")
+local Names = require("CML_MapNames")
 local Coverage = {}
 
 local function tr(key)
@@ -71,7 +72,13 @@ function Coverage.rows(report)
     for _,dir in ipairs(report.paused or {}) do
         row(tr("AreaPaused") .. "  /  " .. dir,tr("AreaReview"),"warn")
     end
-    if report.areaSource then row(tr(report.areaSource),report.areaDir,"header") end
+    if report.areaSource then
+        local title=tr(report.areaSource)
+        if report.areaPriority then
+            title=title.." / "..tr(report.areaPriority=="last" and "LastWins" or "KeepWins")
+        end
+        row(title,report.areaDir,"header")
+    end
     if report.pendingSync then row(tr("NotReady"),"","warn") end
     row(tr("Policy"),decision(report.vanillaHidden,report.reason,report.filterDir),
         report.vanillaHidden and "warn" or "header")
@@ -80,7 +87,8 @@ function Coverage.rows(report)
         if m.workshopId then id = id .. "  /  " .. m.workshopId end
         local style = m.status=="Winner" and "winner" or nil
         if m.status=="UnknownDir" or m.status=="Ambiguous" or m.status=="MissingLots" then style="warn" end
-        row(tr("Priority") .. " #" .. m.rank .. "    " .. m.dir,
+        local caption=Names.caption(Names.directory(m.dir,m.id,m.status=="Ambiguous"),m.dir)
+        row(tr("Priority") .. " #" .. m.rank .. "    " .. caption,
             tr(m.status) .. (id~="" and "    " .. id or ""),style)
     end
     row(tr("Labels") .. "  " .. #report.labels .. "    " .. tr("Suppressed") .. "  " .. report.hidden,
@@ -141,9 +149,11 @@ local function windowClass()
         end
         for _, row in ipairs(self.rows) do
             local w = self.list.width - 38
-            self.list:addItem(self.fit(UIFont.Small,row.title,w),
-                {detail=self.fit(UIFont.Small,row.detail,w),style=row.style,anchor=row.anchor,
-                    group=row.group,home=row.home,page=row.page})
+            local title,detail=self.fit(UIFont.Small,row.title,w),self.fit(UIFont.Small,row.detail,w)
+            local tooltip
+            if title~=row.title or detail~=row.detail then tooltip=row.title.." <LINE> "..row.detail end
+            self.list:addItem(title,{detail=detail,style=row.style,anchor=row.anchor,
+                group=row.group,home=row.home,page=row.page},tooltip)
         end
     end
 
@@ -153,10 +163,10 @@ local function windowClass()
         if self.report then
             self.report=Diagnostics.inspect(self.ui.mapAPI)
             if self.group and #self.report[self.group]==0 then self.group=nil end
-            self.switch:setTitle(tr("ReturnPoint"))
+            self.switch:setTitle(self.fit(UIFont.Small,tr("ReturnPoint"),self.switch.width-16))
         else
             self.rows=Coverage.rows(Coverage.inspect(self.wx,self.wy))
-            self.switch:setTitle(tr("Overview"))
+            self.switch:setTitle(self.fit(UIFont.Small,tr("Overview"),self.switch.width-16))
         end
         self:showRows()
     end
@@ -229,7 +239,13 @@ local function windowClass()
         local top = (self.titleBarHeight and self:titleBarHeight() or fh+8) + 8
         local bottom = self.height - fh - 26
         local toggleY=bottom-fh-20
-        self.switch=ISButton:new(10,toggleY,self.width-20,fh+14,tr("Overview"),self,Window.switchView)
+        local half=math.floor((self.width-28)/2)
+        self.pins=ISButton:new(18+half,toggleY,half,fh+14,self.fit(UIFont.Small,tr("Pins"),half-16),self,function(win)
+            CustomMapLabels.DebugTool.openModLabelWorkbench(win.ui,win.focus.x,win.focus.y,true)
+        end)
+        self.pins:initialise()
+        self:addChild(self.pins)
+        self.switch=ISButton:new(10,toggleY,half,fh+14,self.fit(UIFont.Small,tr("Overview"),half-16),self,Window.switchView)
         self.switch:initialise()
         self:addChild(self.switch)
         local listBottom=toggleY

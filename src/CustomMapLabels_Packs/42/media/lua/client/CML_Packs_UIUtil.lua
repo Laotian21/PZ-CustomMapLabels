@@ -225,4 +225,27 @@ function UIUtil.layoutButtonRows(specs, startX, startY, availW, btnH, gapX, gapY
 end
 
 CML.PacksUIUtil = UIUtil
+-- Keep measurements off the steady-state render path for both map HUDs.
+function UIUtil.hudLines(panel,slot,text,width)
+    local last=panel[slot]
+    local font=UIFont and UIFont.Small
+    local step=UIUtil.getFontHeight(font)+3
+    if last and last.text==text and last.width==width and last.step==step then return last end
+    local lines=UIUtil.wrapTextLines(font,text,width,math.max(1,#text))
+    local layout={text=text,width=width,step=step,lines=lines,height=#lines*step}
+    panel[slot]=layout
+    return layout
+end
+
+function UIUtil.fitHud(panel,height)
+    if panel.height==height then return end
+    if panel.setHeight then panel:setHeight(height) else panel.height=height end
+end
+
+function UIUtil.drawLines(panel,layout,x,y,r,g,b)
+    for i,line in ipairs(layout.lines) do
+        panel:drawText(line,x,y+(i-1)*layout.step,r,g,b,1,UIFont.Small)
+    end
+end
+
 return UIUtil

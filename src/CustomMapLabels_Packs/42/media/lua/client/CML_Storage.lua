@@ -1533,5 +1533,27 @@ function Storage.coverageFile(token,backup,value)
     return result,err
 end
 
+-- A separate preferences file never participates in pack enumeration.
+local function paletteIO(text)
+    if customBackend then
+        if text then customBackend.palette=text; return true end
+        return customBackend.palette
+    end
+    local ms=resolveModStorage()
+    if not ms then return nil,"no ModStorage" end
+    local file="style_colors.json"
+    if text then return writeAllToWriter(ms:writer(file),text) end
+    local exists=ms:exists(file)
+    if exists==false then return nil end
+    if exists~=true then return nil,"no storage status" end
+    return readAllFromReader(ms:reader(file),2048)
+end
+
+function Storage.palette(text)
+    local ok,result,err=pcall(paletteIO,text)
+    if not ok then return nil,tostring(result) end
+    return result,err
+end
+
 CML.Storage = Storage
 return Storage

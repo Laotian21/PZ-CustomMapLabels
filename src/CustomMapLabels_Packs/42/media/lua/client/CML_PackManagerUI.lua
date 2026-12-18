@@ -6,6 +6,9 @@ local PacksOptions = require("CML_Packs_Options")
 local PackManager = require("CML_PackManager")
 local Engine = require("CML_Engine")
 local Tools = require("CML_PackTools")
+local StyleEditor = require("CML_StyleEditor")
+local Desk=require("CML_PackDesk")
+local Changes=require("CML_PackChanges")
 local UIUtil = require("CML_Packs_UIUtil")
 
 CustomMapLabels = CustomMapLabels or {}
@@ -138,7 +141,7 @@ end
 
 local function missingModsMouseDown(self, x, y)
     if self.isBlockedByModal and self:isBlockedByModal() then
-        self.previewModal:bringToTop()
+        if self.previewModal then self.previewModal:bringToTop() end
         return true
     end
     if self.missingArea and not self.isCollapsed then
@@ -233,6 +236,11 @@ local function buildImportPreviewClass()
             specs[#specs + 1] = { w = copyW }
             idxCopy = #specs
         end
+        local idxReview
+        if self.preview.diff then
+            specs[#specs + 1] = { w = calcButtonWidth(tr("UI_CML_Manage_review"),90,22) }
+            idxReview = #specs
+        end
         specs[#specs + 1] = { w = confirmW }
         idxConfirm = #specs
         specs[#specs + 1] = { w = cancelW, alignRight = true }
@@ -243,6 +251,15 @@ local function buildImportPreviewClass()
         local pos = layoutButtonRows(specs, pad, yBtnTop, innerW, btnH, 10, 6)
         self.btnRowY = yBtnTop
 
+        if idxReview then
+            local p=pos[idxReview]
+            self.reviewBtn=ISButton:new(p.x,p.y,p.w,p.h,tr("UI_CML_Manage_review"),self,function(modal)
+                local ok,err=Desk.review(modal)
+                if not ok then modal.statusMsg=tr(err) end
+            end)
+            self.reviewBtn:initialise()
+            self:addChild(self.reviewBtn)
+        end
         local cp = pos[idxConfirm]
         self.confirmBtn = ISButton:new(cp.x, cp.y, cp.w, cp.h, confirmTitle, self, self.onConfirmImport)
         self.confirmBtn:initialise()
@@ -279,6 +296,11 @@ local function buildImportPreviewClass()
         if not self.preview or not self.preview.ok then
             return
         end
+        if self.preview.overBudget or self.preview.conflictType=="api_conflict" then return end
+        local parent=self.parentManager
+        if parent and (parent.previewModal~=self or (parent.worldMap and parent.worldMap._cmlDesk)) then return end
+        local iconsOk,iconErr=Changes.checkIcons(self.preview.iconCheck)
+        if not iconsOk then self.statusMsg=tr(iconErr); return end
         if self.preview.sources then
             local fresh, reason = Tools.check(self.preview.sources)
             if not fresh then
@@ -294,6 +316,13 @@ local function buildImportPreviewClass()
         })
         if ok then
             if self.parentManager then
+                local w=self.parentManager.worldMap and self.parentManager.worldMap._cmlStyle
+                if self.returnDesk then
+                    self.returnDesk:removeFromUIManager()
+                    self.returnDesk=nil
+                    self.parentManager:setVisible(true)
+                    if w then w:close() end
+                elseif w and self.preview.action=="style" then w:saved() end
                 self.parentManager:refreshData(self.preview.packId)
                 self.parentManager:setStatus(
                     tr("UI_CML_Status_ImportOk", tostring(savedFilename or self.preview.packId)),
@@ -304,6 +333,10 @@ local function buildImportPreviewClass()
             if self.parentManager and self.parentManager.toolMode then
                 self.parentManager:setToolMode(false)
                 self.parentManager:setStatus(tr("UI_CML_Status_ImportOk",savedFilename or self.preview.packId),false)
+                if self.parentManager.styleColorError then
+                    self.parentManager.styleColorError=nil
+                    self.parentManager:setStatus(tr("UI_CML_Style_SavedNoRecent"),true)
+                end
             end
         else
             if self.parentManager then
@@ -393,7 +426,7 @@ local function buildImportPreviewClass()
             local text = p.newName and tr("UI_CML_ToolsRenameTo",p.regionId,p.newName) or tr("UI_CML_ToolsRemoveId",p.regionId)
             drawWrapped(text,1,0.75,0.45,fontS,1)
         elseif p.renamed and p.renamed > 0 then
-            drawWrapped(tr("UI_CML_ToolsRenamed",p.renamed),1,0.85,0.5,fontS,1)
+            drawWrapped(tr((p.action=="copy" or p.action=="move") and "UI_CML_Manage_renamed" or "UI_CML_ToolsRenamed",p.renamed),1,0.85,0.5,fontS,1)
         end
         local metaLine = tr("UI_CML_Import_Meta", tostring(p.author ~= "" and p.author or "-"), tostring(p.version))
         drawWrapped(metaLine, 0.85, 0.85, 0.85, fontS, 1)
@@ -423,6 +456,13 @@ local function buildImportPreviewClass()
         self:removeFromUIManager()
         if self.parentManager and self.parentManager.previewModal == self then
             self.parentManager.previewModal = nil
+            if self.returnDesk then
+                self.returnDesk:resume()
+                self.returnDesk=nil
+                return
+            end
+            local w=self.parentManager.worldMap and self.parentManager.worldMap._cmlStyle
+            if w then w:setVisible(true); w:bringToTop() end
         end
     end
 
@@ -538,7 +578,7 @@ local function buildPackManagerClass()
         self.normalButtons = {self.reloadBtn,self.importBtn,self.exportAreaBtn,self.exportFullMapBtn,
             self.quickPinsBtn,self.closeBtn,self.manageBtn}
         self.toolButtons, self.toolFields = {}, {}
-        local actions = {"Compose","Rename","Remove",1,2,3,"Back"}
+        local actions = {"Compose","Style","Manage","Rename","Remove",1,2,3,"Back"}
         local specs = {}
         for i, action in ipairs(actions) do
             local label = tr("UI_CML_Tools" .. action)
@@ -924,7 +964,7 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:isBlockedByModal()
-        return self.previewModal ~= nil and self.previewModal:isVisible()
+        return (self.worldMap and self.worldMap._cmlDesk~=nil) or (self.previewModal ~= nil and self.previewModal:isVisible())
     end
 
     function PackManagerWindow:onSelectPack(entry)
@@ -1110,6 +1150,10 @@ local function buildPackManagerClass()
         local entry = self:getSelectedPackEntry()
         if type(action) == "number" then
             preview,why = Tools.restore(entry,action)
+        elseif action == "Manage" then
+            local ok,err=Desk.manage(self,entry)
+            if not ok then self:setStatus(message(err),true) end
+            return
         elseif action == "Compose" then
             local id = boxValue(self.outputId)
             local name = boxValue(self.outputName)
@@ -1118,6 +1162,11 @@ local function buildPackManagerClass()
         else
             if #self.picks ~= 1 or self.picks[1].entry ~= entry then
                 return self:setStatus(tr("UI_CML_ToolsSingle"),true)
+            end
+            if action=="Style" then
+                local ok,err=StyleEditor.open(self,self.picks[1])
+                if not ok then self:setStatus(message(err),true) end
+                return
             end
             local name
             if action == "Rename" then
@@ -1144,7 +1193,7 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:previewImport(rawText, preview)
-        if preview.previousPack then
+        if preview.pack then
             preview.diff = Tools.diff(preview.previousPack,preview.pack)
             preview.previousPack = nil
         end
@@ -1319,6 +1368,12 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:close()
+        if self.worldMap and self.worldMap._cmlDesk then self.worldMap._cmlDesk:close() end
+        if self.previewModal and self.previewModal.returnDesk then
+            self.previewModal.returnDesk:removeFromUIManager()
+            self.previewModal.returnDesk=nil
+        end
+        if self.worldMap and self.worldMap._cmlStyle then self.worldMap._cmlStyle:close() end
         self:blurTools()
         if self.previewModal then
             self.previewModal:close()
@@ -1354,6 +1409,7 @@ end
 
 function PackManagerUI.open(worldMap)
     local targetMap = worldMap or ISWorldMap_instance
+    if targetMap and (targetMap._cmlStyle or targetMap._cmlDesk) then return nil end
     -- I2: Never allow opening PackManagerWindow while ExportPackWindow modal is open!
     if CML.SelectionTool and (CML.SelectionTool.isExportModalOpen(targetMap)
         or CML.SelectionTool.isEditingAreas(targetMap)) then
@@ -1452,7 +1508,7 @@ function PackManagerUI.syncButtonPosition(mapUI)
     if btn.setEnable then
         local locked = CML.SelectionTool and (CML.SelectionTool.isExportModalOpen(mapUI)
             or CML.SelectionTool.isEditingAreas(mapUI))
-        btn:setEnable(not locked)
+        btn:setEnable(not locked and mapUI._cmlStyle==nil and not mapUI._cmlDesk)
     end
 end
 
@@ -1472,7 +1528,7 @@ function PackManagerUI.hasOpenWindow(mapUI)
     if win.previewModal and win.previewModal:isVisible() then
         return true
     end
-    return win:isVisible() == true
+    return mapUI._cmlDesk~=nil or mapUI._cmlStyle~=nil or win:isVisible() == true
 end
 
 -- ESC priority: close preview modal -> close pack manager window -> let world map handle ESC (I3)
@@ -1481,8 +1537,18 @@ function PackManagerUI.handleEscapeKey(mapUI)
         return false
     end
     local win = mapUI._cmlPackManagerWin
+    if mapUI._cmlDesk then mapUI._cmlDesk:close(); return true end
+    if win.styleEsc then
+        local last=win.styleEsc
+        win.styleEsc=nil
+        if getTimestampMs and getTimestampMs()-last<150 then return true end
+    end
     if win.previewModal and win.previewModal:isVisible() then
         win.previewModal:close()
+        return true
+    end
+    if mapUI._cmlStyle then
+        mapUI._cmlStyle:close()
         return true
     end
     if win:isVisible() then
@@ -1631,7 +1697,7 @@ function PackManagerUI.renderQuickPins(mapUI)
     mapUI._cmlQuickPinRects = {}
     mapUI._cmlMouseOverPin = nil
 
-    if Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
+    if mapUI._cmlDesk or mapUI._cmlStyle or Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
         clearQuickPinHoverState(mapUI)
         return
     end

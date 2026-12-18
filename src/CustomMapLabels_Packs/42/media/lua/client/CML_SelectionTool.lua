@@ -154,7 +154,7 @@ function SelectionTool.hasActivePenDraft(mapUI)
 end
 
 function SelectionTool.shouldBlockMapRightClick(mapUI)
-    return SelectionTool.isExportModalOpen(mapUI) or SelectionTool.isActive(mapUI)
+    return (mapUI and (mapUI._cmlStyle~=nil or mapUI._cmlDesk~=nil)) or SelectionTool.isExportModalOpen(mapUI) or SelectionTool.isActive(mapUI)
 end
 
 local function setSessionStatus(session, msg, isErr)
@@ -2225,7 +2225,7 @@ end
 
 function SelectionTool.start(mapUI,area)
     mapUI = mapUI or ISWorldMap_instance
-    if not mapUI then
+    if not mapUI or mapUI._cmlDesk or mapUI._cmlStyle then
         return false
     end
     if CML.PackEditor and CML.PackEditor.isEditing() then
@@ -2415,7 +2415,7 @@ end
 -- P3.5a: Opens Export Pack Modal directly for ALL player-drawn symbols on the whole map (no area selection needed!)
 function SelectionTool.openFullMapExportModal(mapUI)
     mapUI = mapUI or ISWorldMap_instance
-    if not mapUI or SelectionTool.isActive(mapUI) then
+    if not mapUI or mapUI._cmlDesk or mapUI._cmlStyle or SelectionTool.isActive(mapUI) then
         return nil
     end
     if CML.PackEditor and CML.PackEditor.isEditing() then

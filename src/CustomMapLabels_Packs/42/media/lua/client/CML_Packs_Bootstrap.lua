@@ -4,6 +4,9 @@
 -- Pure ASCII source code.
 
 local Engine = require("CML_Engine")
+local StylePreview = require("CML_StylePreview")
+local StyleEditor = require("CML_StyleEditor")
+local Desk=require("CML_PackDesk")
 local SymbolTracker = require("CML_SymbolTracker")
 local PackManager = require("CML_PackManager")
 local PacksOptions = require("CML_Packs_Options")
@@ -79,6 +82,7 @@ local vectorPacksProvider = {
 
         if ctx.masterOn then
             local activePackItems = PackManager._collectActiveSymbolsInternal(ctx.activatedIndex)
+            StylePreview.filter(ctx.mapUI,activePackItems)
             for _, item in ipairs(activePackItems) do
                 local s = item.symbol
                 local meta = {
@@ -190,6 +194,7 @@ local vectorPacksProvider = {
         ctx.stats.packSymbolsFailed = (ctx.stats.packSymbolsFailed or 0) + packSymbolsFailed
         ctx.stats.rollbackFailures = rollbackFailures
 
+        StylePreview.render(ctx)
         ctx.setMissingIcons(missingByPack)
         logMissingIconsIfChanged(missingByPack)
     end,
@@ -249,6 +254,8 @@ function Bootstrap.installHooks()
                 PackManagerUI.renderQuickPins(self)
                 PackEditor.renderOverlay(self)
                 SelectionTool.render(self)
+                StyleEditor.overlay(self)
+                Desk.overlay(self)
             end
             return result
         end
@@ -258,6 +265,7 @@ function Bootstrap.installHooks()
         local origOnMouseDown = ISWorldMap.onMouseDown
         function ISWorldMap:onMouseDown(x, y, ...)
             if isInGameSession() then
+                if StyleEditor.mouse(self,"down",x,y) then return true end
                 if SelectionTool.onWorldMapMouseDown(self, x, y) then
                     return true
                 end
@@ -272,7 +280,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseMove) == "function" then
         local origOnMouseMove = ISWorldMap.onMouseMove
         function ISWorldMap:onMouseMove(dx, dy, ...)
-            if isInGameSession() and SelectionTool.onWorldMapMouseMove(self) then
+            if isInGameSession() and (StyleEditor.mouse(self,"move") or SelectionTool.onWorldMapMouseMove(self)) then
                 return true
             end
             return origOnMouseMove(self, dx, dy, ...)
@@ -282,7 +290,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseUp) == "function" then
         local origOnMouseUp = ISWorldMap.onMouseUp
         function ISWorldMap:onMouseUp(x, y, ...)
-            if isInGameSession() and SelectionTool.onWorldMapMouseUp(self, x, y, false) then
+            if isInGameSession() and (StyleEditor.mouse(self,"up",x,y) or SelectionTool.onWorldMapMouseUp(self, x, y, false)) then
                 return true
             end
             return origOnMouseUp(self, x, y, ...)
@@ -292,7 +300,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseUpOutside) == "function" then
         local origOnMouseUpOutside = ISWorldMap.onMouseUpOutside
         function ISWorldMap:onMouseUpOutside(x, y, ...)
-            if isInGameSession() and SelectionTool.onWorldMapMouseUp(self, x, y, true) then
+            if isInGameSession() and (StyleEditor.mouse(self,"outside",x,y) or SelectionTool.onWorldMapMouseUp(self, x, y, true)) then
                 return true
             end
             return origOnMouseUpOutside(self, x, y, ...)
@@ -302,6 +310,13 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseWheel) == "function" then
         local origOnMouseWheel = ISWorldMap.onMouseWheel
         function ISWorldMap:onMouseWheel(del, ...)
+            local desk=self._cmlDesk
+            if desk then
+                if desk.drag or (desk.isMouseOver and desk:isMouseOver()) then return true end
+                return origOnMouseWheel(self,del,...)
+            end
+            local w=self._cmlStyle
+            if w and (w.manager.previewModal or w.gesture or w.drag or (w.isMouseOver and w:isMouseOver())) then return true end
             if isInGameSession() and SelectionTool.onWorldMapMouseWheel(self) then
                 return true
             end
@@ -312,7 +327,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onRightMouseDown) == "function" then
         local origOnRightMouseDown = ISWorldMap.onRightMouseDown
         function ISWorldMap:onRightMouseDown(x, y, ...)
-            if isInGameSession() and SelectionTool.onWorldMapRightMouseDown(self) then
+            if isInGameSession() and (self._cmlDesk or self._cmlStyle or SelectionTool.onWorldMapRightMouseDown(self)) then
                 return true
             end
             return origOnRightMouseDown(self, x, y, ...)
@@ -322,7 +337,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onRightMouseUp) == "function" then
         local origOnRightMouseUp = ISWorldMap.onRightMouseUp
         function ISWorldMap:onRightMouseUp(x, y, ...)
-            if isInGameSession() and SelectionTool.onWorldMapRightMouseUp(self) then
+            if isInGameSession() and (self._cmlDesk or self._cmlStyle or SelectionTool.onWorldMapRightMouseUp(self)) then
                 return true
             end
             return origOnRightMouseUp(self, x, y, ...)
@@ -334,7 +349,9 @@ function Bootstrap.installHooks()
         function ISWorldMap:close(...)
             SelectionTool.closeForWorldMap(self)
             PackEditor.closeForWorldMap(self)
+            local hadStyle=self._cmlStyle~=nil
             PackManagerUI.closeForWorldMap(self)
+            if hadStyle and isInGameSession() then Engine.sync(self) end
             return origClose(self, ...)
         end
     end
@@ -344,7 +361,7 @@ function Bootstrap.installHooks()
         function ISWorldMap:isKeyConsumed(key, ...)
             if isInGameSession() then
                 local manager = self._cmlPackManagerWin
-                if manager and manager.toolMode and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
+                if (self._cmlDesk or (manager and manager.toolMode)) and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
                 if SelectionTool.isKeyConsumed(self, key) then
                     return true
                 end
@@ -366,7 +383,7 @@ function Bootstrap.installHooks()
         function ISWorldMap:onKeyPress(key, ...)
             if isInGameSession() then
                 local manager = self._cmlPackManagerWin
-                if manager and manager.toolMode and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
+                if (self._cmlDesk or (manager and manager.toolMode)) and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
                 if SelectionTool.onKeyPress(self, key) then
                     return true
                 end
@@ -390,7 +407,7 @@ function Bootstrap.installHooks()
         function ISWorldMap:onKeyRelease(key, ...)
             if isInGameSession() then
                 local manager = self._cmlPackManagerWin
-                if manager and manager.toolMode and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
+                if (self._cmlDesk or (manager and manager.toolMode)) and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
                 if SelectionTool.onKeyRelease(self, key) then
                     return true
                 end

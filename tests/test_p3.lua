@@ -3812,6 +3812,454 @@ runTest("21. Whole-map diagnostics: inventory, ownership, zoom, dependencies and
     mi.invalidate(true)
 end)
 
+runTest("22. Style editor: precise patches, preview ownership, gestures and save guards",function()
+    local Style=require("CML_Style")
+    local Tools=require("CML_PackTools")
+    local Controls=require("CML_StyleControls")
+    assertEq(Style.hex(Style.parseRGB("#22FFaA")),"#22FFAA")
+    assertEq(Style.hex(Style.parseRGB("0, 255, 12")),"#00FF0C")
+    assertEq(Style.parseRGB("0, 256, 0"),nil)
+    assertEq(Style.parseRGB("#FFGG11"),nil)
+    assertEq(Style.hex(Style.rgb(0,1,1)),"#FF0000")
+    installMemoryBackend()
+    memFiles,memStates={},nil
+    PackManager.reset()
+    Engine.resetSession()
+    local opts=require("CML_Options")
+    local old=opts.controls.masterSwitch
+    opts.controls.masterSwitch={value=true}
+    local data={schemaVersion=1,packId="styles",name="Styles",version="1.2.3",extra="keep",
+        regions={{id="city",name="City",scope={type="vanilla"},symbols={
+            {kind="text",id="a",text="Hello",x=10100.123456789,y=9700,anchorX=0.3123456789,
+                r=0.125,g=0.9,b=0.8,minZoom=2,maxZoom=18,rotation=-35.125,unknown=42},
+            {kind="texture",id="b",symbolId="House",x=10200,y=9700,r=0.8,g=0.1,b=0.9,a=0.88,minZoom=9,maxZoom=15},
+            {kind="texture",id="c",symbolId="Absent",x=11000,y=11000}}},
+            {id="other",name="Other",scope={type="vanilla"},symbols={
+                {kind="text",id="d",text="Other",x=100.123456789,y=100}}}}}
+    local raw=assert(Json.encode(data))
+    assertTrue(PackManager.importFromJson(raw))
+    local ui=makeMockWorldMap()
+    ui.width,ui.height=800,600
+    local prevMap=ISWorldMap_instance
+    ISWorldMap_instance=ui
+    local cx,cy=mapAPI.getCenterWorldX,mapAPI.getCenterWorldY
+    mapAPI.getCenterWorldX=function() return 10000 end
+    mapAPI.getCenterWorldY=function() return 9000 end
+    ui:createChildren()
+    local note=makeSym("text",10100,9700,{user=true,tran="Hello"})
+    mapSymbols={note}
+    local pm=PackManagerUI.open(ui)
+    local function open()
+        pm:setToolMode(true)
+        local e=pm:getSelectedPackEntry()
+        pm:onClickRegionRow({packId=e.packId,region=e.pack.regions[1]})
+        pm:runTool("Style")
+        local w=ui._cmlStyle
+        assertTrue(w~=nil,tostring(pm.statusMsg))
+        assertFalse(pm:isVisible())
+        w:render()
+        return w
+    end
+    local w=open()
+    local m=w.model
+    local file=m.row.entry.sourceId
+    local initial=memFiles[file]
+    assertTrue(Engine.sync(ui))
+    assertTrue(w.live~=nil,"preview a disabled pack on the live map")
+    assertFalse(SelectionTool.start(ui))
+    assertEq(SelectionTool.openFullMapExportModal(ui),nil)
+    assertEq(PackManagerUI.open(ui),nil)
+    local sym=mapSymbols[w.live.index+1]
+    assertFalse(sym:isUserDefined())
+    assertTrue(Engine._tracker:isOwned(symAPI,sym))
+    assertFalse(m:commit({text="stolen"}))
+    assertFalse(m:commit({scale=0}))
+    assertFalse(m:commit({minZoom=19}))
+    w:action("Tab","Color")
+    w:render()
+    local sv
+    for _,z in ipairs(w.zones) do if z.key=="sv" then sv=z end end
+    assertTrue(sv~=nil)
+    w:onMouseDown(sv.x+10,sv.y+10)
+    assertTrue(w.gesture~=nil)
+    mapWheelZoomed=false
+    ui:onMouseWheel(1)
+    assertFalse(mapWheelZoomed)
+    Controls.move(w,sv.x+80,sv.y+20)
+    Controls.move(w,sv.x+110,sv.y+10)
+    assertEq(#m.history,0)
+    assertTrue(sym._r~=0.125)
+    assertEq(note._r,0.1)
+    w:onMouseUpOutside()
+    assertEq(#m.history,1)
+    assertEq(memFiles[file],initial)
+    w:action("Star")
+    assertEq(#w.colors.stars,1)
+    w:action("Undo")
+    assertEq(m:current().r,0.125)
+    assertFalse(Style.any(m.changes))
+    w:action("Tab","Size")
+    w:render()
+    w.boxes[1]:setText("1.75")
+    assertTrue(w:flush())
+    assertEq(m:current().scale,1.75)
+    assertEq(m:current().x,10100.123456789)
+    w:action("Anchor",8)
+    assertEq(m:current().anchorX,1)
+    w:action("Move")
+    ui:onMouseDown(50,70)
+    ui:onMouseUp(60,80)
+    assertEq(m:current().x,10600)
+    assertEq(m:current().y,9800)
+    w:action("Tab","Range")
+    w:render()
+    w:action("Current","minZoom")
+    assertEq(m:current().minZoom,12)
+    w.boxes[2]:setText("5")
+    assertFalse(w:flush())
+    assertEq(m:current().maxZoom,18)
+    w.boxes[2]:setText("18")
+    w:action("Tab","Sample")
+    w:render()
+    w:action("Sample")
+    w:action("Pick",2)
+    w:action("Paste")
+    assertEq(m:current().r,0.8)
+    assertEq(m:current().text,"Hello")
+    assertEq(m:current().x,10600)
+    assertEq(m:current().minZoom,12)
+    w:action("Default")
+    assertEq(m:current().r,0)
+    assertEq(m:current().anchorX,1)
+    assertTrue(Engine.sync(ui))
+    local reused=mapSymbols[w.live.index+1]
+    reused._user=true
+    local previous=reused._scale
+    assertTrue(w:apply({scale=3.0}))
+    assertEq(reused._scale,previous,"protected object reused by player")
+    w:action("Cancel")
+    assertEq(ui._cmlStyle,nil)
+    assertEq(memFiles[file],initial)
+    assertTrue(Engine.sync(ui))
+    assertTrue(note:isUserDefined() and reused:isUserDefined())
+    w=open()
+    assertEq(#w.colors.stars,1)
+    m=w.model
+    w:action("Box")
+    ui:onMouseDown(12,60)
+    ui._mx,ui._my=40,80
+    ui:onMouseMove(28,20)
+    ui:render()
+    ui:onMouseUp(40,80)
+    assertEq(#m.selection,2)
+    assertTrue(m:mixed("Color") and m:mixed("Range"))
+    assertFalse(m:commit({x=10}))
+    assertFalse(m:commit({minZoom=16}))
+    w:action("Tab","Color")
+    w.boxes[2]:setText("45")
+    w:action("Save")
+    local modal=pm.previewModal
+    assertTrue(modal~=nil,tostring(w.status))
+    assertEq(modal.preview.diff.changed,2)
+    assertEq(memFiles[file],initial)
+    local out=Json.decode(modal.rawJson)
+    assertEq(out.extra,"keep")
+    assertEq(out.version,"1.2.4")
+    for i=1,2 do
+        local changed=out.regions[1].symbols[i]
+        assertEq(changed.a,0.45)
+        changed.a=data.regions[1].symbols[i].a
+    end
+    assertEq(Json.encode(out.regions),Json.encode(data.regions),"alpha-only patch preserves every other field")
+    modal:close()
+    assertTrue(w:isVisible())
+    w:action("Save")
+    local getLock=PackManager.getEditingLockStrict
+    PackManager.getEditingLockStrict=function() return {packId="styles"},nil,"ok" end
+    pm.previewModal:onConfirmImport()
+    assertEq(memFiles[file],initial,"lock acquired after preview")
+    assertTrue(pm.previewModal~=nil)
+    PackManager.getEditingLockStrict=function() return nil,"io","io_error" end
+    pm.previewModal:onConfirmImport()
+    assertEq(memFiles[file],initial,"lock unavailable")
+    PackManager.getEditingLockStrict=getLock
+    memFiles[file]=initial.." "
+    pm.previewModal:onConfirmImport()
+    assertEq(memFiles[file],initial.." ","external change not overwritten")
+    memFiles[file]=initial
+    pm.previewModal:close()
+    w:action("Save")
+    pm.previewModal:onConfirmImport()
+    assertEq(ui._cmlStyle,nil)
+    assertEq(Storage.readHistory(file,1),initial)
+    assertEq(PackManager.getPack("styles").regions[1].symbols[1].a,0.45)
+    assertFalse(PackManager.isPackEnabled("styles"))
+    assertTrue(PackManager.setPackAndRegionEnabled("styles",true,"city",true))
+    w=open()
+    w:action("Pick",2)
+    assertTrue(Engine.sync(ui))
+    local icons=0
+    for _,s in ipairs(mapSymbols) do if s._symId=="House" then icons=icons+1 end end
+    assertEq(icons,1,"preview replaces the enabled item, no duplicate")
+    opts.controls.masterSwitch={value=false}
+    Engine.sync(ui)
+    assertEq(w.live,nil)
+    opts.controls.masterSwitch={value=true}
+    w:action("Pick",3)
+    Engine.sync(ui)
+    assertEq(w.live,nil,"missing icon")
+    w:action("Tab","Color")
+    w.boxes[1]:setText("255,0,255")
+    w:action("Save")
+    assertTrue(pm.previewModal~=nil)
+    pm.previewModal:onConfirmImport()
+    assertEq(Json.decode(Storage.palette()).recent[1],"#FF00FF")
+    w=open()
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertEq(ui._cmlStyle,nil)
+    assertTrue(pm:isVisible() and pm.toolMode)
+    local oldTM=getTextManager
+    getTextManager=function() return {getFontHeight=function() return 28 end,
+        MeasureStringX=function(_,font,text) return #text*16 end} end
+    w=open()
+    assertTrue(w.width+w.x<ui.width and w.height+w.y<=ui.height)
+    for _,tab in ipairs({"List","Color","Size","Range","Sample"}) do
+        w:action("Tab",tab)
+        w:render()
+        for _,z in ipairs(w.zones) do
+            assertTrue(z.x>=0 and z.y>=0 and z.x+z.w<=w.width and z.y+z.h<=w.height,tab)
+            for _,box in ipairs(w.boxes) do
+                if box:isVisible() then
+                    assertFalse(z.x<box.x+box.width and z.x+z.w>box.x and z.y<box.y+box.height and z.y+z.h>box.y,tab)
+                end
+            end
+        end
+    end
+    w:action("Tab","Color")
+    w.boxes[1]:onOtherKey(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertEq(ui._cmlStyle,nil)
+    assertTrue(pm:isVisible() and pm.toolMode,"focused ESC consumed once")
+    getTextManager=oldTM
+    w=open()
+    Engine.sync(ui)
+    local last=mapSymbols[w.live.index+1]
+    ui:close()
+    for _,s in ipairs(mapSymbols) do assertTrue(s~=last,"sample cleaned on map close") end
+    assertEq(ui._cmlStyle,nil)
+    assertEq(ui._cmlPackManagerWin,nil)
+    opts.controls.masterSwitch=old
+    ISWorldMap_instance=prevMap
+    mapAPI.getCenterWorldX,mapAPI.getCenterWorldY=cx,cy
+end)
+
+runTest("23. Manage file packs, review map deltas, transfer, dedupe, replace and restore",function()
+    local Tools=require("CML_PackTools")
+    local Changes=require("CML_PackChanges")
+    local Desk=require("CML_PackDesk")
+    installMemoryBackend()
+    memFiles,memStates={},nil
+    PackManager.reset()
+    Engine.resetSession()
+    local data={schemaVersion=1,packId="desk",name="Desk",version="1.0.1",author="a",
+        requiredIconMods={{modId="OldIcons",workshopId="111",symbolIds={"Lost","Gone"}}},
+        regions={{id="north",name="Town",scope={type="vanilla"},symbols={
+            {kind="text",id="a",text="Food",x=10101,y=9400},
+            {kind="texture",id="b",symbolId="Lost",x=10200,y=9700,rotation=33.125,anchorY=0.12345,custom="keep"},
+            {kind="texture",id="a_2",symbolId="Gone",x=10150,y=9500},
+            {kind="texture",id="c",symbolId="Fuel",x=10120,y=9550}}},
+            {id="south",name="Town",scope={type="mod",modIds={"East","West"},workshopId="123"},symbols={
+                {kind="text",id="a",text="Food",x=10102,y=9400},
+                {kind="texture",id="d",symbolId="Lost",x=10750,y=9600}}}}}
+    assertTrue(PackManager.importFromJson(assert(Json.encode(data))))
+    local ui=makeMockWorldMap()
+    ui.width,ui.height=800,600
+    local prevMap=ISWorldMap_instance
+    ISWorldMap_instance=ui
+    local cx,cy,center=mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn
+    mapAPI.getCenterWorldX=function() return 10000 end
+    mapAPI.getCenterWorldY=function() return 9000 end
+    local jumps=0
+    mapAPI.centerOn=function() jumps=jumps+1 end
+    ui:createChildren()
+    local pm=PackManagerUI.open(ui)
+    pm:setToolMode(true)
+    local e=pm:getSelectedPackEntry()
+    local file=e.sourceId
+    local initial=memFiles[file]
+    local function modal()
+        assertTrue(pm.previewModal~=nil,tostring(ui._cmlDesk and ui._cmlDesk.status))
+        return pm.previewModal
+    end
+    pm:runTool("Manage")
+    local w=ui._cmlDesk
+    w:render()
+    w.boxes[1]:setText("New name")
+    w.boxes[3]:setText("B")
+    w.boxes[4]:setText("2.0")
+    w:action("submit")
+    local m=modal()
+    assertEq(m.preview.pack.version,"2.0")
+    assertEq(m.preview.pack.author,"B")
+    assertEq(#m.preview.diff.meta,3)
+    assertEq(m.preview.diff.unchanged,6)
+    assertTrue(m.reviewBtn~=nil)
+    local count=#mapSymbols
+    assertTrue(Desk.review(m))
+    local review=ui._cmlDesk
+    review:render()
+    review:action("filter","meta")
+    review:action("row",review.rows[1])
+    review:render()
+    review:action("filter","unchanged")
+    review:action("row",review.rows[1])
+    review:render()
+    Desk.overlay(ui)
+    assertTrue(review.cache~=nil and jumps==1)
+    assertEq(#mapSymbols,count)
+    assertEq(PackManagerUI.open(ui),nil)
+    assertFalse(SelectionTool.start(ui))
+    m:onConfirmImport()
+    assertEq(memFiles[file],initial)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(m:isVisible() and not ui._cmlDesk)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(w:isVisible() and ui._cmlDesk==w)
+    assertEq(w.boxes[1]:getText(),"New name")
+    w:action("tab","new")
+    w:render()
+    w.boxes[1]:setText("north")
+    w.boxes[2]:setText("Another")
+    w:action("submit")
+    assertEq(pm.previewModal,nil)
+    w.boxes[1]:setText("west")
+    w.boxes[4]:setText('["ModA","ModB"]')
+    w.boxes[5]:setText("333")
+    w:action("submit")
+    local fresh=modal().preview.pack
+    assertEq(fresh.author,"a")
+    assertEq(fresh.regions[3].scope.modIds[2],"ModB")
+    assertEq(fresh.regions[3].scope.workshopId,"333")
+    assertEq(fresh.regions[3].symbolCount,0)
+    modal():close()
+    w:action("region",2)
+    w:render()
+    w.boxes[4]:setText("")
+    w:action("submit")
+    local scope=modal().preview.pack.regions[2].scope
+    assertEq(scope.type,"vanilla")
+    assertEq(scope.workshopId,"")
+    modal():close()
+    w:action("tab","duplicates")
+    w:render()
+    assertEq(#w.pairs,1)
+    w:action("both")
+    assertEq(#w.pairs,0)
+    w:close()
+    assertEq(memFiles[file],initial)
+    pm:runTool("Manage")
+    w=ui._cmlDesk
+    w:action("tab","duplicates")
+    w:action("keep",w.pairs[1].a)
+    assertEq(modal().preview.diff.removed,1)
+    assertEq(modal().preview.pack.regions[2].symbols[1].id,"d")
+    modal():close()
+    w:close()
+    pm:onClickRegionRow({packId=e.packId,region=e.pack.regions[1]})
+    pm:runTool("Style")
+    local style=ui._cmlStyle
+    style:select({1,2,3,4})
+    style:action("Batch")
+    w=ui._cmlDesk
+    w:render()
+    local limit=Schema.LIMITS.MAX_SYMBOLS_PER_PACK
+    Schema.LIMITS.MAX_SYMBOLS_PER_PACK=9
+    w:action("copy")
+    assertEq(pm.previewModal,nil)
+    assertEq(memFiles[file],initial)
+    Schema.LIMITS.MAX_SYMBOLS_PER_PACK=limit
+    w:action("copy")
+    assertEq(modal().preview.diff.added,4)
+    assertEq(modal().preview.diff.removed,0)
+    local dst=modal().preview.pack.regions[2]
+    assertEq(dst.symbols[3].id,"a_3")
+    assertEq(dst.symbols[5].id,"a_2")
+    modal():close()
+    w:action("move")
+    assertEq(modal().preview.diff.removed,4)
+    assertEq(modal().preview.pack.regions[1].symbolCount,0)
+    modal():close()
+    w:action("tab","replace")
+    w:render()
+    w.boxes[1]:setText("mystery_custom")
+    w:action("replace")
+    assertEq(pm.previewModal,nil)
+    w.boxes[1]:setText("ems_sniper")
+    w:action("replace")
+    m=modal()
+    assertEq(#m.preview.pack.requiredIconMods,2)
+    assertTrue(Changes.checkIcons(m.preview.iconCheck))
+    local path=definedIcons.ems_sniper
+    definedIcons.ems_sniper="media/ui/unknown.png"
+    m:onConfirmImport()
+    assertEq(memFiles[file],initial)
+    assertTrue(m:isVisible())
+    definedIcons.ems_sniper=path
+    m:close()
+    w.boxes[1]:setText("House")
+    w:action("replace")
+    m=modal()
+    assertTrue(Desk.review(m))
+    review=ui._cmlDesk
+    review:action("filter","changed")
+    review:action("row",review.rows[1])
+    assertTrue(review.detail[2]:find("Lost",1,true)~=nil)
+    assertTrue(review.detail[3]:find("House",1,true)~=nil)
+    review:close()
+    assertEq(m.preview.diff.changed,2)
+    assertEq(m.preview.diff.unchanged,4)
+    assertEq(m.preview.pack.regions[1].symbols[4].symbolId,"Fuel")
+    local deps=m.preview.pack.requiredIconMods
+    assertEq(#deps[1].symbolIds,1)
+    assertEq(deps[1].symbolIds[1],"Lost")
+    definedIcons.Lost="installed"
+    m:onConfirmImport()
+    definedIcons.Lost=nil
+    assertEq(memFiles[file],initial)
+    assertTrue(m:isVisible())
+    m:close()
+    w:action("replace")
+    modal():onConfirmImport()
+    assertEq(ui._cmlDesk,nil)
+    assertEq(ui._cmlStyle,nil)
+    assertTrue(pm:isVisible())
+    assertEq(Storage.readHistory(file,1),initial)
+    local saved=Json.decode(memFiles[file])
+    assertEq(saved.regions[1].symbols[2].custom,"keep")
+    assertEq(saved.regions[1].symbols[2].rotation,33.125)
+    assertEq(saved.regions[1].symbols[2].symbolId,"House")
+    assertEq(Json.encode(saved.regions[2]),Json.encode(data.regions[2]))
+    pm:setToolMode(true)
+    pm:runTool(1)
+    assertEq(modal().preview.diff.changed,2)
+    assertTrue(Desk.review(modal()))
+    ui._cmlDesk:close()
+    modal():onConfirmImport()
+    assertEq(memFiles[file],initial)
+    pm:setToolMode(true)
+    pm:runTool("Manage")
+    ui._cmlDesk.boxes[3]:setText("Another")
+    ui._cmlDesk:action("submit")
+    assertTrue(Desk.review(modal()))
+    ui:close()
+    assertEq(ui._cmlDesk,nil)
+    assertEq(ui._cmlPackManagerWin,nil)
+    assertEq(memFiles[file],initial)
+    ISWorldMap_instance=prevMap
+    mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn=cx,cy,center
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.7 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.8 RUNTIME TESTS PASSED!")

@@ -5,6 +5,7 @@ local Storage = require("CML_Storage")
 local Schema = require("CML_PackSchema")
 local Exporter = require("CML_PackExporter")
 local Json = require("CML_Json")
+local Style = require("CML_Style")
 local Tools = {}
 
 local function snapshot(entry)
@@ -30,29 +31,8 @@ local function parse(raw)
     if data then return Schema.validatePack(data) end
 end
 
-local function equivalent(a,b)
-    for k,v in pairs(a) do if b[k] ~= v then return false end end
-    for k,v in pairs(b) do if a[k] ~= v then return false end end
-    return true
-end
-
-function Tools.diff(previous, updated)
-    local old = {}
-    local diff = { added=0, changed=0, removed=0, previous=previous.version }
-    for _, region in ipairs(previous.regions) do
-        for _, sym in ipairs(region.symbols) do old[sym.uid] = sym end
-    end
-    for _, region in ipairs(updated.regions) do
-        for _, sym in ipairs(region.symbols) do
-            local prev = old[sym.uid]
-            if not prev then diff.added = diff.added+1
-            elseif not equivalent(prev,sym) then diff.changed = diff.changed+1 end
-            old[sym.uid] = nil
-        end
-    end
-    for _ in pairs(old) do diff.removed = diff.removed+1 end
-    return diff
-end
+local Changes=require("CML_PackChanges")
+Tools.diff=Changes.diff
 
 -- A preview carries the identity of every contributing pack, not just
 -- the selected manager row. Never turn a split/merge into an overwrite.
@@ -171,6 +151,59 @@ function Tools.editRegion(row, name, chinese)
         preview.regionId, preview.newName = row.regionId, name
     end
     return preview, why
+end
+
+-- Apply only the numeric differences to the original JSON. An entry in
+-- the runtime registry may include defaults and computed IDs absent on disk.
+function Tools.styleSession(row)
+    if not row or row.entry.source~="file" then return nil,"UI_CML_ToolsLocal" end
+    local ok,err=Tools.check({snapshot(row.entry)})
+    if not ok then return nil,err end
+    local region=row.entry.pack.regionsById[row.regionId]
+    local session=region and Style.new(region.symbols)
+    if not session then return nil,"UI_CML_ToolsEmpty" end
+    session.row=row
+    return session
+end
+
+function Tools.stylePreview(session)
+    if session.pending or not Style.any(session.changes) then return nil,"UI_CML_Style_NoChange" end
+    local row=session.row
+    local entry=row.entry
+    if entry.source~="file" then return nil,"UI_CML_ToolsLocal" end
+    local dto=Json.decode(entry.rawText,{maxLength=Schema.LIMITS.MAX_FILE_CHARS,maxDepth=Schema.LIMITS.MAX_JSON_DEPTH})
+    local target
+    for _,reg in ipairs(dto and dto.regions or {}) do
+        if reg.id==row.regionId then target=reg.symbols end
+    end
+    for i,fields in pairs(session.changes) do
+        local dst=target and target[i]
+        if not dst or dst.id~=session.base[i].id then return nil,"UI_CML_Export_ErrBasePackStale" end
+        for k,v in pairs(fields) do dst[k]=v end
+    end
+    dto.version=Exporter.bumpPatchVersion(entry.pack.version)
+    local raw,err=Json.encode(dto)
+    if not raw then return nil,err end
+    local preview,why=prepare(raw,{snapshot(entry)},entry)
+    if preview then preview.action="style"; preview.regionId=row.regionId end
+    return preview,why
+end
+
+function Tools.maintain(entry,cmd)
+    if not entry or entry.source~="file" then return nil,"UI_CML_ToolsLocal" end
+    if cmd.session and (cmd.session.pending or Style.any(cmd.session.changes)) then
+        return nil,"UI_CML_Manage_SaveFirst"
+    end
+    local raw,err,info=Changes.build(entry,cmd,uniqueId)
+    if not raw then return nil,err end
+    local preview,why=prepare(raw,{snapshot(entry)},entry)
+    if preview then
+        preview.action=cmd.kind
+        preview.iconCheck=info.iconCheck
+        preview.renamed=info.renamed
+        preview.affected=info.count
+    end
+    return preview,why
 end
 
 return Tools

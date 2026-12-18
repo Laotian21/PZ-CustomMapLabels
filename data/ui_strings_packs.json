@@ -615,13 +615,413 @@
     "en": "Choose a different ID for the new pack.",
     "cn": "新包 ID 不能与来源包相同。"
   },
+  "UI_CML_Style_RGBHint": {
+    "en": "#RRGGBB or R,G,B (0-255)  /  Alpha %",
+    "cn": "#RRGGBB 或 R,G,B（0～255） / 右侧为透明度 %"
+  },
+  "UI_CML_Style_Theme": {
+    "en": "Map layer colors override saved text colors.",
+    "cn": "当前跟随地图图层配色，保存的文字颜色会被主题覆盖"
+  },
+  "UI_CML_Style_First": {
+    "en": "Preview shows the first selected mark.",
+    "cn": "地图预览显示当前选中的第一条标记"
+  },
+  "UI_CML_Style_Missing": {
+    "en": "Missing icon. Position only.",
+    "cn": "图标缺失，仅显示位置框"
+  },
+  "UI_CML_Style_List": {
+    "en": "Marks",
+    "cn": "标记"
+  },
+  "UI_CML_Style_Color": {
+    "en": "Color",
+    "cn": "颜色"
+  },
+  "UI_CML_Style_Size": {
+    "en": "Size",
+    "cn": "大小"
+  },
+  "UI_CML_Style_Range": {
+    "en": "Zoom",
+    "cn": "缩放"
+  },
+  "UI_CML_Style_Sample": {
+    "en": "Sample",
+    "cn": "吸取"
+  },
+  "UI_CML_Style_Jump": {
+    "en": "Find",
+    "cn": "定位"
+  },
+  "UI_CML_Style_Undo": {
+    "en": "Undo",
+    "cn": "撤销"
+  },
+  "UI_CML_Style_Save": {
+    "en": "Review",
+    "cn": "预览保存"
+  },
+  "UI_CML_Style_Cancel": {
+    "en": "Cancel",
+    "cn": "取消"
+  },
+  "UI_CML_Style_Multi": {
+    "en": "Multi",
+    "cn": "多选"
+  },
+  "UI_CML_Style_Box": {
+    "en": "Box select",
+    "cn": "地图框选"
+  },
+  "UI_CML_Style_All": {
+    "en": "Select all",
+    "cn": "全选"
+  },
+  "UI_CML_Style_Alpha": {
+    "en": "Alpha",
+    "cn": "透明度"
+  },
+  "UI_CML_Style_Scale": {
+    "en": "Size",
+    "cn": "大小"
+  },
+  "UI_CML_Style_Angle": {
+    "en": "Rotation",
+    "cn": "旋转"
+  },
+  "UI_CML_Style_Anchor": {
+    "en": "Anchor",
+    "cn": "锚点"
+  },
+  "UI_CML_Style_Current": {
+    "en": "Use map zoom for",
+    "cn": "填入当前缩放"
+  },
+  "UI_CML_Style_scale": {
+    "en": "Size",
+    "cn": "大小"
+  },
+  "UI_CML_Style_rotation": {
+    "en": "Angle",
+    "cn": "旋转"
+  },
+  "UI_CML_Style_minZoom": {
+    "en": "Min",
+    "cn": "下限"
+  },
+  "UI_CML_Style_maxZoom": {
+    "en": "Max",
+    "cn": "上限"
+  },
+  "UI_CML_Style_Apply": {
+    "en": "Apply inputs",
+    "cn": "应用输入"
+  },
+  "UI_CML_Style_Enter": {
+    "en": "RGB / %",
+    "cn": "应用"
+  },
+  "UI_CML_Style_Star": {
+    "en": "Favorite",
+    "cn": "收藏切换"
+  },
+  "UI_CML_Style_Recent": {
+    "en": "Recent",
+    "cn": "最近"
+  },
+  "UI_CML_Style_Choose": {
+    "en": "Select a mark to sample its style",
+    "cn": "选择一条标记吸取样式"
+  },
+  "UI_CML_Style_Move": {
+    "en": "Place on map",
+    "cn": "在地图上放置或拖动"
+  },
+  "UI_CML_Style_One": {
+    "en": "Position requires a single selection",
+    "cn": "单选一条标记后可编辑位置"
+  },
+  "UI_CML_Style_PickSource": {
+    "en": "Pick a style from the list",
+    "cn": "从列表吸取样式"
+  },
+  "UI_CML_Style_Mixed": {
+    "en": "* Mixed values. Only checked fields apply.",
+    "cn": "* 表示选中项的值不同，仅应用勾选项"
+  },
+  "UI_CML_Style_Paste": {
+    "en": "Apply style",
+    "cn": "应用样式"
+  },
+  "UI_CML_Style_Default": {
+    "en": "Reset checked",
+    "cn": "勾选项恢复默认"
+  },
+  "UI_CML_Style_Wheel": {
+    "en": "Scroll over the map to test visibility",
+    "cn": "在地图上滚动滚轮检查显隐边界"
+  },
+  "UI_CML_Style_NoPreview": {
+    "en": "No sample",
+    "cn": "无预览"
+  },
+  "UI_CML_Style_Live": {
+    "en": "Preview",
+    "cn": "预览"
+  },
+  "UI_CML_Style_Outside": {
+    "en": "Outside zoom",
+    "cn": "超出范围"
+  },
+  "UI_CML_Style_Empty": {
+    "en": "No marks selected",
+    "cn": "没有选中标记"
+  },
+  "UI_CML_Style_NoChange": {
+    "en": "No pending changes",
+    "cn": "尚未修改属性"
+  },
+  "UI_CML_Style_Invalid": {
+    "en": "Check the selected fields and value ranges.",
+    "cn": "请检查勾选项、数值范围和缩放上下限"
+  },
+  "UI_CML_Style_BadRGB": {
+    "en": "Use #RRGGBB or R,G,B (0-255).",
+    "cn": "请输入 #RRGGBB 或 R,G,B（0～255）"
+  },
+  "UI_CML_Style_NeedSample": {
+    "en": "Pick a source to copy its style.",
+    "cn": "请选择样式来源，或勾选需要恢复默认的属性"
+  },
+  "UI_CML_Style_Busy": {
+    "en": "Close the other map tool first.",
+    "cn": "请先关闭其他地图工具"
+  },
+  "UI_CML_Style_PaletteError": {
+    "en": "Could not save local colors.",
+    "cn": "本机色板保存失败"
+  },
+  "UI_CML_Style_SavedNoRecent": {
+    "en": "Pack saved. Could not save recent color.",
+    "cn": "已保存标签包，最近使用的颜色保存失败"
+  },
+  "UI_CML_Style_Screen": {
+    "en": "Increase screen space or reduce font size.",
+    "cn": "请增大可用画面或调小字体"
+  },
+  "UI_CML_ToolsStyle": {
+    "en": "Style",
+    "cn": "属性"
+  },
+  "UI_CML_ToolsManage": {
+    "en": "Manage",
+    "cn": "管理"
+  },
+  "UI_CML_Style_Batch": {
+    "en": "Batch",
+    "cn": "批量"
+  },
+  "UI_CML_Manage_review": {
+    "en": "Map changes",
+    "cn": "地图差异"
+  },
+  "UI_CML_Manage_all": {
+    "en": "All",
+    "cn": "全部"
+  },
+  "UI_CML_Manage_added": {
+    "en": "Added",
+    "cn": "新增"
+  },
+  "UI_CML_Manage_changed": {
+    "en": "Changed",
+    "cn": "修改"
+  },
+  "UI_CML_Manage_removed": {
+    "en": "Removed",
+    "cn": "删除"
+  },
+  "UI_CML_Manage_unchanged": {
+    "en": "Unchanged",
+    "cn": "未变"
+  },
+  "UI_CML_Manage_meta": {
+    "en": "Pack and region details",
+    "cn": "包和地区信息"
+  },
+  "UI_CML_Manage_copyRow": {
+    "en": "Copy full comparison",
+    "cn": "复制完整对比"
+  },
+  "UI_CML_Manage_hint": {
+    "en": "Click a row to locate it. Scroll for more.",
+    "cn": "点击条目定位，滚轮翻页。"
+  },
+  "UI_CML_Manage_legend": {
+    "en": "+ New   ~ Edited   - Removed   = Same   i Info",
+    "cn": "+ 新增   ~ 修改   - 删除   = 未变   i 信息"
+  },
+  "UI_CML_Manage_pack": {
+    "en": "Pack",
+    "cn": "标签包"
+  },
+  "UI_CML_Manage_region": {
+    "en": "Region",
+    "cn": "地区"
+  },
+  "UI_CML_Manage_new": {
+    "en": "New area",
+    "cn": "新建地区"
+  },
+  "UI_CML_Manage_duplicates": {
+    "en": "Duplicates",
+    "cn": "疑似重复"
+  },
+  "UI_CML_Manage_transfer": {
+    "en": "Move or copy",
+    "cn": "移动或复制"
+  },
+  "UI_CML_Manage_replace": {
+    "en": "Replace missing icons",
+    "cn": "替换缺失图标"
+  },
+  "UI_CML_Manage_selected": {
+    "en": "Selected marks",
+    "cn": "已选标记"
+  },
+  "UI_CML_Manage_keep": {
+    "en": "Keep",
+    "cn": "保留"
+  },
+  "UI_CML_Manage_both": {
+    "en": "Keep both and skip this pair",
+    "cn": "都保留，跳过这组"
+  },
+  "UI_CML_Manage_none": {
+    "en": "No more pairs to review.",
+    "cn": "本轮没有其他疑似重复点。"
+  },
+  "UI_CML_Manage_collision": {
+    "en": "Conflicting IDs get a number suffix.",
+    "cn": "目标地区有同名 ID 时自动加数字后缀。"
+  },
+  "UI_CML_Manage_move": {
+    "en": "Move",
+    "cn": "移动"
+  },
+  "UI_CML_Manage_copy": {
+    "en": "Copy",
+    "cn": "复制"
+  },
+  "UI_CML_Manage_onlyMissing": {
+    "en": "Only missing icons in the selection will change.",
+    "cn": "只替换选中且缺失的图标。"
+  },
+  "UI_CML_Manage_preview": {
+    "en": "Review changes",
+    "cn": "预览更改"
+  },
+  "UI_CML_Manage_aliases": {
+    "en": "Blank for vanilla, or use [\"id\",\"alias\"]",
+    "cn": "留空对应原版，多项填 [\"id\",\"alias\"]"
+  },
+  "UI_CML_Manage_pageOnly": {
+    "en": "Only this page is saved. Patch advances by default.",
+    "cn": "只保存本页。未指定新版本时补丁号加一。"
+  },
+  "UI_CML_Manage_back": {
+    "en": "Back",
+    "cn": "返回"
+  },
+  "UI_CML_Manage_name": {
+    "en": "Name",
+    "cn": "名称"
+  },
+  "UI_CML_Manage_author": {
+    "en": "Author",
+    "cn": "作者"
+  },
+  "UI_CML_Manage_version": {
+    "en": "Version",
+    "cn": "版本"
+  },
+  "UI_CML_Manage_defaultEnabled": {
+    "en": "Enabled by default",
+    "cn": "默认启用"
+  },
+  "UI_CML_Manage_requiredIconMods": {
+    "en": "Icon dependencies",
+    "cn": "图标依赖"
+  },
+  "UI_CML_Manage_scope": {
+    "en": "Map scope",
+    "cn": "地图归属"
+  },
+  "UI_CML_Manage_cn": {
+    "en": "Chinese name",
+    "cn": "中文名"
+  },
+  "UI_CML_Manage_en": {
+    "en": "English name",
+    "cn": "英文名"
+  },
+  "UI_CML_Manage_ids": {
+    "en": "Mod IDs",
+    "cn": "模组 ID"
+  },
+  "UI_CML_Manage_wid": {
+    "en": "Workshop ID",
+    "cn": "工坊 ID"
+  },
+  "UI_CML_Manage_id": {
+    "en": "Region ID",
+    "cn": "地区 ID"
+  },
+  "UI_CML_Manage_icon": {
+    "en": "Icon ID",
+    "cn": "图标 ID"
+  },
+  "UI_CML_Manage_renamed": {
+    "en": "Suffixed %1 conflicting mark IDs.",
+    "cn": "已为 %1 个冲突的标记 ID 添加后缀。"
+  },
+  "UI_CML_Manage_Invalid": {
+    "en": "Check region, mod and Workshop IDs.",
+    "cn": "请检查地区、模组和工坊 ID。"
+  },
+  "UI_CML_Manage_BadIcon": {
+    "en": "Choose an installed icon.",
+    "cn": "未找到该图标，请选择已安装的图标。"
+  },
+  "UI_CML_Manage_IconChanged": {
+    "en": "Icons changed. Reopen the preview.",
+    "cn": "图标库有变化，请重新预览。"
+  },
+  "UI_CML_Manage_Unattributed": {
+    "en": "Unknown icon source. Choose a known icon.",
+    "cn": "无法确认目标图标来源，请换用已知图标。"
+  },
+  "UI_CML_Manage_NoMissing": {
+    "en": "No missing icons in this selection.",
+    "cn": "选区内没有缺失图标。"
+  },
+  "UI_CML_Manage_Other": {
+    "en": "Add another region to this pack first.",
+    "cn": "请先在包内新建另一个地区。"
+  },
+  "UI_CML_Manage_SaveFirst": {
+    "en": "Save or undo style edits first.",
+    "cn": "请先保存或撤销样式更改。"
+  },
   "UI_CML_ToolsOpen": {
     "en": "Organize",
     "cn": "整理"
   },
   "UI_CML_ToolsHint": {
-    "en": "Select regions across packs, then save a new pack.",
-    "cn": "可跨包勾选地区，再另存为新包。"
+    "en": "Select one local region for Style, or combine regions into a new pack.",
+    "cn": "勾选一个本地地区后点「属性」，或跨包选择地区另存。"
   },
   "UI_CML_ToolsPicked": {
     "en": "Selected regions: %1",

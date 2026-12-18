@@ -11,3 +11,6 @@ Thumbs.db
 # Local scratch / scraping assets
 overlap/
 tools/.draft_archive/
+
+# Project-local guides, planning notes and generated Workshop descriptions
+/docs/

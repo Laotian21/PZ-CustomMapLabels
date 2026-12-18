@@ -334,7 +334,7 @@ def build_artifacts(data: dict[str, Any]) -> dict[pathlib.Path, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build generated Lua, translations, and Workshop docs from data/*.json.")
-    parser.add_argument("--check", action="store_true", help="Fail if any generated file differs from disk.")
+    parser.add_argument("--check", action="store_true", help="Check generated mod files, excluding local Workshop descriptions.")
     args = parser.parse_args()
 
     errors, data = validate_all()
@@ -347,6 +347,8 @@ def main() -> int:
     artifacts = build_artifacts(data)
 
     if args.check:
+        # Workshop descriptions are local-only. A clean checkout has no docs/.
+        artifacts = {p: s for p, s in artifacts.items() if p.parent != DOCS_DIR}
         drifted: list[str] = []
         for path, expected in artifacts.items():
             rel = path.relative_to(REPO_ROOT).as_posix()

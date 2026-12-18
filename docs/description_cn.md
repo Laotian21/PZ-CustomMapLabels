@@ -60,7 +60,7 @@
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3728357493]Haven Fall - 归来之地，终陨成墟[/url] (B42][归来之地，终陨成墟)
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3495993590]Hazelnut Manor[/url] (榛果庄园)
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3545473388]Iris Eyot[/url] (艾瑞斯岛)
-- [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3528889511]Kentucky Center Manor[/url] (肯塔基中心庄园)
+- [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3494693499]Kentucky Center Manor[/url] (肯塔基中心庄园)
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3498269494]Kingsmouth[/url] (王口岛)
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3498573050]Kingsmouth North[/url] (王口岛地图左上方)
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3649120915]Lab Road[/url] (生化研究所道路拓展)

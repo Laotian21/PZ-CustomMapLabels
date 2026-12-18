@@ -5,6 +5,7 @@
 -- Pure ASCII source code.
 
 local Engine = require("CML_Engine")
+local MapIndex = require("CML_MapIndex")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -27,6 +28,19 @@ function Hooks.install()
     end
     if not ISWorldMap then
         return false
+    end
+
+    -- Native visibility depends on PlaceNames. Recheck once on toggle,
+    -- without polling the option or scanning the map during ordinary frames.
+    if WorldMapOptions and type(WorldMapOptions.onTickBox) == "function" then
+        local originalTick = WorldMapOptions.onTickBox
+        function WorldMapOptions:onTickBox(index, selected, option, ...)
+            local result = originalTick(self,index,selected,option,...)
+            if option and option:getName() == "PlaceNames" and isInGameSession() then
+                Engine.markDirty(false)
+            end
+            return result
+        end
     end
 
     -- 1. Hook initDataAndStyle:
@@ -89,12 +103,34 @@ function Hooks.install()
         end
     end
 
+    if type(ISWorldMap.render) == "function" then
+        local original = ISWorldMap.render
+        function ISWorldMap:render(...)
+            local result = original(self, ...)
+            MapIndex.render(self)
+            return result
+        end
+    end
     CML._hooksInstalled = true
     Hooks._installed = true
     return true
 end
 
-local function onSessionReset()
+local function onGameStart()
+    MapIndex.invalidate(true)
+    MapIndex.ensure()
+    debugPrerenderCounter = 0
+    Hooks.install()
+    -- A map opened by an earlier handler may already own symbols. Reconcile
+    -- them on the next normal sync, without opening or scanning the map here.
+    local tracked = Engine.getTrackedCount()
+    if tracked > 0 then
+        print("[CustomMapLabels] OnGameStart after map sync; retaining " .. tostring(tracked) .. " tracked symbol(s)")
+    end
+    Engine.markDirty(false)
+end
+
+local function onMainMenuEnter()
     debugPrerenderCounter = 0
     Hooks.install()
     Engine.resetSession()
@@ -109,10 +145,10 @@ if Events and not CML._hooksEventsRegistered then
         Events.OnGameBoot.Add(Hooks.install)
     end
     if Events.OnGameStart then
-        Events.OnGameStart.Add(onSessionReset)
+        Events.OnGameStart.Add(onGameStart)
     end
     if Events.OnMainMenuEnter then
-        Events.OnMainMenuEnter.Add(onSessionReset)
+        Events.OnMainMenuEnter.Add(onMainMenuEnter)
     end
     CML._hooksEventsRegistered = true
 end

@@ -61,19 +61,18 @@ end
 -- Fail-closed protection check:
 -- If isUserDefined() or isShared() throws, is missing, or returns anything other than false,
 -- treat the symbol as protected and NEVER delete it.
-function Tracker.isProtectedSymbol(sym)
-    if sym == nil then
-        return true
-    end
+function Tracker.protectionStatus(sym)
+    if sym == nil then return true, false end
     local okUser, isUser = safeCall(sym, "isUserDefined")
-    if not okUser or isUser ~= false then
-        return true
-    end
+    if not okUser or type(isUser) ~= "boolean" then return true, false end
+    if isUser then return true, true end
     local okShared, isShared = safeCall(sym, "isShared")
-    if not okShared or isShared ~= false then
-        return true
-    end
-    return false
+    if not okShared or type(isShared) ~= "boolean" then return true, false end
+    return isShared, true
+end
+
+function Tracker.isProtectedSymbol(sym)
+    return (Tracker.protectionStatus(sym))
 end
 
 -- Immutable creation identity fingerprint: (kind, kindSpec, worldX, worldY).

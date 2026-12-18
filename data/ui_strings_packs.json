@@ -240,8 +240,8 @@
     "cn": "退出"
   },
   "UI_CML_Sel_StatusBar": {
-    "en": "Selected: %1 text, %2 icons (%3 custom) | Shift:+ Alt:- Space:Pan RClick:Undo",
-    "cn": "已选中：%1 文字、%2 图标（%3 扩展）| Shift加选 Alt减选 空格漫游 右键撤点"
+    "en": "Selected: %1 text, %2 icons (%3 custom) | Shift:+ Alt:- MMB/Space:Pan RClick:Undo",
+    "cn": "已选中：%1 文字、%2 图标（%3 扩展）| Shift加选 Alt减选 中键/空格拖图 右键撤点"
   },
   "UI_CML_Sel_ErrPolyMin": {
     "en": "Polygon needs at least 3 vertices to close.",
@@ -332,8 +332,8 @@
     "cn": "待导出：%1 条文字 + %2 个图标（合计 %3）"
   },
   "UI_CML_Export_TruncatedWarn": {
-    "en": "Warning: %1 matched, truncated to Schema limit (%2).",
-    "cn": "提示：共命中 %1 个符号，已按规范上限截断至 %2 个。"
+    "en": "%1 hits exceed the limit. Narrow the selection to export.",
+    "cn": "命中 %1 条，超过上限，请缩小选区再导出。"
   },
   "UI_CML_Export_CustomIconsInfo": {
     "en": "Non-vanilla icons: %1 (%2 attributed mod(s), %3 unattributed).",
@@ -384,7 +384,7 @@
     "cn": "导出全图地图标注为标签包"
   },
   "UI_CML_Export_Field_Target": {
-    "en": "Update Target:",
+    "en": "Destination:",
     "cn": "导出目标："
   },
   "UI_CML_Export_Field_Source": {
@@ -408,12 +408,12 @@
     "cn": "仅玩家自绘标记"
   },
   "UI_CML_Export_SourceMergePack": {
-    "en": "Merge Base Pack + Player-Drawn",
-    "cn": "合并目标包 + 玩家新画标记"
+    "en": "Selected pack + player notes",
+    "cn": "所选包 + 玩家自绘"
   },
   "UI_CML_Export_SourcePackOnly": {
-    "en": "Base Pack Only (Clone/Split)",
-    "cn": "仅导出目标包标记"
+    "en": "Selected pack only",
+    "cn": "仅所选包标记"
   },
   "UI_CML_Export_OptAutoGroup": {
     "en": "Auto-group full-map notes by known towns/mod maps",
@@ -444,8 +444,8 @@
     "cn": "目标标签包自打开本窗口以来已在磁盘发生变动，请重新选择或重开窗口以避免覆盖丢失数据。"
   },
   "UI_CML_Export_ErrIncrementalOverLimit": {
-    "en": "Incremental update exceeds 2000-symbol pack limit or source scan was truncated; overwrite disabled to protect existing notes.",
-    "cn": "增量合并后超过 2000 符号上限或上游扫描已截断，已禁止覆写以防丢失已有标记。"
+    "en": "Pack exceeds the 2000-symbol limit or the scan was truncated. Narrow the selection.",
+    "cn": "超过 2000 个标记或扫描已截断，请缩小选区。"
   },
   "UI_CML_Export_Field_ExtraIconWid": {
     "en": "Unknown Icon Workshop ID:",
@@ -578,5 +578,157 @@
   "UI_CML_Edit_ErrCrossSessionDeleteConfirm": {
     "en": "Cross-session recovery detected %1 missing symbol(s); click Save & Lock again to confirm deleting them.",
     "cn": "跨会话恢复检测到 %1 个原标记缺失，请核对后再次点击「保存并回锁」确认删除。"
+  },
+  "UI_CML_Edit_Btn_Keep": {
+    "en": "Exit & keep notes",
+    "cn": "保留笔记退出"
+  },
+  "UI_CML_Edit_Btn_KeepConfirm": {
+    "en": "Confirm exit",
+    "cn": "确认保留退出"
+  },
+  "UI_CML_Edit_KeepHint": {
+    "en": "Click again to exit. Map notes stay. The pack stays as saved. Duplicates may appear.",
+    "cn": "再次点击退出。保留地图笔记，不改动磁盘上的包，可能显示重复标记。"
+  },
+  "UI_CML_Edit_ErrOverlap": {
+    "en": "A personal note overlaps a matching pack symbol. Move it before editing.",
+    "cn": "个人笔记与包内同名标记重合。请先移开笔记，再编辑。"
+  },
+  "UI_CML_Edit_ErrAmbiguous": {
+    "en": "Cleanup stopped. Use Exit & keep notes to preserve all map notes.",
+    "cn": "无法确认草稿归属，已停止清理。可选择「保留笔记退出」。"
+  },
+  "UI_CML_MissingIcons_Click": {
+    "en": "Skipped %1 missing icons. Click a mod to copy its name and ID.",
+    "cn": "已跳过 %1 个缺失图标，点击模组复制名称和 ID"
+  },
+  "UI_CML_Status_CopiedMod": {
+    "en": "Copied %1",
+    "cn": "已复制 %1"
+  },
+  "UI_CML_Export_ChooseSource": {
+    "en": "Choose source below",
+    "cn": "下方切换来源"
+  },
+  "UI_CML_Export_SameSource": {
+    "en": "Choose a different ID for the new pack.",
+    "cn": "新包 ID 不能与来源包相同。"
+  },
+  "UI_CML_ToolsOpen": {
+    "en": "Organize",
+    "cn": "整理"
+  },
+  "UI_CML_ToolsHint": {
+    "en": "Select regions across packs, then save a new pack.",
+    "cn": "可跨包勾选地区，再另存为新包。"
+  },
+  "UI_CML_ToolsPicked": {
+    "en": "Selected regions: %1",
+    "cn": "已选 %1 个地区"
+  },
+  "UI_CML_ToolsCompose": {
+    "en": "Save as new",
+    "cn": "另存新包"
+  },
+  "UI_CML_ToolsRename": {
+    "en": "Rename",
+    "cn": "地区改名"
+  },
+  "UI_CML_ToolsRemove": {
+    "en": "Remove region",
+    "cn": "移除地区"
+  },
+  "UI_CML_Tools1": {
+    "en": "Undo 1",
+    "cn": "回退 1 版"
+  },
+  "UI_CML_Tools2": {
+    "en": "Undo 2",
+    "cn": "回退 2 版"
+  },
+  "UI_CML_Tools3": {
+    "en": "Undo 3",
+    "cn": "回退 3 版"
+  },
+  "UI_CML_ToolsBack": {
+    "en": "Back",
+    "cn": "返回"
+  },
+  "UI_CML_ToolsId": {
+    "en": "New pack ID",
+    "cn": "新包 ID"
+  },
+  "UI_CML_ToolsName": {
+    "en": "Name (optional)",
+    "cn": "名称（选填）"
+  },
+  "UI_CML_ToolsHelp": {
+    "en": "Select across packs to split or merge. Rename changes the active language only. Undo previews an older copy of the selected pack.",
+    "cn": "跨包勾选可拆分或合并。改名只修改当前语言。回退会先预览左侧所选包的旧版本。"
+  },
+  "UI_CML_ToolsDiff": {
+    "en": "v%1 to v%2 | symbols +%3 ~%4 -%5",
+    "cn": "v%1 → v%2 | 新增 %3 修改 %4 移除 %5"
+  },
+  "UI_CML_ToolsLocked": {
+    "en": "Finish editing this pack first.",
+    "cn": "请先结束该包的地区编辑。"
+  },
+  "UI_CML_ToolsLocal": {
+    "en": "Choose a local file pack.",
+    "cn": "请选择本地文件包。"
+  },
+  "UI_CML_ToolsEmpty": {
+    "en": "Select at least one region.",
+    "cn": "请至少勾选一个地区。"
+  },
+  "UI_CML_ToolsSingle": {
+    "en": "Select one region in the current file pack.",
+    "cn": "请只勾选当前文件包中的一个地区。"
+  },
+  "UI_CML_ToolsLast": {
+    "en": "Cannot remove the last region.",
+    "cn": "不能移除最后一个地区。"
+  },
+  "UI_CML_ToolsConflict": {
+    "en": "Check the new ID or backup identity.",
+    "cn": "请检查新包 ID 是否冲突或备份是否属于当前包。"
+  },
+  "UI_CML_ToolsNoHistory": {
+    "en": "No backup in this slot.",
+    "cn": "该版本暂无备份。"
+  },
+  "UI_CML_ToolsNeedName": {
+    "en": "Enter the new name on the right.",
+    "cn": "请在右侧名称栏填写新名称。"
+  },
+  "UI_CML_ToolsNeedId": {
+    "en": "Enter a new pack ID.",
+    "cn": "请填写新包 ID。"
+  },
+  "UI_CML_ToolsRenameTo": {
+    "en": "Rename %1 to %2",
+    "cn": "将地区 %1 改名为 %2"
+  },
+  "UI_CML_ToolsRemoveId": {
+    "en": "Remove region: %1",
+    "cn": "移除地区 %1"
+  },
+  "UI_CML_ToolsRenamed": {
+    "en": "Duplicate IDs suffixed: %1",
+    "cn": "已为 %1 个重复地区 ID 添加数字后缀。"
+  },
+  "UI_CML_ToolsRestore": {
+    "en": "Restore backup %1",
+    "cn": "回退到第 %1 份备份"
+  },
+  "UI_CML_Export_SourceHelp": {
+    "en": "Select the mode here, the source pack above, and its region beside this button.",
+    "cn": "在这里切换来源，再从上方选择包、在旁边选择地区。"
+  },
+  "UI_CML_ToolsIconConflict": {
+    "en": "Conflicting Workshop IDs for the same icon mod. Check the sources.",
+    "cn": "同一图标模组对应不同工坊 ID，请核对来源。"
   }
 }

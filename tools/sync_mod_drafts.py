@@ -19,7 +19,7 @@ import argparse
 import json
 import os
 import re
-import shutil
+from contextlib import ExitStack
 import subprocess
 import sys
 import time
@@ -169,6 +169,9 @@ def normalize_draft_record(rec: dict[str, Any]) -> dict[str, Any]:
     if not logical_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", logical_id):
         raise ValueError(f"Invalid draft logical id: {logical_id!r}")
 
+    scope = rec.get("scope", "mod")
+    if scope not in ("mod", "vanilla", "extra"):
+        raise ValueError(f"Unknown label scope: {scope!r}")
     raw_mod_ids = rec.get("modIds")
     if isinstance(raw_mod_ids, str):
         raw_mod_ids = [raw_mod_ids]
@@ -179,7 +182,7 @@ def normalize_draft_record(rec: dict[str, Any]) -> dict[str, Any]:
         clean = str(mid).strip().lstrip("\\")
         if clean and clean not in mod_ids:
             mod_ids.append(clean)
-    if not mod_ids:
+    if not mod_ids and scope == "mod":
         raise ValueError(f"Draft '{logical_id}' has empty modIds")
 
     workshop_id = str(rec.get("workshopId", "") or "").strip()
@@ -200,7 +203,7 @@ def normalize_draft_record(rec: dict[str, Any]) -> dict[str, Any]:
     y = int(round(float(lbl["y"])))
     tpl_type = str(lbl.get("type", "Town")).strip() or "Town"
     scale = float(lbl.get("scale", 3.0))
-    if scale <= 0 or scale > 50:
+    if not 0 < scale <= 50:
         raise ValueError(f"Draft '{logical_id}' has invalid scale: {scale!r}")
 
     text_obj = lbl.get("text") or {}
@@ -227,6 +230,7 @@ def normalize_draft_record(rec: dict[str, Any]) -> dict[str, Any]:
     }
 
     return {
+        "scope": scope,
         "id": logical_id,
         "name": {"en": name_en, "cn": name_cn},
         "workshopId": workshop_id,
@@ -248,27 +252,21 @@ def merge_drafts_into_mods(
 
     for raw_rec in drafts:
         rec = normalize_draft_record(raw_rec)
-        target_mod = None
-
-        # Match by logical id -> normalized modId -> non-empty workshopId
+        if rec["scope"] != "mod":
+            raise ValueError("Native drafts cannot be merged into mods.json")
+        # Workshop items may ship several independent maps. Even a single
+        # current hit is ambiguous when adding the second map to a catalog.
+        ids = set(rec["modIds"])
+        norms = {normalize_mod_id(mid) for mid in ids} - {""}
+        matches = []
         for entry in merged:
-            if entry.get("id") == rec["id"]:
-                target_mod = entry
-                break
-        if target_mod is None:
-            rec_norms = {normalize_mod_id(m) for m in rec["modIds"]}
-            for entry in merged:
-                ent_norms = {normalize_mod_id(m) for m in entry.get("modIds", [])}
-                if rec_norms & ent_norms:
-                    target_mod = entry
-                    break
-        if target_mod is None and rec["workshopId"]:
-            # I4: Only match by workshopId when it uniquely identifies ONE logical mod entry!
-            wid_matches = [
-                entry for entry in merged if entry.get("workshopId") == rec["workshopId"]
-            ]
-            if len(wid_matches) == 1:
-                target_mod = wid_matches[0]
+            aliases = entry.get("modIds", [])
+            if (entry.get("id") == rec["id"] or ids.intersection(aliases)
+                    or norms.intersection(normalize_mod_id(mid) for mid in aliases)):
+                matches.append(entry)
+        if len(matches) > 1:
+            raise ValueError(f"Conflicting logical ID and Mod IDs for draft {rec['id']!r}")
+        target_mod = matches[0] if matches else None
 
         if target_mod is None:
             new_entry: dict[str, Any] = {
@@ -327,7 +325,66 @@ def run_repo_tool(script_path: Path) -> None:
         raise RuntimeError(f"{script_path.name} failed with exit code {proc.returncode}")
 
 
+def _archive_merged(marker: Path, archive_dir: Path) -> None:
+    """The claim filename is a stable archive key across process restarts."""
+    payload = marker.with_suffix(".json")
+    dest = archive_dir / payload.name
+    if payload.exists():
+        _atomic_write_text(dest, payload.read_text(encoding="utf-8"))
+        payload.unlink()
+    elif not dest.is_file():
+        raise FileNotFoundError(f"Missing merged draft and archive for {marker}")
+    marker.unlink()
+
+
+def _recover_claims(directory: Path, archive_dir: Path) -> None:
+    claims = directory / ".claiming"
+    for marker in sorted(claims.glob("*.merged")):
+        _archive_merged(marker, archive_dir)
+    # A previous process exited before commit (possibly between the two renames).
+    # Never replace a newer file that happens to have the same name.
+    for marker in sorted(claims.glob("*.ready")):
+        match = re.fullmatch(r"\d+_\d+_(draft_.+)\.ready", marker.name)
+        if not match:
+            continue
+        src = directory / (match[1] + ".json")
+        payload = marker.with_suffix(".json")
+        ready = src.with_suffix(".ready")
+        if ready.exists() or (src.exists() and payload.exists()):
+            raise FileExistsError(f"Cannot safely recover draft {marker}")
+        if payload.exists():
+            os.replace(payload, src)
+        if not src.is_file():
+            raise FileNotFoundError(f"Missing claimed draft for {marker}")
+        os.replace(marker, ready)
+
+
 def sync_once(
+    draft_paths: list[Path],
+    mods_path: Path = DATA_MODS_PATH,
+    archive_dir: Path = ARCHIVE_DIR,
+    run_build: bool = True,
+    dry_run: bool = False,
+) -> dict[str, int] | None:
+    # Only recover abandoned claims. OS locks are released even on process exit.
+    with ExitStack() as handles:
+        if not dry_run:
+            directories = sorted({p.resolve() for p in draft_paths if p.is_dir()})
+            for directory in directories:
+                guard = handles.enter_context((directory / ".sync.lock").open("a+b"))
+                if os.name == "nt":
+                    import msvcrt
+                    guard.seek(0)
+                    msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for directory in directories:
+                _recover_claims(directory, archive_dir)
+        return _sync_once_locked(draft_paths, mods_path, archive_dir, run_build, dry_run)
+
+
+def _sync_once_locked(
     draft_paths: list[Path],
     mods_path: Path = DATA_MODS_PATH,
     archive_dir: Path = ARCHIVE_DIR,
@@ -366,25 +423,65 @@ def sync_once(
             return None
 
         all_recs = [r for _, _, recs, _ in found_drafts for r in recs]
-        original_mods_text = mods_path.read_text(encoding="utf-8")
-        original_mods = json.loads(original_mods_text)
-        merged_mods, stats = merge_drafts_into_mods(original_mods, all_recs)
+        by_scope: dict[str, list[dict[str, Any]]] = {"mod": [], "extra": [], "vanilla": []}
+        for record in all_recs:
+            scope = record.get("scope", "mod")
+            if scope not in by_scope:
+                raise ValueError(f"Unknown label scope: {scope!r}")
+            by_scope[scope].append(record)
+
+        # Resolve every target before changing any file. Native records never
+        # participate in alias/workshop matching, even in a mixed draft batch.
+        originals: dict[Path, str] = {}
+        updates: dict[Path, Any] = {}
+
+        def read_data(path: Path) -> Any:
+            originals[path] = path.read_bytes().decode("utf-8")
+            return json.loads(originals[path])
+
+        merged, stats = merge_drafts_into_mods(read_data(mods_path), by_scope["mod"])
+        if by_scope["mod"]:
+            updates[mods_path] = merged
+        for scope, filename in (("extra", "vanilla_extra.json"), ("vanilla", "vanilla_sites.json")):
+            if not by_scope[scope]:
+                continue
+            path = mods_path.with_name(filename)
+            target = read_data(path)
+            for raw in by_scope[scope]:
+                rec = normalize_draft_record(raw)
+                owner, lbl = rec["id"], rec["label"]
+                if scope == "vanilla":
+                    if owner not in target["sites"] or lbl["key"] != f"MapLabel_CML_Vanilla_{owner}":
+                        raise ValueError(f"Unknown or mismatched native site {owner!r}")
+                    target["overrides"][owner] = lbl
+                else:
+                    matches = [item for group in target if group["id"] == owner
+                               for item in group["labels"] if item["key"] == lbl["key"]]
+                    if len(matches) != 1:
+                        raise ValueError(f"Unknown or ambiguous vanilla extra {owner!r}/{lbl['key']}")
+                    matches[0].update(lbl)
+                stats["labels_updated"] += 1
+            updates[path] = target
 
         if dry_run:
             print(f"[DRY-RUN] Would merge {len(all_recs)} draft(s): {stats}")
             return stats
 
-        new_mods_text = json.dumps(merged_mods, ensure_ascii=False, indent=2) + "\n"
-        mods_path.write_text(new_mods_text, encoding="utf-8")
-
-        if run_build:
-            try:
+        written = []
+        try:
+            for path, value in updates.items():
+                text = json.dumps(value, ensure_ascii=False, indent=2) + "\n"
+                if "\r\n" in originals[path]:
+                    text = text.replace("\n", "\r\n")
+                _atomic_write_text(path, text)
+                written.append(path)
+            if run_build:
                 run_repo_tool(VALIDATE_SCRIPT)
                 run_repo_tool(BUILD_SCRIPT)
-            except Exception:
-                # Roll back data/mods.json cleanly if validate/build fails!
-                mods_path.write_text(original_mods_text, encoding="utf-8")
-                raise
+        except Exception:
+            for path in reversed(written):
+                _atomic_write_text(path, originals[path])
+            raise
     except Exception:
         if claimed_independent:
             _release_claimed_drafts(claimed_independent)
@@ -394,18 +491,17 @@ def sync_once(
     #   * Independent per-draft files: already atomically claimed on source volume; write crash-safe
     #     archive copy into archive_dir via temp+os.replace, THEN unlink source-volume .claiming/ files!
     #   * Legacy single-file queue: re-reads and trims ONLY the processed prefix, preserving any concurrent tail!
-    archive_dir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    # Commit on the source volume BEFORE touching the archive volume. Failed
+    # copies are retried as archive-only work, never as a new merge/build.
+    for _, _, _, ready in claimed_independent:
+        os.replace(ready, ready.with_suffix(".merged"))
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     archive_file = archive_dir / f"drafts_{ts}.json"
     _atomic_write_text(archive_file, json.dumps(all_recs, ensure_ascii=False, indent=2) + "\n")
 
     for src_path, is_independent, processed_recs, claimed in found_drafts:
         if is_independent and claimed is not None:
-            _, _, claimed_json, claimed_ready = claimed
-            dest = archive_dir / f"{ts}_{src_path.name}"
-            _atomic_write_text(dest, claimed_json.read_text(encoding="utf-8"))
-            claimed_json.unlink(missing_ok=True)
-            claimed_ready.unlink(missing_ok=True)
+            _archive_merged(claimed[3].with_suffix(".merged"), archive_dir)
             continue
 
         try:

@@ -9,6 +9,7 @@
 -- Pure ASCII source code.
 
 local Registry = require("CML_Registry")
+local MapIndex = require("CML_MapIndex")
 local Options = require("CML_Options")
 local ModIndex = require("CML_ModIndex")
 local SymbolTracker = require("CML_SymbolTracker")
@@ -17,6 +18,14 @@ CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
 
 local Engine = {}
+-- The UI can already have rendered the world map when OnGameStart fires.
+-- Keep the ownership and restoration tables bound to the actual symbols API.
+local boundSymbolsAPI = nil
+local warnedUnmatched = false
+Engine.vanillaSites = require("generated/CML_VanillaSites")
+Engine.activeSites = {}
+local siteKeys = {}
+for _, site in pairs(Engine.vanillaSites) do siteKeys[site.sourceKey] = true end
 Engine.SUPPRESS_RADIUS = 150 -- Max world-tile distance to consider a third-party text overlapping our label
 Engine._dirty = true
 Engine._tracker = SymbolTracker.new()
@@ -24,6 +33,7 @@ Engine._rewritesBySymbol = {}         -- [sym] = { api, originalText, rewriteKey
 Engine._rewriteFallbackByKeyPos = {}  -- [rewriteKey .. "@" .. posKey] = originalText
 Engine._suppressedOriginals = {}      -- [canonicalKey] = array of captured original symbol props
 Engine._pendingLeakedRestores = {}    -- array of { sym, api, origProps, baseFp } awaiting repair (B3)
+Engine._hiddenTowns = {}
 Engine._missingIconsByPack = {}       -- Optional diagnostics map populated by expansion providers
 Engine._renderDiagnostics = {}
 Engine._draftTranslations = {}        -- [key] = { en = str, cn = str } for instant in-game author draft preview
@@ -97,6 +107,7 @@ end
 
 function Engine.hasActiveTrackedState()
     return Engine._tracker:getCount() > 0 or countMapEntries(Engine._rewritesBySymbol) > 0
+        or countMapEntries(Engine._hiddenTowns) > 0
 end
 
 -- Read-only export exclusion check (P3a B1 + P3.1 I3 + P3.2 I1):
@@ -163,13 +174,15 @@ function Engine.areTrackedSymbolsAlive(mapUI)
     end
     local hasTracker = Engine._tracker:getCount() > 0
     local hasRewrites = countMapEntries(Engine._rewritesBySymbol) > 0
-    if not hasTracker and not hasRewrites then
+    -- With only native towns on the map, a visibility change may be our sole anchor.
+    local hiddenOnly = not hasTracker and not hasRewrites
+    if hiddenOnly and countMapEntries(Engine._hiddenTowns) == 0 then
         return true
     end
     if hasTracker and Engine._tracker:hasAnyTrackedAlive(symAPI) then
         return true
     end
-    if hasRewrites then
+    if hasRewrites or hiddenOnly then
         local okCount, total = safeCall(symAPI, "getSymbolCount")
         if not okCount or type(total) ~= "number" then
             return true
@@ -183,6 +196,12 @@ function Engine.areTrackedSymbolsAlive(mapUI)
                 local rec = Engine._rewritesBySymbol[cur]
                 if rec ~= nil and matchesTrackedRewrite(symAPI, cur, rec) then
                     return true
+                end
+                local hidden = hiddenOnly and Engine._hiddenTowns[cur]
+                if hidden and hidden.api == symAPI and not SymbolTracker.isProtectedSymbol(cur) then
+                    local ok, visible = safeCall(cur, "isVisible")
+                    local fp, reliable = SymbolTracker.buildFingerprint(cur)
+                    if not ok or not reliable or (not visible and fp == hidden.fp) then return true end
                 end
             end
         end
@@ -242,6 +261,11 @@ function Engine.unregisterReloadHook(id)
 end
 
 function Engine.resetSession()
+    MapIndex.invalidate(true)
+    boundSymbolsAPI = nil
+    Engine.activeSites = {}
+    Engine._hiddenTowns = {}
+    warnedUnmatched = false
     Engine._dirty = true
     Engine._tracker:invalidate()
     Engine._rewritesBySymbol = {}
@@ -319,6 +343,8 @@ function Engine.getLastSyncStats()
     local s = Engine._lastSyncStats
     return {
         builtinRendered = s.builtinRendered,
+        hiddenTowns = s.hiddenTowns or 0,
+        townFailures = s.townFailures or 0,
         packTextRendered = s.packTextRendered,
         packTextureRendered = s.packTextureRendered,
         packIconsMissing = s.packIconsMissing,
@@ -643,6 +669,69 @@ local function setSymbolUntranslatedTextInPlace(sym, newText)
     return true, nil
 end
 
+-- Only bind a built-in annotation at its known original position and layer.
+-- Repeated river names are separate sites. Never store Java objects in the UI.
+local function getVanillaSite(sym, text, previous, plain)
+    if previous and previous.siteId then return previous.siteId, previous.originalSite end
+    local source = previous and previous.originalText or text
+    local key = Registry.rewritesExact[source] or source
+    if not siteKeys[key] then return end
+    local okX, x = safeCall(sym, "getWorldX")
+    local okY, y = safeCall(sym, "getWorldY")
+    if not okX or not okY or type(x) ~= "number" or type(y) ~= "number" then return end
+    if x ~= math.floor(x) or y ~= math.floor(y) then return end
+    local id = tostring(x) .. "_" .. tostring(y)
+    local site = Engine.vanillaSites[id]
+    if not site or site.sourceKey ~= key or (site.plain == true) ~= plain then return end
+    local okLayer, layer = safeCall(sym, "getLayerID")
+    local okScale, scale = safeCall(sym, "getScale")
+    if not okLayer or layer ~= site.layerID or not okScale or type(scale) ~= "number" then return end
+    local _, minZoom = safeCall(sym, "getMinZoom")
+    local _, maxZoom = safeCall(sym, "getMaxZoom")
+    return id, { x = x, y = y, scale = scale, text = source, plain = plain, minZoom = minZoom, maxZoom = maxZoom }
+end
+
+-- Keep the original layer, rotation, color, zoom limits and player flags.
+-- Apply only fields exposed in the native-site editor. Restore on disable.
+local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain)
+    local text = original.text
+    local usePlain = original.plain
+    if edit then
+        local preview = Engine.getDraftDisplayText(edit.key)
+        usePlain = preview ~= nil
+        text = preview or edit.key
+        if not SymbolTracker.isTrackableText(text) then return false end
+    end
+    local dest = edit or original
+    local old = captureSymbolPropsSafe(sym)
+    if not old or not SymbolTracker.buildFingerprint(sym) then return false end
+    local function write(target, label, plain)
+        if plain then sym:setTranslatedText(label) else sym:setUntranslatedText(label) end
+        sym:setScale(target.scale)
+        sym:setPosition(target.x, target.y)
+    end
+    local success, fp = pcall(function()
+        write(dest, text, usePlain)
+        local current = SymbolTracker.buildFingerprint(sym)
+        if not current then error("unreadable site after change") end
+        return current
+    end)
+    if not success then
+        local reverted = pcall(write, old, currentText, wasPlain)
+        addRenderDiag("error", "SITE_UPDATE_FAILED", "", id, tostring(fp) .. " restored=" .. tostring(reverted))
+        return false
+    end
+    if edit then
+        Engine._rewritesBySymbol[sym] = {
+            api = symAPI, originalText = original.text, rewriteKey = edit.key,
+            fingerprint = fp, siteId = id, originalSite = original,
+        }
+    else
+        Engine._rewritesBySymbol[sym] = nil
+    end
+    return true
+end
+
 local function isWithinSuppressionRadius(sx, sy, placements)
     if type(sx) ~= "number" or type(sy) ~= "number" or type(placements) ~= "table" then
         return false
@@ -658,12 +747,182 @@ local function isWithinSuppressionRadius(sx, sy, placements)
     return false
 end
 
+-- P3.6.2: keep native towns in their original symbol objects. Only our
+-- own visibility changes may be undone, never a player's or another mod's.
+local Town = {}
+
+local function setTownVisible(sym, value)
+    local ok, result = pcall(function()
+        sym:setVisible(value)
+        return sym:isVisible()
+    end)
+    return ok and result == value
+end
+
+function Town.restore(api, sym)
+    local rec = Engine._hiddenTowns[sym]
+    if not rec then return true end
+    local protected, known = SymbolTracker.protectionStatus(sym)
+    if not known then return false end
+    if rec.api == api and not protected then
+        local fp, reliable = SymbolTracker.buildFingerprint(sym)
+        if not reliable then return false end
+        if fp == rec.fp then
+            -- isVisible also checks the game's PlaceNames option, so a false
+            -- readback cannot prove that setVisible(true) failed.
+            if not pcall(function() sym:setVisible(true) end) then return false end
+        end
+    end
+    Engine._hiddenTowns[sym] = nil
+    return true
+end
+
+local function skipProtectedTownScan(state, sym)
+    local protected, known = SymbolTracker.protectionStatus(sym)
+    if not known then state.incomplete = true end
+    return protected
+end
+
+local function townName(text)
+    return Registry.singleLine(text):lower()
+end
+
+-- Match explicit keys and localized names, never a substring or Workshop ID.
+local function townAliases(label)
+    local names = {}
+    local function add(value)
+        if value and value ~= "" then
+            local name = townName(value)
+            if SymbolTracker.isTrackableText(name) then names[name] = true end
+        end
+    end
+    add(label.key)
+    add(label.text and label.text.en)
+    add(label.text and label.text.cn)
+    add(Engine.getDraftDisplayText(label.key))
+    if getTextOrNull then
+        add(getTextOrNull(label.key))
+        add(getTextOrNull("UI_CML_Author_en_" .. label.key))
+        add(getTextOrNull("UI_CML_Author_cn_" .. label.key))
+    end
+    return names
+end
+
+local function belongsTo(entry, ids)
+    for _, id in ipairs(ids or {}) do
+        if Registry.trimLeadingSlash(id) == entry.modId then return true end
+    end
+    return false
+end
+
+local function catalogKnows(state, entry, name)
+    if not state.catalog[entry] then
+        local names = {}
+        local mod = MapIndex.catalog(entry)
+        if mod then
+            for _, label in ipairs(mod.labels) do
+                if label.type == "Town" and label.key then
+                    for alias in pairs(townAliases(label)) do names[alias] = true end
+                end
+            end
+        end
+        state.catalog[entry] = names
+    end
+    return state.catalog[entry][name]
+end
+
+function Town.observe(state, sym, text, siteId, originalSite)
+    local ox, x = safeCall(sym, "getWorldX")
+    local oy, y = safeCall(sym, "getWorldY")
+    if not ox or not oy or type(x) ~= "number" or type(y) ~= "number" then
+        state.incomplete = true
+        return
+    end
+    local owner, cell = MapIndex.at(x,y)
+    if not owner then return end
+    local ok, visible = safeCall(sym, "isVisible")
+    local okScale, scale = safeCall(sym, "getScale")
+    if not ok or type(visible) ~= "boolean" or not okScale or type(scale) ~= "number" then
+        state.incomplete = true
+        return
+    end
+    if not visible or scale <= 0 then return end
+    local name = townName(text)
+    if not SymbolTracker.isTrackableText(name) then
+        if name ~= "" then state.incomplete = true end
+        return
+    end
+    local lower = false
+    if siteId then
+        -- Only exact, catalogued native towns can be attributed to vanilla.
+        -- Keep author-edited sites under the existing per-instance editor.
+        if Engine.vanillaSites[siteId].override or not MapIndex.hidden(originalSite.x,originalSite.y,nil) then return end
+        lower = true
+    elseif #cell.maps > 1 and not catalogKnows(state,owner,name) then
+        -- A name from a lower mod must be positively identified in its
+        -- catalog at this position. Unknown names remain untouched.
+        for _, other in ipairs(cell.maps) do
+            if other.rank > owner.rank and catalogKnows(state,other,name)
+                and MapIndex.hidden(x,y,{other.modId}) then
+                lower = true
+                break
+            end
+        end
+    end
+    if not lower then state.occupied[owner] = true end
+    local fp, reliable = SymbolTracker.buildFingerprint(sym)
+    if not reliable or not fp then state.incomplete = true; return end
+    state.candidates[#state.candidates+1] = {sym=sym, owner=owner, name=name, lower=lower, fp=fp}
+end
+
+function Town.rendered(state, data)
+    if data.layerID ~= "text-town" or not data.townIds then return end
+    local owner = MapIndex.at(data.x, data.y)
+    if not owner or not belongsTo(owner,data.townIds) then return end
+    local names = state.rendered[owner] or {}
+    state.rendered[owner] = names
+    if not data.autoText then
+        for alias in pairs(townAliases(data)) do names[alias] = (names[alias] or 0) + 1 end
+    end
+end
+
+function Town.reconcile(state, api)
+    local hidden, failed = 0, 0
+    for _, cand in ipairs(state.candidates) do
+        local names = state.rendered[cand.owner]
+        local replace = cand.lower and (names or state.occupied[cand.owner])
+            or (not cand.lower and names and names[cand.name] == 1)
+        local sym = cand.sym
+        if replace and not SymbolTracker.isProtectedSymbol(sym) then
+            local fp, reliable = SymbolTracker.buildFingerprint(sym)
+            if reliable and fp == cand.fp then
+                Engine._hiddenTowns[sym] = {api=api,fp=fp}
+                if setTownVisible(sym,false) then
+                    hidden = hidden + 1
+                else
+                    failed = failed + 1
+                    Town.restore(api,sym)
+                    addRenderDiag("warning","TOWN_HIDE_FAILED","",cand.owner.dir,cand.name)
+                end
+            end
+        end
+    end
+    return hidden, failed
+end
+
 function Engine.sync(mapUI)
     local symAPI = Engine._resolveMapSymbolsAPI(mapUI)
     if not symAPI then
         Engine._dirty = true
         return false
     end
+
+    -- A temporarily missing API above is not proof of a new world. Only
+    -- release old references after a different API has actually resolved.
+    if boundSymbolsAPI and boundSymbolsAPI ~= symAPI then
+        Engine.resetSession()
+    end
+    boundSymbolsAPI = symAPI
 
     -- Notify optional expansion providers before syncing (e.g. lazy first-load of external packs)
     Engine._renderDiagnostics = {}
@@ -691,21 +950,26 @@ function Engine.sync(mapUI)
 
     -- Step 1: Compute the exact set of active built-in labels to insert
     local labelsToInsert = {}
-    local activeBuiltInKeys = {}
+    local activeBuiltInKeys, townKeys = {}, {}
     local seenPlacement = {}
 
-    local function enqueueBuiltInLabels(labels)
+    local function enqueueBuiltInLabels(labels, modIds)
         for _, rawLabel in ipairs(labels) do
             local full = Registry.buildLabelProps(rawLabel)
-            if full and full.key and Options.isCategoryEnabled(full.category) then
+            if full and full.key and Options.isCategoryEnabled(full.category)
+                and not MapIndex.hidden(full.x, full.y, modIds) then
                 local hasGameText = (not getTextOrNull) or (getTextOrNull(full.key) ~= nil)
                 local hasDraftText = (Engine.getDraftDisplayText(full.key) ~= nil)
-                if hasGameText or hasDraftText then
+                if hasGameText or hasDraftText or full.autoText then
                     local dedupe = full.key .. "@" .. buildPositionKey(full.x, full.y)
                     if not seenPlacement[dedupe] then
                         seenPlacement[dedupe] = true
                         activeBuiltInKeys[full.key] = true
                         activeBuiltInKeys[full.key:lower()] = true
+                        if full.layerID == "text-town" then
+                            full.townIds = modIds
+                            townKeys[full.key] = true
+                        end
                         labelsToInsert[#labelsToInsert + 1] = full
                     end
                 end
@@ -716,11 +980,20 @@ function Engine.sync(mapUI)
     if modLabelsOn then
         for _, modEntry in ipairs(Registry.mods) do
             if Engine.isAnyModIdActivated(modEntry.modIds, activatedIndex) then
-                enqueueBuiltInLabels(modEntry.labels)
+                enqueueBuiltInLabels(modEntry.labels, modEntry.modIds)
             end
         end
     end
 
+    local townEnabled = modLabelsOn and Options.isCategoryEnabled("Town")
+    -- B42 isVisible() also returns false for a globally disabled PlaceNames layer.
+    -- Do not infer that every map is missing its name in that case.
+    local api = mapUI and mapUI.mapAPI
+    if townEnabled and api and api.getBoolean then
+        local ok, showNames = pcall(function() return api:getBoolean("PlaceNames") end)
+        townEnabled = ok and showNames == true
+    end
+    local discover = townEnabled and Options.get("discoverMaps")
     if vanillaExtraOn then
         for _, grp in ipairs(Registry.vanillaGroups) do
             if grp.defaultEnabled ~= false then
@@ -731,7 +1004,17 @@ function Engine.sync(mapUI)
 
     -- Step 2: Safely clean all CML-created symbols via SymbolTracker.
     -- B2: If any tracked symbol failed to remove, ABORT rebuilding so repeated syncs NEVER duplicate symbols!
-    local _, _, _, cleanupFailed = Engine._tracker:cleanup(symAPI)
+    local _, _, unmatched, cleanupFailed = Engine._tracker:cleanup(symAPI)
+    if unmatched > 0 then
+        -- Never claim by icon ID or coordinates. A recycled wrapper may now
+        -- refer to a player's own note, even at the exact same position.
+        local msg = tostring(unmatched) .. " symbol(s) preserved after ownership check failed"
+        addRenderDiag("warning", "CLEANUP_OWNERSHIP_CHANGED", "", "", msg)
+        if not warnedUnmatched then
+            warnedUnmatched = true
+            print("[CustomMapLabels] " .. msg)
+        end
+    end
     if cleanupFailed > 0 then
         addRenderDiag(
             "error",
@@ -762,7 +1045,11 @@ function Engine.sync(mapUI)
     -- Tracks enumeration completeness so a transient getSymbolByIndex() throw NEVER prunes _rewritesBySymbol (B2).
     local managedExact, managedLower = Registry.getAllManagedKeys()
     local presentRewrites = {}
+    local activeSites = {}
     local suppressCandidates = {}
+    local spatialTowns = type(getLotDirectories) == "function"
+    local towns = {occupied={}, candidates={}, rendered={}, catalog={}, incomplete=false}
+    local restoreFailures = 0
 
     local okTotal, totalSymbols = safeCall(symAPI, "getSymbolCount")
     local rewriteEnumComplete = okTotal and type(totalSymbols) == "number"
@@ -771,12 +1058,27 @@ function Engine.sync(mapUI)
 
     for i = 0, totalSymbols - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if not okSym then
+        if not okSym or not sym then
             rewriteEnumErrors = rewriteEnumErrors + 1
-        elseif sym and not SymbolTracker.isProtectedSymbol(sym) then
+        elseif not Town.restore(symAPI, sym) then
+            restoreFailures = restoreFailures + 1
+            rewriteEnumErrors = rewriteEnumErrors + 1
+            addRenderDiag("warning","TOWN_RESTORE_FAILED","","","Will retry next sync")
+        elseif not skipProtectedTownScan(towns,sym) then
             local okText, isText = safeCall(sym, "isText")
+            if not okText or type(isText) ~= "boolean" then towns.incomplete = true end
             if okText and isText == true then
                 local okUntran, untranslated = safeCall(sym, "getUntranslatedText")
+                local plain = okUntran and (untranslated == nil or untranslated == "")
+                if plain then
+                    okUntran, untranslated = safeCall(sym, "getTranslatedText")
+                end
+                local spatialTown = false
+                if spatialTowns then
+                    local okLayer, layer = safeCall(sym, "getLayerID")
+                    spatialTown = layer == "text-town"
+                    if not okLayer or not layer or (spatialTown and not okUntran) then towns.incomplete = true end
+                end
                 if okUntran and type(untranslated) == "string" and untranslated ~= "" then
                     local rewriteRec = Engine._rewritesBySymbol[sym]
                     local isTrackedRewrite = rewriteRec ~= nil and matchesTrackedRewrite(symAPI, sym, rewriteRec)
@@ -786,7 +1088,26 @@ function Engine.sync(mapUI)
                         Engine._rewritesBySymbol[sym] = nil
                     end
 
-                    if isTrackedRewrite then
+                    local previous = isTrackedRewrite and rewriteRec or nil
+                    local siteId, originalSite = getVanillaSite(sym, untranslated, previous, plain)
+                    if siteId then activeSites[siteId] = originalSite end
+                    if spatialTown and townEnabled then
+                        Town.observe(towns,sym,untranslated,siteId,originalSite)
+                    end
+                    local override = siteId and vanillaRewriteOn and Engine.vanillaSites[siteId].override
+                    if not override and vanillaRewriteOn and originalSite and originalSite.plain then
+                        local key = Engine.vanillaSites[siteId].sourceKey
+                        if getTextOrNull and getTextOrNull(key) then
+                            override = { key = key, x = originalSite.x, y = originalSite.y, scale = originalSite.scale }
+                        end
+                    end
+                    if override or (previous and previous.siteId) then
+                        if applySite(symAPI, sym, siteId, originalSite, override, untranslated, plain) then
+                            presentRewrites[sym] = override and true or nil
+                        else
+                            rewriteEnumErrors = rewriteEnumErrors + 1
+                        end
+                    elseif isTrackedRewrite then
                         if not vanillaRewriteOn then
                             local originalText = rewriteRec.originalText
                                 or Registry.getDefaultSourceForRewrite(untranslated)
@@ -800,14 +1121,15 @@ function Engine.sync(mapUI)
                                 end
                             end
                         end
-                    elseif not untranslated:find("^MapLabel_") then
+                    elseif not plain and not untranslated:find("^MapLabel_") then
                         local rewriteKey = Registry.findRewriteKey(untranslated)
                         if rewriteKey then
                             local canonicalKey = managedExact[rewriteKey] and rewriteKey
                                 or managedLower[rewriteKey:lower()]
                             if canonicalKey then
                                 -- Defer suppression until AFTER replacement built-in label actually renders + spatial check (B3/I1)
-                                if activeBuiltInKeys[canonicalKey] or activeBuiltInKeys[canonicalKey:lower()] then
+                                if not spatialTown and not (spatialTowns and townKeys[canonicalKey])
+                                    and (activeBuiltInKeys[canonicalKey] or activeBuiltInKeys[canonicalKey:lower()]) then
                                     suppressCandidates[#suppressCandidates + 1] = {
                                         sym = sym,
                                         canonicalKey = canonicalKey,
@@ -845,6 +1167,9 @@ function Engine.sync(mapUI)
 
     -- B2: Only prune stale rewrite entries when enumeration completed cleanly!
     if rewriteEnumComplete and rewriteEnumErrors == 0 then
+        Engine.activeSites = activeSites
+        -- Remaining references no longer occur in the current API.
+        Engine._hiddenTowns = {}
         for sym, _ in pairs(Engine._rewritesBySymbol) do
             if not presentRewrites[sym] then
                 Engine._rewritesBySymbol[sym] = nil
@@ -860,13 +1185,20 @@ function Engine.sync(mapUI)
         )
     end
 
+    local townsComplete = townEnabled and rewriteEnumComplete and rewriteEnumErrors == 0 and not towns.incomplete
+    if discover and townsComplete then
+        MapIndex.discover(function(label) enqueueBuiltInLabels({label}, label.modIds) end, towns.occupied)
+    end
+    if towns.incomplete then
+        addRenderDiag("warning","TOWN_SCAN_INCOMPLETE","","","Skipped discovery and town suppression")
+    end
+
     -- Step 4: Render built-in mod & vanilla extra labels via controlled SymbolTracker transactions
     local builtinRendered = 0
     local renderedPlacementsByKey = {} -- [canonicalKey] = array of { x, y }
 
     for _, data in ipairs(labelsToInsert) do
-        local useDraftDisplay = (getTextOrNull ~= nil) and (getTextOrNull(data.key) == nil)
-        local draftDisplayText = useDraftDisplay and Engine.getDraftDisplayText(data.key) or nil
+        local draftDisplayText = data.autoText or Engine.getDraftDisplayText(data.key)
         local trackableText = draftDisplayText or data.key
         if SymbolTracker.isTrackableText(trackableText) then
             local okTx, txErr, rbFailed = Engine._tracker:applyTransaction(symAPI, function(tx)
@@ -919,6 +1251,7 @@ function Engine.sync(mapUI)
             rollbackFailures = rollbackFailures + (rbFailed or 0)
             if okTx then
                 builtinRendered = builtinRendered + 1
+                if townsComplete and spatialTowns then Town.rendered(towns,data) end
                 renderedPlacementsByKey[data.key] = renderedPlacementsByKey[data.key] or {}
                 table.insert(renderedPlacementsByKey[data.key], { x = data.x, y = data.y })
             else
@@ -926,6 +1259,9 @@ function Engine.sync(mapUI)
             end
         end
     end
+
+    local hiddenTowns, hideFailures = 0, 0
+    if townsComplete then hiddenTowns, hideFailures = Town.reconcile(towns,symAPI) end
 
     -- Step 5a: Reconcile previously suppressed third-party originals against ACTUALLY rendered replacements (I1, B3, I3).
     -- If a replacement built-in label was deactivated OR failed to render this sync, restore the original!
@@ -1008,6 +1344,8 @@ function Engine.sync(mapUI)
     -- Step 6: Run registered expansion sync providers (e.g. CustomMapLabels_Packs vector packs)
     local syncStats = {
         builtinRendered = builtinRendered,
+        hiddenTowns = hiddenTowns,
+        townFailures = hideFailures + restoreFailures,
         packTextRendered = 0,
         packTextureRendered = 0,
         packIconsMissing = 0,
@@ -1051,7 +1389,7 @@ function Engine.sync(mapUI)
     Engine._lastSyncStats = syncStats
 
     Engine._dirty = false
-    return rollbackFailures == 0 and rewriteEnumComplete and rewriteEnumErrors == 0 and providerErrors == 0
+    return rollbackFailures == 0 and hideFailures == 0 and rewriteEnumComplete and rewriteEnumErrors == 0 and providerErrors == 0
 end
 
 function Engine.markDirty(syncNowIfReady)
@@ -1063,6 +1401,7 @@ end
 
 -- Unified hot-reload entry point used by ModOptions Force Refresh, DebugTool Force Sync, and addons.
 function Engine.reloadAll(mapUI)
+    MapIndex.invalidate(false)
     local reloadOk = true
     local reloadErr = nil
     for _, hid in ipairs(sortedKeys(Engine._reloadHooks)) do

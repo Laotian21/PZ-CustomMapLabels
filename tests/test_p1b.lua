@@ -273,6 +273,10 @@ ISContextMenu = {
     end,
 }
 
+local showNames=true
+WorldMapOptions = {onTickBox=function(_,idx,selected,opt)
+    if opt:getName()=="PlaceNames" then showNames=selected end
+end}
 local initDataCalls = 0
 ISWorldMap = {}
 function ISWorldMap:getAbsoluteX() return 0 end
@@ -467,8 +471,12 @@ runTest("2. P1b missing icon protection (MapSymbolDefinitions) & broken addTextu
     Engine.sync(ISWorldMap_instance)
     Engine.sync(ISWorldMap_instance)
     Engine.sync(ISWorldMap_instance)
+    assertTrue(PackManager.setPackEnabled("icons_pack", false), "hide icon pack")
+    Engine.sync(ISWorldMap_instance)
+    assertTrue(PackManager.setPackEnabled("icons_pack", true), "show icon pack")
+    Engine.sync(ISWorldMap_instance)
     _G.print = origPrint
-    assertEq(missingLogHits, 1, "Nit2: identical missing icons logged ONCE across 3 syncs")
+    assertEq(missingLogHits, 1, "identical missing icons logged once even after toggling")
 
     -- Clean up
     memFiles["icons_test.json"] = nil
@@ -1299,6 +1307,266 @@ runTest("10. P1b.4 repros: B1 reverted restore retry, B2 full-FP recycled player
             "P1b.5 player symbol still untouched after re-enabling Ashenwood!")
         activeModsList = {}
     end
+end)
+
+runTest("11. Early map render, late OnGameStart and map replacement", function()
+    fireEvent("OnMainMenuEnter")
+    PackManager.reset()
+    memFiles, memStates = {}, nil
+    mapSymbols, symbolPool = {}, {}
+    defaultAnnotationsInitialized = false
+    ISWorldMap_instance = nil
+    definedTextureSymbols.Raccoon = true
+    memFiles["early.json"] = assert(Json.encode({
+        schemaVersion = 1, packId = "early", name = "Early map",
+        regions = {{
+            id = "town", name = "Town", defaultEnabled = true,
+            scope = { type = "vanilla", modIds = Json.array() },
+            symbols = {
+                { id = "ico", kind = "texture", symbolId = "Raccoon", x = 10613.76, y = 9642.36 },
+                { id = "txt", kind = "text", text = "Diner", x = 10621.93, y = 9661.74 },
+            },
+        }},
+    }))
+    memStates = '{"early":{"enabled":true,"regions":{"town":true},"source":"file","sourceId":"early.json"}}'
+    local function isIcon(s) return s:isTexture() and s:getSymbolID() == "Raccoon" end
+    local function isLabel(s) return s:isText() and s:getTranslatedText() == "Diner" end
+    ISWorldMap.ShowWorldMap(0)
+    assertEq(countSymbols(isIcon), 1, "pack icon already rendered at startup")
+    assertEq(countSymbols(isLabel), 1, "pack text already rendered at startup")
+    local player = symAPI:addTexture("Raccoon", 10613.76, 9642.36)
+    local foreign = symAPI:addTexture("Raccoon", 10613.76, 9642.36)
+    foreign:setUserDefined(false)
+    local oldCount = Engine.getTrackedCount()
+    local getAPI = mapAPI.getSymbolsAPIv2
+    mapAPI.getSymbolsAPIv2 = function() error("map temporarily not ready") end
+    fireEvent("OnGameStart")
+    assertFalse(Engine.sync(ISWorldMap_instance), "missing API defers rebuild")
+    assertEq(Engine.getTrackedCount(), oldCount, "keep ownership during startup")
+    mapAPI.getSymbolsAPIv2 = getAPI
+    ISWorldMap_instance:prerender()
+    assertEq(countSymbols(isIcon), 3, "no duplicate icon after late startup")
+    assertEq(countSymbols(isLabel), 1, "no duplicate note after late startup")
+    fireEvent("OnGameStart")
+    assertTrue(PackManager.setPackEnabled("early", false), "disable before next render")
+    assertTrue(Engine.sync(ISWorldMap_instance), "reconcile once")
+    assertEq(countSymbols(isIcon), 2, "only the foreign and player icons remain")
+    assertEq(countSymbols(isLabel), 0, "no stale pack text")
+    assertEq(countSymbols(function(s) return s == player and s:isUserDefined() end), 1, "player survives")
+    assertEq(countSymbols(function(s) return s == foreign end), 1, "third-party icon survives")
+
+    assertTrue(PackManager.setPackEnabled("early", true), "enable for second map")
+    assertTrue(Engine.sync(ISWorldMap_instance), "re-enable")
+    assertEq(countSymbols(isIcon), 3, "one new pack icon")
+    local oldGeneration = Engine._tracker:getGeneration()
+    fireEvent("OnGameStart")
+    -- A different symbols API must discard prior restoration data even
+    -- when the menu transition was skipped. Do not touch the old map.
+    local oldMap = mapSymbols
+    mapSymbols, symbolPool = {}, {}
+    local otherAPI = setmetatable({}, { __index = symAPI })
+    mapAPI.getSymbolsAPIv2 = function() return otherAPI end
+    assertTrue(Engine.sync(ISWorldMap_instance), "second map first render")
+    assertTrue(Engine._tracker:getGeneration() > oldGeneration, "new ownership generation")
+    assertEq(countSymbols(isIcon), 1, "new map has one icon")
+    assertEq(countSymbols(isLabel), 1, "new map has one note")
+    local oldIcons = 0
+    for _, sym in ipairs(oldMap) do if isIcon(sym) then oldIcons = oldIcons + 1 end end
+    assertEq(oldIcons, 3, "no deletion through stale API")
+    fireEvent("OnMainMenuEnter")
+    assertEq(Engine.getTrackedCount(), 0, "menu releases all references")
+    mapAPI.getSymbolsAPIv2 = getAPI
+end)
+
+-- Real text-town controls, including native raw strings, translated strings,
+-- stock keys, player-owned symbols, and an already hidden foreign symbol.
+local function seedTown(text,x,y,plain,layer)
+    local s
+    if plain then s=symAPI:addTranslatedText(text,layer or "text-town",x,y)
+    else s=symAPI:addUntranslatedText(text,layer or "text-town",x,y) end
+    s:setUserDefined(false)
+    s._visible=true
+    s.setVisible=function(self,v) self._visible=v end
+    s.isVisible=function(self) return self._visible end
+    return s
+end
+
+local function setupTowns(ids,dirs)
+    Engine.resetSession()
+    PackManager.reset()
+    memFiles,memStates={},nil
+    mapSymbols,symbolPool={},{}
+    activeModsList=ids
+    getLotDirectories=function() return dirs end
+    getMapFoldersForMod=function(id) return {id} end
+    getMapInfo=function(dir) return {title=dir.." Town"} end
+    Options.controls.masterSwitch={value=true}
+    Options.controls.enableModLabels={value=true}
+    Options.controls.hideCovered={value=true}
+    Options.controls.discoverMaps={value=true}
+    Options.controls.categoryFilter=nil
+    listFilesInModDirectory=function()
+        return {"38_38.lotheader","39_39.lotheader","40_40.lotheader",
+            "41_38.lotheader","42_38.lotheader","42_39.lotheader","worldmap-annotations.lua"}
+    end
+end
+
+runTest("12. Town ownership, exact native sites, distant aliases and reversible suppression",function()
+    local registry = require("CML_Registry")
+    local mi = require("CML_MapIndex")
+    registry.registerMod({id="u_test",modIds={"Upper"},labels={
+        {key="MapLabel_NewCity",x=10040,y=10040,type="Town"},
+        {key="MapLabel_SecondTown",x=10230,y=10230,type="Town"}}})
+    registry.registerMod({id="l_test",modIds={"Lower"},labels={
+        {key="MapLabel_OldCity",x=10030,y=10030,type="Town"}}})
+    translations.MapLabel_NewCity="New City"
+    translations.UI_CML_Author_en_MapLabel_NewCity="New<br>City"
+    translations.MapLabel_SecondTown="Second Town"
+    translations.MapLabel_OldCity="Old City"
+    setupTowns({"Upper","Lower"},{"Upper","Lower","Muldraugh, KY"})
+    local stock=seedTown("MapLabel_Muldraugh",10754,9926)
+    local wrong=seedTown("MapLabel_Muldraugh",10755,9926)
+    local near=seedTown("NEW CITY",10055,10055)
+    local far=seedTown("New City",10350,10350,true)
+    local unrelated=seedTown("New City South",10045,10045)
+    local outside=seedTown("New City",9899,10040)
+    local lower=seedTown("OLD CITY",10028,10030)
+    local road=seedTown("New City",10045,10045,false,"text-building")
+    local note=seedTown("NEW CITY",10045,10045)
+    note:setUserDefined(true)
+    local shared=seedTown("New City",10065,10070)
+    shared:setShared(true)
+    local other=seedTown("NEW CITY",10045,10052)
+    other:setVisible(false)
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertFalse(stock:isVisible(),"covered vanilla town")
+    assertTrue(Engine.activeSites["10754_9926"]~=nil,"editor keeps exact site")
+    assertTrue(wrong:isVisible(),"offset stock key is not a native site")
+    assertFalse(near:isVisible())
+    assertFalse(far:isVisible(),"same town beyond legacy 150 radius")
+    assertFalse(lower:isVisible(),"lower mod town")
+    assertTrue(unrelated:isVisible() and outside:isVisible(),"different name or map")
+    assertTrue(note:isVisible() and shared:isVisible() and road:isVisible())
+    assertEq(countSymbols(function(s) return s==road end),1,"no cross-layer deletion")
+    assertEq(Engine.getLastSyncStats().hiddenTowns,4)
+    assertTrue(Engine.sync(ISWorldMap_instance),"repeat sync")
+    assertEq(Engine.getLastSyncStats().hiddenTowns,4)
+    Options.controls.hideCovered.value=false
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertTrue(stock:isVisible() and lower:isVisible(),"coverage off restores lower layers")
+    assertFalse(near:isVisible(),"same town still has its translation")
+    Options.controls.hideCovered.value=true
+    local menu={}
+    mi.addMenu({addOption=function(_,n,ui,fn) menu[#menu+1]=fn end},ISWorldMap_instance,10045,10045)
+    menu[2]()
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertTrue(stock:isVisible() and lower:isVisible(),"session exemption")
+    menu[2]()
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertFalse(stock:isVisible())
+    local original=symAPI.addUntranslatedText
+    symAPI.addUntranslatedText=function() error("missing substitute") end
+    Engine.sync(ISWorldMap_instance)
+    symAPI.addUntranslatedText=original
+    assertTrue(near:isVisible() and far:isVisible(),"failed translation restores native names")
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    Options.controls.masterSwitch.value=false
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertTrue(stock:isVisible() and near:isVisible() and far:isVisible() and lower:isVisible())
+    assertFalse(other:isVisible(),"never reveal another mod's hidden town")
+    assertEq(far:getTranslatedText(),"New City","plain text is not converted")
+end)
+
+runTest("13. Automatic names use live town inventory, not file existence",function()
+    setupTowns({"Mystery"},{"Mystery","Muldraugh, KY"})
+    local function autoCount()
+        return countSymbols(function(s) return s:getTranslatedText()=="Mystery Town" end)
+    end
+    local stock=seedTown("MapLabel_Muldraugh",10754,9926)
+    seedTown("Village Road",10040,10040,true,"text-place")
+    local mine=seedTown("My House",10042,10042)
+    mine:setUserDefined(true)
+    local shared=seedTown("Shared",10043,10043)
+    shared:setShared(true)
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertEq(autoCount(),1,"annotations with only POI/notes need a title")
+    assertFalse(stock:isVisible(),"auto name replaces covered vanilla")
+    local original=symAPI.addTranslatedText
+    symAPI.addTranslatedText=function() error("injected failure") end
+    Engine.sync(ISWorldMap_instance)
+    symAPI.addTranslatedText=original
+    assertTrue(stock:isVisible(),"no replacement: keep original")
+    local native=seedTown("Mystery",10040,10040,true)
+    local placeOption={getName=function() return "PlaceNames" end}
+    mapAPI.getBoolean=function(_,key) return showNames end
+    WorldMapOptions:onTickBox(1,false,placeOption)
+    assertTrue(Engine.isDirty(),"user toggle forces one inventory refresh")
+    native:setVisible(false)
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertEq(autoCount(),0,"disabled layer is not an empty map")
+    WorldMapOptions:onTickBox(1,true,placeOption)
+    native:setVisible(true)
+    mapAPI.getBoolean=nil
+    local originalShared=native.isShared
+    native.isShared=function() error("unknown ownership") end
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertEq(autoCount(),0,"ownership failure blocks speculative discovery")
+    native.isShared=originalShared
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertEq(autoCount(),0,"actual native town wins")
+    assertFalse(stock:isVisible(),"native upper town replaces stock")
+    assertEq(Engine._tracker:getCount(),0)
+    assertTrue(Engine.hasActiveTrackedState(),"hidden native town is the only anchor")
+    assertTrue(Engine.areTrackedSymbolsAlive(ISWorldMap_instance))
+    stock:setVisible(true)
+    assertFalse(Engine.areTrackedSymbolsAlive(ISWorldMap_instance),"native visibility reset")
+    Engine.onAnnotationsReinitialized()
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertFalse(stock:isVisible(),"restore suppression after native reset")
+    native:setVisible(false)
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertEq(autoCount(),1,"invisible original does not block auto label")
+    native:setVisible(true)
+    local getter=native.getWorldX
+    native.getWorldX=function() error("unreadable town") end
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertEq(autoCount(),0,"incomplete scan never adds speculative names")
+    assertTrue(stock:isVisible())
+    native.getWorldX=getter
+    local mi=require("CML_MapIndex")
+    getLotDirectories=function() return {"Mystery","Unknown","Muldraugh, KY"} end
+    mi.invalidate(false)
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertTrue(stock:isVisible(),"unknown priority preserves originals")
+    assertEq(autoCount(),0)
+end)
+
+runTest("14. Maplewood case-insensitive exact name, failed restore and pooled note",function()
+    setupTowns({"Maplewood"},{"Maplewood","Muldraugh, KY"})
+    listFilesInModDirectory=function() return {"31_32.lotheader","31_33.lotheader",
+        "32_32.lotheader","32_33.lotheader","worldmap-annotations.lua"} end
+    translations.MapLabel_Maplewood="Localized"
+    translations.UI_CML_Author_en_MapLabel_Maplewood="Maplewood"
+    local native=seedTown("MAPLEWOOD",8273,8560)
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertFalse(native:isVisible(),"raw uppercase name matches English translation")
+    local write=native.setVisible
+    native.setVisible=function() error("retry") end
+    Options.controls.enableModLabels.value=false
+    assertFalse(Engine.sync(ISWorldMap_instance))
+    native.setVisible=write
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertTrue(native:isVisible(),"next sync restores")
+    Options.controls.enableModLabels.value=true
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertFalse(native:isVisible())
+    native:setUserDefined(true)
+    native.setVisible=function() error("must not touch pooled player note") end
+    Options.controls.masterSwitch.value=false
+    assertTrue(Engine.sync(ISWorldMap_instance))
+    assertFalse(native:isVisible())
+    fireEvent("OnMainMenuEnter")
+    getLotDirectories,getMapFoldersForMod,listFilesInModDirectory,getMapInfo=nil,nil,nil,nil
 end)
 
 Storage.resetBackend()

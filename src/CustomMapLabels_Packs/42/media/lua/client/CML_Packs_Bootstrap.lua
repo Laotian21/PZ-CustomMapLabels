@@ -19,7 +19,7 @@ local Bootstrap = CML.PacksBootstrap or {}
 
 local PROVIDER_ID = "vector_packs"
 local packsLoadedOnce = false
-local loggedMissingDigest = ""
+local loggedMissingByPack = {}
 
 local function isInGameSession()
     if MainScreen and MainScreen.instance then
@@ -35,26 +35,27 @@ local function logMissingIconsIfChanged(missingByPack)
     end
     table.sort(packIds)
 
-    local digestParts = {}
+    -- Hiding a region or entering edit mode temporarily empties its list.
+    -- Do not re-log the same missing IDs when the region comes back.
+    local changed = {}
     for _, pid in ipairs(packIds) do
         local list = missingByPack[pid]
         table.sort(list)
-        digestParts[#digestParts + 1] = pid .. "=" .. table.concat(list, ",")
-    end
-    local digest = table.concat(digestParts, ";")
-
-    if digest ~= loggedMissingDigest then
-        loggedMissingDigest = digest
-        if digest ~= "" then
-            print("[CustomMapLabels] Missing texture symbol definitions (skipped icons): " .. digest)
+        local digest = table.concat(list, ",")
+        if digest ~= "" and loggedMissingByPack[pid] ~= digest then
+            loggedMissingByPack[pid] = digest
+            changed[#changed + 1] = pid .. "=" .. digest
         end
+    end
+    if #changed > 0 then
+        print("[CustomMapLabels] Missing texture symbol definitions (skipped icons): " .. table.concat(changed, ";"))
     end
 end
 
 local vectorPacksProvider = {
     resetSession = function()
         packsLoadedOnce = false
-        loggedMissingDigest = ""
+        loggedMissingByPack = {}
     end,
 
     beforeSync = function()
@@ -192,7 +193,7 @@ local vectorPacksProvider = {
 }
 
 function Bootstrap.resetMissingIconLogDigest()
-    loggedMissingDigest = ""
+    loggedMissingByPack = {}
 end
 
 function Bootstrap.registerEngineIntegration()
@@ -204,7 +205,22 @@ function Bootstrap.registerEngineIntegration()
     return true
 end
 
+-- Vanilla add, edit, move, rotate and erase all finish here. Invalidate
+-- the active HUD only, and preserve the original tool's call and result.
+local function installSymbolChangeHook()
+    if not ISWorldMapSymbolTool or type(ISWorldMapSymbolTool.syncMapItem) ~= "function"
+        or CML._packsSymbolHookInstalled then return end
+    local original = ISWorldMapSymbolTool.syncMapItem
+    function ISWorldMapSymbolTool:syncMapItem(...)
+        local banner = self.mapUI and self.mapUI._cmlEditBanner
+        if banner then banner:markChanged() end
+        return original(self, ...)
+    end
+    CML._packsSymbolHookInstalled = true
+end
+
 function Bootstrap.installHooks()
+    installSymbolChangeHook()
     if CML._packsHooksInstalled then
         return true
     end
@@ -323,6 +339,8 @@ function Bootstrap.installHooks()
         local origIsKeyConsumed = ISWorldMap.isKeyConsumed
         function ISWorldMap:isKeyConsumed(key, ...)
             if isInGameSession() then
+                local manager = self._cmlPackManagerWin
+                if manager and manager.toolMode and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
                 if SelectionTool.isKeyConsumed(self, key) then
                     return true
                 end
@@ -343,6 +361,8 @@ function Bootstrap.installHooks()
         local origOnKeyPress = ISWorldMap.onKeyPress
         function ISWorldMap:onKeyPress(key, ...)
             if isInGameSession() then
+                local manager = self._cmlPackManagerWin
+                if manager and manager.toolMode and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
                 if SelectionTool.onKeyPress(self, key) then
                     return true
                 end
@@ -365,6 +385,8 @@ function Bootstrap.installHooks()
         local origOnKeyRelease = ISWorldMap.onKeyRelease
         function ISWorldMap:onKeyRelease(key, ...)
             if isInGameSession() then
+                local manager = self._cmlPackManagerWin
+                if manager and manager.toolMode and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
                 if SelectionTool.onKeyRelease(self, key) then
                     return true
                 end

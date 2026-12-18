@@ -21,7 +21,8 @@ local CML = CustomMapLabels
 local PackEditor = CML.PackEditor or {}
 
 PackEditor.BOUNDS_PADDING = 600
-PackEditor.DIFF_REFRESH_MS = 350
+PackEditor.PREVIEW_DELAY_MS = 140
+PackEditor.PREVIEW_BATCH_SIZE = 32
 PackEditor.MODIFY_MATCH_RADIUS = 25.0
 
 local HUGE = math.huge or (1 / 0)
@@ -115,14 +116,16 @@ local function safeCall(obj, methodName)
     if obj == nil then
         return false, nil
     end
-    local ok, res = pcall(function()
+    -- B42 logs explicit error() calls even inside pcall. Missing getters
+    -- are ordinary capability checks, not exceptions.
+    local ok, found, res = pcall(function()
         local fn = obj[methodName]
         if type(fn) ~= "function" then
-            error("missing method " .. tostring(methodName))
+            return false
         end
-        return fn(obj)
+        return true, fn(obj)
     end)
-    if not ok then
+    if not ok or not found then
         return false, nil
     end
     return true, res
@@ -135,14 +138,14 @@ local function coerceGameModeString(val)
     if val == nil then
         return ""
     end
-    -- I3: Real B42 getWorld():getGameMode() can return a zombie.core.GameMode Java object!
-    local okName, nm = safeCall(val, "name")
-    if okName and type(nm) == "string" and nm ~= "" then
-        return nm
-    end
+    -- B42 zombie.core.GameMode is not an enum. toString() returns its ID.
     local okTs, ts = safeCall(val, "toString")
     if okTs and type(ts) == "string" and ts ~= "" then
         return ts
+    end
+    local okName, nm = safeCall(val, "name")
+    if okName and type(nm) == "string" and nm ~= "" then
+        return nm
     end
     local okS, s = pcall(tostring, val)
     return (okS and type(s) == "string") and s or ""
@@ -246,16 +249,23 @@ end)
 -- 1. Full Structural Snapshot Key (I1: includes zoom bounds, perspective & applyZoom!)
 -- =========================================================================
 
+-- WorldMapBaseSymbol.save stores (byte)(channel * 255f). Use the same
+-- persistence domain on both sides, including the float round-trip at n/255.
+local function savedChannel(v)
+    local byte = math.floor(math.max(0, math.min(1, v)) * 255 + 0.00001)
+    return roundNumber(roundNumber(byte / 255, 4), 3)
+end
+
 function PackEditor.buildSnapshotKey(snap)
     if type(snap) ~= "table" then
         return ""
     end
     local r, g, b, a = 0, 0, 0, 1
     if snap.hasColor ~= false then
-        r = roundNumber(snap.r or 0, 3)
-        g = roundNumber(snap.g or 0, 3)
-        b = roundNumber(snap.b or 0, 3)
-        a = roundNumber(snap.a ~= nil and snap.a or 1, 3)
+        r = savedChannel(snap.r or 0)
+        g = savedChannel(snap.g or 0)
+        b = savedChannel(snap.b or 0)
+        a = savedChannel(snap.a ~= nil and snap.a or 1)
     end
     local payload = (snap.kind == "text") and tostring(snap.text or "") or tostring(snap.symbolId or "")
     local layer = (snap.kind == "text") and tostring((snap.layerID and snap.layerID ~= "") and snap.layerID or "text-note") or ""
@@ -274,6 +284,22 @@ function PackEditor.buildSnapshotKey(snap)
         (snap.matchPerspective == true) and "1" or "0",
         (snap.applyZoom ~= false) and "1" or "0",
     }, "|")
+end
+
+-- Same content at the same location cannot prove ownership after a restart.
+-- Strip the eight trailing style fields from the right (text may contain "|").
+local function placementKey(key)
+    return key:match("^(.*)|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*|[^|]*$") or key
+end
+
+local function overlapsPersonal(lock, keys)
+    local locations = {}
+    for key, _ in pairs(lock.preExistingFps) do locations[placementKey(key)] = true end
+    if not keys and #lock.baselineSymbols == 0 then return false end
+    for i, snap in ipairs(lock.baselineSymbols) do
+        if locations[placementKey((keys and keys[i]) or PackEditor.buildSnapshotKey(snap))] then return true end
+    end
+    return false
 end
 
 -- B1: Strict disk-fresh lock ownership & save-context verification before any read/save/discard/cleanup!
@@ -352,23 +378,22 @@ local function removeSymbolRefs(symAPI, refs)
     if not okCount or type(total) ~= "number" then
         return #refs, refs
     end
-    local failures = 0
     for i = total - 1, 0, -1 do
         local okSym, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
         if okSym and cur ~= nil and targetSet[cur] then
-            local okRm = pcall(function() symAPI:removeSymbolByIndex(i) end)
-            if okRm then
-                targetSet[cur] = nil
-            else
-                failures = failures + 1
-            end
+            pcall(function() symAPI:removeSymbolByIndex(i) end)
         end
     end
+    -- A successful Java call does not prove removal. Re-enumerate after rollback.
+    local okAfter, count = safeCall(symAPI, "getSymbolCount")
+    if not okAfter or type(count) ~= "number" or count < 0 then return #refs, refs end
     local residuals = {}
-    for symRef, _ in pairs(targetSet) do
-        failures = failures + 1
-        residuals[#residuals + 1] = symRef
+    for i = 0, count - 1 do
+        local okSym, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
+        if not okSym or cur == nil then return #refs, refs end
+        if targetSet[cur] then residuals[#residuals + 1] = cur end
     end
+    local failures = #residuals
     return failures, residuals
 end
 
@@ -469,11 +494,11 @@ local function collectResidualTargetKeys(symAPI, residualRefsOrSet)
     local stillPresent = {}
     for i = 0, total - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if not okSym then
+        if not okSym or sym == nil then
             untrackable = untrackable + 1
         elseif sym ~= nil and refSet[sym] then
             stillPresent[sym] = true
-            local snap, _, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, { includeShared = false })
+            local snap, _, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, { includeShared = false, keepRawColor = true })
             if isReadErr or not snap then
                 untrackable = untrackable + 1
             else
@@ -481,8 +506,10 @@ local function collectResidualTargetKeys(symAPI, residualRefsOrSet)
             end
         end
     end
+    -- If enumeration failed, keep all original identities for the next retry.
+    if untrackable > 0 then return {}, untrackable, refSet end
     table.sort(keys)
-    return keys, untrackable, stillPresent
+    return keys, 0, stillPresent
 end
 
 local function copyMultiset(src)
@@ -524,7 +551,7 @@ local UNRELIABLE_DRAFT_SKIP_REASONS = {
 --   * Recognizes outsidePersonalFps even across restarts when unmodified outside notes enter editBounds (B3).
 --   * Unconditionally raises personalConflict whenever missingPersonalCount > 0 (EVEN in liveSession!) (B3).
 --   * Treats ALL unreliable userDefined symbols ('???', >512 chars, etc.) as conflict for BOTH save & cleanup (I2).
-local function inspectEditArea(symAPI, lockObj)
+local function inspectEditArea(symAPI, lockObj, preview)
     if not symAPI or not lockObj or not lockObj.editBounds then
         return { ok = false, complete = false, err = "missing symAPI or editBounds", readErrorCount = 1 }
     end
@@ -535,15 +562,21 @@ local function inspectEditArea(symAPI, lockObj)
 
     local boundsOps = makeBoundsRectOps(lockObj.editBounds)
     local live = getLiveSessionState(lockObj, symAPI)
-    local remainingPre = copyMultiset(lockObj.preExistingFps)
-    local remainingOutside = copyMultiset(lockObj.outsidePersonalFps)
-
-    local inBoundsRecords = {}
+    if not live and not (preview and preview.cursor) and overlapsPersonal(lockObj, preview and preview.keys) then
+        return { ok = false, complete = false, err = tr("UI_CML_Edit_ErrOverlap") }
+    end
+    -- Only the read-only HUD uses a cursor. Destructive actions use a fresh
+    -- synchronous scan, never the preview records or a cached object identity.
+    local work = preview or {}
+    local remainingPre = work.remainingPre or copyMultiset(lockObj.preExistingFps)
+    local remainingOutside = work.remainingOutside or copyMultiset(lockObj.outsidePersonalFps)
+    local inBoundsRecords = work.records or {}
     local readErrors = 0
-    local untrackableCount = 0
-    local outOfBoundsDraftCount = 0
-
-    for i = 0, total - 1 do
+    local untrackableCount = work.untrackable or 0
+    local outOfBoundsDraftCount = work.outside or 0
+    local first = work.cursor or 0
+    local stop = preview and math.min(first + PackEditor.PREVIEW_BATCH_SIZE, total) or total
+    for i = first, stop - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
         if not okSym or not sym then
             readErrors = readErrors + 1
@@ -555,7 +588,7 @@ local function inspectEditArea(symAPI, lockObj)
             else
                 local inBounds = Exporter.containsPoint(boundsOps, wx, wy)
                 if inBounds then
-                    local snap, skipReason, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, { includeShared = false })
+                    local snap, skipReason, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, { includeShared = false, keepRawColor = true })
                     if isReadErr then
                         readErrors = readErrors + 1
                     elseif not snap then
@@ -563,12 +596,10 @@ local function inspectEditArea(symAPI, lockObj)
                             untrackableCount = untrackableCount + 1
                         end
                     else
-                        inBoundsRecords[#inBoundsRecords + 1] = {
-                            index = i,
-                            sym = sym,
-                            snap = snap,
-                            key = PackEditor.buildSnapshotKey(snap),
-                        }
+                        local rec = { index = i, snap = snap, key = PackEditor.buildSnapshotKey(snap) }
+                        if not preview then rec.sym = sym end
+                        if live and not live.draftRefs[sym] then rec.personal = live.personalRefs[sym] end
+                        inBoundsRecords[#inBoundsRecords + 1] = rec
                     end
                 elseif live and live.draftRefs[sym] then
                     local okU, isU = safeCall(sym, "isUserDefined")
@@ -592,7 +623,7 @@ local function inspectEditArea(symAPI, lockObj)
                     end
                 else
                     -- B1: Reconcile outside-of-bounds personal notes across restarts as well!
-                    local outSnap, _, isOutReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, { includeShared = false })
+                    local outSnap, _, isOutReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, { includeShared = false, keepRawColor = true })
                     if isOutReadErr then
                         readErrors = readErrors + 1
                     elseif outSnap then
@@ -617,12 +648,19 @@ local function inspectEditArea(symAPI, lockObj)
         }
     end
 
+    if preview and stop < total then
+        work.remainingPre, work.remainingOutside = remainingPre, remainingOutside
+        work.records, work.cursor = inBoundsRecords, stop
+        work.untrackable, work.outside = untrackableCount, outOfBoundsDraftCount
+        return { pending = true }
+    end
+
     -- Step A: In live session, protect ALL exact personalRefs (both originally in-bounds AND dragged-in from outside!) (B3)
     local isPersonalRec = {}
     if live then
         for idx, rec in ipairs(inBoundsRecords) do
-            local pInfo = live.personalRefs[rec.sym]
-            if pInfo and (not live.draftRefs[rec.sym]) and pInfo.kind == rec.snap.kind then
+            local pInfo = rec.personal
+            if pInfo and pInfo.kind == rec.snap.kind then
                 isPersonalRec[idx] = true
                 if pInfo.wasInBounds then
                     if pInfo.initialKey and (remainingPre[pInfo.initialKey] or 0) > 0 then
@@ -706,27 +744,8 @@ local function freezeCleanupRefSet(live, records)
     live.cleanupRefSet = refSet
 end
 
-local function expandMultisetToSortedList(mset)
-    local out = {}
-    for k, cnt in pairs(mset or {}) do
-        if type(k) == "string" and k ~= "" and type(cnt) == "number" and cnt > 0 then
-            for _ = 1, math.floor(cnt) do
-                out[#out + 1] = k
-            end
-        end
-    end
-    table.sort(out)
-    return out
-end
-
--- Strict two-pass targeted draft cleanup (B1, B2, B3, I1, I2):
---   * Pass 1 verifies complete scan, zero personalConflict, zero OOB drafts, zero unreliable drafts (I2).
---   * In same-session retries (live.cleanupRefSet present), ONLY removes bound object references and halts
---     immediately on identity ambiguity (e.g. player redrew a note sharing a pending fingerprint) (B2).
---   * On partial removal failure, persists the exact remaining unremoved cleanupTargets back to disk so
---     already-removed targets can NEVER be matched against newly drawn notes on retry/restart (B2).
---   * When opts.strictAllPresent is true (ROLLBACK_CLEANUP_PENDING), verifies every target was found and
---     zero live cleanupRefSet symbols remain on the map before returning success (I1).
+-- A durable in-progress marker precedes destructive work. Without live object
+-- identity a restart cannot distinguish a replacement from an interrupted deletion.
 local function cleanupTargetDraftSymbols(symAPI, lockObj, targetKeyList, opts)
     opts = opts or {}
     local area = inspectEditArea(symAPI, lockObj)
@@ -784,75 +803,66 @@ local function cleanupTargetDraftSymbols(symAPI, lockObj, targetKeyList, opts)
             unmatchedCount = unmatchedCount + cnt
         end
     end
-    if opts.strictAllPresent and unmatchedCount > 0 and (#area.draftRecords > 0 or liveCleanupRefs ~= nil) then
-        return false, unmatchedCount, "rollback cleanup verification failed: " .. tostring(unmatchedCount) .. " residual target(s) did not match map state"
+    if unmatchedCount > 0 and (opts.strictAllPresent or not liveCleanupRefs)
+        and (#area.draftRecords > 0 or liveCleanupRefs ~= nil) then
+        return false, unmatchedCount, tr("UI_CML_Edit_ErrAmbiguous")
     end
 
-    local removeFailures = 0
-    local removedCount = 0
-    local failedTargets = {}
+    if lockObj.cleanupInProgress and not liveCleanupRefs and #toRemove > 0 then
+        return false, 1, tr("UI_CML_Edit_ErrAmbiguous")
+    end
+    if #toRemove > 0 then
+        lockObj.cleanupInProgress = true
+        local persisted, persistErr = PackManager.updateEditingLock(lockObj.sessionId, lockObj)
+        if not persisted then
+            return false, 1, "cannot mark cleanup in progress: " .. tostring(persistErr)
+        end
+    end
+
+    -- Retain the original references until an independent scan proves absence.
+    local verifyRefs = liveCleanupRefs or {}
+    local originalKeys = {}
     for k = #toRemove, 1, -1 do
         local rec = toRemove[k]
-        local removedThis = false
+        verifyRefs[rec.sym] = true
+        originalKeys[rec.sym] = rec.key
         local okCheck, cur = pcall(function() return symAPI:getSymbolByIndex(rec.index) end)
         if okCheck and cur == rec.sym then
-            local okRm = pcall(function() symAPI:removeSymbolByIndex(rec.index) end)
-            removedThis = (okRm == true)
-        else
-            local okC2, tot2 = safeCall(symAPI, "getSymbolCount")
-            if okC2 and type(tot2) == "number" then
-                for j = tot2 - 1, 0, -1 do
-                    local okS2, cur2 = pcall(function() return symAPI:getSymbolByIndex(j) end)
-                    if okS2 and cur2 == rec.sym then
-                        local okRm2 = pcall(function() symAPI:removeSymbolByIndex(j) end)
-                        removedThis = (okRm2 == true)
-                        break
-                    end
-                end
-            end
-        end
-
-        if removedThis then
-            removedCount = removedCount + 1
-            if liveCleanupRefs then liveCleanupRefs[rec.sym] = nil end
-            if live and live.draftRefs then live.draftRefs[rec.sym] = nil end
-        else
-            removeFailures = removeFailures + 1
-            failedTargets[rec.key] = (failedTargets[rec.key] or 0) + 1
+            pcall(function() symAPI:removeSymbolByIndex(rec.index) end)
         end
     end
-
-    -- B2: On partial cleanup (some removed or already gone, some failed), immediately persist the shrunk remaining target list!
-    if removeFailures > 0 then
-        local persistMsg = ""
-        if removedCount > 0 or unmatchedCount > 0 then
-            local leftover = expandMultisetToSortedList(failedTargets)
-            lockObj.cleanupTargets = leftover
-            local okPersist, persistErr = PackManager.updateEditingLock(lockObj.sessionId, lockObj)
-            if not okPersist then
-                persistMsg = " (and failed to update remaining cleanupTargets: " .. tostring(persistErr) .. ")"
-            end
-        end
-        return false, removeFailures, "draft cleanup failed to remove " .. tostring(removeFailures) .. " symbol(s)" .. persistMsg
+    local _, unreadable, stillPresent = collectResidualTargetKeys(symAPI, verifyRefs)
+    if unreadable > 0 then
+        return false, unreadable, "cannot verify draft removal; retry cleanup"
     end
-
-    -- I1: Final live-ref verification - ensure ZERO symbols from liveCleanupRefs still exist on symAPI!
-    if liveCleanupRefs then
-        local _, _, stillPresent = collectResidualTargetKeys(symAPI, liveCleanupRefs)
-        local residualCount = 0
-        for _ in pairs(stillPresent) do
-            residualCount = residualCount + 1
+    local leftover = {}
+    for sym, _ in pairs(stillPresent) do
+        if not originalKeys[sym] then
+            return false, 1, "cleanup verification failed: bound draft changed"
         end
-        if residualCount > 0 then
-            return false, residualCount, "cleanup verification failed: " .. tostring(residualCount) .. " bound draft symbol(s) still present on map"
+        leftover[#leftover + 1] = originalKeys[sym]
+    end
+    if live then
+        live.cleanupRefSet = stillPresent
+        for sym, _ in pairs(verifyRefs) do
+            if not stillPresent[sym] then live.draftRefs[sym] = nil end
         end
     end
-
+    if #leftover > 0 then
+        table.sort(leftover)
+        lockObj.cleanupTargets = leftover
+        lockObj.cleanupInProgress = false
+        local okPersist, persistErr = PackManager.updateEditingLock(lockObj.sessionId, lockObj)
+        if not okPersist then
+            return false, #leftover, "failed to persist remaining cleanup targets: " .. tostring(persistErr)
+        end
+        return false, #leftover, "draft cleanup failed to remove " .. tostring(#leftover) .. " symbol(s)"
+    end
     return true, 0, nil
 end
 
 function PackEditor.isEditing()
-    return PackManager.getEditingLockSummary() ~= nil
+    return PackManager.getCurrentEditingLockSummary() ~= nil
 end
 
 function PackEditor.getActiveLock()
@@ -860,7 +870,7 @@ function PackEditor.getActiveLock()
 end
 
 function PackEditor.getActiveLockSummary()
-    return PackManager.getEditingLockSummary()
+    return PackManager.getCurrentEditingLockSummary()
 end
 
 -- =========================================================================
@@ -874,6 +884,7 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
         return false, tr("UI_CML_Edit_ErrLockCorrupted", tostring(lockStatus))
     end
     if PackManager.getEditingLockSummary() ~= nil then
+        if not PackManager.getCurrentEditingLockSummary() then return false, tr("UI_CML_Edit_ErrWrongSaveContext") end
         return false, tr("UI_CML_Edit_ErrAlreadyEditing")
     end
     if CML.SelectionTool and (CML.SelectionTool.isActive(targetMap) or CML.SelectionTool.isExportModalOpen(targetMap)) then
@@ -930,7 +941,7 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
                 preReadErrors = preReadErrors + 1
             else
                 local inBounds = Exporter.containsPoint(boundsOps, wx, wy)
-                local snap, skipReason, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, { includeShared = false })
+                local snap, skipReason, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, { includeShared = false, keepRawColor = true })
                 if isReadErr or (inBounds and UNRELIABLE_DRAFT_SKIP_REASONS[skipReason]) then
                     preReadErrors = preReadErrors + 1
                 elseif snap then
@@ -954,6 +965,11 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
     for i = 1, #(reg.symbols or {}) do
         local snap = Exporter.packSymbolToSnapshot(reg.symbols[i], i)
         if snap then
+            -- Do not round an existing byte/255 color below its byte boundary.
+            local src = reg.symbols[i]
+            if snap.hasColor then
+                snap.r, snap.g, snap.b, snap.a = src.r or 0, src.g or 0, src.b or 0, src.a or 1
+            end
             if snap.kind == "texture" and not Engine.isTextureSymbolDefined(snap.symbolId) then
                 preservedMissing[#preservedMissing + 1] = snap
             else
@@ -991,6 +1007,9 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
         cleanupTargets = {},
     }
 
+    if overlapsPersonal(lockObj) then
+        return false, tr("UI_CML_Edit_ErrOverlap")
+    end
     local okLock, lockErr = PackManager.acquireEditingLock(lockObj)
     if not okLock then
         return false, "failed to persist editing lock: " .. tostring(lockErr)
@@ -1138,6 +1157,7 @@ function PackEditor.computeEditDiff(mapUI, opts)
     opts = opts or {}
     local targetMap = mapUI or ISWorldMap_instance
     local lockObj
+    local preview = not opts.strictDisk and opts.preview or nil
     if opts.strictDisk then
         local err
         lockObj, err = requireOwnedEditingLock(opts.expectedSessionId)
@@ -1146,7 +1166,8 @@ function PackEditor.computeEditDiff(mapUI, opts)
             return { ok = false, complete = false, contextMismatch = isWrongCtx, err = err }
         end
     else
-        lockObj = PackManager.getEditingLock(false)
+        lockObj = (preview and preview.lock) or PackManager.getEditingLock(false)
+        if preview then preview.lock = lockObj end
         if not lockObj then
             return { ok = false, complete = false, err = "no active editing session" }
         end
@@ -1165,7 +1186,17 @@ function PackEditor.computeEditDiff(mapUI, opts)
         return { ok = false, complete = false, err = "symbols API unavailable" }
     end
 
-    local area = inspectEditArea(symAPI, lockObj)
+    if preview then
+        preview.keys = preview.keys or {}
+        local symbols = lockObj.baselineSymbols
+        local start = #preview.keys + 1
+        for j = start, math.min(#symbols, start + PackEditor.PREVIEW_BATCH_SIZE - 1) do
+            preview.keys[j] = PackEditor.buildSnapshotKey(symbols[j])
+        end
+        if #preview.keys < #symbols and not preview.cursor then return { pending = true } end
+    end
+    local area = inspectEditArea(symAPI, lockObj, preview)
+    if area.pending then return area end
     if not area.ok or not area.complete then
         return {
             ok = false,
@@ -1191,36 +1222,55 @@ function PackEditor.computeEditDiff(mapUI, opts)
 
     local baseByKey = {}
     for j = 1, #baseline do
-        local k = PackEditor.buildSnapshotKey(baseline[j])
+        local k = (preview and preview.keys[j]) or PackEditor.buildSnapshotKey(baseline[j])
         baseByKey[k] = baseByKey[k] or {}
         baseByKey[k][#baseByKey[k] + 1] = j
     end
 
     for i = 1, #draftItems do
-        local k = PackEditor.buildSnapshotKey(draftItems[i])
+        local k = area.draftRecords[i].key
         local bucket = baseByKey[k]
         if bucket and #bucket > 0 then
-            local bIdx = table.remove(bucket, 1)
+            local bIdx = table.remove(bucket)
             baseMatched[bIdx] = true
             draftMatched[i] = true
             unchanged = unchanged + 1
         end
     end
 
-    local maxR2 = PackEditor.MODIFY_MATCH_RADIUS * PackEditor.MODIFY_MATCH_RADIUS
+    -- Only unmatched symbols need proximity matching. A move can cross a
+    -- cell boundary, so examine all nine neighboring cells and break ties by index.
+    local radius = PackEditor.MODIFY_MATCH_RADIUS
+    local maxR2 = radius * radius
+    local grid = {}
+    for j, item in ipairs(baseline) do
+        if not baseMatched[j] then
+            local cx, cy = math.floor(item.x / radius), math.floor(item.y / radius)
+            grid[cx] = grid[cx] or {}
+            local bucket = grid[cx][cy] or {}
+            grid[cx][cy] = bucket
+            bucket[#bucket + 1] = j
+        end
+    end
     for i = 1, #draftItems do
         if not draftMatched[i] then
             local d = draftItems[i]
             local bestJ = nil
             local bestD2 = maxR2 + 1e-9
-            for j = 1, #baseline do
-                if not baseMatched[j] and isSameDiffKind(baseline[j], d) then
-                    local dx = (baseline[j].x or 0) - (d.x or 0)
-                    local dy = (baseline[j].y or 0) - (d.y or 0)
-                    local d2 = dx * dx + dy * dy
-                    if d2 <= maxR2 and d2 < bestD2 then
-                        bestD2 = d2
-                        bestJ = j
+            local cx, cy = math.floor(d.x / radius), math.floor(d.y / radius)
+            for x = cx - 1, cx + 1 do
+                for y = cy - 1, cy + 1 do
+                    local bucket = grid[x] and grid[x][y]
+                    if bucket then
+                        for _, j in ipairs(bucket) do
+                            if not baseMatched[j] and isSameDiffKind(baseline[j], d) then
+                                local dx, dy = baseline[j].x - d.x, baseline[j].y - d.y
+                                local d2 = dx * dx + dy * dy
+                                if d2 <= maxR2 and (d2 < bestD2 or (d2 == bestD2 and j < bestJ)) then
+                                    bestD2, bestJ = d2, j
+                                end
+                            end
+                        end
                     end
                 end
             end
@@ -1262,16 +1312,7 @@ function PackEditor.computeEditDiff(mapUI, opts)
         finalItems[#finalItems + 1] = preserved[i]
     end
 
-    local otherRegionsCount = 0
-    local baseEntry = findPackEntryById(lockObj.packId)
-    if baseEntry and baseEntry.pack and baseEntry.pack.regions then
-        for _, r in ipairs(baseEntry.pack.regions) do
-            if r.id ~= lockObj.regionId then
-                otherRegionsCount = otherRegionsCount + #(r.symbols or {})
-            end
-        end
-    end
-
+    local otherRegionsCount = PackManager.countOtherRegionSymbols(lockObj.packId, lockObj.regionId)
     local totalPackSymbols = #finalItems + otherRegionsCount
     local overLimit = (totalPackSymbols > Schema.LIMITS.MAX_SYMBOLS_PER_PACK)
 
@@ -1352,39 +1393,28 @@ local function buildUpdatedJsonFromLock(lockObj, diff)
     return jsonStr, err, baseEntry, nextVersion
 end
 
--- I2: Check whether a WAL pendingSaveMeta was already committed to disk by an earlier interrupted save.
--- Returns "committed" | "uncommitted" | "stale"
+-- Never infer disk state from mergedById: reload may preserve a stale entry.
 local function classifyPendingSaveDiskState(lockObj)
-    local meta = lockObj and lockObj.pendingSaveMeta
-    if type(meta) ~= "table" then
-        return "stale", nil
+    local meta = lockObj.pendingSaveMeta
+    if not meta or meta.expectedFilename == "" then return "stale" end
+    local filename = meta.expectedFilename
+    if lockObj.source == "api" then
+        local exists, err = Storage.packExists(filename)
+        if err or exists == nil then return "stale" end
+        if not exists then return "uncommitted" end
     end
-    local expectedNorm = Storage.normalizeNewlines(meta.expectedJson or "")
-    local targetEntry = findPackEntryById(meta.targetPackId)
-    if not (targetEntry and targetEntry.source == "file" and type(targetEntry.rawText) == "string"
-        and Storage.normalizeNewlines(targetEntry.rawText) == expectedNorm)
-    then
-        -- Refresh from disk in case a previous writePack succeeded right before reload failed
-        PackManager.reload()
-        targetEntry = findPackEntryById(meta.targetPackId)
+    local raw, readErr = Storage.readPack(filename)
+    if readErr or not raw then return "stale" end
+    local current = Storage.normalizeNewlines(raw)
+    local expected = Storage.normalizeNewlines(meta.expectedJson)
+    if current == expected and PackManager.verifySavedFile(meta.targetPackId, filename, expected) then
+        return "committed"
     end
-    if targetEntry and targetEntry.source == "file" and type(targetEntry.rawText) == "string" then
-        if Storage.normalizeNewlines(targetEntry.rawText) == expectedNorm then
-            return "committed", targetEntry
-        end
+    if lockObj.source == "file" and current == lockObj.rawSnapshot
+        and PackManager.verifySavedFile(lockObj.packId, filename, current) then
+        return "uncommitted"
     end
-    if lockObj.source == "file" then
-        local baseEntry = findPackEntryById(lockObj.packId)
-        if baseEntry and baseEntry.source == "file" and baseEntry.rawText == lockObj.rawSnapshot then
-            return "uncommitted", baseEntry
-        end
-        return "stale", baseEntry
-    else
-        if targetEntry == nil then
-            return "uncommitted", nil
-        end
-        return "stale", targetEntry
-    end
+    return "stale"
 end
 
 local function checkDiffSaveBlockers(diff, opts)
@@ -1398,7 +1428,8 @@ local function checkDiffSaveBlockers(diff, opts)
     if diff.draftsUncommitted then
         return tr("UI_CML_Edit_ErrUncommittedCrash")
     end
-    if diff.crossSessionDeletions and opts.confirmCrossSessionDeletions ~= true then
+    if diff.crossSessionDeletions and opts.confirmCrossSessionDeletions ~= true
+        and opts.confirmCrossSaveSig ~= diff.sig then
         return tr("UI_CML_Edit_ErrCrossSessionDeleteConfirm", tostring(diff.deleted))
     end
     if diff.hasOutOfBoundsDraft then
@@ -1459,7 +1490,11 @@ function PackEditor.saveAndRelock(mapUI, opts)
         return false, tr("UI_CML_Edit_ErrDiscardPending")
     end
     if lockObj.phase == "SAVE_CLEANUP_PENDING" then
-        -- Pack already written; ONLY retry cleaning the bound cleanupTargets snapshot (never sweep new notes!)
+        -- Retain the WAL through cleanup retries. Older locks did not record this proof.
+        if not lockObj.pendingSaveMeta then return false, tr("UI_CML_Edit_ErrAmbiguous") end
+        if classifyPendingSaveDiskState(lockObj) ~= "committed" then
+            return false, tr("UI_CML_Edit_ErrBasePackStale")
+        end
         local cleanOk, _, cleanErr = cleanupTargetDraftSymbols(symAPI, lockObj, lockObj.cleanupTargets)
         if not cleanOk then
             return false, tostring(cleanErr)
@@ -1477,9 +1512,9 @@ function PackEditor.saveAndRelock(mapUI, opts)
 
     -- I2: Recover cleanly from interrupted SAVING phase (e.g. pack wrote OK, SAVE_CLEANUP_PENDING write failed!)
     if lockObj.phase == "SAVING" then
-        local diskState, entry = classifyPendingSaveDiskState(lockObj)
+        local diskState = classifyPendingSaveDiskState(lockObj)
         local meta = lockObj.pendingSaveMeta
-        local savedFilename = (entry and entry.sourceId) or (meta and meta.expectedFilename) or ""
+        local savedFilename = meta.expectedFilename
         if diskState == "stale" then
             return false, tr("UI_CML_Edit_ErrBasePackStale")
         end
@@ -1489,10 +1524,11 @@ function PackEditor.saveAndRelock(mapUI, opts)
             }
             if lockObj.source == "file" then
                 resumeOpts.allowOverwrite = true
-                resumeOpts.expectedFilename = (entry and entry.sourceId) or meta.expectedFilename
+                resumeOpts.expectedFilename = meta.expectedFilename
                 resumeOpts.expectedOriginalRaw = lockObj.rawSnapshot
             else
                 resumeOpts.allowOverwrite = false
+                resumeOpts.expectedNewFilename = meta.expectedFilename
             end
             local okImport, importErr, _, fn = PackManager.importFromJson(meta.expectedJson, resumeOpts)
             if not okImport then
@@ -1502,7 +1538,6 @@ function PackEditor.saveAndRelock(mapUI, opts)
         end
 
         lockObj.phase = "SAVE_CLEANUP_PENDING"
-        lockObj.pendingSaveMeta = nil
         local okPhase, phaseErr = PackManager.updateEditingLock(lockObj.sessionId, lockObj)
         if not okPhase then
             return false, "pack saved (" .. tostring(savedFilename) .. ") but failed to persist SAVE_CLEANUP_PENDING: " .. tostring(phaseErr)
@@ -1544,7 +1579,7 @@ function PackEditor.saveAndRelock(mapUI, opts)
         if not baseEntry or baseEntry.source ~= "file" then
             return false, tr("UI_CML_Edit_ErrBasePackStale")
         end
-        if baseEntry.rawText ~= lockObj.rawSnapshot then
+        if baseEntry.sourceId ~= lockObj.sourceId or baseEntry.rawText ~= lockObj.rawSnapshot then
             return false, tr("UI_CML_Edit_ErrBasePackStale")
         end
         importOpts.allowOverwrite = true
@@ -1552,6 +1587,9 @@ function PackEditor.saveAndRelock(mapUI, opts)
         importOpts.expectedOriginalRaw = lockObj.rawSnapshot
     else
         importOpts.allowOverwrite = false
+        local filename, nameErr = PackManager.chooseImportFilename(lockObj.targetPackId)
+        if not filename then return false, nameErr end
+        importOpts.expectedNewFilename = filename
     end
 
     -- I2 & B2: Write-Ahead Log - persist SAVING + expectedJson/version + bound cleanupTargets BEFORE writing pack!
@@ -1564,7 +1602,7 @@ function PackEditor.saveAndRelock(mapUI, opts)
         targetPackId = lockObj.targetPackId,
         expectedVersion = nextVersion or lockObj.version,
         expectedJson = jsonStr,
-        expectedFilename = (lockObj.source == "file" and baseEntry and baseEntry.sourceId) or "",
+        expectedFilename = importOpts.expectedFilename or importOpts.expectedNewFilename,
     }
     local okSaving, savingErr = PackManager.updateEditingLock(lockObj.sessionId, lockObj)
     if not okSaving then
@@ -1576,9 +1614,8 @@ function PackEditor.saveAndRelock(mapUI, opts)
         return false, importErr
     end
 
-    -- B2: Advance SAVING -> SAVE_CLEANUP_PENDING (clearing WAL payload) AND check persistence result!
+    -- Keep the expected file image until the cleanup has been verified.
     lockObj.phase = "SAVE_CLEANUP_PENDING"
-    lockObj.pendingSaveMeta = nil
     local okPhase, phaseErr = PackManager.updateEditingLock(lockObj.sessionId, lockObj)
     if not okPhase then
         return false, "pack saved (" .. tostring(savedFilename) .. ") but failed to persist SAVE_CLEANUP_PENDING: " .. tostring(phaseErr)
@@ -1750,7 +1787,7 @@ local function buildEditBannerClass()
         o.boundSessionId = boundSessionId
         o.backgroundColor = { r = 0.14, g = 0.11, b = 0.05, a = 0.94 }
         o.borderColor = { r = 0.92, g = 0.68, b = 0.22, a = 0.96 }
-        o.lastDiffMs = -10000
+        o.previewDirty = true
         o.cachedDiff = nil
         o.statusMsg = ""
         o.statusIsError = false
@@ -1758,6 +1795,10 @@ local function buildEditBannerClass()
         o.confirmCrossSaveSig = nil
         return o
     end
+
+    -- Consume empty panel space so a click cannot place a symbol behind a button.
+    function EditDraftBanner:onMouseDown() return true end
+    function EditDraftBanner:onMouseUp() return true end
 
     function EditDraftBanner:createChildren()
         ISPanel.createChildren(self)
@@ -1775,6 +1816,10 @@ local function buildEditBannerClass()
         )
         local jumpW = UIUtil.calcButtonWidth(tr("UI_CML_Btn_Jump"), 60, 18)
 
+        local keepW = math.max(
+            UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_Keep"), 100, 20),
+            UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_KeepConfirm"), 100, 20)
+        )
         local innerW = self.width - pad * 2
         local btnStartY = pad + fontH + 8
         local pos, btnBlockH = UIUtil.layoutButtonRows(
@@ -1782,6 +1827,7 @@ local function buildEditBannerClass()
                 { w = saveW },
                 { w = copyW },
                 { w = discW },
+                { w = keepW },
                 { w = jumpW, alignRight = true },
             },
             pad, btnStartY, innerW, btnH, gap, 6
@@ -1799,7 +1845,11 @@ local function buildEditBannerClass()
         self.discardBtn:initialise()
         self:addChild(self.discardBtn)
 
-        self.jumpBtn = ISButton:new(pos[4].x, pos[4].y, pos[4].w, pos[4].h, tr("UI_CML_Btn_Jump"), self, self.onJump)
+        self.keepBtn = ISButton:new(pos[4].x, pos[4].y, pos[4].w, pos[4].h, tr("UI_CML_Edit_Btn_Keep"), self, self.onKeepNotes)
+        self.keepBtn:initialise()
+        self:addChild(self.keepBtn)
+
+        self.jumpBtn = ISButton:new(pos[5].x, pos[5].y, pos[5].w, pos[5].h, tr("UI_CML_Btn_Jump"), self, self.onJump)
         self.jumpBtn:initialise()
         self:addChild(self.jumpBtn)
 
@@ -1820,13 +1870,79 @@ local function buildEditBannerClass()
         end
     end
 
-    function EditDraftBanner:refreshDiffIfNeeded(force)
-        local t = nowMs()
-        if not force and self.cachedDiff ~= nil and (t - (self.lastDiffMs or 0)) < PackEditor.DIFF_REFRESH_MS then
-            return self.cachedDiff
+    function EditDraftBanner:resetKeepConfirm()
+        self.keepPhase = nil
+        if self.keepBtn then self.keepBtn:setTitle(tr("UI_CML_Edit_Btn_Keep")) end
+    end
+
+    -- Recovery for interrupted cleanup, old locks with no WAL, or uncertain
+    -- ownership. This path never imports, deletes or reclassifies any note.
+    function EditDraftBanner:onKeepNotes()
+        self:resetDiscardConfirm()
+        self.confirmCrossSaveSig = nil
+        local lock, err = requireOwnedEditingLock(self.boundSessionId)
+        if not lock then
+            self:resetKeepConfirm()
+            self.statusMsg, self.statusIsError = tostring(err), true
+            return false
         end
-        self.cachedDiff = PackEditor.computeEditDiff(self.mapUI)
-        self.lastDiffMs = t
+        if self.keepPhase ~= lock.phase then
+            self.keepPhase = lock.phase
+            self.keepBtn:setTitle(tr("UI_CML_Edit_Btn_KeepConfirm"))
+            self.statusMsg, self.statusIsError = tr("UI_CML_Edit_KeepHint"), true
+            return false
+        end
+        self:resetKeepConfirm()
+        local ok, clearErr = PackManager.clearEditingLock(lock.sessionId)
+        if not ok then
+            self.statusMsg, self.statusIsError = tostring(clearErr), true
+            return false
+        end
+        sessionOwnedRefs[lock.sessionId] = nil
+        if activeSessionId == lock.sessionId then activeSessionId = nil end
+        PackEditor.closeBanner(self.mapUI)
+        Engine.sync(self.mapUI)
+        return true
+    end
+
+    function EditDraftBanner:markChanged()
+        self.previewJob = nil
+        self.previewDirty = true
+        self.previewAfter = nowMs() + PackEditor.PREVIEW_DELAY_MS
+        self.confirmCrossSaveSig = nil
+        self:resetDiscardConfirm()
+        self:resetKeepConfirm()
+        self.statusMsg = ""
+    end
+
+    function EditDraftBanner:refreshDiffIfNeeded(force)
+        local map = self.mapUI
+        if not force then
+            local api = Engine._resolveMapSymbolsAPI(map)
+            local ok, count = safeCall(api, "getSymbolCount")
+            local tool = map.symbolsUI and map.symbolsUI.currentTool
+            local busy = map.dragging or (type(tool) == "table" and (tool.dragging or tool.modal))
+            local zoom = map.mapAPI and map.mapAPI.getZoomF and map.mapAPI:getZoomF()
+            if (self.lastCount and self.lastCount ~= count) or (self.lastApi and self.lastApi ~= api)
+                or (self.wasEditing and not busy) then
+                self:markChanged()
+            end
+            local zooming = self.lastZoom and zoom ~= self.lastZoom
+            self.wasEditing = type(tool) == "table" and (tool.dragging or tool.modal) and true or false
+            self.lastCount, self.lastApi, self.lastZoom = count, api, zoom
+            if not self.previewDirty or not ok or busy or zooming or nowMs() < (self.previewAfter or 0) then
+                return self.cachedDiff
+            end
+            self.previewJob = self.previewJob or {}
+            local preview = PackEditor.computeEditDiff(map, { preview = self.previewJob })
+            if preview.pending then return self.cachedDiff end
+            self.cachedDiff = preview
+        else
+            self.cachedDiff = PackEditor.computeEditDiff(map, { strictDisk = true, expectedSessionId = self.boundSessionId })
+            -- Never retain pooled Java symbol objects in the banner cache.
+            self.cachedDiff.draftRecords = nil
+        end
+        self.previewJob, self.previewDirty = nil, false
         -- I1: Full content-bound sig invalidates both discard & cross-session save confirmations on ANY content edit!
         if self.confirmDiscardSig ~= nil and (not self.cachedDiff or not self.cachedDiff.ok or self.cachedDiff.sig ~= self.confirmDiscardSig) then
             self:resetDiscardConfirm()
@@ -1838,12 +1954,12 @@ local function buildEditBannerClass()
     end
 
     function EditDraftBanner:onSaveAndRelock()
+        self:resetKeepConfirm()
         self:resetDiscardConfirm()
-        local diff = self:refreshDiffIfNeeded(true)
-        local confirmCross = (diff and diff.ok and diff.crossSessionDeletions and self.confirmCrossSaveSig == diff.sig)
+        -- Validate the stored confirmation against the fresh save scan itself.
         local ok, errOrWarn, resOrDiff = PackEditor.saveAndRelock(self.mapUI, {
             expectedSessionId = self.boundSessionId,
-            confirmCrossSessionDeletions = confirmCross,
+            confirmCrossSaveSig = self.confirmCrossSaveSig,
         })
         if not ok then
             if resOrDiff and resOrDiff.crossSessionDeletions and resOrDiff.sig then
@@ -1851,7 +1967,11 @@ local function buildEditBannerClass()
             end
             self.statusMsg = tostring(errOrWarn or "save failed")
             self.statusIsError = true
-            self:refreshDiffIfNeeded(true)
+            if resOrDiff and resOrDiff.ok then
+                resOrDiff.draftRecords = nil
+                self.cachedDiff = resOrDiff
+                self.previewJob, self.previewDirty = nil, false
+            end
             return false
         end
         self.confirmCrossSaveSig = nil
@@ -1859,6 +1979,7 @@ local function buildEditBannerClass()
     end
 
     function EditDraftBanner:onCopyJson()
+        self:resetKeepConfirm()
         self:resetDiscardConfirm()
         local ok, err, jsonStr, diff = PackEditor.exportEditingJson(self.mapUI, {
             expectedSessionId = self.boundSessionId,
@@ -1873,6 +1994,7 @@ local function buildEditBannerClass()
     end
 
     function EditDraftBanner:onDiscard()
+        self:resetKeepConfirm()
         self.confirmCrossSaveSig = nil
         local diff = self:refreshDiffIfNeeded(true)
         if not diff or not diff.ok or not diff.complete then
@@ -1904,7 +2026,7 @@ local function buildEditBannerClass()
     end
 
     function EditDraftBanner:onJump()
-        local summary = PackManager.getEditingLockSummary()
+        local summary = PackManager.getCurrentEditingLockSummary()
         if not summary or not self.mapUI or not self.mapUI.mapAPI or type(self.mapUI.mapAPI.transitionTo) ~= "function" then
             return
         end
@@ -1918,7 +2040,7 @@ local function buildEditBannerClass()
 
     function EditDraftBanner:render()
         ISPanel.render(self)
-        local summary = PackManager.getEditingLockSummary()
+        local summary = PackManager.getCurrentEditingLockSummary()
         if not summary then
             return
         end
@@ -1947,7 +2069,10 @@ local function buildEditBannerClass()
         local statusTxt = self.statusMsg or ""
         local isErr = self.statusIsError == true
         if statusTxt == "" then
-            if diff and not diff.ok then
+            if summary.needsRecovery then
+                statusTxt = tr("UI_CML_Edit_ErrAmbiguous")
+                isErr = true
+            elseif diff and not diff.ok then
                 statusTxt = tostring(diff.err or "")
                 isErr = true
             elseif diff and diff.personalConflict then
@@ -1987,7 +2112,8 @@ function PackEditor.closeBanner(mapUI)
     if targetMap and targetMap._cmlEditBanner then
         local b = targetMap._cmlEditBanner
         if b.setVisible then b:setVisible(false) end
-        if b.removeFromUIManager then b:removeFromUIManager() end
+        if targetMap.removeChild then targetMap:removeChild(b) end
+        b.previewJob, b.cachedDiff = nil, nil
         targetMap._cmlEditBanner = nil
     end
 end
@@ -1997,13 +2123,13 @@ function PackEditor.syncBanner(mapUI)
     if not targetMap then
         return nil
     end
-    local summary = PackManager.getEditingLockSummary()
+    local summary = PackManager.getCurrentEditingLockSummary()
     if not summary then
         PackEditor.closeBanner(targetMap)
         return nil
     end
-    if targetMap._cmlEditBanner and targetMap._cmlEditBanner:isVisible() then
-        if targetMap._cmlEditBanner.boundSessionId == summary.sessionId then
+    if targetMap._cmlEditBanner then
+        if targetMap._cmlEditBanner:isVisible() and targetMap._cmlEditBanner.boundSessionId == summary.sessionId then
             return targetMap._cmlEditBanner
         end
         PackEditor.closeBanner(targetMap)
@@ -2012,11 +2138,13 @@ function PackEditor.syncBanner(mapUI)
     if not Cls then
         return nil
     end
-    local sw = (getCore and getCore():getScreenWidth()) or targetMap.width or 1280
+    local sw = targetMap.width or (getCore and getCore():getScreenWidth()) or 1280
     local fontH = UIUtil.getFontHeight(UIFont and UIFont.Small)
     local needW = UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_SaveLock"), 106, 20)
         + UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_CopyJson"), 92, 20)
         + UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_ConfirmDiscard"), 100, 20)
+        + math.max(UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_Keep"), 100, 20),
+            UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_KeepConfirm"), 100, 20))
         + UIUtil.calcButtonWidth(tr("UI_CML_Btn_Jump"), 60, 18)
         + 70
     local w = math.min(sw - 32, math.max(520, needW))
@@ -2025,7 +2153,8 @@ function PackEditor.syncBanner(mapUI)
     local y = 12
     local banner = Cls:new(x, y, w, h, targetMap, summary.sessionId)
     banner:initialise()
-    banner:addToUIManager()
+    -- Map focus raises its entire top-level window. Keep the HUD inside it.
+    targetMap:addChild(banner)
     if banner.bringToTop then
         banner:bringToTop()
     end
@@ -2037,7 +2166,7 @@ function PackEditor.renderOverlay(mapUI)
     if not mapUI then
         return
     end
-    local summary = PackManager.getEditingLockSummary()
+    local summary = PackManager.getCurrentEditingLockSummary()
     if not summary then
         if mapUI._cmlEditBanner then
             PackEditor.closeBanner(mapUI)
@@ -2045,10 +2174,6 @@ function PackEditor.renderOverlay(mapUI)
         return
     end
     PackEditor.syncBanner(mapUI)
-
-    if not PackEditor.saveContextsMatch(summary.saveContext, PackEditor.getCurrentSaveContext()) then
-        return
-    end
 
     local mapAPI = mapUI.mapAPI
     local eb = summary.editBounds
@@ -2066,7 +2191,7 @@ function PackEditor.renderOverlay(mapUI)
             local a = corners[i]
             local b = corners[(i % 4) + 1]
             if isFinite(a.x) and isFinite(a.y) and isFinite(b.x) and isFinite(b.y) then
-                mapUI:drawLine(a.x, a.y, b.x, b.y, 0.85, 0.96, 0.72, 0.22)
+                mapUI:drawLine(nil, a.x, a.y, b.x, b.y, 2.0, 0.85, 0.96, 0.72, 0.22)
             end
         end
     end

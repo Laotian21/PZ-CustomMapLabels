@@ -162,6 +162,7 @@ local function invalidateScanCache(session)
 end
 
 local function clearDragState(session)
+    session.middlePan = nil
     session.dragOwner = nil
     session.dragStartWorld = nil
     session.dragCurWorld = nil
@@ -359,6 +360,7 @@ local function loadExistingPacksWithSnapshots()
             sourceId = ent.sourceId,
             filename = fname,
             pack = ent.pack,
+            generation = ent.generation,
             rawSnapshot = rawSnap,
             rawSnapshotOk = rawOk,
         }
@@ -470,7 +472,7 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:getSelectedBasePackEntry()
-        if self.targetMode ~= "update" or #(self.existingPacks or {}) == 0 then
+        if (self.targetMode == "new" and self.sourceMode == "player_only") or #(self.existingPacks or {}) == 0 then
             return nil
         end
         return self.existingPacks[self.selectedBasePackIdx]
@@ -580,6 +582,10 @@ local function buildExportModalClass()
     -- so consecutive updates (including API->_local clones & renamed regions) always build on the just-saved pack!
     function ExportPackWindow:refreshExistingPacksAfterSave(savedPackId, savedRegionId)
         local prevEntry = self:getSelectedBasePackEntry()
+        if self.targetMode == "new" and prevEntry then
+            -- A newly saved output must never become its own source.
+            savedPackId, savedRegionId = nil, nil
+        end
         local prevRegion = self:getSelectedBaseRegion()
         local desiredPackId = (type(savedPackId) == "string" and savedPackId ~= "") and savedPackId
             or (prevEntry and prevEntry.packId) or nil
@@ -604,7 +610,7 @@ local function buildExportModalClass()
             end
         end
 
-        if self.targetMode == "update" and #self.existingPacks > 0 then
+        if (self.targetMode == "update" or prevEntry) and #self.existingPacks > 0 then
             local foundIdx = nil
             if desiredPackId then
                 for i, ent in ipairs(self.existingPacks) do
@@ -626,7 +632,7 @@ local function buildExportModalClass()
                 end
             end
             self.selectedBaseRegionIdx = foundRegIdx
-            self:applySelectedBasePackToForm()
+            if self.targetMode == "update" then self:applySelectedBasePackToForm() end
         end
 
         self:recomputeEffectiveExport()
@@ -637,7 +643,7 @@ local function buildExportModalClass()
     -- to the current sorted unattributedIcons set (auto-clearing stale manual Workshop ID whenever the set changes!).
     function ExportPackWindow:updateIconAnalysis(items, baseEntry)
         local analysis = Exporter.analyzeCustomIcons(items or {})
-        if self.targetMode == "update" and baseEntry and baseEntry.pack and type(baseEntry.pack.requiredIconMods) == "table" then
+        if baseEntry and baseEntry.pack and type(baseEntry.pack.requiredIconMods) == "table" then
             local coveredByBase = {}
             for _, rm in ipairs(baseEntry.pack.requiredIconMods) do
                 for _, sid in ipairs(rm.symbolIds or {}) do
@@ -666,7 +672,7 @@ local function buildExportModalClass()
         local baseEntry = self:getSelectedBasePackEntry()
         local baseReg = self:getSelectedBaseRegion()
         local useUpdate = (self.targetMode == "update" and baseEntry ~= nil)
-        local srcMode = useUpdate and self.sourceMode or "player_only"
+        local srcMode = self.sourceMode
 
         self.multiRegions = nil
 
@@ -682,8 +688,16 @@ local function buildExportModalClass()
         end
         local regionBudget = math.max(0, Schema.LIMITS.MAX_SYMBOLS_PER_PACK - otherRegionsSymbols)
 
+        if srcMode ~= "player_only" and not baseReg then
+            self.scan = nil
+            self:updateIconAnalysis({}, nil)
+            return
+        end
+        local clip = not useUpdate and not self.fullMapMode
         if srcMode == "pack_only" and baseReg then
             local merged = Exporter.mergeSymbols(baseReg.symbols or {}, {}, {
+                clipBase = clip,
+                ops = clip and self.session and self.session.ops or nil,
                 maxSymbols = regionBudget,
                 allowTruncate = false,
             })
@@ -707,6 +721,7 @@ local function buildExportModalClass()
 
         if srcMode == "merge_pack" and baseReg then
             local mergeOpts = {
+                clipBase = clip,
                 maxSymbols = regionBudget,
                 allowTruncate = false, -- B2: NEVER silently drop existing base symbols when incremental merge exceeds 2000!
             }
@@ -787,6 +802,10 @@ local function buildExportModalClass()
         end
 
         local reqMods = {}
+        local origin = self:getSelectedBasePackEntry()
+        if self.targetMode == "new" and origin then
+            for _, rm in ipairs(origin.pack.requiredIconMods or {}) do reqMods[#reqMods + 1] = rm end
+        end
         for _, rm in ipairs((self.iconAnalysis and self.iconAnalysis.requiredIconMods) or {}) do
             reqMods[#reqMods + 1] = rm
         end
@@ -1248,22 +1267,25 @@ local function buildExportModalClass()
             self.targetModeBtn:setTitle(isUpdate and tr("UI_CML_Export_TargetUpdate") or tr("UI_CML_Export_TargetNew"))
             self.targetModeBtn:setEnable(hasPacks or isUpdate)
         end
+        local usesPack = hasPacks and (isUpdate or self.sourceMode ~= "player_only")
         if self.targetPackCombo then
             if type(self.targetPackCombo.setEnabled) == "function" then
-                self.targetPackCombo:setEnabled(isUpdate)
+                self.targetPackCombo:setEnabled(usesPack)
             else
-                self.targetPackCombo.disabled = not isUpdate
+                self.targetPackCombo.disabled = not usesPack
             end
-            if isUpdate and type(self.targetPackCombo.setSelected) == "function" then
+            if usesPack and type(self.targetPackCombo.setSelected) == "function" then
                 self.targetPackCombo:setSelected(self.selectedBasePackIdx)
-            elseif not isUpdate then
+            elseif not usesPack then
                 closeSingleOwnedCombo(self.targetPackCombo)
+                self.targetPackCombo.noSelectionText = tr(hasPacks and "UI_CML_Export_ChooseSource" or "UI_CML_Export_NoExistingPacks")
+                if self.targetPackCombo.setSelected then self.targetPackCombo:setSelected(0) end
             end
         end
         if self.targetPackBtn then
-            if isUpdate then
+            if usesPack then
                 local ent = self:getSelectedBasePackEntry()
-                self.targetPackBtn:setTitle(ent and tostring(ent.packId) or "-")
+                self.targetPackBtn:setTitle(truncateText(UIFont and UIFont.Small, ent and tostring(ent.packId) or "-", math.max(40,(self.targetPackBtn.width or 100)-18)))
                 self.targetPackBtn:setEnable(true)
             else
                 self.targetPackBtn:setTitle(hasPacks and "-" or tr("UI_CML_Export_NoExistingPacks"))
@@ -1272,7 +1294,7 @@ local function buildExportModalClass()
         end
         if self.sourceModeBtn then
             local srcKey = "UI_CML_Export_SourcePlayerOnly"
-            if isUpdate then
+            if usesPack then
                 if self.sourceMode == "merge_pack" then
                     srcKey = "UI_CML_Export_SourceMergePack"
                 elseif self.sourceMode == "pack_only" then
@@ -1280,11 +1302,14 @@ local function buildExportModalClass()
                 end
             end
             self.sourceModeBtn:setTitle(tr(srcKey))
-            self.sourceModeBtn:setEnable(isUpdate)
+            self.sourceModeBtn:setEnable(hasPacks)
+            if self.sourceModeBtn.setTooltip then
+                self.sourceModeBtn:setTooltip(tr(hasPacks and "UI_CML_Export_SourceHelp" or "UI_CML_Export_NoExistingPacks"))
+            end
         end
         if self.targetRegionBtn then
             local reg = self:getSelectedBaseRegion()
-            if isUpdate and reg then
+            if usesPack and reg then
                 local ent = self:getSelectedBasePackEntry()
                 local totalRegs = ent and ent.pack and #(ent.pack.regions or {}) or 1
                 local rawLabel = tostring(reg.id) .. " (" .. tostring(self.selectedBaseRegionIdx) .. "/" .. tostring(totalRegs) .. ")"
@@ -1360,6 +1385,9 @@ local function buildExportModalClass()
             self.optionTickBox:setSelected(2, self.applyRecommendedMinZoom == true)
             if self.fullMapMode and self.optionTickBox.options and #self.optionTickBox.options >= 3 then
                 self.optionTickBox:setSelected(3, self.autoGroupFullMap == true and not isUpdate)
+                if self.optionTickBox.disableOption then
+                    self.optionTickBox:disableOption(tr("UI_CML_Export_OptAutoGroup"),usesPack)
+                end
             end
         end
         if self.sharedBtn then
@@ -1373,13 +1401,13 @@ local function buildExportModalClass()
         if self.autoGroupBtn then
             local mark = (self.autoGroupFullMap and not isUpdate) and "[x] " or "[ ] "
             self.autoGroupBtn:setTitle(mark .. tr("UI_CML_Export_OptAutoGroup"))
-            self.autoGroupBtn:setEnable(not isUpdate)
+            self.autoGroupBtn:setEnable(not usesPack)
         end
         local canExport = self.scan ~= nil
             and self.scan.ok == true
             and self.scan.complete == true
             and self.scan.exportedCount > 0
-            and self.scan.incrementalBlocked ~= true
+            and not self.scan.truncated and self.scan.incrementalBlocked ~= true
         if self.extraIconWidBox and type(self.extraIconWidBox.setEditable) == "function" then
             local hasUnattr = self.iconAnalysis and #(self.iconAnalysis.unattributedIcons or {}) > 0
             pcall(function() self.extraIconWidBox:setEditable(hasUnattr == true) end)
@@ -1416,7 +1444,7 @@ local function buildExportModalClass()
             self.selectedBasePackIdx = idx
             self.selectedBaseRegionIdx = 1
             self:invalidateOverwriteConfirm()
-            self:applySelectedBasePackToForm()
+            if self.targetMode == "update" then self:applySelectedBasePackToForm() end
             self:recomputeEffectiveExport()
             self:syncToggleTitles()
         end
@@ -1429,7 +1457,7 @@ local function buildExportModalClass()
         self.selectedBasePackIdx = (self.selectedBasePackIdx % #self.existingPacks) + 1
         self.selectedBaseRegionIdx = 1
         self:invalidateOverwriteConfirm()
-        self:applySelectedBasePackToForm()
+        if self.targetMode == "update" then self:applySelectedBasePackToForm() end
         self:recomputeEffectiveExport()
         self:syncToggleTitles()
     end
@@ -1441,15 +1469,14 @@ local function buildExportModalClass()
         end
         self.selectedBaseRegionIdx = (self.selectedBaseRegionIdx % #ent.pack.regions) + 1
         self:invalidateOverwriteConfirm()
-        self:applySelectedBasePackToForm()
+        if self.targetMode == "update" then self:applySelectedBasePackToForm() end
         self:recomputeEffectiveExport()
         self:syncToggleTitles()
     end
 
     function ExportPackWindow:onCycleSourceMode()
-        if self.targetMode ~= "update" then
-            return
-        end
+        if #(self.existingPacks or {}) == 0 then return end
+        self.autoGroupFullMap = false
         if self.sourceMode == "player_only" then
             self.sourceMode = "merge_pack"
         elseif self.sourceMode == "merge_pack" then
@@ -1463,7 +1490,7 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:onToggleAutoGroup(explicitVal)
-        if not self.fullMapMode or self.targetMode == "update" then
+        if not self.fullMapMode or self.targetMode == "update" or self.sourceMode ~= "player_only" then
             self.autoGroupFullMap = false
         elseif type(explicitVal) == "boolean" then
             self.autoGroupFullMap = explicitVal
@@ -1622,14 +1649,29 @@ local function buildExportModalClass()
     end
 
     -- Pure JSON export -> Clipboard (I4: never blocked by local storage/budget/conflict; B1/B2: requires complete & non-blocked scan!)
+    function ExportPackWindow:checkNewSource()
+        if self.targetMode ~= "new" or self.sourceMode == "player_only" then return true end
+        local origin = self:getSelectedBasePackEntry()
+        local id = self:readBoxText(self.packIdBox):gsub("^%s+", ""):gsub("%s+$", "")
+        local same = origin and id:lower() == origin.packId:lower()
+        if same or not PackManager.sourceIsCurrent(origin) then
+            self:invalidateOverwriteConfirm()
+            self.statusIsError = true
+            self.statusMsg = tr(same and "UI_CML_Export_SameSource" or "UI_CML_Export_ErrBasePackStale")
+            return false
+        end
+        return true
+    end
+
     function ExportPackWindow:onCopyJson()
         self:unfocusAllTextBoxes()
+        if not self:checkNewSource() then return false end
         if not self.scan or not self.scan.ok or not self.scan.complete then
             self.statusMsg = tr("UI_CML_Export_ErrIncomplete", tostring(self.scan and self.scan.readErrorCount or 1))
             self.statusIsError = true
             return false
         end
-        if self.scan.incrementalBlocked then
+        if self.scan.incrementalBlocked or self.scan.truncated then
             self.statusMsg = tr("UI_CML_Export_ErrIncrementalOverLimit")
             self.statusIsError = true
             return false
@@ -1659,13 +1701,14 @@ local function buildExportModalClass()
     -- Local Save -> Pure JSON -> previewJsonImport -> Frozen Overwrite Confirm + B1/B2 base-pack freshness & overlimit guards
     function ExportPackWindow:onSaveLocal()
         self:unfocusAllTextBoxes()
+        if not self:checkNewSource() then return false end
         if not self.scan or not self.scan.ok or not self.scan.complete then
             self:invalidateOverwriteConfirm()
             self.statusMsg = tr("UI_CML_Export_ErrIncomplete", tostring(self.scan and self.scan.readErrorCount or 1))
             self.statusIsError = true
             return false
         end
-        if self.scan.incrementalBlocked then
+        if self.scan.incrementalBlocked or self.scan.truncated then
             self:invalidateOverwriteConfirm()
             self.statusMsg = tr("UI_CML_Export_ErrIncrementalOverLimit")
             self.statusIsError = true
@@ -1842,7 +1885,7 @@ local function buildExportModalClass()
             if sc.truncated and not sc.incrementalBlocked then
                 drawLine(tr("UI_CML_Export_TruncatedWarn", sc.matchedTotal, sc.exportedCount), 1.0, 0.78, 0.25, 2)
             end
-            if self.targetMode == "update" and self.sourceMode == "merge_pack" and sc.baseCount ~= nil then
+            if self.sourceMode == "merge_pack" and sc.baseCount ~= nil then
                 drawLine(
                     tr("UI_CML_Export_MergeSummary", sc.baseCount, sc.addedCount or 0, sc.replacedCount or 0, sc.exportedCount),
                     0.78, 0.96, 0.82, 1
@@ -2350,6 +2393,49 @@ local function drawWorldPoly(mapUI, mapAPI, pts, a, r, g, b)
     end
 end
 
+local function isPointOverToolbar(session, x, y)
+    local tb = session and session.toolbar
+    if not tb or not tb:isVisible() then
+        return false
+    end
+    return x >= tb.x and y >= tb.y and x < (tb.x + tb.width) and y < (tb.y + tb.height)
+end
+
+-- B42 exposes the middle button as index 2. Poll only during selection:
+-- ISWorldMap has no corresponding down/up callbacks. Use the native map's
+-- fixed start projection without dispatching a synthetic left click.
+local function updateMiddlePan(ui, s, api)
+    if not isMouseButtonDown then return end
+    local down = isMouseButtonDown(2)
+    local pressed = down and not s.middleHeld
+    s.middleHeld = down
+    if not down or s.dragOwner or SelectionTool.isExportModalOpen(ui)
+        or (ui.symbolsUI and ui.symbolsUI.currentTool) then
+        s.middlePan = nil
+        return
+    end
+    if not pressed and not s.middlePan then return end
+    local x, y = ui:getMouseX(), ui:getMouseY()
+    if x < 0 or y < 0 or x >= ui.width or y >= ui.height then
+        s.middlePan = nil
+        return
+    end
+    if pressed then
+        if isPointOverToolbar(s,x,y) or (ui.isMouseOver and not ui:isMouseOver())
+            or not api.getCenterWorldX or not api.getCenterWorldY or not api.getZoomF
+            or not api.centerOn or not api.uiToWorldX or not api.uiToWorldY then return end
+        s.middlePan = { x=x, y=y, cx=api:getCenterWorldX(), cy=api:getCenterWorldY(),
+            zoom=api:getZoomF(), wx=api:uiToWorldX(x,y), wy=api:uiToWorldY(x,y) }
+        return
+    end
+    local pan = s.middlePan
+    if x == pan.x and y == pan.y then return end
+    pan.x, pan.y = x, y
+    local wx = api:uiToWorldX(x,y,pan.zoom,pan.cx,pan.cy)
+    local wy = api:uiToWorldY(x,y,pan.zoom,pan.cx,pan.cy)
+    api:centerOn(pan.cx + pan.wx - wx, pan.cy + pan.wy - wy)
+end
+
 function SelectionTool.render(mapUI)
     local s = getSession(mapUI)
     if not s or not s.active then
@@ -2360,6 +2446,7 @@ function SelectionTool.render(mapUI)
         return
     end
 
+    updateMiddlePan(mapUI, s, mapAPI)
     -- Keep toolbar horizontally centered if map resized
     if s.toolbar and s.toolbar.setX then
         local desiredX = math.max(12, math.floor(((mapUI.width or 1280) - s.toolbar.width) / 2))
@@ -2478,14 +2565,6 @@ end
 -- 5. ISWorldMap Event Handlers (Mouse / Wheel / Keys / Close)
 -- =========================================================================
 
-local function isPointOverToolbar(session, x, y)
-    local tb = session and session.toolbar
-    if not tb or not tb:isVisible() then
-        return false
-    end
-    return x >= tb.x and y >= tb.y and x < (tb.x + tb.width) and y < (tb.y + tb.height)
-end
-
 function SelectionTool.onWorldMapMouseDown(mapUI, x, y)
     local s = getSession(mapUI)
     -- Modal lock while ExportPackWindow is open (works in BOTH area-selection and standalone full-map export!)
@@ -2498,6 +2577,7 @@ function SelectionTool.onWorldMapMouseDown(mapUI, x, y)
     if not s or not s.active then
         return false
     end
+    if s.middlePan then return true end
     if isPointOverToolbar(s, x, y) then
         return false
     end
@@ -2624,8 +2704,8 @@ function SelectionTool.onWorldMapMouseUp(mapUI, x, y, isOutside)
 end
 
 function SelectionTool.onWorldMapMouseWheel(mapUI)
-    -- Block map zoom wheel while ExportPackWindow modal is open (I2)
-    return SelectionTool.isExportModalOpen(mapUI)
+    local s = getSession(mapUI)
+    return SelectionTool.isExportModalOpen(mapUI) or (s ~= nil and s.middlePan ~= nil)
 end
 
 function SelectionTool.onWorldMapRightMouseDown(mapUI)
@@ -2653,6 +2733,7 @@ function SelectionTool.onWorldMapRightMouseUp(mapUI)
     end
     local wasConsumed = s.rightDownConsumed
     s.rightDownConsumed = false
+    if s.middlePan then return true end
     if s.mode == "pen" and #s.penVertices > 0 then
         SelectionTool.undo(mapUI)
         return true

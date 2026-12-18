@@ -5,6 +5,7 @@ local Options = require("CML_Options")
 local PacksOptions = require("CML_Packs_Options")
 local PackManager = require("CML_PackManager")
 local Engine = require("CML_Engine")
+local Tools = require("CML_PackTools")
 local UIUtil = require("CML_Packs_UIUtil")
 
 CustomMapLabels = CustomMapLabels or {}
@@ -14,6 +15,7 @@ local PackManagerUI = CML.PackManagerUI or {}
 
 PackManagerUI.QUICK_PIN_MIN_ZOOM = 8.5
 PackManagerUI.QUICK_PIN_EXPAND_ZOOM = 12.0
+PackManagerUI.QUICK_PIN_EXPAND_SCALE = 0.5 -- UI pixels per world square
 PackManagerUI.QUICK_PIN_MAX_ZOOM = 17.0
 
 local function tr(key, ...)
@@ -55,8 +57,8 @@ end
 
 local function safeCopyClipboard(text)
     if Clipboard and type(Clipboard.setClipboard) == "function" and type(text) == "string" then
-        local ok = pcall(Clipboard.setClipboard, text)
-        return ok == true
+        local ok, result = pcall(Clipboard.setClipboard, text)
+        return ok and result ~= false
     end
     return false
 end
@@ -77,6 +79,94 @@ local calcButtonWidth = UIUtil.calcButtonWidth
 local truncateText = UIUtil.truncateText
 local wrapTextLines = UIUtil.wrapTextLines
 local layoutButtonRows = UIUtil.layoutButtonRows
+
+-- The full-screen map raises itself on focus. Set the native flag after
+-- addToUIManager instantiates the Java widget, keeping the preview above us.
+local function showMapWindow(win)
+    win:initialise()
+    win:addToUIManager()
+    if win.setAlwaysOnTop then win:setAlwaysOnTop(true) end
+    if win.bringToTop then win:bringToTop() end
+end
+
+local function inside(rect, x, y)
+    return x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h
+end
+
+-- Retain only the rows actually drawn, in window-local coordinates. Never
+-- build clipboard text from a clipped label or from the first URL button.
+local function drawMissingMods(win, mods, count, x, y, w, bottom, font, fontH, lh)
+    if y + fontH > bottom then return end
+    local capacity = math.max(0, math.floor((bottom - y - fontH) / lh))
+    local limit = math.max(0, #mods - capacity)
+    local offset = math.min(win.missingOffset or 0, limit)
+    local clickable = mods[1] and mods[1].modId ~= ""
+    local key = clickable and "UI_CML_MissingIcons_Click" or "UI_CML_MissingIcons_Header"
+    local header = tr(key, count)
+    if limit > 0 and capacity > 0 then
+        header = "[" .. (offset + 1) .. "-" .. (offset + capacity) .. "/" .. #mods .. "] " .. header
+    end
+    win:drawText(truncateText(font, header, w), x, y, 1, 0.78, 0.25, 1, font)
+    if capacity == 0 then return end
+    local area = { x = x, y = y, w = w, h = bottom - y, rows = {}, offset = offset, limit = limit }
+    win.missingArea = area
+    local hover = win:isMouseOver() and not (win.isBlockedByModal and win:isBlockedByModal())
+    for i = offset + 1, math.min(#mods, offset + capacity) do
+        local info = mods[i]
+        y = y + lh
+        if info.modId == "" then
+            local label = tr("UI_CML_MissingIcons_UnknownMod") .. ": " .. table.concat(info.symbolIds, ", ")
+            win:drawText(truncateText(font, label, w), x, y, 1, 0.88, 0.6, 1, font)
+        else
+            local row = { x = x, y = y - 2, w = w, h = lh, info = info }
+            area.rows[#area.rows + 1] = row
+            if hover and inside(row, win:getMouseX(), win:getMouseY()) then
+                win:drawRect(x, y - 2, w, lh, 0.22, 0.4, 0.75, 1)
+            end
+            local nameW = w
+            if info.workshopId ~= "" then
+                local idW = measureTextWidth(font, info.workshopId)
+                if idW + 48 < w then
+                    nameW = w - idW - 12
+                    win:drawText(info.workshopId, x + w - idW, y, 0.75, 0.9, 1, 1, font)
+                end
+            end
+            win:drawText(truncateText(font, info.name, nameW), x, y, 0.75, 0.9, 1, 1, font)
+        end
+    end
+end
+
+local function missingModsMouseDown(self, x, y)
+    if self.isBlockedByModal and self:isBlockedByModal() then
+        self.previewModal:bringToTop()
+        return true
+    end
+    if self.missingArea and not self.isCollapsed then
+        for _, row in ipairs(self.missingArea.rows) do
+            if inside(row, x, y) then
+                local info = row.info
+                local id = info.workshopId ~= "" and ("Workshop ID: " .. info.workshopId) or ("Mod ID: " .. info.modId)
+                local text = info.name .. " (" .. id .. ")"
+                local ok = safeCopyClipboard(text)
+                self.statusMsg = ok and tr("UI_CML_Status_CopiedMod", text) or tr("UI_CML_Export_ClipboardFail")
+                self.statusIsError = not ok
+                return true
+            end
+        end
+    end
+    return ISCollapsableWindow.onMouseDown(self, x, y)
+end
+
+local function missingModsMouseWheel(self, delta)
+    if self.isBlockedByModal and self:isBlockedByModal() then return true end
+    local area = self.missingArea
+    if area and area.limit > 0 and not self.isCollapsed and inside(area, self:getMouseX(), self:getMouseY()) then
+        self.missingOffset = math.max(0, math.min(area.limit, area.offset + delta))
+        self.missingArea = nil
+        return true
+    end
+    return ISCollapsableWindow.onMouseWheel(self, delta)
+end
 
 local function ensureBaseISUI()
     if not ISCollapsableWindow and type(require) == "function" then
@@ -189,6 +279,13 @@ local function buildImportPreviewClass()
         if not self.preview or not self.preview.ok then
             return
         end
+        if self.preview.sources then
+            local fresh, reason = Tools.check(self.preview.sources)
+            if not fresh then
+                self.statusMsg = type(reason)=="string" and reason:sub(1,7)=="UI_CML_" and tr(reason) or tostring(reason)
+                return
+            end
+        end
         local allowOverwrite = (self.preview.conflictType == "overwrite_file")
         local ok, err, _, savedFilename = PackManager.importFromJson(self.rawJson, {
             allowOverwrite = allowOverwrite,
@@ -204,6 +301,10 @@ local function buildImportPreviewClass()
                 )
             end
             self:close()
+            if self.parentManager and self.parentManager.toolMode then
+                self.parentManager:setToolMode(false)
+                self.parentManager:setStatus(tr("UI_CML_Status_ImportOk",savedFilename or self.preview.packId),false)
+            end
         else
             if self.parentManager then
                 self.parentManager:refreshData(self.preview.packId)
@@ -212,8 +313,13 @@ local function buildImportPreviewClass()
         end
     end
 
+    ImportPreviewWindow.onMouseDown = missingModsMouseDown
+    ImportPreviewWindow.onMouseWheel = missingModsMouseWheel
+
     function ImportPreviewWindow:render()
+        self.missingArea = nil
         ISCollapsableWindow.render(self)
+        if self.isCollapsed then return end
         local pad = self.layoutPad or 14
         local fontS = UIFont and UIFont.Small
         local fontM = UIFont and UIFont.Medium
@@ -279,6 +385,16 @@ local function buildImportPreviewClass()
         end
 
         -- Secondary details fill remaining space cleanly
+        if p.diff then
+            local d = p.diff
+            drawWrapped(tr("UI_CML_ToolsDiff",d.previous,p.version,d.added,d.changed,d.removed),1,0.85,0.5,fontS,2)
+        end
+        if p.action == "rename" or p.action == "remove" then
+            local text = p.newName and tr("UI_CML_ToolsRenameTo",p.regionId,p.newName) or tr("UI_CML_ToolsRemoveId",p.regionId)
+            drawWrapped(text,1,0.75,0.45,fontS,1)
+        elseif p.renamed and p.renamed > 0 then
+            drawWrapped(tr("UI_CML_ToolsRenamed",p.renamed),1,0.85,0.5,fontS,1)
+        end
         local metaLine = tr("UI_CML_Import_Meta", tostring(p.author ~= "" and p.author or "-"), tostring(p.version))
         drawWrapped(metaLine, 0.85, 0.85, 0.85, fontS, 1)
 
@@ -289,24 +405,7 @@ local function buildImportPreviewClass()
         y = y + 2
 
         if p.missingIcons and #p.missingIcons > 0 then
-            drawWrapped(tr("UI_CML_MissingIcons_Header", #p.missingIcons), 1.0, 0.75, 0.25, fontS, 1)
-            local shown = 0
-            for _, modInfo in ipairs(p.missingIconMods or {}) do
-                shown = shown + 1
-                if shown <= 4 then
-                    local label
-                    if modInfo.modId ~= "" then
-                        label = "- " .. tostring(modInfo.name)
-                        if modInfo.workshopId ~= "" then
-                            label = label .. " [Workshop: " .. modInfo.workshopId .. "]"
-                        end
-                        label = label .. " (" .. table.concat(modInfo.symbolIds, ", ") .. ")"
-                    else
-                        label = "- " .. tr("UI_CML_MissingIcons_UnknownMod") .. ": " .. table.concat(modInfo.symbolIds, ", ")
-                    end
-                    drawWrapped(label, 1.0, 0.85, 0.55, fontS, 1, 8)
-                end
-            end
+            drawMissingMods(self, p.missingIconMods or {}, #p.missingIcons, pad, y, innerW, statusTopY, fontS, fontH, lh)
         end
 
         if self.statusMsg and self.statusMsg ~= "" then
@@ -330,6 +429,10 @@ local function buildImportPreviewClass()
     function ImportPreviewWindow:new(x, y, width, height, rawJson, preview, parentManager)
         local o = ISCollapsableWindow.new(self, x, y, width, height)
         o.title = tr("UI_CML_Import_Title")
+        if preview.action == "restore" then o.title = tr("UI_CML_ToolsRestore",preview.slot)
+        elseif preview.action == "compose" then o.title = tr("UI_CML_ToolsCompose")
+        elseif preview.action == "remove" then o.title = tr("UI_CML_ToolsRemoveId",preview.regionId)
+        elseif preview.action == "rename" then o.title = tr("UI_CML_ToolsRename") end
         o.resizable = false
         o.rawJson = rawJson
         o.preview = preview
@@ -394,6 +497,7 @@ local function buildPackManagerClass()
                 { w = exportW },
                 { w = fullMapW },
                 { w = pinsW },
+                { w = calcButtonWidth(tr("UI_CML_ToolsOpen"), 60, 20) },
                 { w = closeW, alignRight = true },
             },
             pad, topY, availTopW, btnH, gap, 6
@@ -423,10 +527,34 @@ local function buildPackManagerClass()
         self.quickPinsBtn:initialise()
         self:addChild(self.quickPinsBtn)
 
-        self.closeBtn = ISButton:new(topPos[6].x, topPos[6].y, topPos[6].w, topPos[6].h, tr("UI_CML_Btn_Close"), self, self.close)
+        self.closeBtn = ISButton:new(topPos[7].x, topPos[7].y, topPos[7].w, topPos[7].h, tr("UI_CML_Btn_Close"), self, self.close)
         self.closeBtn:initialise()
         self:addChild(self.closeBtn)
 
+        self.manageBtn = ISButton:new(topPos[6].x, topPos[6].y, topPos[6].w, topPos[6].h, tr("UI_CML_ToolsOpen"), self,
+            function(win) if not win:isBlockedByModal() then win:setToolMode(true) end end)
+        self.manageBtn:initialise()
+        self:addChild(self.manageBtn)
+        self.normalButtons = {self.reloadBtn,self.importBtn,self.exportAreaBtn,self.exportFullMapBtn,
+            self.quickPinsBtn,self.closeBtn,self.manageBtn}
+        self.toolButtons, self.toolFields = {}, {}
+        local actions = {"Compose","Rename","Remove",1,2,3,"Back"}
+        local specs = {}
+        for i, action in ipairs(actions) do
+            local label = tr("UI_CML_Tools" .. action)
+            specs[i] = { w=calcButtonWidth(label,54,18), title=label }
+        end
+        local positions, toolsH = layoutButtonRows(specs,pad,topY,availTopW,btnH,gap,6)
+        topBtnBlockH = math.max(topBtnBlockH,toolsH)
+        for i, action in ipairs(actions) do
+            local pos, code = positions[i], action
+            local btn = ISButton:new(pos.x,pos.y,pos.w,pos.h,specs[i].title,self,
+                function(win) win:runTool(code) end)
+            btn:initialise()
+            self:addChild(btn)
+            btn:setVisible(false)
+            self.toolButtons[i] = btn
+        end
         local bodyY = topY + topBtnBlockH + 10
         local footerH = fontH + 14
         local bodyH = math.max(180, self.height - bodyY - footerH - pad)
@@ -498,6 +626,22 @@ local function buildPackManagerClass()
         self:addChild(self.copyWorkshopBtn)
 
         -- Right middle: Regions list + Missing icons panel strictly bounded within (bodyY + bodyH)
+        if not ISTextEntryBox then pcall(require,"ISUI/ISTextEntryBox") end
+        if ISTextEntryBox then
+            local half = math.floor((rightW-gap)/2)
+            for i=1,2 do
+                local box = ISTextEntryBox:new("",rightX+(i-1)*(half+gap),actionBtnY,half,btnH)
+                box:initialise()
+                if box.instantiate then box:instantiate() end
+                self:addChild(box)
+                box:setVisible(false)
+                self.toolFields[i] = box
+                box.onOtherKey = function(field,key)
+                    if key == ((Keyboard and Keyboard.KEY_ESCAPE) or 1) and field.unfocus then field:unfocus() end
+                end
+            end
+            self.outputId, self.outputName = self.toolFields[1], self.toolFields[2]
+        end
         local regListY = actionBtnY + actBtnBlockH + 8
         local lh = fontH + 4
         local bodyBottomY = bodyY + bodyH
@@ -572,6 +716,7 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:refreshData(keepPackId)
+        self.picks = {}
         self.confirmDeletePackId = nil
         self.packsCache = PackManager.getPacks()
         self.missingByPack = Engine.getMissingIcons()
@@ -604,6 +749,10 @@ local function buildPackManagerClass()
 
     function PackManagerWindow:refreshSelectedPackDetails()
         self.regionList:clear()
+        self.togglePackBtn:setVisible(not self.toolMode)
+        self.deletePackBtn:setVisible(not self.toolMode)
+        self.missingArea = nil
+        self.missingOffset = 0
         self.selectedMissingIds = {}
         self.selectedMissingMods = {}
         self.selectedWorkshopUrl = nil
@@ -662,7 +811,7 @@ local function buildPackManagerClass()
             end
         end
         if self.copyWorkshopBtn.setVisible then
-            self.copyWorkshopBtn:setVisible(self.selectedWorkshopUrl ~= nil)
+            self.copyWorkshopBtn:setVisible(not self.toolMode and self.selectedWorkshopUrl ~= nil)
         end
     end
 
@@ -716,6 +865,13 @@ local function buildPackManagerClass()
         end
         listSelf:drawRectBorder(0, y, listW, h, 0.2, 0.45, 0.45, 0.45)
 
+        if self.toolMode then
+            local picked = self:pickIndex(data.packId, reg.id)
+            local txt = (picked and "[x] " or "[ ] ") .. PackManagerUI.resolveLocalizedName(reg.name)
+                .. " (" .. reg.id .. ", " .. reg.symbolCount .. ")"
+            listSelf:drawText(truncateText(fontS,txt,listW-30),8,textY,picked and 0.35 or 1,1,0.85,1,fontS)
+            return y + h
+        end
         local pOn = PackManager.isPackEnabled(data.packId)
         local rOn = PackManager.isRegionEnabled(data.packId, reg.id)
         local isEditing = PackManager.isRegionEditing(data.packId, reg.id)
@@ -803,6 +959,7 @@ local function buildPackManagerClass()
         if self:isBlockedByModal() or not data or not data.region then
             return
         end
+        if self.toolMode then self:pickRegion(data); return end
         local reg = data.region
         local listW = self.regionList:getWidth()
         local mx = self.regionList.getMouseX and self.regionList:getMouseX() or 0
@@ -889,6 +1046,90 @@ local function buildPackManagerClass()
         end
     end
 
+    local function message(reason)
+        if type(reason) == "string" and reason:sub(1,7) == "UI_CML_" then return tr(reason) end
+        return tostring(reason or "")
+    end
+
+    local function boxValue(box)
+        if not box then return "" end
+        local value = box.getInternalText and box:getInternalText() or box:getText()
+        return (tostring(value or ""):gsub("^%s+",""):gsub("%s+$",""))
+    end
+
+    function PackManagerWindow:blurTools()
+        for _, box in ipairs(self.toolFields or {}) do
+            if box.unfocus then box:unfocus() end
+        end
+    end
+
+    function PackManagerWindow:setToolMode(value)
+        if self:isBlockedByModal() then return end
+        self:blurTools()
+        self.toolMode = value
+        self.confirmDeletePackId = nil
+        self.picks = {}
+        for _, button in ipairs(self.normalButtons) do button:setVisible(not value) end
+        for _, button in ipairs(self.toolButtons) do button:setVisible(value) end
+        for _, box in ipairs(self.toolFields) do box:setVisible(value) end
+        if value then
+            local starter = self.selectedPackId or "map"
+            local root = starter:sub(1,50) .. "_copy"
+            local id, n = root, 1
+            while PackManager.getPack(id) do n = n + 1; id = root .. "_" .. n end
+            if self.outputId then self.outputId:setText(id) end
+            if self.outputName then self.outputName:setText("") end
+        end
+        self:refreshSelectedPackDetails()
+        self:setStatus(value and tr("UI_CML_ToolsHint") or "", false)
+    end
+
+    function PackManagerWindow:pickIndex(packId,regionId)
+        for i,row in ipairs(self.picks or {}) do
+            if row.entry.packId == packId and row.regionId == regionId then return i end
+        end
+    end
+
+    function PackManagerWindow:pickRegion(data)
+        local entry = self:getSelectedPackEntry()
+        if not entry or data.packId ~= entry.packId then return end
+        local i = self:pickIndex(data.packId,data.region.id)
+        if i then
+            table.remove(self.picks,i)
+        else
+            self.picks[#self.picks+1] = {entry=entry,regionId=data.region.id}
+        end
+        self:setStatus(tr("UI_CML_ToolsPicked",#self.picks),false)
+    end
+
+    function PackManagerWindow:runTool(action)
+        if not self.toolMode or self:isBlockedByModal() then return end
+        self:blurTools()
+        if action == "Back" then self:setToolMode(false); return end
+        local preview, why
+        local entry = self:getSelectedPackEntry()
+        if type(action) == "number" then
+            preview,why = Tools.restore(entry,action)
+        elseif action == "Compose" then
+            local id = boxValue(self.outputId)
+            local name = boxValue(self.outputName)
+            if id == "" then return self:setStatus(tr("UI_CML_ToolsNeedId"),true) end
+            preview,why = Tools.compose(self.picks,id,name ~= "" and name or id)
+        else
+            if #self.picks ~= 1 or self.picks[1].entry ~= entry then
+                return self:setStatus(tr("UI_CML_ToolsSingle"),true)
+            end
+            local name
+            if action == "Rename" then
+                name = boxValue(self.outputName)
+                if name == "" then return self:setStatus(tr("UI_CML_ToolsNeedName"),true) end
+            elseif action ~= "Remove" then return end
+            preview,why = Tools.editRegion(self.picks[1],name,isChineseLocale())
+        end
+        if not preview then return self:setStatus(message(why),true) end
+        self:previewImport(preview.raw,preview)
+    end
+
     function PackManagerWindow:onImportClipboard()
         if self:isBlockedByModal() then
             return
@@ -898,6 +1139,14 @@ local function buildPackManagerClass()
         if not preview.ok then
             self:setStatus(tr("UI_CML_Status_ClipboardInvalid", tostring(preview.err)), true)
             return
+        end
+        self:previewImport(rawText,preview)
+    end
+
+    function PackManagerWindow:previewImport(rawText, preview)
+        if preview.previousPack then
+            preview.diff = Tools.diff(preview.previousPack,preview.pack)
+            preview.previousPack = nil
         end
         local ModalCls = buildImportPreviewClass()
         if not ModalCls then
@@ -911,7 +1160,7 @@ local function buildPackManagerClass()
         local fontH = getFontHeight(fontS)
         local medH = getFontHeight(UIFont and UIFont.Medium)
         local lh = fontH + 5
-        local extraLines = 0
+        local extraLines = preview.diff and 2 or 0
         if preview.conflictType ~= "none" then extraLines = extraLines + 2 end
         if preview.overBudget then extraLines = extraLines + 2 end
         if preview.missingIcons and #preview.missingIcons > 0 then
@@ -932,11 +1181,7 @@ local function buildPackManagerClass()
         local mx = math.max(16, math.min(sw - mw - 16, self.x + math.floor((self.width - mw) / 2)))
         local my = math.max(16, math.min(sh - mh - 16, self.y + math.floor((self.height - mh) / 2)))
         local modal = ModalCls:new(mx, my, mw, mh, rawText, preview, self)
-        modal:initialise()
-        modal:addToUIManager()
-        if modal.bringToTop then
-            modal:bringToTop()
-        end
+        showMapWindow(modal)
         self.previewModal = modal
     end
 
@@ -1002,8 +1247,13 @@ local function buildPackManagerClass()
         end
     end
 
+    PackManagerWindow.onMouseDown = missingModsMouseDown
+    PackManagerWindow.onMouseWheel = missingModsMouseWheel
+
     function PackManagerWindow:render()
+        self.missingArea = nil
         ISCollapsableWindow.render(self)
+        if self.isCollapsed then return end
 
         local entry = self:getSelectedPackEntry()
         local pad = self.layoutPad or 14
@@ -1013,7 +1263,11 @@ local function buildPackManagerClass()
         local rx, ry, rw = self.rightX, self.rightY, self.rightW
         local lh = fontH + 4
 
-        if entry then
+        if self.toolMode then
+            self:drawText(truncateText(fontM,tr("UI_CML_ToolsPicked",#self.picks),rw),rx,ry,1,1,1,1,fontM)
+            self:drawText(tr("UI_CML_ToolsId"),rx,self.metaLineY,0.8,0.9,1,1,fontS)
+            self:drawText(tr("UI_CML_ToolsName"),rx+math.floor(rw/2)+4,self.metaLineY,0.8,0.9,1,1,fontS)
+        elseif entry then
             local title = truncateText(fontM, PackManagerUI.resolveLocalizedName(entry.pack.name), rw)
             self:drawText(title, rx, ry, 1, 1, 1, 1, fontM)
             local authorStr = (entry.pack.author and entry.pack.author ~= "") and entry.pack.author or "-"
@@ -1035,26 +1289,14 @@ local function buildPackManagerClass()
         self:drawRectBorder(rx, my, rw, mh, 0.65, 0.45, 0.48, 0.54)
 
         local boxInnerW = math.max(80, rw - 16)
-        if self.selectedMissingIds and #self.selectedMissingIds > 0 then
-            local hdr = truncateText(fontS, tr("UI_CML_MissingIcons_Header", #self.selectedMissingIds), boxInnerW)
-            self:drawText(hdr, rx + 8, my + 6, 1.0, 0.78, 0.25, 1, fontS)
-            local ly = my + 6 + lh
-            for idx, modInfo in ipairs(self.selectedMissingMods or {}) do
-                if idx <= 3 and ly + fontH <= my + mh - 4 then
-                    local line
-                    if modInfo.modId ~= "" then
-                        line = tostring(modInfo.name)
-                        if modInfo.workshopId ~= "" then
-                            line = line .. " (Workshop: " .. modInfo.workshopId .. ")"
-                        end
-                        line = line .. ": " .. table.concat(modInfo.symbolIds, ", ")
-                    else
-                        line = tr("UI_CML_MissingIcons_UnknownMod") .. ": " .. table.concat(modInfo.symbolIds, ", ")
-                    end
-                    self:drawText(truncateText(fontS, line, boxInnerW), rx + 8, ly, 1.0, 0.88, 0.6, 1, fontS)
-                    ly = ly + lh
-                end
+        if self.toolMode then
+            local lines = wrapTextLines(fontS,tr("UI_CML_ToolsHelp"),boxInnerW,3)
+            for i, line in ipairs(lines) do
+                if i*lh <= mh then self:drawText(line,rx+8,my+3+(i-1)*lh,0.86,0.9,1,1,fontS) end
             end
+        elseif self.selectedMissingIds and #self.selectedMissingIds > 0 then
+            drawMissingMods(self, self.selectedMissingMods or {}, #self.selectedMissingIds,
+                rx + 8, my + 6, boxInnerW, my + mh - 4, fontS, fontH, lh)
         elseif entry then
             local okMsg = truncateText(fontS, tr("UI_CML_MissingIcons_None"), boxInnerW)
             self:drawText(okMsg, rx + 8, my + 8, 0.55, 0.88, 0.6, 1, fontS)
@@ -1077,6 +1319,7 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:close()
+        self:blurTools()
         if self.previewModal then
             self.previewModal:close()
         end
@@ -1115,11 +1358,15 @@ function PackManagerUI.open(worldMap)
     if CML.SelectionTool and CML.SelectionTool.isExportModalOpen(targetMap) then
         return nil
     end
-    if targetMap and targetMap._cmlPackManagerWin then
-        if targetMap._cmlPackManagerWin:isVisible() then
-            targetMap._cmlPackManagerWin:close()
-            return nil
+    local existing = targetMap and targetMap._cmlPackManagerWin
+    if existing then
+        if existing:isBlockedByModal() then
+            existing.previewModal:bringToTop()
+            return existing
         end
+        local visible = existing:isVisible()
+        existing:close()
+        if visible then return nil end
     end
 
     local WinCls = buildPackManagerClass()
@@ -1146,11 +1393,7 @@ function PackManagerUI.open(worldMap)
     local y = math.max(12, math.floor((sh - h) / 2))
 
     local win = WinCls:new(x, y, w, h, targetMap)
-    win:initialise()
-    win:addToUIManager()
-    if win.bringToTop then
-        win:bringToTop()
-    end
+    showMapWindow(win)
     if targetMap then
         targetMap._cmlPackManagerWin = win
     end
@@ -1240,6 +1483,7 @@ function PackManagerUI.handleEscapeKey(mapUI)
         return true
     end
     if win:isVisible() then
+        if win.toolMode then win:setToolMode(false); return true end
         win:close()
         return true
     end
@@ -1351,20 +1595,29 @@ local function drawPaperPinPill(mapUI, x1, y1, pillW, pillH, dotSize, label, act
     end
 end
 
+local pinCircle
 local function drawCompactPinDot(mapUI, sx, sy, active)
-    local sz = 11
-    local half = math.floor(sz / 2)
-    local x1 = math.floor(sx - half)
-    local y1 = math.floor(sy - half)
-    if active then
-        mapUI:drawRect(x1, y1, sz, sz, 0.86, 0.24, 0.64, 0.34)
-        mapUI:drawRectBorder(x1, y1, sz, sz, 0.92, 0.10, 0.30, 0.14)
-        mapUI:drawRect(x1 + 4, y1 + 4, 3, 3, 0.95, 0.92, 0.97, 0.90)
-    else
-        mapUI:drawRect(x1, y1, sz, sz, 0.76, 0.86, 0.82, 0.73)
-        mapUI:drawRectBorder(x1, y1, sz, sz, 0.86, 0.38, 0.34, 0.28)
-        mapUI:drawRect(x1 + 4, y1 + 4, 3, 3, 0.75, 0.46, 0.42, 0.34)
+    if pinCircle == nil and getTexture then
+        pinCircle = getTexture("media/ui/circle.png") or false
     end
+    local x, y = math.floor(sx), math.floor(sy)
+    if pinCircle and mapUI.drawTextureScaled then
+        if active then
+            mapUI:drawTextureScaled(pinCircle, x-5, y-5, 11, 11, 0.95, 0.10, 0.30, 0.14)
+            mapUI:drawTextureScaled(pinCircle, x-4, y-4, 9, 9, 1, 0.24, 0.64, 0.34)
+            mapUI:drawTextureScaled(pinCircle, x-1, y-1, 3, 3, 1, 0.92, 0.97, 0.90)
+        else
+            mapUI:drawTextureScaled(pinCircle, x-5, y-5, 11, 11, 0.90, 0.38, 0.34, 0.28)
+            mapUI:drawTextureScaled(pinCircle, x-4, y-4, 9, 9, 1, 0.86, 0.82, 0.73)
+        end
+        return
+    end
+    -- Keep the same footprint on clients missing the stock circle.
+    local r, g, b = 0.52, 0.46, 0.36
+    if active then r, g, b = 0.14, 0.50, 0.24 end
+    mapUI:drawRect(x-3, y-5, 7, 2, 0.95, r, g, b)
+    mapUI:drawRect(x-5, y-3, 11, 7, 0.95, r, g, b)
+    mapUI:drawRect(x-3, y+4, 7, 2, 0.95, r, g, b)
 end
 
 function PackManagerUI.renderQuickPins(mapUI)
@@ -1404,7 +1657,6 @@ function PackManagerUI.renderQuickPins(mapUI)
     local mx = mapUI.getMouseX and mapUI:getMouseX() or -9999
     local my = mapUI.getMouseY and mapUI:getMouseY() or -9999
     local blocked = isUiOverlayBlockingMap(mapUI)
-    local expandedByZoom = (zoom >= PackManagerUI.QUICK_PIN_EXPAND_ZOOM)
     local viewW = mapUI.width or 1920
     local viewH = mapUI.height or 1080
     local prevExpKey = mapUI._cmlExpandedPinKey
@@ -1414,8 +1666,14 @@ function PackManagerUI.renderQuickPins(mapUI)
     -- Pass 1: Cache stable mouse-independent base layout keyed by data revision + font + projection!
     local ox = mapAPI:worldToUIX(0, 0)
     local oy = mapAPI:worldToUIY(0, 0)
-    local o2x = mapAPI:worldToUIX(1000, 1000)
-    local o2y = mapAPI:worldToUIY(1000, 1000)
+    -- Measure the projected edge of the same 300-square grid drawn by
+    -- MapIndex. A nominal scale can disagree with map UI coordinates.
+    local o2x = mapAPI:worldToUIX(300, 0)
+    local o2y = mapAPI:worldToUIY(300, 0)
+    local dx, dy = o2x - ox, o2y - oy
+    local scale = math.sqrt(dx * dx + dy * dy) / 300
+    local expandedByZoom = zoom >= PackManagerUI.QUICK_PIN_EXPAND_ZOOM
+        and scale >= PackManagerUI.QUICK_PIN_EXPAND_SCALE
     local cache = mapUI._cmlQuickPinLayoutCache
     local cacheValid = cache ~= nil
         and cache.rev == quickPinCache.revision
@@ -1530,7 +1788,7 @@ function PackManagerUI.renderQuickPins(mapUI)
                 if p.key == prevExpKey then
                     local dx = math.abs(p.cx - prevExpAnchor.x)
                     local dy = math.abs(p.cy - prevExpAnchor.y)
-                    if dx <= 4 and dy <= 4
+                    if dx <= 4 and dy <= 4 and prevExpAnchor.scale == scale and prevExpAnchor.zoom == zoom
                         and mx >= prevExpRect.x1 and my >= prevExpRect.y1
                         and mx < prevExpRect.x2 and my < prevExpRect.y2
                     then
@@ -1572,7 +1830,7 @@ function PackManagerUI.renderQuickPins(mapUI)
             py1 = math.max(8, math.min(viewH - pillH - 8, math.floor(p.cy - pillH / 2)))
             mapUI._cmlExpandedPinKey = p.key
             mapUI._cmlExpandedPinRect = { x1 = px1, y1 = py1, x2 = px1 + p.item.pillW, y2 = py1 + pillH }
-            mapUI._cmlExpandedPinAnchor = { x = p.cx, y = p.cy }
+            mapUI._cmlExpandedPinAnchor = { x = p.cx, y = p.cy, scale = scale, zoom = zoom }
         else
             px1 = p.x1
             py1 = p.y1

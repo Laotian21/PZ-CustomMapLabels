@@ -16,6 +16,8 @@ Options.DEFAULTS = {
     scaleMultiplier = 1.0,
     colorMode = 1, -- 1 = CML Classic Colors, 2 = Inherit Map Layer Style
     debugCoordPicker = false,
+    hideCovered = true,
+    discoverMaps = false,
 }
 
 Options.CATEGORY_ORDER = {
@@ -151,6 +153,10 @@ function Options.init()
     panel:addSeparator()
 
     -- Categories & Appearance
+    for _, id in ipairs({ "hideCovered", "discoverMaps" }) do
+        Options.controls[id] = panel:addTickBox(id, "UI_CML_" .. id, Options.DEFAULTS[id], "UI_CML_" .. id .. "_Help")
+    end
+    panel:addSeparator()
     panel:addTitle("UI_CML_SectionDisplay")
 
     local catBox = panel:addMultipleTickBox(

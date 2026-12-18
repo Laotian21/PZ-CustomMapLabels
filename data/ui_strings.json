@@ -136,8 +136,8 @@
     "cn": "添加 / 编辑模组地图大标签..."
   },
   "UI_CML_Draft_WindowTitle": {
-    "en": "CML Author Workbench - Mod Map Big Label",
-    "cn": "CML 作者工作台 - 模组地图大标签"
+    "cn": "CML 作者工作台",
+    "en": "CML Author Workbench"
   },
   "UI_CML_Draft_Field_Mod": {
     "en": "Activated Mod:",
@@ -192,15 +192,123 @@
     "cn": "关闭"
   },
   "UI_CML_Draft_SavedOk": {
-    "en": "Saved draft '%1' & previewed live! Run tools/sync_drafts.bat to build.",
-    "cn": "已写入草稿「%1」并实时预览！双击仓库 tools/sync_drafts.bat 即可自动同步编译。"
+    "cn": "草稿已保存。运行 tools/sync_drafts.bat 同步到仓库。",
+    "en": "Draft saved. Run tools/sync_drafts.bat to sync."
   },
   "UI_CML_Draft_CopiedOk": {
-    "en": "Copied mod entry JSON to clipboard.",
-    "cn": "已将模组标签 JSON 条目复制到剪贴板。"
+    "cn": "已复制标签 JSON。",
+    "en": "Label JSON copied."
   },
   "UI_CML_Draft_Hint": {
-    "en": "Drafts are saved to mod_storage/custommaplabels/draft_mod_labels.json.",
-    "cn": "草稿将自动写入 mod_storage/custommaplabels/draft_mod_labels.json。"
+    "cn": "草稿保存在 mod_storage/custommaplabels/drafts/。",
+    "en": "Drafts are saved in mod_storage/custommaplabels/drafts/."
+  },
+  "UI_CML_Draft_List": {
+    "cn": "标签列表",
+    "en": "Labels"
+  },
+  "UI_CML_Draft_Back": {
+    "cn": "返回",
+    "en": "Back"
+  },
+  "UI_CML_Draft_Jump": {
+    "cn": "跳转",
+    "en": "Jump"
+  },
+  "UI_CML_Draft_Edit": {
+    "cn": "修改",
+    "en": "Edit"
+  },
+  "UI_CML_Draft_New": {
+    "cn": "新建",
+    "en": "New"
+  },
+  "UI_CML_Draft_Native": {
+    "cn": "原版地标",
+    "en": "Vanilla"
+  },
+  "UI_CML_Draft_Extra": {
+    "cn": "原版扩展",
+    "en": "Extra"
+  },
+  "UI_CML_Draft_Mods": {
+    "cn": "模组标签",
+    "en": "Mods"
+  },
+  "UI_CML_Draft_Empty": {
+    "cn": "当前地图没有这类标签",
+    "en": "No matching labels on this map"
+  },
+  "UI_CML_Draft_ListHelp": {
+    "en": "Nearest first",
+    "cn": "按距离排序"
+  },
+  "UI_CML_Draft_Locked": {
+    "cn": "编辑已有标签时请保留归属和标签 Key。新增请点「新建」。",
+    "en": "Keep the existing owner and key. Use New for another label."
+  },
+  "UI_CML_Draft_Enable": {
+    "en": "Draft saved. Enable the matching map label options to preview.",
+    "cn": "草稿已保存，开启对应的标签显示选项后可预览。"
+  },
+  "UI_CML_Draft_NativeInfo": {
+    "cn": "原版标签保留原图层，可修改名称、缩放和坐标",
+    "en": "Native layer retained. Edit names, scale and coordinates."
+  },
+  "UI_CML_Draft_JumpFail": {
+    "cn": "地图跳转失败",
+    "en": "Could not jump to the label"
+  },
+  "UI_CML_Draft_ReadOnly": {
+    "cn": "该标签缺少双语配置，请先核对名称",
+    "en": "Verify both names for this label before saving"
+  },
+  "UI_CML_Draft_Fallback": {
+    "cn": "原版地图",
+    "en": "Base game"
+  },
+  "UI_CML_Draft_SyncFailed": {
+    "en": "Draft saved. Map refresh failed. Retry refresh.",
+    "cn": "草稿已保存，地图刷新失败，请重试刷新。"
+  },
+  "UI_CML_Draft_InvalidScale": {
+    "en": "Scale must be greater than 0 and at most 50.",
+    "cn": "缩放必须大于 0 且不超过 50。"
+  },
+  "UI_CML_Draft_KeyUsed": {
+    "en": "Key in use. Edit the existing label or enter another key.",
+    "cn": "这个 Key 已存在，请从列表修改或使用新 Key。"
+  },
+  "UI_CML_hideCovered": {
+    "en": "Hide covered map labels",
+    "cn": "隐藏被上层地图覆盖的标记"
+  },
+  "UI_CML_hideCovered_Help": {
+    "en": "Hide covered labels and lower town names when the upper map has a town name. Keeps player notes.",
+    "cn": "隐藏确认被覆盖的下层标记。上层有城镇名时也隐藏下层城镇名，保留玩家笔记。"
+  },
+  "UI_CML_discoverMaps": {
+    "en": "Label unlisted maps",
+    "cn": "自动标注未收录地图"
+  },
+  "UI_CML_discoverMaps_Help": {
+    "en": "Add temporary names to unlisted maps without a town label, even if other annotations exist.",
+    "cn": "为缺少有效城镇名的未收录地图临时补名。仅有街道或商店标注也会补名。"
+  },
+  "UI_CML_MapGrid": {
+    "en": "Toggle map priority grid",
+    "cn": "切换地图覆盖网格"
+  },
+  "UI_CML_MapUncertain": {
+    "en": "Unknown map ownership",
+    "cn": "部分地图归属未知"
+  },
+  "UI_CML_MapExcept": {
+    "en": "Keep lower labels for this session",
+    "cn": "本次游戏保留下层标记"
+  },
+  "UI_CML_MapRestore": {
+    "en": "Resume coverage filtering",
+    "cn": "恢复覆盖过滤"
   }
 }

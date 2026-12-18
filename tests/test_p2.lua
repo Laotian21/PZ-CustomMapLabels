@@ -115,7 +115,10 @@ local function makeBaseWidget(clsName)
     function cls:drawRectBorder() end
     function cls:drawText() end
     function cls:render() end
-    function cls:bringToTop() end
+    function cls:bringToTop() self.raised = true end
+    function cls:setAlwaysOnTop(enabled) self.top = self.inUIManager and enabled end
+    function cls:onMouseDown(x, y) self.moving = true end
+    function cls:onMouseWheel(delta) return false end
     function cls:isMouseOver() return false end
     return cls
 end
@@ -211,11 +214,17 @@ local symAPI = {
 
 local lastJump = nil
 local currentZoom = 12.0
+local projectedCell = nil
+local function project(wx, center)
+    local pixels = projectedCell or (currentZoom >= 12 and 180 or 45)
+    return center / 20 + (wx - center) * pixels / 300
+end
 local mapAPI = {
     getSymbolsAPIv2 = function() return symAPI end,
     getZoomF = function() return currentZoom end,
-    worldToUIX = function(_, wx, wy) return wx / 20 end,
-    worldToUIY = function(_, wx, wy) return wy / 20 end,
+    getWorldScale = function() return currentZoom >= 12 and 0.60 or 0.15 end,
+    worldToUIX = function(_, wx, wy) return project(wx, 10680) end,
+    worldToUIY = function(_, wx, wy) return project(wy, 9850) end,
     transitionTo = function(_, x, y, z) lastJump = { x = x, y = y, z = z } end,
 }
 
@@ -442,6 +451,56 @@ runTest("2. P2 PackManagerUI: open, clipboard import modal, toggle live sync, Ju
 end)
 
 -- =========================================================================
+runTest("Missing mod clicks and world map focus", function()
+    local wm = makeMockWorldMap()
+    ISWorldMap_instance = wm
+    wm:createChildren()
+    wm._cmlPacksBtn.onclick(wm)
+    local win = wm._cmlPackManagerWin
+    assertTrue(win.top, "native window pinned after instantiation")
+    mapDragged = false
+    wm:onMouseDown(1, 5)
+    assertTrue(mapDragged and win:isVisible() and win.top, "map interaction allowed with manager on top")
+    win:close()
+    wm._cmlPacksBtn.onclick(wm)
+    win = wm._cmlPackManagerWin
+    assertTrue(win and win:isVisible(), "one click reopens window")
+    local first = {name="Add More Map Symbols (AMMS)", modId="AMMS_Standalone", workshopId="3020323164"}
+    local second = {name="Map Symbols Plus (Hand-drawn)", modId="MapSymbolsPlusDeonHand", workshopId="3399645148"}
+    win.selectedMissingMods = {first, second, {modId="", symbolIds={"unknown"}}}
+    win.missingBoxH = 104
+    win:render()
+    assertEq(#win.missingArea.rows, 2, "only attributed rows are clickable")
+    local a, b = win.missingArea.rows[1], win.missingArea.rows[2]
+    assertTrue(win:onMouseDown(a.x+2,a.y+4), "name click")
+    assertEq(clipboardVal, first.name.." (Workshop ID: 3020323164)", "full name")
+    win:onMouseDown(b.x+b.w-1,b.y+5)
+    assertEq(clipboardVal, second.name.." (Workshop ID: 3399645148)", "clicked ID on second row")
+    assertFalse(win.moving, "no window dragging")
+    local orig = Clipboard.setClipboard
+    Clipboard.setClipboard = function() return false end
+    win:onMouseDown(a.x+2,a.y+4)
+    assertTrue(win.statusIsError, "clipboard failure acknowledged")
+    Clipboard.setClipboard = orig
+    win:refreshSelectedPackDetails()
+    assertEq(win.missingArea, nil, "stale click targets cleared")
+    win:render()
+    clipboardVal = assert(Json.encode(samplePackTable))
+    local json = clipboardVal
+    win:onImportClipboard()
+    local modal = win.previewModal
+    assertTrue(modal and modal.top, "preview always above manager")
+    modal:render()
+    wm._cmlPacksBtn.onclick(wm)
+    win:onMouseDown(a.x+2,a.y+4)
+    assertTrue(modal:isVisible() and clipboardVal == json, "preview blocks manager and toggle")
+    local row = modal.missingArea.rows[1]
+    modal:onMouseDown(row.x+2,row.y+4)
+    assertEq(clipboardVal, "Extra Map Symbols (Workshop ID: 2701170568)", "preview row copied")
+    assertEq(modal.rawJson, json, "frozen import remains intact")
+    wm:close()
+end)
+
 -- Test 3: On-Map Town Quick-Toggle Pins Render & Click Interception
 -- =========================================================================
 
@@ -494,6 +553,40 @@ runTest("3. P2 on-map quick-toggle pins: default OFF, manager toggle, zoomed-out
     worldMap._mx, worldMap._my = -999, -999
     worldMap:render()
     assertEq(worldMap._cmlQuickPinRects[1].x2 - worldMap._cmlQuickPinRects[1].x1, 18, "collapsed back to dot when mouse leaves")
+
+    -- A town can occupy very little screen space even above zoom 12.
+    local nativeScale = mapAPI.getWorldScale
+    currentZoom = 13.0
+    projectedCell = 83 -- observed grid width, despite a nominal scale of 0.60
+    local oldTexture, circleDrawn = getTexture, false
+    getTexture = function(path) return path end
+    worldMap.drawTextureScaled = function(_, tex, x, y, w, h)
+        if tex == "media/ui/circle.png" and w == 11 and h == 11 then circleDrawn = true end
+    end
+    worldMap:render()
+    getTexture, worldMap.drawTextureScaled = oldTexture, nil
+    assertTrue(circleDrawn, "compact pin uses the round B42 texture")
+    assertTrue(worldMap._cmlQuickPinRects[1].compact, "town overview stays compact above zoom 12")
+    worldMap._mx, worldMap._my = dotCx, dotCy
+    worldMap:render()
+    local label = worldMap._cmlQuickPinRects[1]
+    assertTrue(label.x2 - label.x1 > 18, "overview hover expands")
+    worldMap._mx = label.x2 - 2
+    projectedCell = 72
+    worldMap:render()
+    assertTrue(worldMap._cmlQuickPinRects[1].compact, "zoom clears sticky text even at same anchor")
+    worldMap._mx, worldMap._my = -999, -999
+    mapAPI.getWorldScale = nil
+    worldMap:render()
+    assertTrue(worldMap._cmlQuickPinRects[1].compact, "use projected width without scale API")
+    projectedCell = 149
+    worldMap:render()
+    assertTrue(worldMap._cmlQuickPinRects[1].compact, "below 150 px remains compact")
+    projectedCell = 150
+    worldMap:render()
+    assertFalse(worldMap._cmlQuickPinRects[1].compact, "expand at half a pixel per square")
+    projectedCell = nil
+    mapAPI.getWorldScale = nativeScale
 
     -- Zoomed in (zoom 12.5 >= QUICK_PIN_EXPAND_ZOOM) -> renders full parchment pill directly!
     currentZoom = 12.5

@@ -531,10 +531,14 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
 
     local hasColor = true
     if okR and okG and okB and okA then
-        r = roundNumber(r, 4)
-        g = roundNumber(g, 4)
-        b = roundNumber(b, 4)
-        a = roundNumber(a, 4)
+        -- The editor compares B42 save bytes. Rounding before the byte
+        -- conversion can put a reloaded 1/255 color on the wrong side.
+        if not opts.keepRawColor then
+            r = roundNumber(r, 4)
+            g = roundNumber(g, 4)
+            b = roundNumber(b, 4)
+            a = roundNumber(a, 4)
+        end
         if r == 0 and g == 0 and b == 0 and a == 0 then
             hasColor = false
         end
@@ -989,6 +993,24 @@ local function lookupLabelDisplayName(labelKey, fallbackEn)
 end
 
 -- Lists activated mod maps known in CML_Registry (for Export Modal scope selector).
+local function localMapId(id)
+    local clean = sanitizeAsciiId(id, "map")
+    if clean == id and #clean <= 54 then return clean end
+    -- Disambiguate IDs whose non-ASCII characters or punctuation were lost.
+    local suffix = 0
+    for i=1,#id do suffix = (suffix * 131 + string.byte(id,i)) % 1000000007 end
+    return clean:sub(1,42) .. "_" .. tostring(suffix)
+end
+
+local function spatialMod(cx, cy)
+    local owner = CML.MapIndex.at(cx,cy)
+    if not owner then return nil end
+    return CML.MapIndex.catalog(owner) or {
+        id = localMapId(owner.modId), modIds = {owner.modId},
+        workshopId = owner.workshopId or "", displayName = owner.title,
+    }
+end
+
 function Exporter.getActivatedModMapChoices(activatedInput)
     local index = ModIndex.ensureIndex(activatedInput)
     local out = {}
@@ -1002,6 +1024,17 @@ function Exporter.getActivatedModMapChoices(activatedInput)
                 modIds = modEntry.modIds,
                 displayName = display,
             }
+        end
+    end
+    local maps = CML.MapIndex.ensure()
+    local seen = {}
+    if maps then
+        for _, entry in ipairs(maps.maps) do
+            if entry.lots and not seen[entry.modId] and not CML.MapIndex.catalog(entry) then
+                seen[entry.modId] = true
+                out[#out+1] = { id=localMapId(entry.modId),
+                    modIds={entry.modId}, workshopId=entry.workshopId or "", displayName=entry.title }
+            end
         end
     end
     table.sort(out, function(a, b) return a.id < b.id end)
@@ -1019,7 +1052,7 @@ function Exporter.suggestScopeFromCenter(cx, cy, activatedInput)
     local bestModDistSq = Exporter.MOD_SCOPE_RADIUS * Exporter.MOD_SCOPE_RADIUS
     local bestModLabel = nil
     for _, modEntry in ipairs(Registry.mods or {}) do
-        if ModIndex.isAnyActivated(modEntry.modIds, index) then
+        if ModIndex.isAnyActivated(modEntry.modIds, index) and not CML.MapIndex.hasFootprint(modEntry.modIds) then
             for _, lbl in ipairs(modEntry.labels or {}) do
                 if isFinite(lbl.x) and isFinite(lbl.y) then
                     local dx = cx - lbl.x
@@ -1035,8 +1068,10 @@ function Exporter.suggestScopeFromCenter(cx, cy, activatedInput)
         end
     end
 
+    local owner = spatialMod(cx,cy)
+    if owner then bestMod, bestModLabel = owner, owner.labels and owner.labels[1] end
     if bestMod then
-        local display = lookupLabelDisplayName(bestModLabel and bestModLabel.key or nil, bestMod.id)
+        local display = bestMod.displayName or lookupLabelDisplayName(bestModLabel and bestModLabel.key or nil, bestMod.id)
         local modIdsCopy = {}
         for i = 1, #(bestMod.modIds or {}) do
             modIdsCopy[i] = bestMod.modIds[i]
@@ -1189,7 +1224,8 @@ function Exporter.mergeSymbols(baseRegionSymbols, playerItems, opts)
     local baseEligible = {}
     for i = 1, #(baseRegionSymbols or {}) do
         local snap = Exporter.packSymbolToSnapshot(baseRegionSymbols[i], i)
-        if snap then
+        -- Incremental edits retain out-of-area points. A new pack copies only the selection.
+        if snap and (not opts.clipBase or (ops and Exporter.containsPoint(ops, snap.x, snap.y))) then
             local idx = #baseSnaps + 1
             baseSnaps[idx] = snap
             baseEligible[idx] = (not ops) or Exporter.containsPoint(ops, snap.x, snap.y)
@@ -1291,7 +1327,7 @@ function Exporter.groupItemsByKnownRegions(items, activatedInput, opts)
 
     local activeModAnchors = {}
     for _, modEntry in ipairs(Registry.mods or {}) do
-        if ModIndex.isAnyActivated(modEntry.modIds, index) then
+        if ModIndex.isAnyActivated(modEntry.modIds, index) and not CML.MapIndex.hasFootprint(modEntry.modIds) then
             for _, lbl in ipairs(modEntry.labels or {}) do
                 if isFinite(lbl.x) and isFinite(lbl.y) then
                     activeModAnchors[#activeModAnchors + 1] = {
@@ -1332,11 +1368,13 @@ function Exporter.groupItemsByKnownRegions(items, activatedInput, opts)
             end
         end
 
+        local owner = spatialMod(it.x,it.y)
+        if owner then bestMod = {modEntry=owner,label=owner.labels and owner.labels[1]} end
         if bestMod then
             local me = bestMod.modEntry
             local rid = sanitizeAsciiId(me.id, "mod_region")
             local b = getOrCreateBucket(rid, function()
-                local display = lookupLabelDisplayName(bestMod.label and bestMod.label.key or nil, me.id)
+                local display = me.displayName or lookupLabelDisplayName(bestMod.label and bestMod.label.key or nil, me.id)
                 local modIdsCopy = {}
                 for k = 1, #(me.modIds or {}) do modIdsCopy[k] = me.modIds[k] end
                 return {
@@ -1688,6 +1726,9 @@ end
 -- Builds a PURE Schema v1 DTO (never includes Schema.validatePack runtime fields like regionsById/symbolCount!).
 -- Supports single-region export, whole-map multi-region grouping (`meta.multiRegions`),
 -- and incremental update into an existing pack (`meta.basePack` + `meta.targetRegionId`) preserving all other regions!
+Exporter.cloneRegion = cloneExistingRegionDto
+Exporter.dependenciesFor = mergeRequiredIconModsForRegions
+
 function Exporter.buildPackDto(items, meta)
     meta = meta or {}
     local packId = trimStr(meta.packId)

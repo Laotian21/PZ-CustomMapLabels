@@ -1,0 +1,317 @@
+{
+  "names": {
+    "MapLabel_Brandenburg": {
+      "en": "BRANDENBURG",
+      "cn": "勃兰登堡"
+    },
+    "MapLabel_EchoCreek": {
+      "en": "ECHO CREEK",
+      "cn": "回音溪"
+    },
+    "MapLabel_Ekron": {
+      "en": "EKRON",
+      "cn": "以革伦"
+    },
+    "MapLabel_FallasLake": {
+      "en": "FALLAS LAKE",
+      "cn": "法拉斯湖镇"
+    },
+    "MapLabel_Irvington": {
+      "en": "IRVINGTON",
+      "cn": "欧文顿"
+    },
+    "MapLabel_Louisville": {
+      "en": "LOUISVILLE",
+      "cn": "路易斯维尔"
+    },
+    "MapLabel_MarchRidge": {
+      "en": "MARCH RIDGE",
+      "cn": "三月岭"
+    },
+    "MapLabel_Muldraugh": {
+      "en": "MULDRAUGH",
+      "cn": "马尔德劳"
+    },
+    "MapLabel_Riverside": {
+      "en": "RIVERSIDE",
+      "cn": "河畔镇"
+    },
+    "MapLabel_Rosewood": {
+      "en": "ROSEWOOD",
+      "cn": "罗斯伍德"
+    },
+    "MapLabel_WestPoint": {
+      "en": "WEST POINT",
+      "cn": "西点镇"
+    },
+    "MapLabel_OhioRiver": {
+      "en": "OHIO RIVER",
+      "cn": "俄亥俄河"
+    },
+    "MapLabel_SaltRiver": {
+      "en": "SALT RIVER",
+      "cn": "咸水河"
+    },
+    "MapLabel_ValleyStation": {
+      "en": "VALLEY STATION",
+      "cn": "山谷站"
+    }
+  },
+  "sites": {
+    "12511_6734": {
+      "sourceKey": "MapLabel_SaltRiver",
+      "layerID": "text-water-nofade"
+    },
+    "12901_6907": {
+      "sourceKey": "MapLabel_SaltRiver",
+      "layerID": "text-water-nofade"
+    },
+    "13338_7350": {
+      "sourceKey": "MapLabel_SaltRiver",
+      "layerID": "text-water-nofade"
+    },
+    "18600_400": {
+      "sourceKey": "MapLabel_OhioRiver",
+      "layerID": "text-water-nofade"
+    },
+    "10487_6458": {
+      "sourceKey": "MapLabel_OhioRiver",
+      "layerID": "text-water-nofade"
+    },
+    "12310_4839": {
+      "sourceKey": "MapLabel_OhioRiver",
+      "layerID": "text-water-nofade"
+    },
+    "6774_5059": {
+      "sourceKey": "MapLabel_OhioRiver",
+      "layerID": "text-water-nofade"
+    },
+    "2983_5563": {
+      "sourceKey": "MapLabel_OhioRiver",
+      "layerID": "text-water-nofade"
+    },
+    "11841_2186": {
+      "sourceKey": "MapLabel_OhioRiver",
+      "layerID": "text-water-nofade"
+    },
+    "14892_1053": {
+      "sourceKey": "MapLabel_OhioRiver",
+      "layerID": "text-water-nofade"
+    },
+    "11654_6864": {
+      "sourceKey": "MapLabel_WestPoint",
+      "layerID": "text-town"
+    },
+    "6450_5430": {
+      "sourceKey": "MapLabel_Riverside",
+      "layerID": "text-town"
+    },
+    "10754_9926": {
+      "sourceKey": "MapLabel_Muldraugh",
+      "layerID": "text-town"
+    },
+    "2056_6070": {
+      "sourceKey": "MapLabel_Brandenburg",
+      "layerID": "text-town"
+    },
+    "634_9746": {
+      "sourceKey": "MapLabel_Ekron",
+      "layerID": "text-town"
+    },
+    "2427_14185": {
+      "sourceKey": "MapLabel_Irvington",
+      "layerID": "text-town"
+    },
+    "3589_10952": {
+      "sourceKey": "MapLabel_EchoCreek",
+      "layerID": "text-town"
+    },
+    "13077_2238": {
+      "sourceKey": "MapLabel_Louisville",
+      "layerID": "text-town"
+    },
+    "10130_12801": {
+      "sourceKey": "MapLabel_MarchRidge",
+      "layerID": "text-town"
+    },
+    "7253_8279": {
+      "sourceKey": "MapLabel_FallasLake",
+      "layerID": "text-town"
+    },
+    "8159_11661": {
+      "sourceKey": "MapLabel_Rosewood",
+      "layerID": "text-town"
+    },
+    "8506_15045": {
+      "sourceKey": "MapLabel_DARKWALLOWLAKE",
+      "layerID": "text-water-medium"
+    },
+    "5858_12385": {
+      "sourceKey": "MapLabel_HOGWALLOWFOREST",
+      "layerID": "text-forest"
+    },
+    "7683_11877": {
+      "sourceKey": "MapLabel_KentuckyStatePrison",
+      "layerID": "text-building"
+    },
+    "3826_7257": {
+      "sourceKey": "MapLabel_DOEVALLEYFOREST",
+      "layerID": "text-forest"
+    },
+    "6472_6472": {
+      "sourceKey": "MapLabel_DOEVALLEYLAKE",
+      "layerID": "text-water-small"
+    },
+    "15466_2914": {
+      "sourceKey": "MapLabel_LouisvilleInternationalAirport",
+      "layerID": "text-building"
+    },
+    "12412_2257": {
+      "sourceKey": "MapLabel_LouisvilleStateUniversity",
+      "layerID": "text-building"
+    },
+    "13577_1332": {
+      "sourceKey": "MapLabel_GrandOhioMall",
+      "layerID": "text-building"
+    },
+    "13219_2647": {
+      "sourceKey": "MapLabel_IroquoisPark",
+      "layerID": "text-place"
+    },
+    "13936_5832": {
+      "sourceKey": "MapLabel_CrossroadsMall",
+      "layerID": "text-building"
+    },
+    "13023_1577": {
+      "sourceKey": "MapLabel_FossoilField",
+      "layerID": "text-place"
+    },
+    "12653_1317": {
+      "sourceKey": "MapLabel_HavishamHotel",
+      "layerID": "text-building"
+    },
+    "12229_2761": {
+      "sourceKey": "MapLabel_ChapelmountDowns",
+      "layerID": "text-place"
+    },
+    "12751_1403": {
+      "sourceKey": "MapLabel_StMichaelsCathedral",
+      "layerID": "text-building"
+    },
+    "12851_1317": {
+      "sourceKey": "MapLabel_CardinalPlaza",
+      "layerID": "text-building"
+    },
+    "12958_2042": {
+      "sourceKey": "MapLabel_LouisvilleGeneralHospital",
+      "layerID": "text-building"
+    },
+    "12414_3674": {
+      "sourceKey": "MapLabel_StPeregrinHospital",
+      "layerID": "text-building"
+    },
+    "13302_1232": {
+      "sourceKey": "MapLabel_LouisvilleBruiserFactory",
+      "layerID": "text-building"
+    },
+    "928_13044": {
+      "sourceKey": "MapLabel_IrvingtonSpeedway",
+      "layerID": "text-place"
+    },
+    "2733_6286": {
+      "sourceKey": "MapLabel_BrightValleyTrailerPark",
+      "layerID": "text-place"
+    },
+    "2048_5687": {
+      "sourceKey": "MapLabel_PSDelilah",
+      "layerID": "text-building"
+    },
+    "12518_4258": {
+      "sourceKey": "MapLabel_KnoxBoundaryCamp",
+      "layerID": "text-place"
+    },
+    "3486_8193": {
+      "sourceKey": "MapLabel_Coalfield",
+      "layerID": "text-place"
+    },
+    "3830_12479": {
+      "sourceKey": "MapLabel_WADSWORTHLAKE",
+      "layerID": "text-water-small"
+    },
+    "4038_6490": {
+      "sourceKey": "MapLabel_SunderlandHillsSanatorium",
+      "layerID": "text-building"
+    },
+    "5726_6509": {
+      "sourceKey": "MapLabel_WestMapleCountryClub",
+      "layerID": "text-building"
+    },
+    "11625_8830": {
+      "sourceKey": "MapLabel_DixieTrailerPark",
+      "layerID": "text-place"
+    },
+    "11651_9890": {
+      "sourceKey": "MapLabel_Trainyard",
+      "layerID": "text-place"
+    },
+    "10321_9331": {
+      "sourceKey": "MapLabel_McCoysLogging",
+      "layerID": "text-place"
+    },
+    "1910_6370": {
+      "sourceKey": "MapLabel_PondviewShoppingCenter",
+      "layerID": "text-building"
+    },
+    "5381_6006": {
+      "sourceKey": "MapLabel_ScenicGroveTrailerPark",
+      "layerID": "text-place"
+    },
+    "4625_8228": {
+      "sourceKey": "MapLabel_DEERHEADLAKE",
+      "layerID": "text-water-small"
+    },
+    "13447_5278": {
+      "sourceKey": "MapLabel_ValleyStation",
+      "layerID": "text-town"
+    },
+    "8532_8527": {
+      "sourceKey": "MapLabel_PonyRoamO",
+      "layerID": "text-place"
+    },
+    "4121_9415": {
+      "sourceKey": "MapLabel_MeadshireEstate",
+      "layerID": "text-place"
+    },
+    "12811_2472": {
+      "sourceKey": "MapLabel_LouisvilleTrainStation",
+      "layerID": "text-place"
+    },
+    "1385_5877": {
+      "sourceKey": "MapLabel_BrandenburgDetentionCenter",
+      "layerID": "text-building"
+    },
+    "13814_6703": {
+      "sourceKey": "MapLabel_CampFitzgerald",
+      "layerID": "text-place"
+    },
+    "8313_14590": {
+      "sourceKey": "MapLabel_CampArthur",
+      "layerID": "text-place"
+    },
+    "4795_7925": {
+      "sourceKey": "MapLabel_CampCamus",
+      "layerID": "text-place"
+    },
+    "12524_7685": {
+      "sourceKey": "MapLabel_JEFFERSONFOREST",
+      "layerID": "text-forest",
+      "plain": true
+    },
+    "12976_1292": {
+      "sourceKey": "MapLabel_LouisvilleExpoCenter",
+      "layerID": "text-building",
+      "plain": true
+    }
+  },
+  "overrides": {}
+}

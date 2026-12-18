@@ -622,4 +622,147 @@ do
     Engine.clearDraftTranslations()
 end
 
-print("ALL 11 RUNTIME TESTS PASSED!")
+
+do
+    print("TEST 12: lot coverage, priorities, discovery and diagnostics")
+    local mi = require("CML_MapIndex")
+    local okChar, mark = pcall(string.char,8217)
+    if not okChar then mark=string.char(226,128,153) end
+    local atlanta = mi.catalog({modId="Atlanta - Safe Zone-Chinese Survivors" .. mark .. " Community"})
+    assertEq(atlanta.id,"atlanta_safe_zone_chinese_survivors_community","preserve exact workshop variant")
+    activeModsList = { "TestCity", "Lower", "NonMap" }
+    local dirs = { "City", "Low", "Muldraugh, KY" }
+    local function list(a)
+        return { size=function() return #a end, get=function(self,i) return a[i+1] end }
+    end
+    getLotDirectories = function() return list(dirs) end
+    getMapFoldersForMod = function(id)
+        if id == "TestCity" then return list({"City"}) end
+        if id == "Lower" then return list({"Low"}) end
+    end
+    local reads = 0
+    listFilesInModDirectory = function(id,path)
+        reads = reads + 1
+        local files = {"map.info"}
+        for x = 38,40 do
+            for y = 38,41 do files[#files+1] = x .. "_" .. y .. ".lotheader" end
+        end
+        if id == "Lower" then files[#files+1]="worldmap-annotations.lua" end
+        return list(files)
+    end
+    getMapInfo = function(name) return {title=name.." Title"} end
+    mi.invalidate(true)
+    local top = mi.at(10180,10191)
+    assertEq(top.modId, "TestCity")
+    assertEq(#mi.ensure().cells,4)
+    assertEq(reads,2)
+    assertEq(mi.at(10754,9926), nil, "Muldraugh outside")
+    assertEq(mi.at(9899,10100),nil,"partial edge lots must not cover")
+    assertEq(Options.controls.hideCovered:getValue(), true, "coverage is on by default")
+    assertEq(Options.get("discoverMaps"), false, "discovery remains opt-in")
+    Options.controls.hideCovered:setValue(false)
+    assertEq(mi.hidden(10180,10191,nil), false, "explicit opt-out keeps vanilla labels")
+    assertEq(mi.hidden(10180,10191,{"Lower"}), false, "explicit opt-out keeps lower map labels")
+    Options.controls.hideCovered:setValue(true)
+    assertTrue(mi.hidden(9900,9900,nil), "vanilla lower")
+    assertTrue(mi.hidden(10180,10191,{"Lower"}))
+    assertEq(mi.hidden(10180,10191,{"TestCity"}),false)
+    assertEq(mi.hidden(10180,10191,{"unconfirmed"}),false)
+    local discovered = {}
+    mi.discover(function(item) discovered[#discovered+1]=item end)
+    assertEq(#discovered,1)
+    assertEq(discovered[1].autoText,"City Title")
+    assertEq(mi.at(discovered[1].x,discovered[1].y).dir,"City")
+    assertTrue(mi.setAreas("City",{exclude={{x1=10170,y1=10180,x2=10190,y2=10200}}}))
+    assertEq(mi.at(10180,10191).dir,"Low")
+    mi.setAreas("City", nil)
+    assertEq(reads,2, "no disk reads on repeated lookup")
+    local lines,options=0,{}
+    local ui={javaObject={getAPIv3=function() return {
+        worldToUIX=function(_,x,y) return (x-9900)/10 end,
+        worldToUIY=function(_,x,y) return (y-9900)/10 end,
+    } end},getWidth=function() return 800 end,getHeight=function() return 600 end,
+        drawLine=function() lines=lines+1 end}
+    Options.controls.debugCoordPicker={value=true}
+    mi.addMenu({addOption=function(_,text,win,fn) options[#options+1]=fn end},ui,10180,10191)
+    options[1]()
+    mi.render(ui)
+    assertEq(lines,16)
+    local captions = {}
+    local originalCatalog = mi.catalog
+    local oldText = getTextOrNull
+    mi.catalog = function(entry)
+        if entry.modId == "TestCity" then
+            return {labels={{type="Town",x=10180,y=10191,key="MapLabel_TestTown"}}}
+        end
+    end
+    getTextOrNull = function(k)
+        if k == "MapLabel_TestTown" then return "Town<br>District\nCenter" end
+        return oldText(k)
+    end
+    ui.javaObject.getAPIv3 = function() return {
+        worldToUIX=function(_,x,y) return (x-9900)/3 end,
+        worldToUIY=function(_,x,y) return (y-9900)/3 end,
+    } end
+    ui.drawTextCentre = function(_,text) captions[#captions+1]=text end
+    mi.render(ui)
+    assertEq(#captions,1,"four adjacent cells share one caption")
+    assertEq(captions[1],"Town District Center > Low Title","translated priority and title fallback")
+    mi.catalog, getTextOrNull = originalCatalog, oldText
+    mi.render(ui)
+    assertEq(captions[2],"City Title > Low Title","captions refresh when local data changes")
+    dirs = {"Low","City","Muldraugh, KY"}
+    mi.invalidate(false)
+    assertEq(mi.at(10180,10191).dir,"Low")
+    dirs = {"Low","Missing","Muldraugh, KY"}
+    mi.invalidate(false)
+    assertEq(mi.hidden(10180,10191,nil),false,"unknown order is conservative")
+    local originalFolders, originalFiles = getMapFoldersForMod, listFilesInModDirectory
+    local spawnFiles = {"map.info","spawnpoints.lua","thumb.png"}
+    dirs = {"City","West Point, KY","Muldraugh, KY"}
+    mi.invalidate(false)
+    assertTrue(mi.hidden(10180,10191,nil), "stock spawn should not block priority")
+    getMapFoldersForMod = function(id)
+        if id == "Lower" then return list({"West Point, KY"}) end
+        return originalFolders(id)
+    end
+    listFilesInModDirectory = function(id,path)
+        if id == "Lower" then
+            if not spawnFiles then error("listing failed") end
+            return list(spawnFiles)
+        end
+        return originalFiles(id,path)
+    end
+    mi.invalidate(false)
+    assertTrue(mi.hidden(10180,10191,nil),"verified spawn-only mod folder")
+    for _, files in ipairs({{}, {"map.info"}, {"map.info","spawnpoints.lua","bad.lotheader"},
+        {"map.info","spawnpoints.lua","world_38_38.lotpack"}}) do
+        spawnFiles = files
+        mi.invalidate(false)
+        assertEq(mi.hidden(10180,10191,nil),false,"incomplete mod with stock name is unresolved")
+    end
+    spawnFiles = nil
+    mi.invalidate(false)
+    assertEq(mi.hidden(10180,10191,nil),false,"failed enumeration must not count as spawn")
+    spawnFiles = {"map.info","spawnpoints.lua","38_38.lotheader","39_39.lotheader"}
+    mi.invalidate(false)
+    assertTrue(mi.hidden(10180,10191,{"Lower"}),"spawn folder with lots is a real map")
+    getMapFoldersForMod, listFilesInModDirectory = originalFolders, originalFiles
+    mi.invalidate(true)
+    local callback
+    Events.OnTickEvenPaused = {
+        Add=function(fn) callback=fn end,
+        Remove=function(fn) if callback==fn then callback=nil end end,
+    }
+    dirs = {"City","Low","Muldraugh, KY"}
+    assertEq(mi.ensure(),nil,"wait for complete index")
+    callback()
+    assertEq(mi.at(10180,10191),nil,"partial index never published")
+    callback()
+    assertEq(mi.at(10180,10191).modId,"TestCity")
+    assertEq(callback,nil,"unregister when done")
+    Events.OnTickEvenPaused=nil
+    mi.invalidate(true)
+    getMapFoldersForMod, getLotDirectories, listFilesInModDirectory, getMapInfo = nil,nil,nil,nil
+end
+print("ALL 12 RUNTIME TESTS PASSED!")

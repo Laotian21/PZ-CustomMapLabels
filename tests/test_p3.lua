@@ -212,7 +212,7 @@ function ISScrollingListBox:new(x, y, w, h)
     return o
 end
 function ISScrollingListBox:clear() self.items = {}; self.selected = 0 end
-function ISScrollingListBox:addItem(text, data) table.insert(self.items, { text = text, item = data }) end
+function ISScrollingListBox:addItem(text, data, tip) table.insert(self.items, { text = text, item = data, tooltip = tip }) end
 function ISScrollingListBox:setOnMouseDownFunction(target, fn) self._onTarget = target; self._onFn = fn end
 
 ISTextEntryBox = makeWidgetBase("ISTextEntryBox")
@@ -283,6 +283,7 @@ local function makeSym(kind, x, y, extra)
     function s:getLayerID() return self._layerID end
     function s:getUntranslatedText() return self._untran end
     function s:setUntranslatedText(t) self._untran = t; self._tran = t end
+    function s:setTranslatedText(t) self._untran = nil; self._tran = t end
     function s:getTranslatedText() return self._tran end
     function s:getSymbolID() return self._symId end
     function s:getRed() return self._r end
@@ -359,6 +360,10 @@ ISWorldMap = {
     close = function() end,
 }
 
+-- Keep an unhooked template for tests that install hooks in a different order.
+local vanillaWorldMap = {}
+for name, method in pairs(ISWorldMap) do vanillaWorldMap[name] = method end
+
 local function makeMockWorldMap()
     local m = setmetatable({
         width = 1280, height = 720,
@@ -383,7 +388,15 @@ local function makeMockWorldMap()
     function m:drawRect() end
     function m:drawRectBorder() end
     function m:drawText() end
-    function m:drawLine() linesDrawn = linesDrawn + 1 end
+    function m:drawLine(texture, x1, y1, x2, y2, thickness, a, r, g, b)
+        assertEq(texture, nil, "B42 untextured lines need a nil texture before coordinates")
+        assertTrue(type(x1) == "number" and type(y1) == "number"
+            and type(x2) == "number" and type(y2) == "number", "drawLine coordinates")
+        assertTrue(type(thickness) == "number" and thickness > 0, "drawLine thickness")
+        assertTrue(type(a) == "number" and type(r) == "number"
+            and type(g) == "number" and type(b) == "number", "drawLine ARGB")
+        linesDrawn = linesDrawn + 1
+    end
     function m:getMouseX() return self._mx end
     function m:getMouseY() return self._my end
     return m
@@ -404,6 +417,9 @@ local PackManagerUI = require("CML_PackManagerUI")
 local PackExporter = require("CML_PackExporter")
 local SelectionTool = require("CML_SelectionTool")
 local PackEditor = require("CML_PackEditor")
+ISWorldMapSymbolTool = {
+    syncMapItem = function(self) self.syncCount = (self.syncCount or 0) + 1; return self.syncCount end,
+}
 local PacksBootstrap = require("CML_Packs_Bootstrap")
 
 local memFiles = {}
@@ -695,6 +711,40 @@ runTest("4. P3b gestures: Space pan lock, isometric draw, Pen right-click blocks
     wm:onMouseDown(160, 200)
     assertEq(#wm._cmlSelectionSession.penVertices, 3, "3 pen vertices placed")
 
+    local oldMouse, held, moves = isMouseButtonDown, false, 0
+    isMouseButtonDown = function(i) return held and i == 2 end
+    mapAPI.getCenterWorldX = function() return 10100 end
+    mapAPI.getCenterWorldY = function() return 9400 end
+    mapAPI.centerOn = function(_,x,y)
+        moves=moves+1
+        assertEq(x,9900,"middle pan X")
+        assertEq(y,9450,"middle pan Y")
+    end
+    local session = wm._cmlSelectionSession
+    held, wm._mx, wm._my = true, 260, 360
+    wm:render()
+    wm._mx,wm._my = 280,355
+    wm:render()
+    assertEq(moves,1)
+    assertTrue(SelectionTool.onWorldMapMouseWheel(wm),"wheel locked during pan")
+    wm:onMouseDown(280,355)
+    wm:onRightMouseDown(280,355)
+    wm:onRightMouseUp(280,355)
+    assertEq(#session.penVertices,3,"middle pan preserves pen vertices")
+    assertEq(#session.ops,1,"committed rectangle retained")
+    held=false
+    wm:render()
+    assertEq(session.middlePan,nil,"release without movement")
+    held, wm._mx,wm._my=true,session.toolbar.x+2,session.toolbar.y+2
+    wm:render()
+    wm._mx,wm._my=280,355
+    wm:render()
+    assertEq(session.middlePan,nil,"toolbar press cannot start pan")
+    held=false
+    wm:render()
+    isMouseButtonDown = oldMouse
+    mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn=nil,nil,nil
+
     mockIsDebug = true
     debugMenuOpened = false
     assertTrue(wm:onRightMouseDown(160, 200), "B3 rightMouseDown consumed")
@@ -951,10 +1001,11 @@ runTest("6. P3.1 gates: B1 shared-toggle fail-closed, B2 incomplete scan blocks 
 
     -- --- I1: Reverse hook install order (Bootstrap inner, DebugTool outer) -> Pen right-click STILL undoes ONCE! ---
     do
-        local savedRmu = ISWorldMap.onRightMouseUp
+        local savedMap, savedInstance = ISWorldMap, ISWorldMap_instance
         local savedDebugFlag = CustomMapLabels._debugToolInstalled
         local savedPacksFlag = CustomMapLabels._packsHooksInstalled
-        ISWorldMap.onRightMouseUp = function() return false end
+        ISWorldMap = {}
+        for name, method in pairs(vanillaWorldMap) do ISWorldMap[name] = method end
         CustomMapLabels._packsHooksInstalled = false
         CustomMapLabels._debugToolInstalled = false
 
@@ -981,7 +1032,7 @@ runTest("6. P3.1 gates: B1 shared-toggle fail-closed, B2 incomplete scan blocks 
         mockIsDebug = false
 
         SelectionTool.stop(wm)
-        ISWorldMap.onRightMouseUp = savedRmu
+        ISWorldMap, ISWorldMap_instance = savedMap, savedInstance
         CustomMapLabels._debugToolInstalled = savedDebugFlag
         CustomMapLabels._packsHooksInstalled = savedPacksFlag
     end
@@ -1394,6 +1445,42 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         assertTrue(wm:isKeyConsumed(Keyboard.KEY_M), "standalone modal consumes M key")
 
         -- Switch target to Update Existing Pack -> auto-selects multi_town_guide & merge_pack & bumps version to 1.2.4!
+        -- New destination: choose a read-only source without populating target fields.
+        local originalId = modal:readBoxText(modal.packIdBox)
+        modal:onCycleSourceMode()
+        assertEq(modal.sourceMode, "merge_pack")
+        assertEq(modal.scan.replacedCount, 1)
+        assertEq(modal.scan.addedCount, 1)
+        modal:onCycleSourceMode()
+        modal:onCycleTargetRegion()
+        assertEq(modal:readBoxText(modal.packIdBox), originalId)
+        assertEq(modal.scan.exportedCount, 2)
+        modal:writeBoxText(modal.packIdBox, "multi_town_guide")
+        assertFalse(modal:onSaveLocal(), "no overwrite of source")
+        modal:writeBoxText(modal.packIdBox, "slice_guide")
+        local slice = assert(PackExporter.buildPackDto(modal.scan.items, modal:collectMeta()))
+        assertEq(#slice.regions, 1)
+        assertEq(slice.requiredIconMods[1].workshopId, "2701170568")
+        modal:onCycleTargetRegion()
+        local oldSession = modal.session
+        modal.fullMapMode = false
+        modal.session = { ops = { PackExporter.makeRectOp("add",10600,9800,10800,10000),
+            PackExporter.makeRectOp("sub",10688,9851,10700,9860) } }
+        modal:recomputeEffectiveExport()
+        assertEq(modal.scan.exportedCount, 1, "outside and subtracted symbols excluded")
+        assertEq(modal.scan.items[1].text, "Old Warehouse")
+        local readPack = Storage.readPack
+        Storage.readPack = function() return "external edit" end
+        assertFalse(modal:onSaveLocal(), "stale source")
+        Storage.readPack = readPack
+        assertTrue(modal:onSaveLocal(), "save new independent slice")
+        assertEq(modal:getSelectedBasePackEntry().packId, "multi_town_guide")
+        assertEq(PackManager.getPack("slice_guide").symbolCount, 1)
+        assertEq(PackManager.getPack("multi_town_guide").symbolCount, 5)
+        modal.fullMapMode = true
+        modal.session = oldSession
+        modal:onCycleSourceMode()
+        modal:writeBoxText(modal.packIdBox, originalId)
         modal:onToggleTargetMode()
         assertEq(modal.targetMode, "update", "switched to update existing pack")
         assertEq(modal.sourceMode, "merge_pack", "defaulted to merge_pack mode")
@@ -1924,6 +2011,80 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     assertTrue(PackManager.isRegionEditing("edit_pack", "r1"), "PackManager reports r1 editing")
     assertFalse(PackManager.isRegionEditing("edit_pack", "r2"), "r2 is NOT editing")
 
+    -- Exercise the actual world map render hook with an active editing lock.
+    linesDrawn = 0
+    wm:render()
+    assertEq(linesDrawn, 4, "editing area draws all four edges via B42 drawLine")
+    -- A map child stays above the map when a vanilla annotation tool takes focus.
+    do
+        local banner = wm._cmlEditBanner
+        assertTrue(banner and not banner.inUIManager, "HUD is not a floating top-level window")
+        local function childCount()
+            local n = 0
+            for _, child in ipairs(wm.children) do if child == banner then n = n + 1 end end
+            return n
+        end
+        assertEq(childCount(), 1, "HUD belongs to map")
+        local tool = setmetatable({ mapUI = wm }, { __index = ISWorldMapSymbolTool })
+        wm.symbolsUI.currentTool = tool
+        local initialCount = #mapSymbols
+        for i = 1, 105 do
+            mapSymbols[#mapSymbols + 1] = makeSym("texture", 14000 + i, 9855, {symId = "House"})
+        end
+        local reads, originalGet = 0, symAPI.getSymbolByIndex
+        symAPI.getSymbolByIndex = function(self, index)
+            reads = reads + 1
+            return originalGet(self, index)
+        end
+        local function tick()
+            mockClockMs = mockClockMs + 300
+            local prev = reads
+            local diff = banner:refreshDiffIfNeeded(false)
+            assertTrue(reads - prev <= PackEditor.PREVIEW_BATCH_SIZE, "preview obeys per-frame budget")
+            return diff
+        end
+        local preview
+        for i = 1, 8 do preview = tick() end
+        assertTrue(preview and preview.ok and preview.complete, "batched HUD completes")
+        assertEq(reads, #mapSymbols, "single batched pass")
+        reads = 0
+        for i = 1, 20 do tick() end
+        assertEq(reads, 0, "no idle rescan")
+        local changed
+        for _, v in ipairs(mapSymbols) do if v._tran == "Gas Station" and v._user then changed = v end end
+        changed._tran = "New Clinic"
+        assertEq(tool:syncMapItem(), 1, "vanilla sync still runs once")
+        tool.dragging = changed
+        tick()
+        tool.dragging = nil
+        wm.dragging = true
+        tick()
+        wm.dragging = false
+        tool.modal = {}
+        tick()
+        tool.modal = nil
+        tick()
+        local getZoom = mapAPI.getZoomF
+        mapAPI.getZoomF = function() return 13 end
+        tick()
+        mapAPI.getZoomF = getZoom
+        tick()
+        assertEq(reads, 0, "no drag, dialog, or zoom scans")
+        for i = 1, 8 do preview = tick() end
+        assertEq(preview.modified, 1, "same-count note edits invalidate HUD")
+        assertEq(reads, #mapSymbols, "exactly one more preview pass")
+        assertTrue(preview.draftRecords[1].sym == nil, "no Java symbol cached across frames")
+        assertTrue(PackEditor.syncBanner(wm) == banner and childCount() == 1, "no duplicate child")
+        changed._tran = "Gas Station"
+        symAPI.getSymbolByIndex = originalGet
+        while #mapSymbols > initialCount do table.remove(mapSymbols) end
+        wm.symbolsUI.currentTool = nil
+        PackEditor.closeBanner(wm)
+        assertEq(childCount(), 0, "close removes map child")
+        wm:render()
+        assertTrue(wm._cmlEditBanner ~= nil, "reopen restores HUD")
+    end
+
     -- Active read-only collector skips r1 while keeping r2!
     local activeRo = PackManager.collectActiveSymbols({})
     assertEq(#activeRo, 1, "Only r2 read-only symbol active while r1 is unlocked")
@@ -2041,6 +2202,19 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     local okApiU, errApiU = PackEditor.unlockRegion(wm, "api_edit_base", "ar1")
     assertTrue(okApiU, "Unlocked API pack region: " .. tostring(errApiU))
     symAPI:addTranslatedText("API Extra", "text-note", 3020, 3020)
+    do
+        local originalSave = Storage.saveEditingLock
+        Storage.saveEditingLock = function(obj)
+            if obj and obj.phase == "SAVE_CLEANUP_PENDING" then return false, "API checkpoint failed" end
+            return originalSave(obj)
+        end
+        assertFalse(PackEditor.saveAndRelock(wm), "API fork interrupted after import")
+        Storage.saveEditingLock = originalSave
+        local apiWal = assert(Json.decode(memEditLock))
+        assertEq(apiWal.pendingSaveMeta.expectedFilename, "api_edit_base_local.json", "API filename frozen")
+        apiWal.pendingSaveMeta.expectedFilename = "unrelated.json"
+        assertFalse(Storage.saveEditingLock(apiWal), "R4-I2 refuses unrelated API target")
+    end
     local okApiSave, errApiSave, apiRes = PackEditor.saveAndRelock(wm)
     assertTrue(okApiSave, "API fork saveAndRelock succeeded: " .. tostring(errApiSave))
     assertEq(apiRes.targetPackId, "api_edit_base_local", "Saved into _local fork")
@@ -2092,6 +2266,14 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     assertTrue(diffB2Wrong.contextMismatch == true, "B2 reports contextMismatch")
     assertFalse(PackEditor.saveAndRelock(wm), "B2 foreign save blocks saveAndRelock")
     assertFalse(PackEditor.discardAndRelock(wm), "B2 foreign save blocks discardAndRelock")
+    wm:render()
+    assertEq(wm._cmlEditBanner, nil, "foreign lock does not show the HUD")
+    assertFalse(PackEditor.isEditing(), "foreign lock not editing this map")
+    assertFalse(PackManager.isRegionEditing("edit_pack", "r1"), "foreign region badge hidden")
+    assertTrue(PackManager.isPackEditing("edit_pack"), "global file protection retained")
+    assertTrue(SelectionTool.start(wm), "other save may select/export")
+    SelectionTool.stop(wm)
+    assertFalse(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "cannot replace another save's lock")
     activeSaveName = "SaveA"
 
     -- B3 (importFromJson blocked while pack locked): External import cannot overwrite locked pack!
@@ -2540,6 +2722,33 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
         assertTrue(lockI2.pendingSaveMeta ~= nil and lockI2.pendingSaveMeta.expectedVersion == "1.0.2",
             "R3-I2 WAL recorded expectedVersion 1.0.2")
         assertFalse(PackEditor.discardAndRelock(wm), "R3-I2 discard blocked because pack already landed on disk")
+        -- R4-B1/I2: A hot cache is not proof that the file remained on disk.
+        do
+            local walRaw = memEditLock
+            local fname = lockI2.pendingSaveMeta.expectedFilename
+            local savedRaw = memFiles[fname]
+            local before = #mapSymbols
+            local function rejectMeta(field, badValue)
+                local broken = assert(Json.decode(walRaw))
+                broken.pendingSaveMeta[field] = badValue
+                memEditLock = assert(Json.encode(broken))
+                local _, _, status = Storage.loadEditingLock()
+                assertEq(status, "corrupted", "R4-I2 reject " .. field)
+                memEditLock = walRaw
+            end
+            rejectMeta("expectedJson", "not JSON")
+            rejectMeta("expectedJson", "{}")
+            rejectMeta("expectedVersion", "9.9.9")
+            rejectMeta("expectedFilename", "other.json")
+            rejectMeta("targetPackId", "other")
+            memFiles[fname] = nil
+            assertFalse(PackEditor.saveAndRelock(wm), "R4-B1 missing file blocks cached success")
+            memFiles[fname] = savedRaw .. "changed"
+            assertFalse(PackEditor.saveAndRelock(wm), "R4-B1 external change blocks cleanup")
+            assertEq(#mapSymbols, before, "R4-B1 all drafts preserved")
+            assertEq(memEditLock, walRaw, "R4-B1 WAL intact")
+            memFiles[fname] = savedRaw
+        end
         local okI2Resume, errI2Resume, resI2 = PackEditor.saveAndRelock(wm)
         assertTrue(okI2Resume, "R3-I2 retry save seamlessly resumed from SAVING without ErrBasePackStale: " .. tostring(errI2Resume))
         assertTrue(resI2 and resI2.resumedSave == true, "R3-I2 flagged resumedSave=true")
@@ -2567,12 +2776,466 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
 
         memEditLock = goodR3Lock
         assertTrue(PackEditor.discardAndRelock(wm), "R3-I3 restored & discarded cleanly")
+
+        -- R4-I1: successful Java invocation can still leave every symbol in place.
+        mapSymbols = {}
+        assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "R4-I1 unlock")
+        symAPI.removeSymbolByIndex = function() end
+        assertFalse(PackEditor.saveAndRelock(wm), "R4-I1 silent no-op cannot clear the lock")
+        symAPI.removeSymbolByIndex = origRmR3
+        local pending = PackManager.getEditingLockStrict()
+        assertEq(#pending.cleanupTargets, 2, "R4-I1 both undeleted records retained")
+        local landed = memFiles[pending.sourceId]
+        memFiles[pending.sourceId] = pending.rawSnapshot
+        assertFalse(PackEditor.saveAndRelock(wm), "R4-B1 check disk before retrying cleanup too")
+        memFiles[pending.sourceId] = landed
+        assertTrue(PackEditor.saveAndRelock(wm), "R4-I1 retry removes verified residuals")
+
+        -- R4-B2: deletion succeeds for one object, then writing the reduced list fails.
+        mapSymbols = {}
+        assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "R4-B2 unlock")
+        symAPI.removeSymbolByIndex = function(self, idx)
+            local item = mapSymbols[idx + 1]
+            if item:getTranslatedText() == "Old Clinic" then error("remove failed") end
+            return origRmR3(self, idx)
+        end
+        local saveLock = Storage.saveEditingLock
+        Storage.saveEditingLock = function(obj)
+            if obj and obj.phase == "SAVE_CLEANUP_PENDING" and #obj.cleanupTargets == 1 then
+                return false, "failed to persist shrink"
+            end
+            return saveLock(obj)
+        end
+        assertFalse(PackEditor.saveAndRelock(wm), "R4-B2 failed shrink reported")
+        Storage.saveEditingLock = saveLock
+        symAPI.removeSymbolByIndex = origRmR3
+        local interrupted = PackManager.getEditingLockStrict()
+        assertTrue(interrupted.cleanupInProgress, "R4-B2 durable deletion marker left behind")
+        assertEq(#interrupted.cleanupTargets, 2, "R4-B2 old target list still on disk")
+        local replacement = makeSym("text", 10680, 9850, { tran = "Gas Station", user = true,
+            r = 0.8, g = 0.1, b = 0.1, a = 1.0 })
+        table.insert(mapSymbols, replacement)
+        PackEditor.resetSessionRefs()
+        PackManager.reset()
+        PackManager.reload()
+        local before = #mapSymbols
+        assertFalse(PackEditor.saveAndRelock(wm), "R4-B2 cannot blindly resume interrupted cleanup")
+        assertEq(#mapSymbols, before, "R4-B2 zero deletions")
+        assertTrue(mapSymbols[before] == replacement, "R4-B2 replacement preserved")
+        assertTrue(memEditLock ~= nil, "R4-B2 interrupted lock retained")
+        local recovery = PackEditor.syncBanner(wm)
+        assertFalse(recovery:onKeepNotes(), "recovery must be confirmed")
+        assertTrue(recovery:onKeepNotes(), "explicit keep-notes recovery")
+        assertEq(memEditLock, nil, "recovery released the lock")
+        assertTrue(replacement:isUserDefined(), "recovery preserves private note")
+        mapSymbols = {}
+
+        -- Prohibit an ambiguous ownership baseline before writing or spawning.
+        local dup = makeSym("text", 10680, 9850, {tran="Gas Station", user=true})
+        mapSymbols = {dup}
+        local okDup, why = PackEditor.unlockRegion(wm, "r3_pack", "r1")
+        assertFalse(okDup, "same place and content block unlock even if colors differ")
+        assertEq(why, "UI_CML_Edit_ErrOverlap", "explain collision")
+        assertEq(memEditLock, nil, "collision does not write a lock")
+        assertTrue(#mapSymbols == 1 and mapSymbols[1] == dup, "collision leaves notes untouched")
+        mapSymbols = {}
+        assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "open for old-lock simulation")
+        local oldLock = assert(Json.decode(memEditLock))
+        oldLock.phase = "SAVE_CLEANUP_PENDING"
+        oldLock.pendingSaveMeta = nil
+        memEditLock = assert(Json.encode(oldLock))
+        PackEditor.resetSessionRefs()
+        PackManager.reset()
+        PackManager.reload()
+        local oldRaw = memFiles["r3_pack.json"]
+        assertFalse(PackEditor.saveAndRelock(wm), "legacy pending cleanup cannot erase notes")
+        local legacy = PackEditor.syncBanner(wm)
+        assertFalse(legacy:onKeepNotes(), "confirm legacy recovery")
+        assertTrue(legacy:onKeepNotes(), "release verified owner only")
+        assertEq(memFiles["r3_pack.json"], oldRaw, "no pack write during recovery")
+        local kept = 0
+        for _, v in ipairs(mapSymbols) do if v._user then kept = kept + 1 end end
+        assertEq(kept, 2, "legacy recovery keeps both drafts as notes")
+        mapSymbols = {}
+
+        -- Java persists the color as (byte)(channel * 255f).
+        assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "open color test")
+        local colorNote = symAPI:addTranslatedText("Gray", "text-note", 10689, 9850)
+        colorNote:setRGBA(0.129, 0.129, 0.129, 1)
+        symAPI.removeSymbolByIndex = function(self, index)
+            if mapSymbols[index+1] == colorNote then error("hold gray draft") end
+            origRmR3(self, index)
+        end
+        assertFalse(PackEditor.saveAndRelock(wm), "one color draft awaits cleanup")
+        symAPI.removeSymbolByIndex = origRmR3
+        colorNote:setRGBA(32/255, 32/255, 32/255, 1)
+        PackEditor.resetSessionRefs()
+        PackManager.reset()
+        PackManager.reload()
+        assertTrue(PackEditor.saveAndRelock(wm), "cleanup survives byte quantization")
+        for _, v in ipairs(mapSymbols) do assertFalse(v == colorNote, "no orphan color draft") end
+        for b = 0, 255 do
+            local channel = b / 255
+            local a = PackEditor.buildSnapshotKey({kind="text",text="x",r=channel})
+            local bKey = PackEditor.buildSnapshotKey({kind="text",text="x",r=math.min(1,channel + 0.0002)})
+            assertEq(a, bKey, "byte stability")
+        end
     end
 
     PackEditor.setSaveContextProvider(nil)
     PackEditor.resetSessionRefs()
 end)
 
+runTest("13. R4-B3 real ModStorage editing lock read limits", function()
+    local original = getModStorage
+    Storage.resetBackend()
+    local limit = Schema.LIMITS.MAX_FILE_CHARS
+    local payload = string.rep(" ", limit * 2) .. "{}"
+    getModStorage = function()
+        return {
+            exists = function() return true end,
+            reader = function()
+                local line = payload
+                return {
+                    readLine = function() local result = line; line = nil; return result end,
+                    close = function() end,
+                }
+            end,
+        }
+    end
+    local _, _, valid = Storage.loadEditingLock()
+    payload = string.rep(" ", limit * 4) .. "{}"
+    local _, _, oversized = Storage.loadEditingLock()
+    getModStorage = original
+    assertEq(valid, "missing", "R4-B3 >2 Mi lock gets through physical reader and JSON decoder")
+    assertEq(oversized, "io_error", "R4-B3 >4 Mi lock rejected by physical reader")
+end)
+
+runTest("14. B42 map open reads save context without raising on absent methods", function()
+    local oldWorld, oldError = getWorld, error
+    local raised = 0
+    local mode = { toString = function() return "Sandbox" end }
+    local world = {
+        getGameMode = function() return mode end,
+        getWorld = function() return "TestSave" end,
+    }
+    getWorld = function() return world end
+    -- B42 logs error() even when pcall catches it. Check the call, not just the result.
+    error = function(msg)
+        raised = raised + 1
+        return oldError(msg)
+    end
+    local context = PackEditor.getCurrentSaveContext()
+    local again = PackEditor.getCurrentSaveContext()
+    mode = "Sandbox"
+    local legacy = PackEditor.getCurrentSaveContext()
+    world.getGameMode = nil
+    local missing = PackEditor.getCurrentSaveContext()
+    getWorld, error = oldWorld, oldError
+    assertEq(raised, 0, "optional method probes must not call error()")
+    assertEq(context.saveName, "Sandbox:TestSave", "GameMode.toString supplies the stable ID")
+    assertTrue(PackEditor.saveContextsMatch(context, again), "repeat map open matches the lock")
+    assertTrue(PackEditor.saveContextsMatch(context, legacy), "legacy game mode string matches")
+    assertFalse(PackEditor.saveContextsMatch(context, missing), "unknown mode must not match a known mode")
+end)
+
+
+runTest("15. Author list, actual mod settings, preview and per-site native edits", function()
+    Engine.resetSession()
+    local wm = makeMockWorldMap()
+    ISWorldMap_instance = wm
+    local opts = require("CML_Options")
+    local oldLanguage = getTextOrNull
+    function getTextOrNull(key)
+        if key == "UI_CML_Author_cn_MapLabel_Atlanta" then return "Atlanta-CN" end
+        if key == "UI_CML_Author_en_MapLabel_Atlanta" then return "Atlanta" end
+        return oldLanguage(key)
+    end
+    mockActiveMods = { "Atlanta" }
+    local function river(x,y,player)
+        local sym = makeSym("text", x, y, { user=player, layerID="text-water-nofade",
+            untran="MapLabel_SaltRiver", scale=0.666, rot=13 })
+        sym.setPosition = function(s, nx, ny) s._x, s._y = nx, ny end
+        return sym
+    end
+    local first, other, note = river(12511,6734,false), river(12901,6907,false), river(12511,6734,true)
+    mapSymbols = { first, other, note }
+    assertTrue(Engine.sync(wm), "initial author map")
+    local queue = nil
+    DebugTool.setDraftStorageBackend({
+        read = function() return queue, nil end,
+        write = function(raw) queue = raw; return true end,
+    })
+    local win = DebugTool.openModLabelWorkbench(wm, 6388, 9346)
+    assertTrue(win ~= nil, "author form opens")
+    local draft = win:collectDraftTable()
+    assertEq(draft.textCn, "Atlanta-CN", "independent Chinese field")
+    assertEq(draft.textEn, "Atlanta", "independent English field")
+    assertEq(tonumber(draft.scale), 8.5, "not template default")
+    assertEq(tonumber(draft.x), 11556, "original Atlanta X")
+    assertEq(tonumber(draft.y), 12987, "original Atlanta Y")
+    assertEq(draft.workshopId, "3580819781", "existing workshop")
+    win:onNewLabel()
+    assertEq(tonumber(win:collectDraftTable().x), 6388, "new label uses click")
+    win.keyBox:setText("MapLabel_Atlanta")
+    win:onSaveDraft()
+    assertTrue(win.statusIsError and queue == nil, "new cannot silently overwrite a known key")
+    win:openList()
+    assertEq(#win.labelList.items, 1, "only active mod")
+    local oldRead = getTextOrNull
+    getTextOrNull = function(k)
+        if k == "UI_CML_Author_cn_MapLabel_Atlanta" then return "City\r\nCommunity" end
+        if k == "UI_CML_Author_en_MapLabel_Atlanta" then return "Atlanta <BR /> ChineseCommunity" end
+        return oldRead(k)
+    end
+    win:showList("mod")
+    assertEq(win.labelList.items[1].text,"City Community  /  Atlanta ChineseCommunity")
+    local listWidth = win.labelList.width
+    win.labelList.width = 150
+    win:showList("mod")
+    local short = win.labelList.items[1]
+    assertTrue(short.text:sub(-3)=="..." and short.item.detail:sub(-3)=="...", "two fitted lines")
+    assertTrue(short.tooltip:find("ChineseCommunity",1,true) ~= nil, "tooltip retains full label")
+    assertEq(short.item.textCn, "City\r\nCommunity", "list cannot mutate original translations")
+    win.labelList.width, getTextOrNull = listWidth, oldRead
+    win:showList("mod")
+    local jump = mapAPI.transitionTo
+    local jumpX = nil
+    mapAPI.transitionTo = function(_, x, y, z) jumpX = x end
+    win:jumpToSelected()
+    assertEq(jumpX, 11556, "jump uses label position")
+    mapAPI.transitionTo = jump
+    win:editSelected()
+    win.textEnBox:setText("ATL updated")
+    win.textCnBox:setText("ATL updated")
+    win:onSaveDraft()
+    assertFalse(win.statusIsError, "existing label update")
+    local live = 0
+    for _, sym in ipairs(mapSymbols) do
+        if sym:getTranslatedText() == "ATL updated" then live = live + 1 end
+    end
+    assertEq(live, 1, "draft overrides installed translation")
+    win:showList("extra")
+    assertTrue(#win.labelList.items >= 19, "vanilla extras")
+    win:showList("vanilla")
+    assertEq(#win.labelList.items, 2, "only two genuine river locations")
+    for i, item in ipairs(win.labelList.items) do
+        if item.item.id == "12511_6734" then win.labelList.selected = i end
+    end
+    win:editSelected()
+    win.textEnBox:setText("Edited river")
+    win.textCnBox:setText("Edited river")
+    win.xBox:setText("12518")
+    win.scaleBox:setText("2.5")
+    win:onSaveDraft()
+    assertFalse(win.statusIsError, "native save")
+    assertTrue(queue:find('"scope":"vanilla"', 1, true) ~= nil, "scope persisted")
+    assertEq(first:getTranslatedText(), "Edited river", "native text edited")
+    assertEq(first:getWorldX(), 12518, "native position edited")
+    assertEq(first:getScale(), 2.5, "native scale edited")
+    assertEq(first:getRotation(), 13, "native rotation untouched")
+    assertEq(other:getUntranslatedText(), "MapLabel_SaltRiver", "other same-name site untouched")
+    assertEq(note:getUntranslatedText(), "MapLabel_SaltRiver", "personal note untouched")
+    assertTrue(Engine.sync(wm), "repeat sync")
+    local oldGet = opts.get
+    opts.get = function(key)
+        if key == "enableVanillaRewrite" then return false end
+        return oldGet(key)
+    end
+    assertTrue(Engine.sync(wm), "disable native changes")
+    assertEq(first:getUntranslatedText(), "MapLabel_SaltRiver", "native text restored")
+    assertEq(first:getWorldX(), 12511, "position restored")
+    assertEq(first:getScale(), 0.666, "scale restored")
+    opts.get = oldGet
+    win:close()
+    DebugTool.resetDraftStorageBackend()
+    getTextOrNull = oldLanguage
+end)
+
+runTest("16. Region split/merge, history restore, conflict guards and data preservation", function()
+    installMemoryBackend()
+    memFiles, memStates = {},nil
+    PackManager.reset()
+    Engine.resetSession()
+    local function makePack(id)
+        return {schemaVersion=1,packId=id,name=id,version="1.0.0",
+            regions={{id="one",name={en="One",cn="CN1"},scope={type="vanilla"},
+                symbols={{id="first",kind="text",text="First",x=10180,y=10191}}},
+                {id="two",name="Two",scope={type="vanilla"},
+                symbols={{id="second",kind="text",text="Second",x=10754,y=9926}}}}}
+    end
+    local localPack = makePack("a_local")
+    local apiPack = makePack("b_api")
+    assertTrue(PackManager.importFromJson(assert(Json.encode(localPack))))
+    assertTrue(PackManager.registerPack(apiPack,"author"))
+    local winMap = makeMockWorldMap()
+    ISWorldMap_instance = winMap
+    winMap:createChildren()
+    local win = PackManagerUI.open(winMap)
+    win:setToolMode(true)
+    local function pick(packId,idx)
+        for _, ent in ipairs(win.packsCache) do
+            if ent.packId == packId then
+                win:onSelectPack(ent)
+                win:onClickRegionRow({packId=packId,region=ent.pack.regions[idx]})
+                return
+            end
+        end
+        error("pack not found "..packId)
+    end
+    pick("a_local",1)
+    pick("b_api",1)
+    win.outputId:setText("merged")
+    win:runTool("Compose")
+    assertTrue(win.previewModal ~= nil,tostring(win.statusMsg))
+    assertEq(win.previewModal.preview.renamed,1)
+    assertEq(win.previewModal.preview.pack.regions[2].id,"one_2")
+    assertTrue(PackManager.registerPack(apiPack,"author"))
+    win.previewModal:onConfirmImport()
+    assertEq(PackManager.getPack("merged"),nil,"stale API binding rejected")
+    win.previewModal:close()
+    win:setToolMode(false)
+    win:refreshData()
+    win:setToolMode(true)
+    pick("a_local",1)
+    pick("b_api",1)
+    win.outputId:setText("merged")
+    win:runTool("Compose")
+    win.previewModal:onConfirmImport()
+    assertEq(PackManager.getPack("merged").symbolCount,2)
+    assertFalse(PackManager.isPackEnabled("merged"))
+    assertEq(#PackManager.getPack("a_local").regions,2)
+    win:setToolMode(true)
+    pick("a_local",2)
+    win:runTool("Remove")
+    assertTrue(win.previewModal ~= nil,tostring(win.statusMsg))
+    assertEq(win.previewModal.preview.diff.removed,1)
+    win.previewModal:onConfirmImport()
+    assertEq(#PackManager.getPack("a_local").regions,1)
+    win:setToolMode(true)
+    pick("a_local",1)
+    win:runTool("Remove")
+    assertEq(win.previewModal,nil,"last region protected")
+    win.outputName:setText("Renamed")
+    win:runTool("Rename")
+    assertTrue(win.previewModal ~= nil,tostring(win.statusMsg))
+    win.previewModal:onConfirmImport()
+    assertEq(PackManagerUI.resolveLocalizedName(PackManager.getPack("a_local").regions[1].name),"Renamed")
+    win:setToolMode(true)
+    win:runTool(2)
+    assertTrue(win.previewModal ~= nil,tostring(win.statusMsg))
+    assertEq(win.previewModal.preview.diff.added,1)
+    win.previewModal:onConfirmImport()
+    assertEq(#PackManager.getPack("a_local").regions,2)
+    assertEq(PackManager.getPack("a_local").version,"1.0.0")
+    assertEq(assert(Json.decode(Storage.readHistory("a_local.json",1))).version,"1.0.2")
+    win:close()
+    local unchanged = memFiles["a_local.json"]
+    Storage.setBackend({
+        readPack=function(f) return memFiles[f] end,
+        packExists=function(f) return memFiles[f] ~= nil end,
+        readHistory=function() return nil end,
+        writeHistory=function() return false,"disk full" end,
+        writePack=function(f,txt) memFiles[f]=txt;return true end,
+    })
+    assertFalse(Storage.writePack("a_local.json","{}",{allowOverwrite=true}))
+    assertEq(memFiles["a_local.json"],unchanged)
+end)
+
+runTest("17. Spatial pack display and export resolution do not mutate source data",function()
+    installMemoryBackend()
+    memFiles, memStates = {}, nil
+    PackManager.reset()
+    Engine.resetSession()
+    local mi = require("CML_MapIndex")
+    local opts = require("CML_Options")
+    local old = opts.controls.hideCovered
+    local originalMods = mockActiveMods
+    mockActiveMods = {"Atlanta","RaccoonCityB42"}
+    getLotDirectories = function() return {"Atlanta","Atlanta Expert Spawn Point","RaccoonCity",
+        "Brandenburg, KY","Echo Creek, KY","Ekron, KY","Fallas Lake, KY","Irvington, KY",
+        "March Ridge, KY","Riverside, KY","Rosewood, KY","Valley Station, KY","West Point, KY","Muldraugh, KY"} end
+    getMapFoldersForMod = function(id)
+        if id == "Atlanta" then return {"Atlanta","Atlanta Expert Spawn Point"} end
+        return {"RaccoonCity"}
+    end
+    listFilesInModDirectory = function(id,path)
+        if id == "Atlanta" then
+            if path == "media/maps/Atlanta" then return {"41_48.lotheader","42_49.lotheader"} end
+            return {"map.info","spawnpoints.lua","thumb.png"}
+        end
+        local files = {"map.info","spawnpoints.lua"}
+        for x=38,40 do for y=38,41 do files[#files+1]=x.."_"..y..".lotheader" end end
+        return files
+    end
+    opts.controls.hideCovered=nil
+    assertEq(opts.get("hideCovered"),true,"coverage default without ModOptions")
+    mi.invalidate(true)
+    assertTrue(mi.hidden(10390.01,10087.17,nil),"covered vanilla station")
+    assertTrue(mi.hidden(10181.45,10345.08,nil),"covered vanilla clay")
+    assertTrue(mi.hidden(10495.99,10092.79,nil),"anchor in last covered lot")
+    assertFalse(mi.hidden(10496,10092.79,nil),"no lot 41 even inside the priority grid")
+    assertFalse(mi.hidden(10500,10092.79,nil),"east edge belongs to next cell")
+    assertFalse(mi.hidden(10501.13,10092.79,nil),"outside anchor remains visible even if text straddles edge")
+    assertFalse(mi.hidden(10491.81,10112.52,{"RaccoonCityB42"}),"keep upper map label")
+    local data = {schemaVersion=1,packId="check_map",name="Map",regions={
+        {id="one",name="Area",scope={type="vanilla"},symbols={
+            {id="in",kind="text",text="Old",x=10180,y=10191},
+            {id="out",kind="text",text="Keep",x=10754,y=9926}}}}}
+    assertTrue(PackManager.registerPack(data,"test"))
+    assertTrue(PackManager.setPackAndRegionEnabled("check_map",true,"one",true))
+    assertEq(#PackManager.collectActiveSymbols(),1)
+    assertEq(PackManager.getPack("check_map").symbolCount,2)
+    assertEq(PackExporter.suggestScopeFromCenter(10180,10191).scopeType,"mod")
+    assertEq(PackExporter.suggestScopeFromCenter(10754,9926).scopeType,"vanilla","outside footprint despite nearby anchor")
+    opts.controls.hideCovered={value=false}
+    assertEq(#PackManager.collectActiveSymbols(),2)
+    mockActiveMods = originalMods
+    opts.controls.hideCovered=old
+    getLotDirectories,getMapFoldersForMod,listFilesInModDirectory=nil,nil,nil
+    mi.invalidate(true)
+end)
+
+runTest("18. B42-style storage rotates independently and refuses unverified history writes", function()
+    local original = getModStorage
+    Storage.resetBackend()
+    local files = {["packs/demo.json"]="v0"}
+    local failWrite, drift = false,false
+    getModStorage = function()
+        return {
+            exists = function(_,name) return files[name] ~= nil end,
+            reader = function(_,name)
+                local raw = files[name]
+                if not raw then return nil end
+                return {readLine=function() local v=raw;raw=nil;return v end, close=function() end}
+            end,
+            writer = function(_,name)
+                return {write=function(_,raw)
+                    if name:find("history/",1,true) then
+                        if failWrite then return end
+                        if drift then files["packs/demo.json"]="external" end
+                    end
+                    files[name]=raw
+                end,close=function() end}
+            end,
+        }
+    end
+    for i=1,4 do
+        local ok, err = Storage.writePack("demo.json","v"..i,{allowOverwrite=true,expectedOriginalRaw="v"..(i-1)})
+        assertTrue(ok,tostring(err))
+    end
+    assertEq(Storage.readHistory("demo.json",1),"v3")
+    assertEq(Storage.readHistory("demo.json",3),"v1")
+    assertEq(Storage.readHistory("../demo.json",1),nil)
+    failWrite=true
+    assertFalse(Storage.writePack("demo.json","test",{allowOverwrite=true}))
+    assertEq(files["packs/demo.json"],"v4")
+    failWrite,drift=false,true
+    assertFalse(Storage.writePack("demo.json","test",{allowOverwrite=true}))
+    assertEq(files["packs/demo.json"],"external")
+    getModStorage=original
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.5b RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.6 RUNTIME TESTS PASSED!")

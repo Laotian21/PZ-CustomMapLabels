@@ -72,6 +72,26 @@ class SyncModDraftsTests(unittest.TestCase):
             )
             self.assertIsNone(stats2)
 
+    def test_first_sibling_does_not_claim_second_map_in_same_workshop_item(self):
+        sibling = dict(id="independent", workshopId="1111111111", modIds=["OtherMap"],
+                       label=dict(key="MapLabel_Other", x=99, y=88, type="Town",
+                                  scale=2, text={"en": "Other", "cn": "Other"}))
+        merged, stats = sync_mod_drafts.merge_drafts_into_mods(self.base_mods, [sibling, sibling])
+        self.assertEqual(stats["mods_added"], 1)
+        self.assertEqual(merged[0], self.base_mods[0])
+        self.assertEqual(merged[1]["modIds"], ["OtherMap"])
+        self.assertEqual(len(merged[1]["labels"]), 1)
+        with self.assertRaises(ValueError):
+            sync_mod_drafts.merge_drafts_into_mods(merged, [dict(sibling, id="existing_town")])
+
+    def test_verified_workshop_mappings(self):
+        records = json.loads((REPO_ROOT / "data/mods.json").read_text(encoding="utf-8"))
+        by_mod = {mid: entry["workshopId"] for entry in records for mid in entry["modIds"]}
+        self.assertEqual(by_mod["Kentucky Center Manor_Renovation"], "3494693499")
+        self.assertEqual(by_mod["BananaBeachHouse"], "3528889511")
+        self.assertEqual(by_mod["Atlanta"], by_mod["Atlanta - Safe Zone-Chinese Survivors\u2019 Community"])
+        self.assertEqual(by_mod["Uncleredsbunkerb42"], by_mod["UncleRedsBunkerRedux"])
+
     def test_update_existing_mod_label_and_append_alias(self):
         drafts = [
             {
@@ -336,6 +356,85 @@ class SyncModDraftsTests(unittest.TestCase):
             self.assertFalse((drafts_dir / "draft_1001_2.ready").exists())
             updated = json.loads(mods_file.read_text(encoding="utf-8"))
             self.assertEqual({m["id"] for m in updated}, {"existing_town", "ind_1", "ind_2"})
+
+    def test_native_and_extra_drafts_are_isolated_and_roll_back(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mods, src = root / "mods.json", root / "drafts.json"
+            native, extra = root / "vanilla_sites.json", root / "vanilla_extra.json"
+            mods.write_text("[]", encoding="utf8")
+            for dest in (native, extra):
+                dest.write_bytes((REPO_ROOT / "data" / dest.name).read_bytes())
+            baseline = native.read_bytes(), extra.read_bytes()
+            group = json.loads(extra.read_text(encoding="utf8"))[0]
+            label = dict(group["labels"][0], scale=0.75)
+            records = [
+                dict(scope="extra", id=group["id"], modIds=[], label=label),
+                dict(scope="vanilla", id="10754_9926", modIds=[],
+                     label=dict(label, key="MapLabel_CML_Vanilla_10754_9926", scale=7)),
+            ]
+            src.write_text(json.dumps(records), encoding="utf8")
+            with patch.object(sync_mod_drafts, "run_repo_tool", side_effect=RuntimeError("validation")):
+                with self.assertRaises(RuntimeError):
+                    sync_mod_drafts.sync_once([src], mods, root / "archive")
+            self.assertEqual((native.read_bytes(), extra.read_bytes()), baseline)
+            sync_mod_drafts.sync_once([src], mods, root / "archive", run_build=False)
+            self.assertEqual(mods.read_text(), "[]")
+            self.assertEqual(json.loads(native.read_text(encoding="utf8"))["overrides"]["10754_9926"]["scale"], 7)
+            self.assertEqual(json.loads(extra.read_text(encoding="utf8"))[0]["labels"][0]["scale"], 0.75)
+            records[1]["label"]["key"] = "MapLabel_Wrong"
+            src.write_text(json.dumps(records), encoding="utf8")
+            with self.assertRaises(ValueError):
+                sync_mod_drafts.sync_once([src], mods, root / "archive", run_build=False)
+
+    def test_archive_retry_does_not_reapply_merged_draft(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            drafts, mods, archive = root / "drafts", root / "mods.json", root / "archive"
+            drafts.mkdir()
+            mods.write_text("[]", encoding="utf-8")
+            record = dict(self.base_mods[0])
+            record["label"] = record.pop("labels")[0]
+            self._write_ready_draft(drafts, "draft_4000_1", [record])
+            original_write = sync_mod_drafts._atomic_write_text
+
+            def fail_archive(path, text):
+                if path.parent == archive:
+                    raise OSError("disk full")
+                original_write(path, text)
+
+            with patch.object(sync_mod_drafts, "_atomic_write_text", side_effect=fail_archive):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    sync_mod_drafts.sync_once([drafts], mods, archive, run_build=False)
+            self.assertEqual(len(list((drafts / ".claiming").glob("*.merged"))), 1)
+            merged = json.loads(mods.read_text(encoding="utf-8"))
+            self.assertEqual(len(merged), 1)
+            merged[0]["labels"][0]["x"] = 9999
+            mods.write_text(json.dumps(merged), encoding="utf-8")
+            with patch.object(sync_mod_drafts, "run_repo_tool") as build:
+                self.assertIsNone(sync_mod_drafts.sync_once([drafts], mods, archive))
+                build.assert_not_called()
+            self.assertEqual(json.loads(mods.read_text(encoding="utf-8")), merged)
+            self.assertEqual(list((drafts / ".claiming").glob("*")), [])
+            self.assertEqual(len(list(archive.glob("*_draft_4000_1.json"))), 1)
+
+    def test_recover_abandoned_claim_before_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            drafts, mods = root / "drafts", root / "mods.json"
+            drafts.mkdir()
+            mods.write_text("[]", encoding="utf-8")
+            record = dict(self.base_mods[0])
+            record["label"] = record.pop("labels")[0]
+            path, _ = self._write_ready_draft(drafts, "draft_4001_1", [record])
+            self.assertIsNotNone(sync_mod_drafts._claim_independent_draft(path))
+            stats = sync_mod_drafts.sync_once([drafts], mods, root / "archive", run_build=False)
+            self.assertEqual(stats["mods_added"], 1)
+            self.assertEqual(list((drafts / ".claiming").glob("*")), [])
 
     def test_r3_i4_ignores_unready_draft_and_restores_claimed_on_build_failure(self):
         with tempfile.TemporaryDirectory() as tmp:

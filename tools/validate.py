@@ -125,6 +125,7 @@ def validate_all() -> tuple[list[str], dict[str, Any]]:
         ("templates.json", "templates"),
         ("mods.json", "mods"),
         ("vanilla_extra.json", "vanilla_extra"),
+        ("vanilla_sites.json", "vanilla_sites"),
         ("vanilla_rewrites.json", "vanilla_rewrites"),
         ("ui_strings.json", "ui_strings"),
         ("ui_strings_packs.json", "ui_strings_packs"),
@@ -297,6 +298,29 @@ def validate_all() -> tuple[list[str], dict[str, Any]]:
                     errors.append(f"{ctx} ({key}): conflicting translation with {prev[2]}")
                 else:
                     key_translations[key] = (en, cn, ctx)
+
+    # Native annotations can repeat the same source key at different coordinates.
+    native = data["vanilla_sites"]
+    if not isinstance(native, dict) or any(not isinstance(native.get(k), dict) for k in ("sites", "names", "overrides")):
+        errors.append("vanilla_sites.json: expected sites, names and overrides objects")
+    else:
+        for key, pair in native["names"].items():
+            if not KEY_PATTERN.fullmatch(key) or not isinstance(pair, dict) or not all(
+                isinstance(pair.get(lang), str) and pair[lang].strip() for lang in ("cn", "en")
+            ):
+                errors.append(f"Invalid native translation {key!r}")
+        for sid, site in native["sites"].items():
+            if not re.fullmatch(r"[0-9]+_[0-9]+", sid) or not isinstance(site, dict) or not (
+                isinstance(site.get("sourceKey"), str)
+                and (site["sourceKey"] in native["names"] or site["sourceKey"] in key_translations)
+                and re.fullmatch(r"text-[a-z-]+", str(site.get("layerID", "")))
+            ):
+                errors.append(f"Invalid native site {sid!r}")
+        for sid, label in native["overrides"].items():
+            if sid not in native["sites"] or not isinstance(label, dict) or label.get("key") != f"MapLabel_CML_Vanilla_{sid}":
+                errors.append(f"Invalid native override {sid!r}")
+                continue
+            validate_label(label, f"vanilla_sites.json[{sid}]", templates, key_translations, errors)
 
     # Validate ui_strings.json (core) and ui_strings_packs.json (expansion)
     seen_ui_keys: dict[str, str] = {}

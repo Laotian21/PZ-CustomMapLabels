@@ -37,6 +37,14 @@ function Registry.trimLeadingSlash(modId)
     return (modId:gsub("^\\+", ""))
 end
 
+-- Compact captions only. Preserve line breaks in stored map labels.
+function Registry.singleLine(text)
+    local s = tostring(text or "")
+    s = s:gsub("<%s*[Bb][Rr]%s*/?%s*>", " "):gsub("<[Ll][Ii][Nn][Ee]>", " ")
+    s = s:gsub("\\[rn]", " "):gsub("%s+", " ")
+    return (s:gsub("^ ", ""):gsub(" $", ""))
+end
+
 function Registry.normalizeSourceText(text)
     if type(text) ~= "string" then
         return ""

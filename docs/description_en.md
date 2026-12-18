@@ -60,7 +60,7 @@ Special thanks to 无聊的栀子 for contributing extensive map coordinates.
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3728357493]Haven Fall - 归来之地，终陨成墟[/url]
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3495993590]Hazelnut Manor[/url]
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3545473388]Iris Eyot[/url]
-- [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3528889511]Kentucky Center Manor[/url]
+- [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3494693499]Kentucky Center Manor[/url]
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3498269494]Kingsmouth[/url]
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3498573050]Kingsmouth North[/url]
 - [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3649120915]Lab Road[/url]

@@ -11,6 +11,7 @@ CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
 
 local Storage = {}
+local MAX_EDITING_LOCK_CHARS = Schema.LIMITS.MAX_FILE_CHARS * 4
 
 Storage.MOD_STORAGE_PACKS_DIR = "packs"
 Storage.MOD_STORAGE_STATES_FILE = "pack_states.json"
@@ -165,7 +166,7 @@ local function readAllFromReader(reader, maxChars)
             if line == nil then
                 break
             end
-            totalLen = totalLen + #line + 1
+            totalLen = totalLen + #line + (lineCount > 0 and 1 or 0)
             if totalLen > limit then
                 truncated = true
                 break
@@ -476,6 +477,73 @@ local function stripLeadingBom(text)
     return text
 end
 
+-- Three previous revisions per local filename, outside the active packs
+-- directory. A failed backup must never be followed by an overwrite.
+local function historyIO(path, value)
+    if customBackend then
+        local fn = customBackend.readHistory
+        if value then fn = customBackend.writeHistory end
+        if fn then return fn(path, value) end
+        if customBackend.writeHistory or customBackend.readHistory then return nil, "incomplete history backend" end
+        -- Test/in-memory backends have the same lifetime as their pack data.
+        customBackend.history = customBackend.history or {}
+        if value then customBackend.history[path] = value; return true end
+        return customBackend.history[path]
+    end
+    local ms = resolveModStorage()
+    if ms then
+        if value then return writeAllToWriter(ms:writer(path), value) end
+        if not ms:exists(path) then return nil end
+        return readAllFromReader(ms:reader(path))
+    end
+    local legacy = "CustomMapLabels_Packs/" .. path
+    if value then return writeAllToWriter(getFileWriter(legacy, true, false),value) end
+    if cacheFileExists and not cacheFileExists(legacy) then return nil end
+    local reader = getFileReader(legacy,false)
+    if not reader and not cacheFileExists then return nil, "cannot verify history" end
+    return readAllFromReader(reader)
+end
+
+local function history(filename, slot, value)
+    if not Storage.isSafePackFilename(filename) or (slot ~= 1 and slot ~= 2 and slot ~= 3) then
+        return nil, "invalid history path"
+    end
+    local path = "history/" .. slot .. "_" .. filename
+    local ok, res, err = pcall(historyIO, path, value)
+    if not ok then return nil, tostring(res) end
+    if err then return nil, err end
+    if value then
+        if not res then return nil, "backup write failed" end
+        local check, checkErr = history(filename, slot)
+        if check ~= value then return nil, checkErr or "backup verification failed" end
+        return true
+    end
+    if res ~= nil then
+        if type(res) ~= "string" or #res > Schema.LIMITS.MAX_FILE_CHARS then return nil, "bad backup" end
+        return Storage.normalizeNewlines(res)
+    end
+end
+
+function Storage.readHistory(filename, slot)
+    return history(filename, slot)
+end
+
+local function archiveBeforeWrite(filename, previous)
+    local toWrite = {previous}
+    for slot = 1, 2 do
+        local old, err = history(filename,slot)
+        if err then return false, err end
+        if not old then break end
+        if slot == 1 and old == previous then return true end
+        toWrite[#toWrite+1] = old
+    end
+    for slot = #toWrite, 1, -1 do
+        local ok, err = history(filename,slot,toWrite[slot])
+        if not ok then return false, err end
+    end
+    return true
+end
+
 function Storage.writePack(filename, content, opts)
     opts = opts or {}
     if not Storage.isSafePackFilename(filename) then
@@ -522,6 +590,14 @@ function Storage.writePack(filename, content, opts)
             end
         end
         backup = Storage.normalizeNewlines(prevText)
+        if backup ~= normalized then
+            local saved, why = archiveBeforeWrite(filename, backup)
+            if not saved then return false, "history: " .. tostring(why) end
+            local live, liveErr = Storage.readPack(filename)
+            if liveErr or not live or Storage.normalizeNewlines(live) ~= backup then
+                return false, "source changed during backup"
+            end
+        end
     end
 
     local wOk, wErr = writePackRawOnly(filename, normalized)
@@ -795,7 +871,7 @@ end
 -- =========================================================================
 
 local function readEditingLockRaw()
-    local maxChars = Schema.LIMITS.MAX_FILE_CHARS * 2
+    local maxChars = MAX_EDITING_LOCK_CHARS
     if customBackend then
         if type(customBackend.readEditingLock) == "function" then
             local ok, content, err = pcall(customBackend.readEditingLock)
@@ -971,14 +1047,14 @@ local function validateEditingSymbolElement(s, label)
     return true, nil
 end
 
-local function validatePendingSaveMeta(meta, expectedTargetPackId)
+local function validatePendingSaveMeta(meta, lock)
     if type(meta) ~= "table" or meta == Json.null or Json.getContainerType(meta) == "array" then
         return false, "editing_lock pendingSaveMeta must be an object"
     end
     if type(meta.targetPackId) ~= "string" or meta.targetPackId == "" then
         return false, "editing_lock pendingSaveMeta missing valid targetPackId"
     end
-    if expectedTargetPackId and meta.targetPackId ~= expectedTargetPackId then
+    if meta.targetPackId ~= lock.targetPackId then
         return false, "editing_lock pendingSaveMeta targetPackId mismatch"
     end
     if type(meta.expectedVersion) ~= "string" or meta.expectedVersion == "" then
@@ -987,8 +1063,31 @@ local function validatePendingSaveMeta(meta, expectedTargetPackId)
     if type(meta.expectedJson) ~= "string" or meta.expectedJson == "" then
         return false, "editing_lock pendingSaveMeta missing valid expectedJson"
     end
-    if meta.expectedFilename ~= nil and type(meta.expectedFilename) ~= "string" then
+    -- Older API forks had no reserved filename. Permit reading the lock for
+    -- explicit keep-notes recovery only. Never guess a file to overwrite.
+    local legacyFork = lock.source == "api" and meta.expectedFilename == ""
+    if type(meta.expectedFilename) ~= "string" or (not legacyFork and not Storage.isSafePackFilename(meta.expectedFilename))
+        or (lock.source == "file" and (lock.sourceId ~= meta.expectedFilename or lock.packId ~= meta.targetPackId)) then
         return false, "editing_lock pendingSaveMeta invalid expectedFilename"
+    end
+    if lock.source == "api" then
+        local stem = Storage.sanitizePackFilename(lock.targetPackId)
+        local suffix = meta.expectedFilename:match("_(%d+)[.]json$")
+        local n = suffix and tonumber(suffix)
+        local alternate = n and n >= 2 and n <= 99
+            and Storage.sanitizePackFilename(lock.targetPackId, "_" .. tostring(n))
+        if lock.targetPackId ~= lock.packId .. "_local"
+            or (not legacyFork and meta.expectedFilename ~= stem and meta.expectedFilename ~= alternate) then
+            return false, "editing_lock pendingSaveMeta invalid local fork"
+        end
+    end
+    local raw = Json.decode(meta.expectedJson, {
+        maxDepth = Schema.LIMITS.MAX_JSON_DEPTH, maxLength = Schema.LIMITS.MAX_FILE_CHARS,
+    })
+    local pack = raw and Schema.validatePack(raw)
+    if not pack or pack.packId ~= meta.targetPackId or pack.version ~= meta.expectedVersion
+        or raw.version ~= meta.expectedVersion or not pack.regionsById[lock.regionId] then
+        return false, "editing_lock pendingSaveMeta invalid pack, ID or version"
     end
     return true, nil
 end
@@ -1097,6 +1196,10 @@ local function validateEditingLockShape(decoded)
     if not okOut then
         return nil, outErr
     end
+    if decoded.cleanupInProgress ~= nil and (type(decoded.cleanupInProgress) ~= "boolean"
+        or (decoded.cleanupInProgress and not CLEANUP_PENDING_PHASES[decoded.phase])) then
+        return nil, "editing_lock invalid cleanup progress"
+    end
     if CLEANUP_PENDING_PHASES[decoded.phase] or decoded.phase == "SAVING" then
         local okTargets, targetsErr = validateStringArray(decoded.cleanupTargets, "cleanupTargets")
         if not okTargets then
@@ -1108,13 +1211,11 @@ local function validateEditingLockShape(decoded)
             return nil, targetsErr
         end
     end
-    if decoded.phase == "SAVING" then
-        local okMeta, metaErr = validatePendingSaveMeta(decoded.pendingSaveMeta, decoded.targetPackId)
-        if not okMeta then
-            return nil, metaErr
+    if decoded.phase == "SAVING" or decoded.pendingSaveMeta ~= nil then
+        if decoded.phase ~= "SAVING" and decoded.phase ~= "SAVE_CLEANUP_PENDING" then
+            return nil, "editing_lock unexpected pendingSaveMeta"
         end
-    elseif decoded.pendingSaveMeta ~= nil then
-        local okMeta, metaErr = validatePendingSaveMeta(decoded.pendingSaveMeta, decoded.targetPackId)
+        local okMeta, metaErr = validatePendingSaveMeta(decoded.pendingSaveMeta, decoded)
         if not okMeta then
             return nil, metaErr
         end
@@ -1134,7 +1235,7 @@ function Storage.loadEditingLock()
     end
     local decoded, decErr = Json.decode(raw, {
         maxDepth = 20,
-        maxLength = Schema.LIMITS.MAX_FILE_CHARS * 4,
+        maxLength = MAX_EDITING_LOCK_CHARS,
     })
     if not decoded then
         return nil, "corrupted editing_lock.json: " .. tostring(decErr), "corrupted"
@@ -1298,6 +1399,7 @@ local function serializeEditingLockDto(lockObj)
         preExistingFps = preFpsDto,
         outsidePersonalFps = outsideFpsDto,
         cleanupTargets = cleanupTargetsArr,
+        cleanupInProgress = lockObj.cleanupInProgress == true,
     })
     if type(lockObj.pendingSaveMeta) == "table" then
         dto.pendingSaveMeta = Json.object({
@@ -1327,7 +1429,7 @@ function Storage.saveEditingLock(lockObj)
         if not enc then
             return false, "failed to encode editingLock: " .. tostring(encErr)
         end
-        if #enc > Schema.LIMITS.MAX_FILE_CHARS * 4 then
+        if #enc > MAX_EDITING_LOCK_CHARS then
             return false, "editingLock exceeds max size limit"
         end
         encoded = Storage.normalizeNewlines(enc)

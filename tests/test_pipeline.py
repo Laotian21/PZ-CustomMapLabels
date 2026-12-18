@@ -15,6 +15,7 @@ TOOLS_DIR = REPO_ROOT / "tools"
 sys.path.insert(0, str(TOOLS_DIR))
 
 import validate  # noqa: E402
+import build  # noqa: E402
 
 
 class PipelineTests(unittest.TestCase):
@@ -23,6 +24,15 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(errors, [], f"Unexpected validation errors: {errors}")
         self.assertGreaterEqual(len(data["mods"]), 98)
         self.assertEqual(len(data["vanilla_rewrites"]), 42)
+
+    def test_ascii_lua_preserves_unicode_map_ids(self) -> None:
+        encoded = build.lua_str("Survivors\u2019 \U0001f3e0")
+        self.assertTrue(encoded.isascii())
+        self.assertIn("string.char(8217)", encoded)
+        self.assertIn("string.char(226, 128, 153)", encoded)
+        self.assertIn("string.char(55356, 57312)", encoded)
+        for path in (REPO_ROOT / "src").rglob("*.lua"):
+            self.assertTrue(path.read_bytes().isascii(), str(path))
 
     def test_build_check_has_no_drift(self) -> None:
         proc = subprocess.run(
@@ -108,6 +118,7 @@ class PipelineTests(unittest.TestCase):
             "CML_PackManager",
             "CML_PackManagerUI",
             "CML_PackExporter",
+            "CML_PackTools",
             "CML_SelectionTool",
             "CML_Packs_Options",
             "CML_Packs_Bootstrap",

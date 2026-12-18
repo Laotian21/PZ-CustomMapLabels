@@ -188,6 +188,8 @@ local function buildLockSummary(lockObj)
     return {
         sessionId = lockObj.sessionId,
         phase = lockObj.phase,
+        needsRecovery = (lockObj.phase == "SAVE_CLEANUP_PENDING" and not lockObj.pendingSaveMeta)
+            or (lockObj.phase == "SAVING" and lockObj.pendingSaveMeta and lockObj.pendingSaveMeta.expectedFilename == ""),
         packId = lockObj.packId,
         targetPackId = lockObj.targetPackId or lockObj.packId,
         regionId = lockObj.regionId,
@@ -289,11 +291,18 @@ function PackManager.getEditingLockStatus(forceDiskReload)
     return editingLockLoadStatus
 end
 
+-- Keep file ownership global, but only show tools and badges in the owning save.
+function PackManager.getCurrentEditingLockSummary()
+    local summary = PackManager.getEditingLockSummary()
+    if summary and isEditingLockForCurrentSave(summary) then return summary end
+    return nil
+end
+
 function PackManager.isRegionEditing(packId, regionId)
     ensureEditingLockLoaded(false)
     return editingLock ~= nil
         and editingLock.packId == packId
-        and editingLock.regionId == regionId
+        and editingLock.regionId == regionId and isEditingLockForCurrentSave(editingLock)
 end
 
 function PackManager.isPackEditing(packId)
@@ -417,6 +426,8 @@ function PackManager.clearDiagnostics()
     runtimeDiagnostics = {}
 end
 
+local apiGeneration = 0
+
 function PackManager.registerPack(rawPack, sourceTag)
     ensureStatesLoaded()
     local src = (type(sourceTag) == "string" and sourceTag ~= "") and sourceTag or "api"
@@ -454,7 +465,9 @@ function PackManager.registerPack(rawPack, sourceTag)
         return false, msg
     end
 
+    apiGeneration = apiGeneration + 1
     apiEntriesById[pid] = {
+        generation = apiGeneration,
         pack = normalized,
         source = "api",
         sourceId = src,
@@ -759,6 +772,14 @@ function PackManager.reload()
     return not hadError, hadError and "one or more pack files failed validation or conflicted" or nil
 end
 
+-- Preview counts must not deep-copy every installed pack.
+function PackManager.countOtherRegionSymbols(packId, regionId)
+    local entry = mergedById[packId]
+    if not entry then return 0 end
+    local region = entry.pack.regionsById[regionId]
+    return entry.pack.symbolCount - (region and region.symbolCount or 0)
+end
+
 function PackManager.getPacks()
     ensureStatesLoaded()
     local list = {}
@@ -772,11 +793,25 @@ function PackManager.getPacks()
                 sourceId = entry.sourceId,
                 enabled = PackManager.isPackEnabled(pid),
                 pack = deepCopy(entry.pack),
+                generation = entry.generation,
                 rawText = entry.rawText,
             }
         end
     end
     return list
+end
+
+-- A source snapshot is read-only. Check both the active registration and
+-- the actual file before writing, including on the second confirmation.
+function PackManager.sourceIsCurrent(snapshot)
+    local entry = snapshot and mergedById[snapshot.packId]
+    if not entry or entry.source ~= snapshot.source or entry.sourceId ~= snapshot.sourceId then return false end
+    if entry.source == "api" then
+        return entry.generation ~= nil and entry.generation == snapshot.generation
+    end
+    if not snapshot.rawSnapshot or entry.rawText ~= snapshot.rawSnapshot then return false end
+    local ok, raw = pcall(Storage.readPack, entry.sourceId)
+    return ok and type(raw) == "string" and Storage.normalizeNewlines(raw) == snapshot.rawSnapshot
 end
 
 function PackManager.getPack(packId)
@@ -989,13 +1024,16 @@ function PackManager._collectActiveSymbolsInternal(activatedInput)
                         and editingLock.regionId == region.id
                         and isEditingLockForCurrentSave(editingLock))
                     if (not isEditingThis) and PackManager.isRegionEnabled(pid, region.id) and isScopeActive(region.scope, index) then
+                        local ids = region.scope.type == "mod" and region.scope.modIds or nil
                         for _, sym in ipairs(region.symbols) do
-                            active[#active + 1] = {
-                                packId = pid,
-                                regionId = region.id,
-                                uid = sym.uid,
-                                symbol = sym,
-                            }
+                            if not CML.MapIndex or not CML.MapIndex.hidden(sym.x, sym.y, ids) then
+                                active[#active + 1] = {
+                                    packId = pid,
+                                    regionId = region.id,
+                                    uid = sym.uid,
+                                    symbol = sym,
+                                }
+                            end
                         end
                     end
                 end
@@ -1226,6 +1264,7 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
         conflictType = conflictType,
         existingFilename = existingFilename,
         existingRawText = existingRawText,
+        previousPack = (conflictType == "overwrite_file") and deepCopy(existing.pack) or nil,
         overBudget = overBudget,
         overSymbolBudget = overSymbolBudget,
         overFileBudget = overFileBudget,
@@ -1238,7 +1277,7 @@ end
 
 -- Allocate an unused filename checking ALL files on disk (including corrupted/quarantined)
 -- with case-insensitive matching for Windows + ModStorage:exists() verification (B1).
-local function chooseImportFilename(packId)
+function PackManager.chooseImportFilename(packId)
     local diskFiles, listErr = Storage.listPacks()
     if not diskFiles then
         return nil, "cannot enumerate packs directory before import: " .. tostring(listErr)
@@ -1277,6 +1316,17 @@ local function chooseImportFilename(packId)
         end
     end
     return nil, "could not allocate unused filename for packId '" .. tostring(packId) .. "'"
+end
+
+-- Recovery must observe the exact file AND a fresh successful activation.
+-- A failed scan may retain an older mergedById entry, even after reload().
+function PackManager.verifySavedFile(packId, filename, expected)
+    local before = lastSuccessfulScanSeq
+    PackManager.reload()
+    local entry = mergedById[packId]
+    return lastSuccessfulScanSeq > before and entry ~= nil and entry.source == "file"
+        and entry.sourceId == filename and entry.loadedScanSeq == lastSuccessfulScanSeq
+        and entry.rawText == expected
 end
 
 local function clearStateBindingIfPresent(packId)
@@ -1348,6 +1398,9 @@ function PackManager.importFromJson(rawJsonText, opts)
     local isOverwrite = (preview.conflictType == "overwrite_file")
     local targetFilename = preview.existingFilename
 
+    if opts.expectedNewFilename and isOverwrite then
+        return false, "reserved edit filename already exists", preview
+    end
     if opts.expectedFilename and (not isOverwrite or opts.expectedFilename ~= targetFilename) then
         PackManager.reload()
         return false, "target file '" .. tostring(opts.expectedFilename) .. "' changed on disk; overwrite cancelled and list refreshed", preview
@@ -1379,9 +1432,12 @@ function PackManager.importFromJson(rawJsonText, opts)
         if not clrOk then
             return false, clrErr, preview
         end
-        local chosen, fErr = chooseImportFilename(preview.packId)
+        local chosen, fErr = PackManager.chooseImportFilename(preview.packId)
         if not chosen then
             return false, fErr, preview
+        end
+        if opts.expectedNewFilename and chosen ~= opts.expectedNewFilename then
+            return false, "reserved edit filename is no longer available", preview
         end
         targetFilename = chosen
     end
@@ -1503,7 +1559,7 @@ function PackManager.getQuickToggleRegions(activatedInput)
             for _, reg in ipairs(entry.pack.regions) do
                 if reg.scope and reg.scope.center and isScopeActive(reg.scope, index) then
                     local rEnabled = PackManager.isRegionEnabled(pid, reg.id)
-                    local isEditingThis = (editingLock ~= nil and editingLock.packId == pid and editingLock.regionId == reg.id)
+                    local isEditingThis = PackManager.isRegionEditing(pid, reg.id)
                     out[#out + 1] = {
                         packId = pid,
                         regionId = reg.id,

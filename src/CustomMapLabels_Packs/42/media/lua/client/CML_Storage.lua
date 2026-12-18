@@ -1502,5 +1502,36 @@ function Storage.saveEditingLock(lockObj)
     return false, "no file writer API available"
 end
 
+-- Only a numeric lookup token crosses the path boundary. ModStorage
+-- availability errors must never redirect a write into another backend.
+local function coverageIO(token,backup,value)
+    if type(token)~="string" or #token>24 or not token:match("^[0-9]+_[0-9]+$") then
+        return nil,"bad coverage key"
+    end
+    local path="coverage/" .. token .. (backup and ".bak.json" or ".json")
+    if customBackend then
+        if customBackend.readCoverage or customBackend.writeCoverage then
+            if value then return customBackend.writeCoverage(path,value) end
+            return customBackend.readCoverage(path)
+        end
+        customBackend.coverage=customBackend.coverage or {}
+        if value then customBackend.coverage[path]=value; return true end
+        return customBackend.coverage[path]
+    end
+    local ms=resolveModStorage()
+    if not ms then return nil,"no ModStorage" end
+    if value then return writeAllToWriter(ms:writer(path),value) end
+    local exists=ms:exists(path)
+    if exists==false then return nil end
+    if exists~=true then return nil,"cannot check coverage file" end
+    return readAllFromReader(ms:reader(path),Json.DEFAULT_MAX_LENGTH)
+end
+
+function Storage.coverageFile(token,backup,value)
+    local ok,result,err=pcall(coverageIO,token,backup,value)
+    if not ok then return nil,tostring(result) end
+    return result,err
+end
+
 CML.Storage = Storage
 return Storage

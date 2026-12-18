@@ -434,8 +434,9 @@ ISWorldMap_instance:onRightMouseUp(123, 456)
 assertTrue(lastContextMenu ~= nil, "Debug picker must open context menu on map right-click")
 local sub = lastContextMenu.submenus[getText("UI_CML_Debug_MenuTitle")]
 assertEq(CustomMapLabels.openPackManager, nil, "Core-only mode must not expose expansion PackManagerUI")
-assertTrue(sub ~= nil and #sub.options == 5, "Core-only debug submenu must contain 5 actions (incl. Author Workbench)")
-sub.options[2].fn() -- Click Copy JSON
+assertTrue(sub ~= nil and #sub.options == 6, "Core-only submenu includes coverage inspector")
+assertEq(sub.options[1].label,getText("UI_CML_Coverage_Title"))
+sub.options[3].fn() -- Click Copy JSON
 assertTrue(clipboardText ~= nil and clipboardText:find('"x": 1230') ~= nil and clipboardText:find('"y": 4560') ~= nil,
     "Copy JSON must write rounded world coordinates to Clipboard")
 
@@ -655,6 +656,13 @@ do
     local top = mi.at(10180,10191)
     assertEq(top.modId, "TestCity")
     assertEq(#mi.ensure().cells,4)
+    local diagnostics=require("CML_Diagnostics")
+    local report=diagnostics.inspect({})
+    assertEq(#report.Maps,3,"core inventory without packs")
+    assertEq(#report.Stacks,1,"shared grid components")
+    assertTrue(report.Stacks[1].detail:find("4 ",1,true)~=nil)
+    assertEq(#report.Icons,0)
+    assertEq(#report.Scopes,0)
     assertEq(reads,2)
     assertEq(mi.at(10754,9926), nil, "Muldraugh outside")
     assertEq(mi.at(9899,10100),nil,"partial edge lots must not cover")
@@ -675,7 +683,22 @@ do
     assertEq(mi.at(discovered[1].x,discovered[1].y).dir,"City")
     assertTrue(mi.setAreas("City",{exclude={{x1=10170,y1=10180,x2=10190,y2=10200}}}))
     assertEq(mi.at(10180,10191).dir,"Low")
+    local report = mi.describePoint(10180,10191)
+    assertEq(report.owner,"Low")
+    assertEq(report.maps[1].status,"Outside")
+    assertEq(report.maps[2].status,"Winner")
+    assertEq(report.maps[3].status,"Base")
+    report.maps[2].dir="tampered"
+    assertEq(mi.at(10180,10191).dir,"Low","report never exposes mutable index records")
     mi.setAreas("City", nil)
+    local hidden, reason, winner = mi.decision(10180,10191,{"Lower"})
+    assertTrue(hidden)
+    assertEq(reason,"Below")
+    assertEq(winner,"City")
+    assertEq(mi.describePoint(9899,10100).maps[1].status,"NoGrid")
+    local mismatch,why=mi.decision(10180,10191,{"Unknown"})
+    assertEq(mismatch,false)
+    assertEq(why,"Unconfirmed")
     assertEq(reads,2, "no disk reads on repeated lookup")
     local lines,options=0,{}
     local ui={javaObject={getAPIv3=function() return {
@@ -717,6 +740,10 @@ do
     dirs = {"Low","Missing","Muldraugh, KY"}
     mi.invalidate(false)
     assertEq(mi.hidden(10180,10191,nil),false,"unknown order is conservative")
+    local unclear=mi.describePoint(10180,10191)
+    assertEq(unclear.owner,nil)
+    assertEq(unclear.reason,"Unknown")
+    assertEq(unclear.maps[2].status,"UnknownDir")
     local originalFolders, originalFiles = getMapFoldersForMod, listFilesInModDirectory
     local spawnFiles = {"map.info","spawnpoints.lua","thumb.png"}
     dirs = {"City","West Point, KY","Muldraugh, KY"}
@@ -758,6 +785,8 @@ do
     assertEq(mi.ensure(),nil,"wait for complete index")
     callback()
     assertEq(mi.at(10180,10191),nil,"partial index never published")
+    assertEq(mi.describePoint(10180,10191).reason,"Pending")
+    assertTrue(diagnostics.inspect({}).warnings.Pending,"defer until the index finishes")
     callback()
     assertEq(mi.at(10180,10191).modId,"TestCity")
     assertEq(callback,nil,"unregister when done")

@@ -15,6 +15,8 @@ local vanillaSpawns = {
 }
 local cached, job
 local exceptions, shapes = {}, {}
+local localRules, revision = {}, 0
+local savedRules, areaIssue, areaEpoch = {}, nil, 0
 local overlay = false
 local scheduled = false
 
@@ -84,6 +86,12 @@ local function loadLots(entry)
         return
     end
     entry.lots, entry.list = lots, list
+    entry.lotCount = #list
+    local first=list[1]
+    for _,lot in ipairs(list) do
+        if lot.y<first.y or (lot.y==first.y and lot.x<first.x) then first=lot end
+    end
+    entry.lotAnchor={x=first.x*256+128,y=first.y*256+128}
     local ok, info = pcall(function() return getMapInfo(dir) end)
     entry.title = ok and info and type(info.title) == "string" and info.title ~= "" and info.title or dir
     local mod = lookup(getModInfoByID, entry.raw)
@@ -100,6 +108,7 @@ local function indexDirectory(j, entry)
     if loaded and entry.spawnOnly then return end
     if not loaded or not entry.lots then
         j.unresolved = true
+        entry.issue = entry.ambiguous and "Ambiguous" or (entry.modId and "MissingLots" or "UnknownDir")
         print("[CML] Unknown coverage for " .. entry.dir .. "; retaining lower marks")
         return
     end
@@ -178,7 +187,11 @@ function Map.invalidate(reset)
     end
     scheduled = false
     job, cached = nil, nil
-    if reset then exceptions, overlay = {}, false end
+    revision = revision + 1
+    if reset then
+        exceptions, overlay, localRules = {}, false, {}
+        savedRules, areaIssue, areaEpoch = {}, nil, areaEpoch+1
+    end
 end
 
 function Map.ensure()
@@ -252,6 +265,7 @@ function Map.setAreas(dir, rule)
         end
     end
     shapes[dir] = rule and copy or nil
+    revision = revision + 1
     if CustomMapLabels.markDirty then CustomMapLabels.markDirty(false) end
     return true
 end
@@ -280,16 +294,190 @@ local function matches(ids,id)
     return false
 end
 
+-- Single decision path for rendering and the on-demand inspector. The
+-- inspector describes the coverage filter only, not icon or zoom visibility.
+local function decide(owner, cell, x, y, modIds)
+    if not cached then return false, "Pending" end
+    if cached.unresolved or #cached.maps == 0 then return false, "Unknown" end
+    if not owner then return false, "NoOwner" end
+    if exceptions[owner.dir] then return false, "Exception" end
+    if not modIds then
+        if cached.vanilla and owner.rank < cached.vanilla.rank then return true, "Below" end
+        return false, "NoBase"
+    end
+    if matches(modIds,owner.modId) then return false, "SameMap" end
+    for _, lower in ipairs(cell.maps) do
+        if lower.rank > owner.rank and matches(modIds,lower.modId) and covers(lower,x,y) then
+            return true, "Below"
+        end
+    end
+    return false, "Unconfirmed"
+end
+
+-- An explicit area may cover a gap at a lot edge, but never a different
+-- effective map, an unknown directory, or land outside the priority grid.
+local function targetAt(owner,cell,x,y)
+    if owner then return owner end
+    if cell and cached and not cached.unresolved then
+        for _, entry in ipairs(cell.maps) do
+            if cached.vanilla and entry.rank > cached.vanilla.rank then break end
+            if allowed(entry,x,y) then return entry end
+        end
+    end
+end
+
+-- The optional expansion supplies verified snapshots. Temporary edits
+-- shadow (but never mutate) saved rules, including a temporary reset.
+function Map.areaEpoch()
+    return areaEpoch
+end
+
+function Map.replaceSavedAreas(rules,issue)
+    savedRules,areaIssue=rules,issue
+    revision=revision+1
+end
+
+local function activeRule(dir)
+    if localRules[dir]~=nil then return localRules[dir] end
+    return savedRules[dir]
+end
+
+function Map.areaTarget(x,y)
+    local owner,cell = Map.at(x,y)
+    local entry = targetAt(owner,cell,x,y)
+    if not entry then return nil end
+    local saved=savedRules[entry.dir]
+    return {x=x,y=y,dir=entry.dir,id=entry.modId,revision=revision,
+        saved=saved~=nil and saved.id==entry.modId, temporary=localRules[entry.dir]~=nil,
+        blocked=exceptions[entry.dir] or Options.get("hideCovered") ~= true}
+end
+
+function Map.isAreaCurrent(target)
+    if not target or target.revision ~= revision then return false end
+    local current = Map.areaTarget(target.x,target.y)
+    return current and not current.blocked and current.dir == target.dir and current.id == target.id
+end
+
+function Map.copyAreas(target)
+    local rule = activeRule(target.dir)
+    if rule and rule.id == target.id then return rule.copy() end
+    return {}
+end
+
+-- Predicates are built by the optional editor from validated, private shapes.
+function Map.applyAreas(target,rule,persisted)
+    if not Map.isAreaCurrent(target) then return false end
+    if rule and (rule.dir~=target.dir or rule.id~=target.id or type(rule.sample)~="function"
+        or type(rule.copy)~="function") then return false end
+    if persisted then
+        savedRules[target.dir]=rule
+        localRules[target.dir]=nil
+        areaIssue=nil
+    else
+        localRules[target.dir]=rule or false
+    end
+    revision = revision + 1
+    if CustomMapLabels.markDirty then CustomMapLabels.markDirty(false) end
+    return true
+end
+
+local function managedDecision(owner,cell,x,y,modIds,preview)
+    local target = targetAt(owner,cell,x,y)
+    if target and not exceptions[target.dir] then
+        local rule = activeRule(target.dir)
+        if preview and preview.dir == target.dir then rule = preview end
+        if rule and rule.id == target.modId then
+            local action = rule.sample(x,y)
+            if action then
+                local lower = decide(target,cell,x,y,modIds)
+                if lower then
+                    if action=="keep" then return false,"AreaKeep",target.dir end
+                    if action=="hide" then return true,"AreaHide",target.dir end
+                end
+            end
+        end
+    end
+    local hidden, reason = decide(owner,cell,x,y,modIds)
+    return hidden, reason, owner and owner.dir
+end
+
+function Map.decision(x,y,modIds,preview)
+    if Options.get("hideCovered") ~= true then return false, "Disabled" end
+    local owner,cell=Map.at(x,y)
+    return managedDecision(owner,cell,x,y,modIds,preview)
+end
+
 function Map.hidden(x,y,modIds)
+    local hidden = Map.decision(x,y,modIds)
+    return hidden
+end
+
+-- Manual filters never change native town suppression or map ownership.
+function Map.nativeHidden(x,y,modIds)
     if Options.get("hideCovered") ~= true then return false end
     local owner, cell = Map.at(x,y)
-    if not owner or exceptions[owner.dir] then return false end
-    if not modIds then return cached.vanilla ~= nil and owner.rank < cached.vanilla.rank end
-    if matches(modIds,owner.modId) then return false end
-    for _, lower in ipairs(cell.maps) do
-        if lower.rank > owner.rank and matches(modIds,lower.modId) and covers(lower,x,y) then return true end
+    local hidden = decide(owner,cell,x,y,modIds)
+    return hidden
+end
+
+-- Return plain snapshots, never mutable index entries. The stock directory
+-- is an ordering reference, not proof of stock terrain at this location.
+function Map.describePoint(x,y)
+    local owner, cell = Map.at(x,y)
+    local hidden, reason, filterDir = managedDecision(owner,cell,x,y,nil)
+    local info = {x=x, y=y, cx=math.floor(x/300), cy=math.floor(y/300),
+        lx=math.floor(x/256), ly=math.floor(y/256), maps={},
+        owner=owner and owner.dir, filterDir=filterDir, vanillaHidden=hidden, reason=reason}
+    if not cached then return info end
+    info.areaIssue=areaIssue
+    info.paused={}
+    local live={}
+    for _,entry in ipairs(cached.maps) do
+        if entry.lots and not cached.unresolved and not entry.ambiguous then live[entry.dir]=entry end
     end
-    return false
+    for dir,rule in pairs(savedRules) do
+        local entry=live[dir]
+        if not entry or entry.modId~=rule.id or (cached.vanilla and cached.vanilla.rank<entry.rank) then
+            info.paused[#info.paused+1]=dir
+        end
+    end
+    table.sort(info.paused)
+    local target=targetAt(owner,cell,x,y)
+    if target then
+        local rule=activeRule(target.dir)
+        if rule and rule.id==target.modId then
+            info.areaSource=localRules[target.dir] and "AreaTemporary" or "AreaSaved"
+        elseif rule==false and savedRules[target.dir] then
+            info.areaSource="AreaReset"
+        end
+        info.areaDir=target.dir
+    end
+    cell = cached.grid[key(info.cx,info.cy)]
+    local priority = {}
+    if cell then
+        for _, entry in ipairs(cell.maps) do priority[entry] = true end
+    end
+    local lot = key(info.lx,info.ly)
+    for _, entry in ipairs(cached.maps) do
+        local status = entry.issue
+        local onLot = entry.lots and entry.lots[lot]
+        if entry == cached.vanilla then
+            status = "Base"
+        elseif priority[entry] or onLot then
+            if not priority[entry] then status = "NoGrid"
+            elseif not onLot then status = "NoLot"
+            elseif not allowed(entry,x,y) then status = "Outside"
+            elseif cached.unresolved then status = "Unknown"
+            elseif owner == entry then status = "Winner"
+            elseif cached.vanilla and cached.vanilla.rank < entry.rank then status = "AfterBase"
+            else status = "Lower" end
+        end
+        if status then
+            info.maps[#info.maps+1] = {dir=entry.dir, id=entry.modId, rank=entry.rank,
+                workshopId=entry.workshopId, status=status}
+        end
+    end
+    return info
 end
 
 -- Known map boundaries take precedence over the historical radius heuristic.
@@ -352,6 +540,7 @@ function Map.addMenu(menu, mapUI, x,y)
         local name = exceptions[owner.dir] and "UI_CML_MapRestore" or "UI_CML_MapExcept"
         menu:addOption(getText(name) .. " - " .. owner.dir, mapUI, function()
             exceptions[owner.dir] = not exceptions[owner.dir]
+            revision = revision + 1
             CustomMapLabels.markDirty(true)
         end)
     end
@@ -382,6 +571,43 @@ local function regionFor(grid, first)
         i = i+1
     end
     return first
+end
+
+-- Read only the existing priority grid. Share the overlay's connected
+-- components, but choose a stable representative regardless of pan order.
+function Map.visitStacks(visit)
+    local j=Map.ensure()
+    if not j or j.unresolved then return end
+    local regions,order={},{}
+    for _,cell in ipairs(j.cells) do
+        local root=regionFor(j.grid,cell)
+        local part=regions[root]
+        if not part then
+            part={first=cell,count=0,x1=cell.x,y1=cell.y,x2=cell.x,y2=cell.y}
+            regions[root]=part
+            order[#order+1]=part
+        end
+        local first=part.first
+        if cell.y<first.y or (cell.y==first.y and cell.x<first.x) then part.first=cell end
+        part.count=part.count+1
+        part.x1,part.x2=math.min(part.x1,cell.x),math.max(part.x2,cell.x)
+        part.y2=math.max(part.y2,cell.y)
+    end
+    table.sort(order,function(a,b)
+        if a.first.y~=b.first.y then return a.first.y<b.first.y end
+        return a.first.x<b.first.x
+    end)
+    for _,part in ipairs(order) do visit(part) end
+end
+
+-- A lower map can legitimately be covered by another map. Check the
+-- declared terrain itself, independently of order, filters or exceptions.
+function Map.scopeContains(entries,x,y)
+    local lot=key(math.floor(x/256),math.floor(y/256))
+    for _,entry in ipairs(entries) do
+        if entry.lots[lot] then return true end
+    end
+    return false
 end
 
 local function mapCaption(entry, region)

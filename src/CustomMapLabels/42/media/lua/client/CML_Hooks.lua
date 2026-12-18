@@ -108,6 +108,7 @@ function Hooks.install()
         function ISWorldMap:render(...)
             local result = original(self, ...)
             MapIndex.render(self)
+            if self._cmlCoverage then self._cmlCoverage:drawLocator() end
             return result
         end
     end

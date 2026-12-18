@@ -181,5 +181,22 @@
     "UI_CML_ToolsRenamed": "Duplicate IDs suffixed: %1",
     "UI_CML_ToolsRestore": "Restore backup %1",
     "UI_CML_Export_SourceHelp": "Select the mode here, the source pack above, and its region beside this button.",
-    "UI_CML_ToolsIconConflict": "Conflicting Workshop IDs for the same icon mod. Check the sources."
+    "UI_CML_ToolsIconConflict": "Conflicting Workshop IDs for the same icon mod. Check the sources.",
+    "UI_CML_Area_Save": "Save for this world",
+    "UI_CML_Area_ConfirmReset": "Confirm removal",
+    "UI_CML_Area_ResetWarning": "Click again to remove saved rules for this map",
+    "UI_CML_Area_Limit": "Invalid area or too many shapes. Simplify the drawing.",
+    "UI_CML_Area_DiskChanged": "Rules changed or unreadable. Reload before saving.",
+    "UI_CML_Area_WriteFailed": "Save failed. Check storage and reload.",
+    "UI_CML_Area_Recovery": "Save unverified. Check the rules file and backup.",
+    "UI_CML_Area_NoSave": "Saving unavailable. Use Apply for this session.",
+    "UI_CML_Area_Keep": "Keep lower",
+    "UI_CML_Area_Hide": "Hide lower",
+    "UI_CML_Area_Reset": "Reset map",
+    "UI_CML_Area_Apply": "Apply for session",
+    "UI_CML_Area_Cancel": "Cancel",
+    "UI_CML_Area_Preview": "Preview  +%1 kept  -%2 hidden  /  %3 areas  /  Keep wins",
+    "UI_CML_Area_Stale": "Map or rules changed. Cancel and reopen.",
+    "UI_CML_Area_Unavailable": "Cannot preview. Check CML settings and reload.",
+    "UI_CML_Area_Empty": "Draw a rectangle with non-zero width and height."
 }

@@ -310,5 +310,341 @@
   "UI_CML_MapRestore": {
     "en": "Resume coverage filtering",
     "cn": "恢复覆盖过滤"
+  },
+  "UI_CML_Coverage_AreaNoSave": {
+    "en": "Cannot identify this world",
+    "cn": "无法识别当前存档"
+  },
+  "UI_CML_Coverage_AreaRead": {
+    "en": "Cannot read saved coverage rules",
+    "cn": "无法读取存档覆盖规则"
+  },
+  "UI_CML_Coverage_AreaInvalid": {
+    "en": "Invalid rules or mismatched world",
+    "cn": "规则文件损坏或存档不符"
+  },
+  "UI_CML_Coverage_AreaSessionOnly": {
+    "en": "Session only. Check storage and reload.",
+    "cn": "仅可临时应用，请检查本地存储后重载"
+  },
+  "UI_CML_Coverage_AreaPaused": {
+    "en": "Saved rules paused",
+    "cn": "已暂停存档规则"
+  },
+  "UI_CML_Coverage_AreaReview": {
+    "en": "Check map order, folder and Mod ID",
+    "cn": "请检查地图顺序、目录及 Mod ID"
+  },
+  "UI_CML_Coverage_AreaTemporary": {
+    "en": "Using temporary rules",
+    "cn": "当前使用临时规则"
+  },
+  "UI_CML_Coverage_AreaSaved": {
+    "en": "Using saved rules",
+    "cn": "当前使用存档规则"
+  },
+  "UI_CML_Coverage_AreaReset": {
+    "en": "Saved rules disabled for this session",
+    "cn": "本次已停用存档规则"
+  },
+  "UI_CML_Coverage_Overview": {
+    "en": "Map diagnostics",
+    "cn": "全图诊断"
+  },
+  "UI_CML_Coverage_ReturnPoint": {
+    "en": "Back to point",
+    "cn": "返回覆盖查询"
+  },
+  "UI_CML_Coverage_InspectPoint": {
+    "en": "Inspect selected point",
+    "cn": "查询定位点"
+  },
+  "UI_CML_Coverage_Previous": {
+    "en": "Previous page",
+    "cn": "上一页"
+  },
+  "UI_CML_Coverage_Next": {
+    "en": "Next page",
+    "cn": "下一页"
+  },
+  "UI_CML_Coverage_Checked": {
+    "en": "Active anchors checked",
+    "cn": "已检查的标记锚点"
+  },
+  "UI_CML_Coverage_OpenGroup": {
+    "en": "Select a category, then a row to locate it.",
+    "cn": "点击分类看明细，再点带坐标的条目定位"
+  },
+  "UI_CML_Coverage_IndexIncomplete": {
+    "en": "Map index incomplete. Ownership checks skipped.",
+    "cn": "地图索引不完整，已跳过归属和重叠检查"
+  },
+  "UI_CML_Coverage_NoBounds": {
+    "en": "Map bounds unavailable. Only invalid numbers checked.",
+    "cn": "无法取得地图边界，仅检查无效数值"
+  },
+  "UI_CML_Coverage_NoDefinitions": {
+    "en": "Some icon definitions could not be checked.",
+    "cn": "部分图标定义无法读取，已跳过"
+  },
+  "UI_CML_Coverage_NoAttribution": {
+    "en": "Unknown icon source",
+    "cn": "未注明图标来源"
+  },
+  "UI_CML_Coverage_NoTerrain": {
+    "en": "Unverified terrain",
+    "cn": "未核实归属地图"
+  },
+  "UI_CML_Coverage_OffTerrain": {
+    "en": "Outside declared lots",
+    "cn": "超出归属地图区块"
+  },
+  "UI_CML_Coverage_GridBox": {
+    "en": "Grid bounds",
+    "cn": "网格外框"
+  },
+  "UI_CML_Coverage_GridCount": {
+    "en": "cells",
+    "cn": "格"
+  },
+  "UI_CML_Coverage_DiagMaps": {
+    "en": "Map directories",
+    "cn": "地图目录"
+  },
+  "UI_CML_Coverage_HintMaps": {
+    "en": "Save order, Mod ID, Workshop ID and lot count",
+    "cn": "按存档顺序列出模组、工坊 ID 和区块数"
+  },
+  "UI_CML_Coverage_DiagUnknownMaps": {
+    "en": "Maps outside catalog",
+    "cn": "未收录地图"
+  },
+  "UI_CML_Coverage_HintUnknownMaps": {
+    "en": "Terrain mods without a built-in label entry",
+    "cn": "有地形且未匹配内置大标签的模组"
+  },
+  "UI_CML_Coverage_DiagStacks": {
+    "en": "Overlapping grids",
+    "cn": "重叠范围"
+  },
+  "UI_CML_Coverage_HintStacks": {
+    "en": "Connected priority grids. Check exact points for ownership.",
+    "cn": "同一优先级顺序的连通格，具体归属看查询点"
+  },
+  "UI_CML_Coverage_DiagScopes": {
+    "en": "Pack regions to check",
+    "cn": "待复核的包地区"
+  },
+  "UI_CML_Coverage_HintScopes": {
+    "en": "Mod regions outside declared lots or without verified terrain",
+    "cn": "标记超出声明的模组地形，或无法核对归属"
+  },
+  "UI_CML_Coverage_DiagIcons": {
+    "en": "Missing icon IDs by pack",
+    "cn": "缺失图标及来源"
+  },
+  "UI_CML_Coverage_HintIcons": {
+    "en": "Missing IDs per pack and declared Workshop dependencies",
+    "cn": "分包统计图标 ID，列出作者声明的工坊依赖"
+  },
+  "UI_CML_Coverage_DiagDuplicates": {
+    "en": "Possible duplicates",
+    "cn": "疑似重复标记"
+  },
+  "UI_CML_Coverage_HintDuplicates": {
+    "en": "Same position and content with overlapping zoom ranges",
+    "cn": "同类、同点、同内容且缩放范围相交"
+  },
+  "UI_CML_Coverage_DiagBounds": {
+    "en": "Unusual coordinates",
+    "cn": "异常坐标"
+  },
+  "UI_CML_Coverage_HintBounds": {
+    "en": "Invalid or outside the map. No jump.",
+    "cn": "坐标无效或超出地图边界，禁止跳转"
+  },
+  "UI_CML_Coverage_Title": {
+    "en": "Map coverage",
+    "cn": "地图覆盖查询"
+  },
+  "UI_CML_Coverage_Here": {
+    "en": "Point",
+    "cn": "查询点"
+  },
+  "UI_CML_Coverage_Cell": {
+    "en": "Grid",
+    "cn": "优先级格"
+  },
+  "UI_CML_Coverage_Lot": {
+    "en": "Lot",
+    "cn": "地图区块"
+  },
+  "UI_CML_Coverage_Priority": {
+    "en": "Save order",
+    "cn": "存档顺序"
+  },
+  "UI_CML_Coverage_Policy": {
+    "en": "Lower vanilla labels",
+    "cn": "下层原版标记"
+  },
+  "UI_CML_Coverage_Labels": {
+    "en": "Anchors in this grid",
+    "cn": "本格内的标记锚点"
+  },
+  "UI_CML_Coverage_Suppressed": {
+    "en": "Hidden",
+    "cn": "隐藏"
+  },
+  "UI_CML_Coverage_Pass": {
+    "en": "Kept",
+    "cn": "保留"
+  },
+  "UI_CML_Coverage_NoLabels": {
+    "en": "No active label anchors in this grid",
+    "cn": "本格没有参与判定的标记"
+  },
+  "UI_CML_Coverage_Focus": {
+    "en": "Select a label to locate it. Zoom and icon filters are separate.",
+    "cn": "点击标记定位。缩放和缺失图标另行判断。"
+  },
+  "UI_CML_Coverage_Refresh": {
+    "en": "Refresh",
+    "cn": "刷新"
+  },
+  "UI_CML_Coverage_Copy": {
+    "en": "Copy report",
+    "cn": "复制报告"
+  },
+  "UI_CML_Coverage_Copied": {
+    "en": "Copied",
+    "cn": "已复制"
+  },
+  "UI_CML_Coverage_Failed": {
+    "en": "Copy failed",
+    "cn": "复制失败"
+  },
+  "UI_CML_Coverage_Base": {
+    "en": "Vanilla reference",
+    "cn": "原版顺序基准"
+  },
+  "UI_CML_Coverage_Winner": {
+    "en": "Effective map",
+    "cn": "生效地图"
+  },
+  "UI_CML_Coverage_Lower": {
+    "en": "Lower priority",
+    "cn": "优先级较低"
+  },
+  "UI_CML_Coverage_AfterBase": {
+    "en": "After vanilla",
+    "cn": "排在原版之后"
+  },
+  "UI_CML_Coverage_NoGrid": {
+    "en": "Lot only, outside priority grid",
+    "cn": "仅命中区块，未命中优先级格"
+  },
+  "UI_CML_Coverage_NoLot": {
+    "en": "Grid only, no lot at anchor",
+    "cn": "仅命中网格，锚点无对应区块"
+  },
+  "UI_CML_Coverage_Outside": {
+    "en": "Excluded by area rule",
+    "cn": "范围规则已排除"
+  },
+  "UI_CML_Coverage_Ambiguous": {
+    "en": "Multiple mods share this directory",
+    "cn": "多个模组声明同一目录"
+  },
+  "UI_CML_Coverage_MissingLots": {
+    "en": "No verified terrain files",
+    "cn": "无法确认地形文件"
+  },
+  "UI_CML_Coverage_UnknownDir": {
+    "en": "Map directory not resolved",
+    "cn": "未确认目录所属模组"
+  },
+  "UI_CML_Coverage_Disabled": {
+    "en": "Coverage filter off",
+    "cn": "覆盖过滤已关闭"
+  },
+  "UI_CML_Coverage_Pending": {
+    "en": "Indexing maps. Refresh shortly.",
+    "cn": "正在索引地图，请稍后刷新"
+  },
+  "UI_CML_Coverage_Unknown": {
+    "en": "Incomplete map evidence",
+    "cn": "地图归属信息不完整"
+  },
+  "UI_CML_Coverage_NoOwner": {
+    "en": "No verified upper map",
+    "cn": "没有已确认的上层地图"
+  },
+  "UI_CML_Coverage_Exception": {
+    "en": "Session exception",
+    "cn": "本次游戏已保留下层标记"
+  },
+  "UI_CML_Coverage_NoBase": {
+    "en": "No vanilla reference",
+    "cn": "缺少原版顺序基准"
+  },
+  "UI_CML_Coverage_Below": {
+    "en": "Covered by",
+    "cn": "被上层地图覆盖"
+  },
+  "UI_CML_Coverage_SameMap": {
+    "en": "Belongs to the effective map",
+    "cn": "属于生效地图"
+  },
+  "UI_CML_Coverage_Unconfirmed": {
+    "en": "Lower ownership not proven",
+    "cn": "未证实属于下层地图"
+  },
+  "UI_CML_Coverage_TownBelow": {
+    "en": "Lower town replaced",
+    "cn": "下层城镇名已被替代"
+  },
+  "UI_CML_Coverage_TownDuplicate": {
+    "en": "Matching town name",
+    "cn": "同图同名城镇已接管"
+  },
+  "UI_CML_Coverage_Native": {
+    "en": "Native town at last sync",
+    "cn": "上次同步的原生城镇"
+  },
+  "UI_CML_Coverage_MasterOff": {
+    "en": "CML is switched off",
+    "cn": "CML 总开关已关闭"
+  },
+  "UI_CML_Coverage_Partial": {
+    "en": "Some sources could not be inspected",
+    "cn": "部分标记来源读取失败"
+  },
+  "UI_CML_Coverage_NotReady": {
+    "en": "Sync pending. Refresh after map updates.",
+    "cn": "地图尚未同步，更新后请刷新。"
+  },
+  "UI_CML_Coverage_AreaKeep": {
+    "en": "Local rule keeps lower labels",
+    "cn": "局部规则保留下层标记"
+  },
+  "UI_CML_Coverage_AreaHide": {
+    "en": "Local rule hides lower labels",
+    "cn": "局部规则隐藏下层标记"
+  },
+  "UI_CML_Coverage_AreaEdit": {
+    "en": "Edit coverage areas",
+    "cn": "编辑覆盖范围"
+  },
+  "UI_CML_Coverage_AreaNone": {
+    "en": "No verified map for area editing",
+    "cn": "未找到可编辑的覆盖地图"
+  },
+  "UI_CML_Coverage_AreaBlocked": {
+    "en": "Enable filtering and remove map-wide keep first",
+    "cn": "请先开启过滤并取消整图保留"
+  },
+  "UI_CML_Coverage_AreaBusy": {
+    "en": "Finish editing, then refresh",
+    "cn": "请先退出其他编辑，再刷新"
   }
 }

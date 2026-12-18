@@ -1355,9 +1355,11 @@ end
 function PackManagerUI.open(worldMap)
     local targetMap = worldMap or ISWorldMap_instance
     -- I2: Never allow opening PackManagerWindow while ExportPackWindow modal is open!
-    if CML.SelectionTool and CML.SelectionTool.isExportModalOpen(targetMap) then
+    if CML.SelectionTool and (CML.SelectionTool.isExportModalOpen(targetMap)
+        or CML.SelectionTool.isEditingAreas(targetMap)) then
         return nil
     end
+    if targetMap and targetMap._cmlCoverage then targetMap._cmlCoverage:close() end
     local existing = targetMap and targetMap._cmlPackManagerWin
     if existing then
         if existing:isBlockedByModal() then
@@ -1448,7 +1450,8 @@ function PackManagerUI.syncButtonPosition(mapUI)
         btn:setY(desiredY)
     end
     if btn.setEnable then
-        local locked = CML.SelectionTool and CML.SelectionTool.isExportModalOpen(mapUI)
+        local locked = CML.SelectionTool and (CML.SelectionTool.isExportModalOpen(mapUI)
+            or CML.SelectionTool.isEditingAreas(mapUI))
         btn:setEnable(not locked)
     end
 end

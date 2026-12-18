@@ -10,6 +10,7 @@ local PacksOptions = require("CML_Packs_Options")
 local PackManagerUI = require("CML_PackManagerUI")
 local PackExporter = require("CML_PackExporter")
 local SelectionTool = require("CML_SelectionTool")
+local Areas = require("CML_CoverageAreas")
 local PackEditor = require("CML_PackEditor")
 
 CustomMapLabels = CustomMapLabels or {}
@@ -53,12 +54,14 @@ local function logMissingIconsIfChanged(missingByPack)
 end
 
 local vectorPacksProvider = {
+    visitCoverage = PackManager.visitCoverage,
     resetSession = function()
         packsLoadedOnce = false
         loggedMissingByPack = {}
     end,
 
     beforeSync = function()
+        Areas.sync(false)
         if not packsLoadedOnce then
             packsLoadedOnce = true
             PackManager.reload()
@@ -199,6 +202,7 @@ end
 function Bootstrap.registerEngineIntegration()
     Engine.registerSyncProvider(PROVIDER_ID, vectorPacksProvider)
     Engine.registerReloadHook(PROVIDER_ID, function()
+        Areas.sync(true)
         packsLoadedOnce = true
         return PackManager.reload()
     end)
@@ -415,6 +419,8 @@ local function onSessionReset()
 end
 
 CML.PacksBootstrap = Bootstrap
+CML.prepareCoverage = Areas.sync
+CML.coverageIconSources = PackManager.coverageIconSources
 
 Bootstrap.install()
 

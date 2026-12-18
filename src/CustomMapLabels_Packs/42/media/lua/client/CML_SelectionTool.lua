@@ -14,6 +14,7 @@ local Schema = require("CML_PackSchema")
 local Engine = require("CML_Engine")
 local SymbolTracker = require("CML_SymbolTracker")
 local UIUtil = require("CML_Packs_UIUtil")
+local Areas = require("CML_CoverageAreas")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -137,6 +138,11 @@ function SelectionTool.isActive(mapUI)
     return s ~= nil and s.active == true
 end
 
+function SelectionTool.isEditingAreas(mapUI)
+    local s=getSession(mapUI)
+    return s~=nil and s.active==true and s.area~=nil
+end
+
 function SelectionTool.isExportModalOpen(mapUI)
     local s = getSession(mapUI)
     return s ~= nil and s.exportModal ~= nil and s.exportModal:isVisible() == true
@@ -173,6 +179,10 @@ local function commitOp(session, modMode, op)
     if not op then
         return false
     end
+    if session.area and op.kind=="rect" and (op.rect.x1==op.rect.x2 or op.rect.y1==op.rect.y2) then
+        setSessionStatus(session,tr("UI_CML_Area_Empty"),true)
+        return false
+    end
     if modMode == "replace" then
         session.ops = { op }
     else
@@ -197,6 +207,10 @@ local function getLiveSymCount(mapUI)
 end
 
 local function refreshScanIfNeeded(mapUI, session, force)
+    if session.area then
+        if force then Areas.refresh(session) end
+        return nil
+    end
     local symAPI, cnt = getLiveSymCount(mapUI)
     if not symAPI then
         return nil
@@ -1965,7 +1979,7 @@ local TOOLBAR_BTN_DEFS = {
     { field = "exitBtn", key = "UI_CML_Sel_Exit", activePrefix = false, minW = 54 },
 }
 
-local function computeToolbarMetrics(mapWidth)
+local function computeToolbarMetrics(mapWidth,area)
     local font = UIFont and UIFont.Small
     local fontH = getFontHeight(font)
     local padX = 10
@@ -1975,10 +1989,23 @@ local function computeToolbarMetrics(mapWidth)
     local btnH = math.max(26, fontH + 10)
     local specs = {}
     local singleRowNeedW = 0
-    for i = 1, #TOOLBAR_BTN_DEFS do
-        local def = TOOLBAR_BTN_DEFS[i]
+    local defs=TOOLBAR_BTN_DEFS
+    if area then
+        defs={defs[1],defs[2],defs[3],defs[4],defs[5],
+            {key="UI_CML_Area_Reset",minW=64},
+            {key="UI_CML_Area_Keep",minW=66,activePrefix=true},
+            {key="UI_CML_Area_Hide",minW=66,activePrefix=true},
+            {key="UI_CML_Area_Apply",minW=66},
+            {key="UI_CML_Area_Save",minW=66},
+            {key="UI_CML_Area_Cancel",minW=60}}
+    end
+    for i = 1, #defs do
+        local def = defs[i]
         local sample = (def.activePrefix and "* " or "") .. tr(def.key)
         local w = calcButtonWidth(sample, def.minW, 18)
+        if def.key=="UI_CML_Area_Save" then
+            w=math.max(w,calcButtonWidth(tr("UI_CML_Area_ConfirmReset"),def.minW,18))
+        end
         specs[i] = { w = w }
         singleRowNeedW = singleRowNeedW + w + ((i > 1) and btnGapX or 0)
     end
@@ -2051,10 +2078,30 @@ local function buildToolbarClass()
         self.panBtn = addBtn(3, tr("UI_CML_Sel_ModePan"), function(t) SelectionTool.setMode(t.mapUI, "pan") end)
         self.closePolyBtn = addBtn(4, tr("UI_CML_Sel_ClosePoly"), function(t) SelectionTool.finalizePenPolygon(t.mapUI) end)
         self.undoBtn = addBtn(5, tr("UI_CML_Sel_Undo"), function(t) SelectionTool.undo(t.mapUI) end)
-        self.clearBtn = addBtn(6, tr("UI_CML_Sel_Clear"), function(t) SelectionTool.clear(t.mapUI) end)
-        self.exportBtn = addBtn(7, tr("UI_CML_Sel_Export"), function(t) SelectionTool.openExportModal(t.mapUI) end)
-        self.exitBtn = addBtn(8, tr("UI_CML_Sel_Exit"), function(t) SelectionTool.stop(t.mapUI) end)
+        if self.session.area then
+            self.clearBtn = addBtn(6,tr("UI_CML_Area_Reset"),function(t) SelectionTool.clear(t.mapUI) end)
+            self.keepBtn = addBtn(7,tr("UI_CML_Area_Keep"),function(t) t:setBrush("add") end)
+            self.hideBtn = addBtn(8,tr("UI_CML_Area_Hide"),function(t) t:setBrush("sub") end)
+            self.applyBtn = addBtn(9,tr("UI_CML_Area_Apply"),function(t) SelectionTool.applyAreas(t.mapUI) end)
+            self.saveBtn = addBtn(10,tr("UI_CML_Area_Save"),function(t) SelectionTool.applyAreas(t.mapUI,true) end)
+            if not self.session.area.canSave and self.saveBtn.setTooltip then
+                self.saveBtn:setTooltip(tr("UI_CML_Coverage_" .. (self.session.area.snapshot.error or "AreaReview")))
+            end
+            self.exitBtn = addBtn(11,tr("UI_CML_Area_Cancel"),function(t) SelectionTool.stop(t.mapUI) end)
+        else
+            self.clearBtn = addBtn(6, tr("UI_CML_Sel_Clear"), function(t) SelectionTool.clear(t.mapUI) end)
+            self.exportBtn = addBtn(7, tr("UI_CML_Sel_Export"), function(t) SelectionTool.openExportModal(t.mapUI) end)
+            self.exitBtn = addBtn(8, tr("UI_CML_Sel_Exit"), function(t) SelectionTool.stop(t.mapUI) end)
+        end
 
+        self:syncButtons()
+    end
+
+    function SelectionToolbar:setBrush(mode)
+        local s=self.session
+        if s.dragOwner or #s.penVertices>0 then return end
+        s.area.brush=mode
+        setSessionStatus(s,"",false)
         self:syncButtons()
     end
 
@@ -2068,7 +2115,18 @@ local function buildToolbarClass()
         if self.penBtn then self.penBtn:setTitle(mark(s.mode == "pen", "UI_CML_Sel_ModePen")) end
         if self.panBtn then self.panBtn:setTitle(mark(s.mode == "pan", "UI_CML_Sel_ModePan")) end
         if self.closePolyBtn then self.closePolyBtn:setEnable(#(s.penVertices or {}) >= 3) end
-        if self.undoBtn then self.undoBtn:setEnable(#(s.penVertices or {}) > 0 or #(s.ops or {}) > 0) end
+        if s.area then
+            local free=#s.penVertices==0 and not s.dragOwner
+            self.keepBtn:setTitle(mark(s.area.brush=="add","UI_CML_Area_Keep"))
+            self.hideBtn:setTitle(mark(s.area.brush=="sub","UI_CML_Area_Hide"))
+            self.keepBtn:setEnable(free)
+            self.hideBtn:setEnable(free)
+            local ready=free and s.area.preview~=nil and (#s.ops>0 or s.area.initialCount>0 or s.area.target.saved)
+            self.applyBtn:setEnable(ready)
+            self.saveBtn:setEnable(ready and s.area.canSave)
+            self.saveBtn:setTitle(tr(s.area.confirmReset and "UI_CML_Area_ConfirmReset" or "UI_CML_Area_Save"))
+        end
+        if self.undoBtn then self.undoBtn:setEnable(#s.penVertices>0 or #s.ops>0 or (s.area~=nil and #s.area.resets>0)) end
         if self.clearBtn then self.clearBtn:setEnable(#(s.penVertices or {}) > 0 or #(s.ops or {}) > 0) end
         -- I2: Allow opening Export Modal whenever a valid selection area exists (#ops > 0),
         -- even if default non-shared scan matched 0 symbols (e.g. player only drew shared notes!).
@@ -2084,13 +2142,20 @@ local function buildToolbarClass()
         local iCnt = scan and scan.textureCount or 0
         local cCnt = scan and #(scan.customIcons or {}) or 0
         local hint
-        if s.statusMsg and s.statusMsg ~= "" then
+        if s.area and s.area.error then
+            hint = tr(s.area.error)
+        elseif s.area and s.area.confirmReset then
+            hint = tr("UI_CML_Area_ResetWarning") .. "  /  " .. s.area.target.dir
+        elseif s.statusMsg and s.statusMsg ~= "" then
             hint = s.statusMsg
+        elseif s.area then
+            local p=s.area.preview
+            hint=tr("UI_CML_Area_Preview",p and p.show or 0,p and p.hide or 0,#s.ops) .. "  /  " .. s.area.target.dir
         else
             hint = tr("UI_CML_Sel_StatusBar", tCnt, iCnt, cCnt)
         end
         local r, g, b = 0.88, 0.93, 0.97
-        if s.statusIsError then
+        if s.statusIsError or (s.area and s.area.error) then
             r, g, b = 1.0, 0.45, 0.45
         end
         local font = UIFont and UIFont.Small
@@ -2125,7 +2190,40 @@ function SelectionTool.setMode(mapUI, mode)
     return true
 end
 
-function SelectionTool.start(mapUI)
+function SelectionTool.startAreas(mapUI,x,y)
+    if not mapUI or SelectionTool.isActive(mapUI) or SelectionTool.isExportModalOpen(mapUI)
+        or not buildToolbarClass() then return false end
+    local area=Areas.begin(x,y)
+    if not area then return false end
+    return SelectionTool.start(mapUI,area)
+end
+
+function SelectionTool.applyAreas(mapUI,persist)
+    local s=getSession(mapUI)
+    if not s or not s.active or not s.area or not s.area.preview or #s.penVertices>0 or s.dragOwner
+        or (#s.ops==0 and s.area.initialCount==0 and not s.area.target.saved) then
+        return false
+    end
+    if persist and s.area.target.saved and #s.ops==0 and s.area.confirmReset~=s.area.preview then
+        s.area.confirmReset=s.area.preview
+        s.area.error=nil
+        syncToolbarState(mapUI)
+        return false
+    end
+    s.area.confirmReset=nil
+    local ok,err
+    if not (CML.PackEditor and CML.PackEditor.isEditing()) then ok,err=Areas.apply(s,persist) end
+    if not ok then
+        s.area.error="UI_CML_Area_" .. (err or "Stale")
+        if not err or err=="Stale" then s.area.preview=nil end
+        syncToolbarState(mapUI)
+        return false
+    end
+    SelectionTool.stop(mapUI)
+    return true
+end
+
+function SelectionTool.start(mapUI,area)
     mapUI = mapUI or ISWorldMap_instance
     if not mapUI then
         return false
@@ -2133,6 +2231,8 @@ function SelectionTool.start(mapUI)
     if CML.PackEditor and CML.PackEditor.isEditing() then
         return false
     end
+    if SelectionTool.isActive(mapUI) or SelectionTool.isExportModalOpen(mapUI) then return false end
+    if mapUI._cmlCoverage then mapUI._cmlCoverage:close() end
     -- Cleanly deactivate any active vanilla symbol drawing tool so tools never fight (I2)
     if mapUI.symbolsUI and mapUI.symbolsUI.currentTool then
         if type(mapUI.symbolsUI.setCurrentTool) == "function" then
@@ -2152,7 +2252,17 @@ function SelectionTool.start(mapUI)
     mapUI._cmlExpandedPinRect = nil
     mapUI._cmlExpandedPinAnchor = nil
 
+    -- Area rules never reuse the export selection or its cached player scan.
+    local previous=getSession(mapUI)
+    if area then mapUI._cmlSelectionSession=nil end
     local s = ensureSession(mapUI)
+    if area then
+        s.area=area
+        area.previous=previous
+        area.initialCount=#area.initial
+        s.ops=area.initial
+        area.initial=nil
+    end
     s.active = true
     s.mode = "rect"
     clearDragState(s)
@@ -2161,7 +2271,7 @@ function SelectionTool.start(mapUI)
 
     local TbCls = buildToolbarClass()
     if TbCls and not s.toolbar then
-        local metrics = computeToolbarMetrics(mapUI.width or 1280)
+        local metrics = computeToolbarMetrics(mapUI.width or 1280,area)
         local x = math.max(12, math.floor(((mapUI.width or 1280) - metrics.w) / 2))
         local y = 12
         local tb = TbCls:new(x, y, metrics.w, metrics.h, mapUI, s, metrics)
@@ -2195,6 +2305,7 @@ function SelectionTool.stop(mapUI)
         end
         s.toolbar = nil
     end
+    if s.area then mapUI._cmlSelectionSession=s.area.previous end
     return true
 end
 
@@ -2208,8 +2319,13 @@ function SelectionTool.undo(mapUI)
         syncToolbarState(mapUI)
         return true
     end
-    if #s.ops > 0 then
-        s.ops[#s.ops] = nil
+    if s.area or #s.ops > 0 then
+        if s.area then
+            if not Areas.undo(s) then return false end
+            setSessionStatus(s,"",false)
+        else
+            s.ops[#s.ops] = nil
+        end
         invalidateScanCache(s)
         refreshScanIfNeeded(mapUI, s, true)
         syncToolbarState(mapUI)
@@ -2225,7 +2341,7 @@ function SelectionTool.clear(mapUI)
     end
     clearDragState(s)
     s.penVertices = {}
-    s.ops = {}
+    if s.area then Areas.reset(s) else s.ops = {} end
     invalidateScanCache(s)
     refreshScanIfNeeded(mapUI, s, true)
     setSessionStatus(s, "", false)
@@ -2258,7 +2374,7 @@ end
 
 function SelectionTool.openExportModal(mapUI)
     local s = getSession(mapUI)
-    if not s or not s.active then
+    if not s or not s.active or s.area then
         return nil
     end
     if #(s.ops or {}) == 0 then
@@ -2299,12 +2415,13 @@ end
 -- P3.5a: Opens Export Pack Modal directly for ALL player-drawn symbols on the whole map (no area selection needed!)
 function SelectionTool.openFullMapExportModal(mapUI)
     mapUI = mapUI or ISWorldMap_instance
-    if not mapUI then
+    if not mapUI or SelectionTool.isActive(mapUI) then
         return nil
     end
     if CML.PackEditor and CML.PackEditor.isEditing() then
         return nil
     end
+    if mapUI._cmlCoverage then mapUI._cmlCoverage:close() end
     -- Deactivate vanilla drawing tool & close PackManagerWindow cleanly
     if mapUI.symbolsUI and mapUI.symbolsUI.currentTool then
         if type(mapUI.symbolsUI.setCurrentTool) == "function" then
@@ -2517,6 +2634,11 @@ function SelectionTool.render(mapUI)
         end
     end
 
+    if s.area then
+        Areas.render(mapUI,mapAPI,s)
+        return
+    end
+
     -- 4. Highlight matched symbols via viewport culling + live index & fingerprint verification (B4, Nit 2)
     local scan = refreshScanIfNeeded(mapUI, s, false)
     if scan and #scan.items > 0 then
@@ -2594,7 +2716,7 @@ function SelectionTool.onWorldMapMouseDown(mapUI, x, y)
     end
     local wx = mapAPI:uiToWorldX(x, y)
     local wy = mapAPI:uiToWorldY(x, y)
-    local modMode = readModifierMode()
+    local modMode = s.area and s.area.brush or readModifierMode()
 
     if s.mode == "rect" then
         s.dragOwner = "rect"
@@ -2866,6 +2988,7 @@ end
 
 CML.SelectionTool = SelectionTool
 CML.startAreaExport = SelectionTool.start
+CML.startCoverageAreas = SelectionTool.startAreas
 CML.openFullMapExport = SelectionTool.openFullMapExportModal
 CML.shouldBlockMapRightClick = SelectionTool.shouldBlockMapRightClick
 

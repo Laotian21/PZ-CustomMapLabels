@@ -4,6 +4,7 @@
 
 local Options = require("CML_Options")
 local Engine = require("CML_Engine")
+local Coverage = require("CML_Coverage")
 local Registry = require("CML_Registry")
 local ModIndex = require("CML_ModIndex")
 
@@ -1777,8 +1778,14 @@ local function buildDraftWindowClass()
     return ModLabelDraftWindow
 end
 
+function DebugTool.openCoverage(ui,x,y)
+    if not ui or ui._cmlDraftWindow or ui._cmlPackManagerWin then return nil end
+    return Coverage.open(ui,x,y,fitListLine)
+end
+
 function DebugTool.openModLabelWorkbench(mapUI, worldX, worldY)
     local targetMap = mapUI or ISWorldMap_instance
+    if targetMap and targetMap._cmlCoverage then targetMap._cmlCoverage:close() end
     if targetMap and targetMap._cmlDraftWindow then
         targetMap._cmlDraftWindow:close()
     end
@@ -1850,6 +1857,15 @@ function DebugTool.install()
             return true
         end
 
+        -- Allow inspection without enabling author tools. Preserve vanilla
+        -- symbol clicks, active drawing tools and privileged context menus.
+        if not handled and not isPrivileged and self.mapAPI and isShiftKeyDown and isShiftKeyDown()
+            and not (self.symbolsUI and self.symbolsUI.currentTool)
+            and not (MainScreen and MainScreen.instance and not MainScreen.instance.inGame) then
+            local api = self.mapAPI
+            if DebugTool.openCoverage(self,api:uiToWorldX(x,y),api:uiToWorldY(x,y)) then return true end
+        end
+
         local enabled = Options.isDebugPickerEnabled() or (getDebug and getDebug())
         if not enabled then
             return handled
@@ -1879,6 +1895,9 @@ function DebugTool.install()
         local sub = ISContextMenu:getNew(context)
         context:addSubMenu(rootOpt, sub)
         CML.MapIndex.addMenu(sub, self, worldX, worldY)
+        sub:addOption(getText("UI_CML_Coverage_Title"),self,function()
+            DebugTool.openCoverage(self,worldX,worldY)
+        end)
 
         sub:addOption(
             getText("UI_CML_Debug_AddModLabel"),
@@ -1946,6 +1965,7 @@ function DebugTool.install()
     if type(ISWorldMap.close) == "function" then
         local origClose = ISWorldMap.close
         function ISWorldMap:close(...)
+            if self._cmlCoverage then self._cmlCoverage:close() end
             if self._cmlDraftWindow then
                 self._cmlDraftWindow:close()
             end
@@ -1958,7 +1978,7 @@ function DebugTool.install()
         local origIsKeyConsumed = ISWorldMap.isKeyConsumed
         function ISWorldMap:isKeyConsumed(key, ...)
             local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
-            if key == escCode and (DebugTool.hasOpenWorkbench(self) or isRecentWorkbenchEsc(self)) then
+            if key == escCode and (self._cmlCoverage or DebugTool.hasOpenWorkbench(self) or isRecentWorkbenchEsc(self)) then
                 return true
             end
             return origIsKeyConsumed(self, key, ...)
@@ -1971,6 +1991,10 @@ function DebugTool.install()
         function ISWorldMap:onKeyPress(key, ...)
             local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
             if key == escCode then
+                if self._cmlCoverage then
+                    if not hasOnKeyRelease then self._cmlCoverage:close() end
+                    return true
+                end
                 if DebugTool.hasOpenWorkbench(self) then
                     if not hasOnKeyRelease then
                         DebugTool.handleEscapeKey(self)
@@ -1989,6 +2013,10 @@ function DebugTool.install()
         function ISWorldMap:onKeyRelease(key, ...)
             local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
             if key == escCode then
+                if self._cmlCoverage then
+                    self._cmlCoverage:close()
+                    return true
+                end
                 if DebugTool.hasOpenWorkbench(self) then
                     DebugTool.handleEscapeKey(self)
                     return true

@@ -1006,13 +1006,11 @@ local function isScopeActive(scope, index)
     return ModIndex.isAnyActivated(scope.modIds, index)
 end
 
--- Internal zero-copy read-only collector for CML_Engine (P1b).
-function PackManager._collectActiveSymbolsInternal(activatedInput)
+-- Share activation, scope and editing-lock checks with the coverage report.
+local function visitActiveSymbols(activatedInput, visit)
     ensureStatesLoaded()
     ensureEditingLockLoaded(false)
     local index = ModIndex.ensureIndex(activatedInput)
-    local active = {}
-
     for i = 1, #orderedPackIds do
         local pid = orderedPackIds[i]
         if PackManager.isPackEnabled(pid) then
@@ -1026,21 +1024,29 @@ function PackManager._collectActiveSymbolsInternal(activatedInput)
                     if (not isEditingThis) and PackManager.isRegionEnabled(pid, region.id) and isScopeActive(region.scope, index) then
                         local ids = region.scope.type == "mod" and region.scope.modIds or nil
                         for _, sym in ipairs(region.symbols) do
-                            if not CML.MapIndex or not CML.MapIndex.hidden(sym.x, sym.y, ids) then
-                                active[#active + 1] = {
-                                    packId = pid,
-                                    regionId = region.id,
-                                    uid = sym.uid,
-                                    symbol = sym,
-                                }
-                            end
+                            visit(sym,ids,pid,region.id)
                         end
                     end
                 end
             end
         end
     end
+end
 
+function PackManager.visitCoverage(activatedInput, visit)
+    visitActiveSymbols(activatedInput,function(sym,ids,pid,rid)
+        visit(sym.x,sym.y,ids,sym.text or sym.symbolId,sym.uid,nil,nil,
+            sym.kind,pid,rid,sym.minZoom,sym.maxZoom)
+    end)
+end
+
+function PackManager._collectActiveSymbolsInternal(activatedInput)
+    local active = {}
+    visitActiveSymbols(activatedInput,function(sym,ids,pid,rid)
+        if not CML.MapIndex or not CML.MapIndex.hidden(sym.x, sym.y, ids) then
+            active[#active + 1] = {packId=pid,regionId=rid,uid=sym.uid,symbol=sym}
+        end
+    end)
     return active
 end
 
@@ -1137,6 +1143,12 @@ function PackManager.resolveMissingIconMods(pack, missingIcons)
         }
     end
     return out
+end
+
+-- Only expose matching dependency metadata, never the cached pack or raw JSON.
+function PackManager.coverageIconSources(pid,missing)
+    local entry=mergedById[pid]
+    return PackManager.resolveMissingIconMods(entry and entry.pack,missing)
 end
 
 local function defaultIsIconDefined(symbolId)

@@ -181,5 +181,22 @@
     "UI_CML_ToolsRenamed": "已为 %1 个重复地区 ID 添加数字后缀。",
     "UI_CML_ToolsRestore": "回退到第 %1 份备份",
     "UI_CML_Export_SourceHelp": "在这里切换来源，再从上方选择包、在旁边选择地区。",
-    "UI_CML_ToolsIconConflict": "同一图标模组对应不同工坊 ID，请核对来源。"
+    "UI_CML_ToolsIconConflict": "同一图标模组对应不同工坊 ID，请核对来源。",
+    "UI_CML_Area_Save": "保存到此存档",
+    "UI_CML_Area_ConfirmReset": "确认清除",
+    "UI_CML_Area_ResetWarning": "再次点击将清除此地图的存档规则",
+    "UI_CML_Area_Limit": "形状无效或超出存储上限，请简化选区",
+    "UI_CML_Area_DiskChanged": "规则文件已变动或无法读取，请重载后再保存",
+    "UI_CML_Area_WriteFailed": "保存失败，请检查本地存储并重载",
+    "UI_CML_Area_Recovery": "无法确认写入结果，请检查规则文件及备份",
+    "UI_CML_Area_NoSave": "当前无法保存，可选择本次应用",
+    "UI_CML_Area_Keep": "保留下层",
+    "UI_CML_Area_Hide": "隐藏下层",
+    "UI_CML_Area_Reset": "恢复默认",
+    "UI_CML_Area_Apply": "本次应用",
+    "UI_CML_Area_Cancel": "取消",
+    "UI_CML_Area_Preview": "预览  +%1 显示  -%2 隐藏  /  %3 个范围  /  保留优先",
+    "UI_CML_Area_Stale": "地图或规则已变化，请取消后重新打开。",
+    "UI_CML_Area_Unavailable": "预览不可用，请检查总开关并重载。",
+    "UI_CML_Area_Empty": "矩形的宽和高都必须大于零。"
 }

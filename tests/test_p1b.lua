@@ -592,7 +592,12 @@ runTest("5. P1b unified reloadAll via ModOptions button & DebugTool submenu (upd
     Options.controls.debugCoordPicker:setValue(true)
     ISWorldMap_instance:onRightMouseUp(100, 100)
     local sub = lastContextMenu.submenus[getText("UI_CML_Debug_MenuTitle")]
-    sub.options[4].fn() -- Click Force Sync -> calls Engine.reloadAll(self)
+    local reload
+    for _,opt in ipairs(sub.options) do
+        if opt.label == getText("UI_CML_Debug_ForceSync") then reload=opt.fn end
+    end
+    assertTrue(reload~=nil)
+    reload()
     assertEq(countSymbols(function(s) return s:isText() and not s:isUserDefined() and s:getTranslatedText() == "Updated V2 Text" end), 1,
         "DebugTool Force Sync preserves last-good V2 text when file is broken")
 
@@ -1449,6 +1454,15 @@ runTest("12. Town ownership, exact native sites, distant aliases and reversible 
     assertTrue(note:isVisible() and shared:isVisible() and road:isVisible())
     assertEq(countSymbols(function(s) return s==road end),1,"no cross-layer deletion")
     assertEq(Engine.getLastSyncStats().hiddenTowns,4)
+    local report=require("CML_Coverage").inspect(10045,10045)
+    local nativeCount=0
+    for _,row in ipairs(report.labels) do
+        if row.reason=="TownBelow" or row.reason=="TownDuplicate" then
+            nativeCount=nativeCount+1
+            assertTrue(row.hidden)
+        end
+    end
+    assertEq(nativeCount,2,"only native lower and matching town, not notes or shared")
     assertTrue(Engine.sync(ISWorldMap_instance),"repeat sync")
     assertEq(Engine.getLastSyncStats().hiddenTowns,4)
     Options.controls.hideCovered.value=false
@@ -1461,6 +1475,7 @@ runTest("12. Town ownership, exact native sites, distant aliases and reversible 
     menu[2]()
     assertTrue(Engine.sync(ISWorldMap_instance))
     assertTrue(stock:isVisible() and lower:isVisible(),"session exemption")
+    assertEq(mi.describePoint(10045,10045).reason,"Exception")
     menu[2]()
     assertTrue(Engine.sync(ISWorldMap_instance))
     assertFalse(stock:isVisible())

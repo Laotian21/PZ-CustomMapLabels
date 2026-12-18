@@ -1,0 +1,317 @@
+-- On-demand point inspection. No retained Java objects or per-frame searches.
+local Map = require("CML_MapIndex")
+local Engine = require("CML_Engine")
+local Registry = require("CML_Registry")
+local Diagnostics = require("CML_Diagnostics")
+local Coverage = {}
+
+local function tr(key)
+    return getText("UI_CML_Coverage_" .. key)
+end
+
+local function point(x,y)
+    return string.format("%.2f, %.2f",x,y)
+end
+
+local function closer(a,b)
+    if a.distance ~= b.distance then return a.distance < b.distance end
+    if a.source ~= b.source then return a.source < b.source end
+    if a.name ~= b.name then return a.name < b.name end
+    if a.x ~= b.x then return a.x < b.x end
+    return a.y < b.y
+end
+
+function Coverage.inspect(x,y)
+    if CustomMapLabels.prepareCoverage then CustomMapLabels.prepareCoverage(false) end
+    local report = Map.describePoint(x,y)
+    report.labels, report.hidden = {}, 0
+    report.pendingSync = Engine.isDirty()
+    if report.reason == "Pending" then return report end
+    local function add(ax,ay,ids,name,source,nativeReason,nativeOwner)
+        if math.floor(ax/300) ~= report.cx or math.floor(ay/300) ~= report.cy then return end
+        local hidden, reason, owner
+        if nativeReason then
+            hidden, reason, owner = true, nativeReason, nativeOwner
+        else
+            hidden, reason, owner = Map.decision(ax,ay,ids)
+        end
+        if hidden then report.hidden = report.hidden + 1 end
+        report.labels[#report.labels+1] = {
+            x=ax, y=ay, distance=(ax-x)^2+(ay-y)^2, name=Registry.singleLine(name),
+            source=source or tr("Native"), hidden=hidden, reason=reason, owner=owner
+        }
+    end
+    local ok,warning = pcall(Engine.visitCoverageLabels,add)
+    if ok then report.warning=warning else report.warning="Partial" end
+    table.sort(report.labels,closer)
+    return report
+end
+
+local function decision(hidden,reason,owner)
+    local status = tr(hidden and "Suppressed" or "Pass")
+    return status .. "  /  " .. tr(reason) .. (owner and "  /  " .. owner or "")
+end
+
+-- A common, untruncated model for both the list and clipboard export.
+function Coverage.rows(report)
+    local rows = {}
+    local function row(title,detail,style,anchor)
+        rows[#rows+1] = {title=Registry.singleLine(title), detail=Registry.singleLine(detail),
+            style=style,anchor=anchor}
+    end
+    row(tr("Here") .. "  " .. point(report.x,report.y),
+        tr("Cell") .. "  " .. report.cx .. "," .. report.cy .. "    |    " ..
+        tr("Lot") .. "  " .. report.lx .. "," .. report.ly, "header", {x=report.x,y=report.y})
+    if report.reason == "Pending" then
+        row(tr("Pending"),"","warn")
+        return rows
+    end
+    if report.warning then row(tr(report.warning),"","warn") end
+    if report.areaIssue then row(tr(report.areaIssue),tr("AreaSessionOnly"),"warn") end
+    for _,dir in ipairs(report.paused or {}) do
+        row(tr("AreaPaused") .. "  /  " .. dir,tr("AreaReview"),"warn")
+    end
+    if report.areaSource then row(tr(report.areaSource),report.areaDir,"header") end
+    if report.pendingSync then row(tr("NotReady"),"","warn") end
+    row(tr("Policy"),decision(report.vanillaHidden,report.reason,report.filterDir),
+        report.vanillaHidden and "warn" or "header")
+    for _, m in ipairs(report.maps) do
+        local id = m.id or ""
+        if m.workshopId then id = id .. "  /  " .. m.workshopId end
+        local style = m.status=="Winner" and "winner" or nil
+        if m.status=="UnknownDir" or m.status=="Ambiguous" or m.status=="MissingLots" then style="warn" end
+        row(tr("Priority") .. " #" .. m.rank .. "    " .. m.dir,
+            tr(m.status) .. (id~="" and "    " .. id or ""),style)
+    end
+    row(tr("Labels") .. "  " .. #report.labels .. "    " .. tr("Suppressed") .. "  " .. report.hidden,
+        #report.labels>0 and tr("Focus") or tr("NoLabels"), "header")
+    for _, mark in ipairs(report.labels) do
+        row((mark.hidden and "[-] " or "[+] ") .. mark.name .. "  (" .. point(mark.x,mark.y) .. ")",
+            decision(mark.hidden,mark.reason,mark.owner) .. "    " .. mark.source,
+            mark.hidden and "warn" or nil,mark)
+    end
+    return rows
+end
+
+function Coverage.text(rows)
+    local lines = {}
+    for _, row in ipairs(rows) do
+        lines[#lines+1] = row.title .. "  |  " .. row.detail
+    end
+    return table.concat(lines,"\n")
+end
+
+local Window
+local function windowClass()
+    if Window then return Window end
+    if not ISCollapsableWindow then pcall(require,"ISUI/ISCollapsableWindow") end
+    if not ISButton then pcall(require,"ISUI/ISButton") end
+    if not ISScrollingListBox then pcall(require,"ISUI/ISScrollingListBox") end
+    if not ISCollapsableWindow or not ISButton or not ISScrollingListBox then return nil end
+    Window = ISCollapsableWindow:derive("CML_CoverageWindow")
+
+    function Window:close()
+        if self.ui._cmlCoverage==self then self.ui._cmlCoverage=nil end
+        self:setVisible(false)
+        self:removeFromUIManager()
+    end
+
+    function Window:showRows()
+        if self.report then self.rows=Diagnostics.page(self.report,self.group,self.page) end
+        self.list:clear()
+        -- B42 clear() keeps scroll animation and the previous scroll height.
+        self.list.smoothScrollY,self.list.smoothScrollTargetY=nil,nil
+        if self.list.setScrollHeight then self.list:setScrollHeight(0) end
+        if self.list.setYScroll then self.list:setYScroll(0) end
+        self.list.selected = 0
+        self.copy:setTitle(tr("Copy"))
+        if self.areaButton then self.areaButton:setVisible(not self.report) end
+        if self.list.setHeight then
+            self.list:setHeight(self.report and self.diagHeight or self.pointHeight)
+        end
+        if self.areaButton and not self.report then
+            local target=Map.areaTarget(self.wx,self.wy)
+            self.areaTarget=target
+            self.areaButton:setEnable(target~=nil and not target.blocked)
+            local label = tr("AreaNone")
+            if target then
+                label = target.blocked and tr("AreaBlocked") or tr("AreaEdit") .. "  /  " .. target.dir
+            end
+            self.areaButton:setTitle(self.fit(UIFont.Small,label,self.areaButton.width-20))
+        end
+        for _, row in ipairs(self.rows) do
+            local w = self.list.width - 38
+            self.list:addItem(self.fit(UIFont.Small,row.title,w),
+                {detail=self.fit(UIFont.Small,row.detail,w),style=row.style,anchor=row.anchor,
+                    group=row.group,home=row.home,page=row.page})
+        end
+    end
+
+    function Window:refresh()
+        self.page=1
+        self.focus={x=self.wx,y=self.wy}
+        if self.report then
+            self.report=Diagnostics.inspect(self.ui.mapAPI)
+            if self.group and #self.report[self.group]==0 then self.group=nil end
+            self.switch:setTitle(tr("ReturnPoint"))
+        else
+            self.rows=Coverage.rows(Coverage.inspect(self.wx,self.wy))
+            self.switch:setTitle(tr("Overview"))
+        end
+        self:showRows()
+    end
+
+    function Window:switchView()
+        if self.report then
+            self.wx,self.wy=self.focus.x,self.focus.y
+            self.report,self.group=nil,nil
+            self.title=tr("Title")
+        else
+            self.report={}
+            self.title=tr("Overview")
+        end
+        self:refresh()
+    end
+
+    function Window:locate(item)
+        if self.report and (item.home or item.group or item.page) then
+            if item.home then self.group=nil
+            elseif item.group then self.group=item.group end
+            self.page=item.page or 1
+            self:showRows()
+            return
+        end
+        local a = item.anchor
+        local api = self.ui.mapAPI
+        if not a or not api or not api.centerOn then return end
+        self.focus=a
+        if self.report then self.switch:setTitle(tr("InspectPoint")) end
+        -- Place the anchor in the larger unobstructed region on narrow
+        -- screens. Use the current projection for both flat and iso maps.
+        local dx,dy=0,0
+        if api.getCenterWorldX and api.getCenterWorldY and api.uiToWorldX and api.uiToWorldY then
+            local left,right=self.x,self.x+self.width
+            local tx=left > self.ui.width-right and left/2 or (right+self.ui.width)/2
+            local ty=self.ui.height/2
+            dx=api:getCenterWorldX()-api:uiToWorldX(tx,ty)
+            dy=api:getCenterWorldY()-api:uiToWorldY(tx,ty)
+        end
+        api:centerOn(a.x+dx,a.y+dy)
+    end
+
+    -- Draw a transient locator even for a filtered-out anchor. This is
+    -- never a map symbol and must not enter the save, export or hit tests.
+    function Window:drawLocator()
+        local ui,a=self.ui,self.focus
+        local api=ui.mapAPI
+        if not a or not api or not ui.drawRect or not self:isVisible() then return end
+        local x=math.floor(api:worldToUIX(a.x,a.y))
+        local y=math.floor(api:worldToUIY(a.x,a.y))
+        if x<10 or y<10 or x>=ui.width-10 or y>=ui.height-10 then return end
+        ui:drawRect(x-9,y-2,19,5,0.9,0.05,0.1,0.12)
+        ui:drawRect(x-2,y-9,5,19,0.9,0.05,0.1,0.12)
+        ui:drawRect(x-8,y-1,17,3,1,1,0.8,0.28)
+        ui:drawRect(x-1,y-8,3,17,1,1,0.8,0.28)
+    end
+
+    function Window:copyReport()
+        local ok, result = pcall(function()
+            local rows=self.report and Diagnostics.report(self.report,self.group) or self.rows
+            return Clipboard.setClipboard(Coverage.text(rows))
+        end)
+        self.copy:setTitle(tr(ok and result~=false and "Copied" or "Failed"))
+    end
+
+    function Window:createChildren()
+        ISCollapsableWindow.createChildren(self)
+        if self.setResizable then self:setResizable(false) end
+        local fh = self.fh
+        local top = (self.titleBarHeight and self:titleBarHeight() or fh+8) + 8
+        local bottom = self.height - fh - 26
+        local toggleY=bottom-fh-20
+        self.switch=ISButton:new(10,toggleY,self.width-20,fh+14,tr("Overview"),self,Window.switchView)
+        self.switch:initialise()
+        self:addChild(self.switch)
+        local listBottom=toggleY
+        if CustomMapLabels.startCoverageAreas then
+            listBottom=toggleY-fh-20
+            self.areaButton=ISButton:new(10,listBottom,self.width-20,fh+14,tr("AreaEdit"),self,function(win)
+                if not Map.isAreaCurrent(win.areaTarget) then
+                    win:refresh()
+                    return
+                end
+                if not CustomMapLabels.startCoverageAreas(win.ui,win.wx,win.wy) then
+                    win.areaButton:setTitle(win.fit(UIFont.Small,tr("AreaBusy"),win.areaButton.width-20))
+                end
+            end)
+            self.areaButton:initialise()
+            self:addChild(self.areaButton)
+        end
+        self.pointHeight,self.diagHeight=listBottom-top-8,toggleY-top-8
+        local list = ISScrollingListBox:new(10,top,self.width-20,self.pointHeight)
+        self.list = list
+        list:initialise()
+        list.itemheight = 2*fh+14
+        list.drawBorder = true
+        list:setOnMouseDownFunction(self,Window.locate)
+        list.doDrawItem = function(box,y,item,alt)
+            local h = box.itemheight
+            local pos = y+box:getYScroll()
+            if pos+h<=0 or pos>=box.height then return y+h end
+            local data = item.item
+            if item.index==box.selected and data.anchor then
+                box:drawRect(0,y,box.width,h-1,0.84,0.14,0.34,0.45)
+            elseif item.index==box.mouseoverselected and (data.group or data.home or data.page or data.anchor) then
+                box:drawRect(0,y,box.width,h-1,0.68,0.16,0.27,0.33)
+            elseif data.style=="header" then
+                box:drawRect(0,y,box.width,h-1,0.78,0.13,0.22,0.28)
+            elseif alt then
+                box:drawRect(0,y,box.width,h-1,0.05,1,1,1)
+            end
+            local r,g,b = 0.95,0.97,1
+            if data.style=="warn" then r,g,b=1,0.8,0.42 end
+            if data.style=="winner" then r,g,b=0.48,1,0.79 end
+            box:drawText(item.text,9,y+4,r,g,b,1,UIFont.Small)
+            box:drawText(data.detail,9,y+fh+7,0.78,0.86,0.9,1,UIFont.Small)
+            return y+h
+        end
+        self:addChild(list)
+        local w = math.floor((self.width-28)/2)
+        local function button(x,label,fn)
+            local b=ISButton:new(x,bottom,w,fh+14,tr(label),self,fn)
+            b:initialise()
+            self:addChild(b)
+            return b
+        end
+        button(10,"Refresh",Window.refresh)
+        self.copy=button(w+18,"Copy",Window.copyReport)
+        self:refresh()
+    end
+    return Window
+end
+
+function Coverage.open(ui,x,y,fit)
+    local cls=windowClass()
+    if not cls then return nil end
+    local tm = getTextManager and getTextManager()
+    local fh = tm and tm:getFontHeight(UIFont.Small) or 18
+    local sw,sh = ui.width or 1280,ui.height or 720
+    local w = math.min(sw-24,math.max(440,math.min(sw*0.47,fh*32)))
+    local h = math.min(sh-36,fh*24+118)
+    if h<fh*6+110 or w<320 then return nil end
+    if ui._cmlCoverage then ui._cmlCoverage:close() end
+    local o=ISCollapsableWindow:new(12,math.floor((sh-h)/2),math.floor(w),h)
+    setmetatable(o,cls)
+    cls.__index=cls
+    o.title,o.ui,o.wx,o.wy,o.fit,o.fh=tr("Title"),ui,x,y,fit,fh
+    o.focus={x=x,y=y}
+    o.resizable=false
+    o:initialise()
+    o:addToUIManager()
+    if o.setAlwaysOnTop then o:setAlwaysOnTop(true) end
+    if o.bringToTop then o:bringToTop() end
+    ui._cmlCoverage=o
+    return o
+end
+
+return Coverage

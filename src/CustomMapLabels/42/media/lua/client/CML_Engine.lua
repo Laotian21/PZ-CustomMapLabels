@@ -856,14 +856,14 @@ function Town.observe(state, sym, text, siteId, originalSite)
     if siteId then
         -- Only exact, catalogued native towns can be attributed to vanilla.
         -- Keep author-edited sites under the existing per-instance editor.
-        if Engine.vanillaSites[siteId].override or not MapIndex.hidden(originalSite.x,originalSite.y,nil) then return end
+        if Engine.vanillaSites[siteId].override or not MapIndex.nativeHidden(originalSite.x,originalSite.y,nil) then return end
         lower = true
     elseif #cell.maps > 1 and not catalogKnows(state,owner,name) then
         -- A name from a lower mod must be positively identified in its
         -- catalog at this position. Unknown names remain untouched.
         for _, other in ipairs(cell.maps) do
             if other.rank > owner.rank and catalogKnows(state,other,name)
-                and MapIndex.hidden(x,y,{other.modId}) then
+                and MapIndex.nativeHidden(x,y,{other.modId}) then
                 lower = true
                 break
             end
@@ -872,7 +872,8 @@ function Town.observe(state, sym, text, siteId, originalSite)
     if not lower then state.occupied[owner] = true end
     local fp, reliable = SymbolTracker.buildFingerprint(sym)
     if not reliable or not fp then state.incomplete = true; return end
-    state.candidates[#state.candidates+1] = {sym=sym, owner=owner, name=name, lower=lower, fp=fp}
+    state.candidates[#state.candidates+1] = {sym=sym, owner=owner, name=name, lower=lower, fp=fp,
+        text=text, x=x, y=y}
 end
 
 function Town.rendered(state, data)
@@ -896,7 +897,8 @@ function Town.reconcile(state, api)
         if replace and not SymbolTracker.isProtectedSymbol(sym) then
             local fp, reliable = SymbolTracker.buildFingerprint(sym)
             if reliable and fp == cand.fp then
-                Engine._hiddenTowns[sym] = {api=api,fp=fp}
+                Engine._hiddenTowns[sym] = {api=api, fp=fp, name=cand.text, x=cand.x, y=cand.y,
+                    owner=cand.owner.dir, reason=cand.lower and "TownBelow" or "TownDuplicate"}
                 if setTownVisible(sym,false) then
                     hidden = hidden + 1
                 else
@@ -908,6 +910,54 @@ function Town.reconcile(state, api)
         end
     end
     return hidden, failed
+end
+
+local function visitGroups(activatedIndex, modLabelsOn, vanillaExtraOn, visit)
+    if modLabelsOn then
+        for _, modEntry in ipairs(Registry.mods) do
+            if Engine.isAnyModIdActivated(modEntry.modIds, activatedIndex) then
+                visit(modEntry.labels, modEntry.modIds)
+            end
+        end
+    end
+    if vanillaExtraOn then
+        for _, grp in ipairs(Registry.vanillaGroups) do
+            if grp.defaultEnabled ~= false then
+                visit(grp.labels)
+            end
+        end
+    end
+end
+
+-- Read-only, requested by the user once per inspection. Stream only scalar
+-- data to the UI; never enumerate player symbols or force a map rebuild.
+function Engine.visitCoverageLabels(visit)
+    if Options.get("masterSwitch") ~= true then return "MasterOff" end
+    local index = Engine.buildActivatedModsIndex()
+    visitGroups(index, Options.get("enableModLabels") == true, Options.get("enableVanillaExtra") == true,
+        function(labels, ids)
+            for _, raw in ipairs(labels) do
+                local full = Registry.buildLabelProps(raw)
+                if full and full.key and Options.isCategoryEnabled(full.category) then
+                    local text = Engine.getDraftDisplayText(full.key)
+                    if not text then
+                        if getTextOrNull then text = getTextOrNull(full.key) else text = full.key end
+                    end
+                    if text then
+                        visit(full.x,full.y,ids,text,full.key,nil,nil,"text",nil,nil,full.minZoom,full.maxZoom)
+                    end
+                end
+            end
+        end)
+    for _, rec in pairs(Engine._hiddenTowns) do
+        visit(rec.x,rec.y,nil,rec.name,nil,rec.reason,rec.owner)
+    end
+    for _, id in ipairs(sortedKeys(Engine._syncProviders)) do
+        local provider = Engine._syncProviders[id]
+        if provider.visitCoverage and not pcall(provider.visitCoverage,index,visit) then
+            return "Partial"
+        end
+    end
 end
 
 function Engine.sync(mapUI)
@@ -977,13 +1027,7 @@ function Engine.sync(mapUI)
         end
     end
 
-    if modLabelsOn then
-        for _, modEntry in ipairs(Registry.mods) do
-            if Engine.isAnyModIdActivated(modEntry.modIds, activatedIndex) then
-                enqueueBuiltInLabels(modEntry.labels, modEntry.modIds)
-            end
-        end
-    end
+    visitGroups(activatedIndex, modLabelsOn, vanillaExtraOn, enqueueBuiltInLabels)
 
     local townEnabled = modLabelsOn and Options.isCategoryEnabled("Town")
     -- B42 isVisible() also returns false for a globally disabled PlaceNames layer.
@@ -994,14 +1038,6 @@ function Engine.sync(mapUI)
         townEnabled = ok and showNames == true
     end
     local discover = townEnabled and Options.get("discoverMaps")
-    if vanillaExtraOn then
-        for _, grp in ipairs(Registry.vanillaGroups) do
-            if grp.defaultEnabled ~= false then
-                enqueueBuiltInLabels(grp.labels)
-            end
-        end
-    end
-
     -- Step 2: Safely clean all CML-created symbols via SymbolTracker.
     -- B2: If any tracked symbol failed to remove, ABORT rebuilding so repeated syncs NEVER duplicate symbols!
     local _, _, unmatched, cleanupFailed = Engine._tracker:cleanup(symAPI)

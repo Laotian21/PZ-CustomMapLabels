@@ -3175,6 +3175,12 @@ runTest("17. Spatial pack display and export resolution do not mutate source dat
     assertTrue(mi.hidden(10181.45,10345.08,nil),"covered vanilla clay")
     assertTrue(mi.hidden(10495.99,10092.79,nil),"anchor in last covered lot")
     assertFalse(mi.hidden(10496,10092.79,nil),"no lot 41 even inside the priority grid")
+    local edge = mi.describePoint(10496,10092.79)
+    assertEq(edge.maps[1].status,"NoLot")
+    assertEq(edge.owner,nil)
+    assertEq(edge.lx,41)
+    assertEq(edge.cx,34)
+    assertEq(mi.describePoint(10495.99,10092.79).owner,"RaccoonCity")
     assertFalse(mi.hidden(10500,10092.79,nil),"east edge belongs to next cell")
     assertFalse(mi.hidden(10501.13,10092.79,nil),"outside anchor remains visible even if text straddles edge")
     assertFalse(mi.hidden(10491.81,10112.52,{"RaccoonCityB42"}),"keep upper map label")
@@ -3186,10 +3192,76 @@ runTest("17. Spatial pack display and export resolution do not mutate source dat
     assertTrue(PackManager.setPackAndRegionEnabled("check_map",true,"one",true))
     assertEq(#PackManager.collectActiveSymbols(),1)
     assertEq(PackManager.getPack("check_map").symbolCount,2)
+    local cov = require("CML_Coverage")
+    local report = cov.inspect(10180,10191)
+    assertEq(report.owner,"RaccoonCity")
+    assertEq(report.maps[1].rank,3,"save rank preserved, spawn-only directory omitted")
+    local function find(report,source)
+        for _,row in ipairs(report.labels) do if row.source==source then return row end end
+        error("missing coverage source " .. source)
+    end
+    assertFalse(find(report,"MapLabel_RaccoonCity").hidden,"same coordinates, different map")
+    assertTrue(find(report,"check_map/one/in").hidden)
+    assertEq(find(report,"check_map/one/in").reason,"Below")
+    local text=cov.text(cov.rows(report))
+    assertTrue(text:find("check_map/one/in",1,true)~=nil)
+    assertFalse(text:find("check_map/one/out",1,true)~=nil)
+    assertEq(#PackManager.collectActiveSymbols(),1,"inspection cannot change the filter")
+    local ui=makeMockWorldMap()
+    local oldShift,oldDebug=shiftDown,mockIsDebug
+    shiftDown,mockIsDebug=true,false
+    ui:onRightMouseUp(18,119.1)
+    assertEq(ui._cmlCoverage,nil,"drawing tools win")
+    ui.symbolsUI.currentTool=nil
+    ui.width,ui.height=800,600
+    ui:onRightMouseUp(18,119.1)
+    shiftDown,mockIsDebug=oldShift,oldDebug
+    local win=ui._cmlCoverage
+    assertTrue(win~=nil and #win.list.items>2,"Shift-right-click opens coverage")
+    local clip=clipboardVal
+    win:copyReport()
+    assertTrue(clipboardVal:find("check_map/one/in",1,true)~=nil)
+    clipboardVal=clip
+    local center=mapAPI.centerOn
+    local cx,cy=mapAPI.getCenterWorldX,mapAPI.getCenterWorldY
+    mapAPI.getCenterWorldX,mapAPI.getCenterWorldY=nil,nil
+    local located
+    mapAPI.centerOn=function(_,x,y) located=x==10180 and y==10191 end
+    for _,item in ipairs(win.list.items) do
+        if item.item.anchor and item.item.anchor.source=="check_map/one/in" then
+            win.list._onFn(win.list._onTarget,item.item)
+        end
+    end
+    assertTrue(located,"locate selected anchor")
+    local drawCount, before = 0, #mapSymbols
+    ui.drawRect=function() drawCount=drawCount+1 end
+    win:drawLocator()
+    assertEq(drawCount,4,"transient crosshair")
+    assertEq(#mapSymbols,before,"locator never creates symbols")
+    mapAPI.getCenterWorldX=function() return 14000 end
+    mapAPI.getCenterWorldY=function() return 12000 end
+    mapAPI.centerOn=function(_,x,y) located=x<10180 and y==10191 end
+    win:locate({anchor={x=10180,y=10191}})
+    assertTrue(located,"move target out from behind the narrow-screen window")
+    mapAPI.centerOn,mapAPI.getCenterWorldX,mapAPI.getCenterWorldY=center,cx,cy
+    local esc=mapClosedByEsc
+    mapClosedByEsc=false
+    assertTrue(ui:isKeyConsumed(Keyboard.KEY_ESCAPE))
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertFalse(mapClosedByEsc)
+    assertEq(ui._cmlCoverage,nil)
+    mapClosedByEsc=esc
+    DebugTool.openCoverage(ui,10180,10191)
+    ui:close()
+    assertEq(ui._cmlCoverage,nil,"no orphaned diagnostic window")
     assertEq(PackExporter.suggestScopeFromCenter(10180,10191).scopeType,"mod")
     assertEq(PackExporter.suggestScopeFromCenter(10754,9926).scopeType,"vanilla","outside footprint despite nearby anchor")
     opts.controls.hideCovered={value=false}
     assertEq(#PackManager.collectActiveSymbols(),2)
+    local kept=cov.inspect(10180,10191)
+    assertFalse(find(kept,"check_map/one/in").hidden)
+    assertEq(find(kept,"check_map/one/in").reason,"Disabled")
     mockActiveMods = originalMods
     opts.controls.hideCovered=old
     getLotDirectories,getMapFoldersForMod,listFilesInModDirectory=nil,nil,nil
@@ -3236,6 +3308,510 @@ runTest("18. B42-style storage rotates independently and refuses unverified hist
     getModStorage=original
 end)
 
+runTest("19. Local coverage preview, priority, native isolation and session cleanup",function()
+    installMemoryBackend()
+    memFiles,memStates={},nil
+    PackManager.reset()
+    Engine.resetSession()
+    local mi=require("CML_MapIndex")
+    local opts=require("CML_Options")
+    local old,mods=opts.controls.hideCovered,mockActiveMods
+    opts.controls.hideCovered={value=true}
+    mockActiveMods={"Upper"}
+    local dirs={"Top","Muldraugh, KY"}
+    getLotDirectories=function() return dirs end
+    getMapFoldersForMod=function(id) if id=="Upper" then return {"Top"} end return {} end
+    listFilesInModDirectory=function() return {"39_38.lotheader","40_39.lotheader"} end
+    mi.invalidate(true)
+    local data={schemaVersion=1,packId="local_test",name="Test",regions={
+        {id="one",name="Region",scope={type="vanilla"},symbols={
+            {id="inside",kind="text",text="Lower",x=10480,y=10060},
+            {id="edge",kind="text",text="At edge",x=10497,y=10070},
+            {id="other",kind="text",text="Neighbour",x=10300,y=10070}}}}}
+    assertTrue(PackManager.registerPack(data,"test"))
+    assertTrue(PackManager.setPackAndRegionEnabled("local_test",true,"one",true))
+    local ui=makeMockWorldMap()
+    ui.width,ui.height=800,600
+    ui.mapAPI={
+        uiToWorldX=function(_,x,y) return x+10000 end,
+        uiToWorldY=function(_,x,y) return y+9800 end,
+        worldToUIX=function(_,x,y) return x-10000 end,
+        worldToUIY=function(_,x,y) return y-9800 end
+    }
+    local function rect(x,y,r,b)
+        ui:onMouseDown(x,y)
+        ui._mx,ui._my=r,b
+        ui:onMouseMove(r-x,b-y)
+        ui:onMouseUp(r,b)
+    end
+    local previous={active=false,ops={{kind="rect"}},cachedScan={textCount=7}}
+    ui._cmlSelectionSession=previous
+    local function edit()
+        local win=DebugTool.openCoverage(ui,10480,10060)
+        assertTrue(win.areaButton.enabled)
+        win.areaButton.onclick(win)
+        assertEq(ui._cmlCoverage,nil)
+        local s=ui._cmlSelectionSession
+        assertTrue(s.active and s.area~=nil)
+        return s,s.toolbar
+    end
+    local originalScan=PackExporter.scanSymbols
+    PackExporter.scanSymbols=function() error("coverage must not read player notes") end
+    local s,tb=edit()
+    assertEq(#s.ops,0)
+    assertFalse(SelectionTool.applyAreas(ui),"empty new draft")
+    assertEq(PackManagerUI.open(ui),nil,"no pack manager over the area toolbar")
+    for i,a in ipairs(tb.children) do
+        assertTrue(a.x+a.width<=tb.width,"toolbar bounds")
+        for k=i+1,#tb.children do
+            local b=tb.children[k]
+            assertFalse(a.x<b.x+b.width and b.x<a.x+a.width and a.y<b.y+b.height and b.y<a.y+a.height,"area buttons overlap")
+        end
+    end
+    assertEq(SelectionTool.openExportModal(ui),nil)
+    assertEq(SelectionTool.openFullMapExportModal(ui),nil)
+    assertFalse(SelectionTool.start(ui))
+    rect(470,245,490,285)
+    assertEq(s.area.preview.show,1)
+    assertTrue(mi.hidden(10480,10060,nil),"preview does not mutate active rule")
+    tb.hideBtn.onclick(tb)
+    tb.penBtn.onclick(tb)
+    ui:onMouseDown(450,220)
+    ui:onMouseDown(520,220)
+    ui:onMouseDown(520,310)
+    ui:onMouseDown(450,310)
+    assertFalse(SelectionTool.applyAreas(ui),"open pen cannot be applied")
+    assertTrue(SelectionTool.finalizePenPolygon(ui))
+    assertEq(#s.ops,2)
+    assertEq(s.area.preview.hide,1)
+    assertEq(s.area.preview.show,1,"keep wins even when hide drawn last")
+    ui:render()
+    assertTrue(SelectionTool.applyAreas(ui))
+    assertEq(ui._cmlSelectionSession,previous,"original export session restored")
+    assertEq(previous.cachedScan.textCount,7)
+    assertTrue(Engine.isDirty())
+    s.ops[1].rect.x1=0
+    s.ops[2].points[1].x=999999
+    assertFalse(mi.hidden(10480,10060,nil))
+    assertTrue(mi.nativeHidden(10480,10060,nil),"native visibility unaffected by keep")
+    assertTrue(mi.hidden(10300,10070,nil),"neighbour still hidden")
+    assertFalse(mi.hidden(10480,10060,{"Upper"}))
+    assertTrue(mi.hidden(10497,10070,nil),"explicit hide in a priority cell lot gap")
+    assertFalse(mi.nativeHidden(10497,10070,nil))
+    assertFalse(mi.hidden(10497,10070,{"Unknown"}))
+    assertFalse(mi.hidden(10497,10070,{"Upper"}))
+    assertFalse(mi.hidden(10501,10070,nil),"outside priority area never hidden")
+    assertEq(mi.at(10497,10070),nil,"rule cannot manufacture a map owner")
+    assertEq(mi.describePoint(10480,10060).reason,"AreaKeep")
+    assertEq(mi.describePoint(10497,10070).reason,"AreaHide")
+    local active=PackManager.collectActiveSymbols()
+    assertEq(#active,1)
+    assertEq(active[1].symbol.id,"inside")
+    assertEq(PackManager.getPack("local_test").symbolCount,3)
+    mi.invalidate(false)
+    assertTrue(mi.hidden(10497,10070,nil),"normal reload keeps rules")
+    s,tb=edit()
+    assertEq(s.ops[1].rect.x1,10470,"private rectangle snapshot")
+    assertEq(s.ops[2].points[1].x,10450,"private polygon snapshot")
+    tb.clearBtn.onclick(tb)
+    assertEq(#s.ops,0)
+    assertEq(s.area.preview.show,1)
+    assertEq(s.area.preview.hide,1)
+    assertTrue(SelectionTool.undo(ui))
+    assertEq(#s.ops,2)
+    assertTrue(SelectionTool.undo(ui))
+    assertEq(#s.ops,1)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(mi.hidden(10497,10070,nil),"cancel does not apply undo")
+    s,tb=edit()
+    SelectionTool.clear(ui)
+    assertTrue(SelectionTool.applyAreas(ui),"restore automatic behavior")
+    assertTrue(mi.hidden(10480,10060,nil))
+    assertFalse(mi.hidden(10497,10070,nil))
+    s,tb=edit()
+    rect(470,245,490,285)
+    mi.invalidate(false)
+    assertFalse(SelectionTool.applyAreas(ui),"stale editor blocked on reload")
+    SelectionTool.stop(ui)
+    s,tb=edit()
+    rect(470,245,490,285)
+    assertTrue(PackManager.setPackEnabled("local_test",false))
+    assertFalse(SelectionTool.applyAreas(ui),"reject stale preview if a pack changes")
+    assertTrue(mi.hidden(10480,10060,nil))
+    ui:close()
+    assertFalse(SelectionTool.isActive(ui))
+    assertTrue(PackManager.setPackEnabled("local_test",true))
+    local oldWin=DebugTool.openCoverage(ui,10480,10060)
+    mi.invalidate(false)
+    oldWin.areaButton.onclick(oldWin)
+    assertFalse(SelectionTool.isActive(ui),"stale report refreshes before allowing a new edit")
+    oldWin:close()
+    local originalVisit = Engine.visitCoverageLabels
+    Engine.visitCoverageLabels=function() error("broken provider") end
+    s,tb=edit()
+    rect(470,245,490,285)
+    assertFalse(tb.applyBtn.enabled)
+    assertFalse(SelectionTool.applyAreas(ui))
+    SelectionTool.stop(ui)
+    Engine.visitCoverageLabels=originalVisit
+    s,tb=edit()
+    rect(470,245,490,285)
+    assertTrue(SelectionTool.applyAreas(ui))
+    opts.controls.hideCovered.value=false
+    assertFalse(SelectionTool.startAreas(ui,10480,10060))
+    opts.controls.hideCovered.value=true
+    dirs={"Top","Mystery","Muldraugh, KY"}
+    mi.invalidate(false)
+    assertFalse(SelectionTool.startAreas(ui,10480,10060))
+    dirs={"Top","Muldraugh, KY"}
+    mi.invalidate(true)
+    assertTrue(mi.hidden(10480,10060,nil),"session reset clears overrides")
+    PackExporter.scanSymbols=originalScan
+    mockActiveMods=mods
+    opts.controls.hideCovered=old
+    getLotDirectories,getMapFoldersForMod,listFilesInModDirectory=nil,nil,nil
+    mi.invalidate(true)
+end)
+
+runTest("20. Per-world coverage persistence, isolation and recovery",function()
+    local mi=require("CML_MapIndex")
+    local opts=require("CML_Options")
+    local Areas=require("CML_CoverageAreas")
+    local Store=require("CML_CoverageStore")
+    local old,mods=opts.controls.hideCovered,mockActiveMods
+    local save,ip,port,ms=getCurrentSaveName,getServerIP,getServerPort,getModStorage
+    local world="One"
+    getCurrentSaveName=function() return "C:\\Test\\Saves\\Sandbox\\"..world end
+    mockIsClient=false
+    opts.controls.hideCovered={value=true}
+    mockActiveMods={"Upper"}
+    local dirs={"Top","East","Muldraugh, KY"}
+    getLotDirectories=function() return dirs end
+    getMapFoldersForMod=function() return {"Top","East"} end
+    listFilesInModDirectory=function(id,path)
+        if path=="media/maps/Top" then return {"39_38.lotheader","40_39.lotheader"} end
+        return {"41_48.lotheader","42_49.lotheader"}
+    end
+    local files,reads,fail={},0,nil
+    Storage.setBackend({
+        listPacks=function() return {} end,readStates=function() return {} end,
+        readCoverage=function(path) reads=reads+1; return files[path] end,
+        writeCoverage=function(path,text)
+            if fail==path then fail=nil; files[path]=text:sub(1,16); return false end
+            files[path]=text
+            return true
+        end
+    })
+    PackManager.reset()
+    Engine.resetSession()
+    local ctx=Store.context()
+    assertTrue(ctx~=nil,"B42 absolute save directory")
+    assertEq(ctx.scope.mode,"Sandbox")
+    assertEq(ctx.scope.world,world)
+    local path="coverage/"..ctx.file..".json"
+    local bak="coverage/"..ctx.file..".bak.json"
+    local ui=makeMockWorldMap()
+    ui.width,ui.height=800,600
+    ui.mapAPI={
+        uiToWorldX=function(_,x,y) return x+10000 end,
+        uiToWorldY=function(_,x,y) return y+9800 end,
+        worldToUIX=function(_,x,y) return x-10000 end,
+        worldToUIY=function(_,x,y) return y-9800 end
+    }
+    local function edit()
+        assertTrue(SelectionTool.startAreas(ui,10480,10060))
+        return ui._cmlSelectionSession
+    end
+    local s=edit()
+    ui:onMouseDown(470,245)
+    ui._mx,ui._my=490,285
+    ui:onMouseMove(20,40)
+    ui:onMouseUp(490,285)
+    assertTrue(s.toolbar.saveBtn.enabled)
+    s.toolbar.saveBtn.onclick(s.toolbar)
+    assertFalse(SelectionTool.isActive(ui))
+    local first=files[path]
+    assertTrue(first~=nil,"saved via toolbar")
+    assertFalse(mi.hidden(10480,10060,nil))
+    assertTrue(mi.nativeHidden(10480,10060,nil))
+    local n=reads
+    Areas.sync(false)
+    assertEq(reads,n,"no disk reads per sync")
+    local east=Areas.begin(10550,12380)
+    assertTrue(east~=nil,"second directory")
+    assertEq(east.target.dir,"East")
+    local tri=PackExporter.makePolyOp("add",{{x=10510,y=12350},{x=10610,y=12350},{x=10550,y=12400}})
+    local draft={area=east,ops={tri},penVertices={}}
+    Areas.refresh(draft)
+    assertTrue(Areas.apply(draft,true))
+    assertEq(files[bak],first)
+    local both=files[path]
+    Engine.resetSession()
+    Areas.sync(false)
+    assertEq(mi.describePoint(10480,10060).areaSource,"AreaSaved")
+    assertFalse(mi.hidden(10480,10060,nil))
+    assertFalse(mi.hidden(10550,12380,nil))
+    s=edit()
+    SelectionTool.clear(ui)
+    assertTrue(SelectionTool.applyAreas(ui))
+    assertTrue(mi.hidden(10480,10060,nil))
+    assertEq(mi.describePoint(10480,10060).areaSource,"AreaReset")
+    Areas.sync(true)
+    assertTrue(mi.hidden(10480,10060,nil),"reload keeps session override")
+    assertEq(files[path],both)
+    Engine.resetSession()
+    Areas.sync(false)
+    assertFalse(mi.hidden(10480,10060,nil))
+    dirs={"East","Muldraugh, KY"}
+    mi.invalidate(false)
+    assertEq(mi.describePoint(10550,12380).paused[1],"Top")
+    dirs={"Top","East","Muldraugh, KY"}
+    mockActiveMods={"Replacement"}
+    mi.invalidate(false)
+    assertFalse(Areas.begin(10480,10060).canSave,"changed owner")
+    assertTrue(mi.hidden(10480,10060,nil))
+    mockActiveMods={"Upper"}
+    mi.invalidate(false)
+    s=edit()
+    world="Two"
+    assertFalse(SelectionTool.applyAreas(ui,true),"world changed mid-draft")
+    SelectionTool.stop(ui)
+    Areas.sync(false)
+    assertTrue(mi.hidden(10480,10060,nil))
+    local other=Store.context()
+    files["coverage/"..other.file..".json"]=both
+    assertEq(Store.load(other).error,"AreaInvalid","wrong scope")
+    world="One"
+    mockIsClient=true
+    getServerIP=function() return "localhost" end
+    getServerPort=function() return "16261" end
+    local server=Store.context()
+    getServerPort=function() return "16262" end
+    assertTrue(server.file~=ctx.file and Store.context().file~=server.file)
+    getServerPort=nil
+    assertEq(Store.context(),nil)
+    mockIsClient=false
+    Areas.sync(false)
+    local baseline=Store.load(ctx)
+    local target=mi.areaTarget(10480,10060)
+    files[path]=first
+    local result,err=Store.save(baseline,target,{})
+    assertEq(err,"DiskChanged")
+    assertEq(files[path],first)
+    files[path]=both
+    fail=path
+    result,err=Store.save(baseline,target,{})
+    assertEq(err,"WriteFailed")
+    assertEq(files[path],both,"partial write restored")
+    assertEq(files[bak],both)
+    local bad=Json.decode(both)
+    bad.maps[2].extra=true
+    files[path]=Json.encode(bad)
+    assertEq(Store.load(ctx).error,"AreaInvalid","do not drop unknown fields")
+    bad.maps[2].extra=nil
+    bad.maps[2].dir=bad.maps[1].dir
+    files[path]=Json.encode(bad)
+    assertEq(Store.load(ctx).error,"AreaInvalid")
+    bad=Json.decode(both)
+    bad.maps[1].ops[1].points[2].x=bad.maps[1].ops[1].points[1].x
+    bad.maps[1].ops[1].points[2].y=bad.maps[1].ops[1].points[1].y
+    files[path]=Json.encode(bad)
+    assertEq(Store.load(ctx).error,"AreaInvalid","degenerate polygon")
+    files[path]="{"
+    Areas.sync(true)
+    s=edit()
+    assertFalse(s.area.canSave)
+    assertEq(mi.describePoint(10480,10060).areaIssue,"AreaInvalid")
+    SelectionTool.stop(ui)
+    files[path]=both
+    Areas.sync(true)
+    s=edit()
+    SelectionTool.clear(ui)
+    assertFalse(SelectionTool.applyAreas(ui,true),"confirm removal")
+    assertEq(files[path],both)
+    SelectionTool.undo(ui)
+    SelectionTool.clear(ui)
+    assertFalse(SelectionTool.applyAreas(ui,true),"reset confirmation tied to current draft")
+    assertTrue(SelectionTool.applyAreas(ui,true))
+    assertTrue(mi.hidden(10480,10060,nil))
+    assertFalse(mi.hidden(10550,12380,nil))
+    assertEq(Store.load(ctx).entries.Top,nil)
+    assertEq(files[bak],both)
+    Storage.resetBackend()
+    getModStorage=function()
+        return {exists=function() return true end,reader=function() return nil end}
+    end
+    assertEq(Store.load(ctx).error,"AreaRead")
+    -- Match B42's reader/writer surface. Publish bytes on close only.
+    local disk={}
+    getModStorage=function()
+        return {
+            exists=function(_,p) return disk[p]~=nil end,
+            writer=function(_,p)
+                local pending
+                return {write=function(_,v) pending=v end,close=function() disk[p]=pending end}
+            end,
+            reader=function(_,p)
+                local line=disk[p]
+                return {readLine=function() local v=line; line=nil; return v end,close=function() end}
+            end
+        }
+    end
+    local unicode=Json.decode('"\\u6797\\u5730"')
+    world=unicode
+    local named=Store.context()
+    assertEq(named.scope.world,unicode)
+    assertTrue(Store.save(Store.load(named),target,{tri})~=nil)
+    assertTrue(Store.load(Store.context()).entries.Top~=nil)
+    assertEq(Storage.coverageFile("../packs/other",false,"bad"),nil)
+    getCurrentSaveName,getServerIP,getServerPort,getModStorage=save,ip,port,ms
+    getLotDirectories,getMapFoldersForMod,listFilesInModDirectory=nil,nil,nil
+    opts.controls.hideCovered,mockActiveMods=old,mods
+    mi.invalidate(true)
+end)
+
+runTest("21. Whole-map diagnostics: inventory, ownership, zoom, dependencies and navigation",function()
+    installMemoryBackend()
+    memFiles,memStates={},nil
+    PackManager.reset()
+    Engine.resetSession()
+    local mi=require("CML_MapIndex")
+    local diag=require("CML_Diagnostics")
+    local opts=require("CML_Options")
+    local old,mods,enabled=opts.controls.hideCovered,mockActiveMods,opts.controls.masterSwitch
+    opts.controls.hideCovered={value=true}
+    opts.controls.masterSwitch={value=true}
+    mockActiveMods={"RaccoonCityB42","LowMap","FarMap"}
+    local dirs={"City","Low","Far","Muldraugh, KY"}
+    getLotDirectories=function() return dirs end
+    getMapFoldersForMod=function(id)
+        if id=="RaccoonCityB42" then return {"City"} end
+        if id=="LowMap" then return {"Low"} end
+        return {"Far"}
+    end
+    listFilesInModDirectory=function(id)
+        if id=="FarMap" then return {"41_48.lotheader","42_49.lotheader"} end
+        return {"39_38.lotheader","40_39.lotheader"}
+    end
+    local function label(id,x,text,lo,hi)
+        return {kind="text",id=id,x=x,y=10060,text=text or id,minZoom=lo,maxZoom=hi}
+    end
+    local function icon(id,x,sid)
+        return {kind="texture",id=id,x=x,y=10060,symbolId=sid}
+    end
+    local symbols={
+        label("same1",10480,"Same",0,5),label("same2",10480,"Same",6,12),
+        label("same3",10480,"Same",7,11),label("next",10480.01,"Same"),
+        icon("fuel",10480,"Fuel"),label("letters",10480,"Fuel"),
+        icon("one",10482,"UnknownIcon"),icon("two",10483,"UnknownIcon"),
+        icon("three",10484,"OtherIcon"),label("edge",19999.9),label("off",20000)
+    }
+    for i=1,43 do symbols[#symbols+1]=label("outside_"..i,30000+i) end
+    local pack={schemaVersion=1,packId="check",name="Check",
+        requiredIconMods={{modId="TestIcons",workshopId="123456789",name="Icons",symbolIds={"UnknownIcon"}}},
+        regions={
+            {id="top",name="City",scope={type="mod",modIds={"RaccoonCityB42"}},symbols=symbols},
+            {id="low",name="Lower",scope={type="mod",modIds={"LowMap"}},
+                symbols={label("covered",10480,"Same",7,10),icon("hidden",10480,"MissingHidden")}},
+            {id="wrong",name="Mismatch",scope={type="mod",modIds={"FarMap"}},symbols={label("one",10480)}},
+            {id="off",name="Disabled",scope={type="vanilla"},symbols={icon("unused",10590,"Disabled")}}
+        }}
+    assertTrue(PackManager.registerPack(pack,"test"))
+    for _,id in ipairs({"top","low","wrong"}) do
+        assertTrue(PackManager.setPackAndRegionEnabled("check",true,id,true))
+    end
+    assertTrue(PackManager.setRegionEnabled("check","off",false))
+    local revision=PackManager.getStateRevision()
+    local ui=makeMockWorldMap()
+    ui.width,ui.height=800,600
+    local centered
+    ui.mapAPI={
+        getMinXInSquares=function() return 0 end,getMinYInSquares=function() return 0 end,
+        getMaxXInSquares=function() return 19999 end,getMaxYInSquares=function() return 19999 end,
+        centerOn=function(_,x,y) centered={x=x,y=y} end
+    }
+    local scan=PackExporter.scanSymbols
+    PackExporter.scanSymbols=function() error("unexpected live symbol scan") end
+    local win=DebugTool.openCoverage(ui,10480,10060)
+    win.switch.onclick(win)
+    local r=win.report
+    assertTrue(r~=nil and not r.warnings.Partial)
+    assertFalse(win.areaButton:isVisible())
+    assertEq(#r.Maps,4)
+    assertEq(#r.UnknownMaps,2)
+    assertEq(#r.Stacks,2)
+    local a=r.Stacks[1].anchor
+    assertEq(mi.at(a.x,a.y).dir,"City","stack locator must hit a shared lot")
+    assertTrue(win.switch.y>=win.areaButton.y+win.areaButton.height)
+    assertTrue(r.Stacks[1].title:find("City > Low > Muldraugh",1,true)~=nil)
+    assertEq(#r.Icons,2,"disabled and covered icons skipped")
+    assertTrue(r.Icons[2].title:find("123456789",1,true)~=nil)
+    assertTrue(r.Icons[2].title:find("x2",1,true)~=nil)
+    assertTrue(r.Icons[1].title:find("NoAttribution",1,true)~=nil)
+    assertEq(#r.Duplicates,1,"exact content, location, kind and overlapping zoom only")
+    assertTrue(r.Duplicates[1].detail:find("same2",1,true)~=nil)
+    assertEq(#r.Scopes,2,"top edge outside its terrain, wrong region, covered lower is valid")
+    assertTrue(r.Scopes[2].title:find("check/wrong",1,true)~=nil)
+    assertEq(#r.Bounds,44,"inclusive last square plus fraction")
+    local function click(field,value)
+        for _,item in ipairs(win.list.items) do
+            if item.item[field]==value then
+                win.list._onFn(win.list._onTarget,item.item)
+                return
+            end
+        end
+        error("missing diagnostic action "..field)
+    end
+    click("group","Bounds")
+    assertTrue(#win.rows<=42)
+    win.list.smoothScrollY,win.list.smoothScrollTargetY=-1200,-1450
+    click("page",2)
+    assertEq(win.list.smoothScrollTargetY,nil)
+    assertEq(win.list.smoothScrollY,nil)
+    assertEq(win.page,2)
+    assertEq(win.rows[3].anchor,nil)
+    local clip=clipboardVal
+    win:copyReport()
+    assertTrue(clipboardVal:find("check/top/off",1,true)~=nil,"page one included")
+    assertTrue(clipboardVal:find("check/top/outside_43",1,true)~=nil)
+    assertFalse(clipboardVal:find("UnknownIcon",1,true)~=nil,"category report only")
+    click("home",true)
+    win:copyReport()
+    assertTrue(clipboardVal:find("UnknownIcon",1,true)~=nil)
+    assertFalse(clipboardVal:find("MissingHidden",1,true)~=nil)
+    clipboardVal=clip
+    click("group","Icons")
+    click("anchor",r.Icons[2].anchor)
+    assertEq(centered.x,10482)
+    win.switch.onclick(win)
+    assertTrue(win.areaButton:isVisible())
+    assertEq(win.wx,10482)
+    assertEq(win.report,nil)
+    win:close()
+    assertEq(PackManager.getStateRevision(),revision)
+    assertEq(#PackManager.getPack("check").regions[1].symbols,#symbols)
+    local defs=MapSymbolDefinitions
+    MapSymbolDefinitions={getInstance=function() error("registry unavailable") end}
+    local fail=diag.inspect({})
+    assertTrue(fail.warnings.NoBounds and fail.warnings.NoDefinitions)
+    assertEq(#fail.Icons,0,"unavailable is not missing")
+    MapSymbolDefinitions=defs
+    dirs={"City","Unknown","Low","Far","Muldraugh, KY"}
+    mi.invalidate(false)
+    local partial=diag.inspect(ui.mapAPI)
+    assertTrue(partial.warnings.IndexIncomplete)
+    assertEq(#partial.Stacks,0)
+    assertEq(#partial.Scopes,0)
+    opts.controls.masterSwitch={value=false}
+    local off=diag.inspect(ui.mapAPI)
+    assertTrue(off.warnings.MasterOff)
+    assertEq(off.checked,0)
+    PackExporter.scanSymbols=scan
+    opts.controls.hideCovered,mockActiveMods,opts.controls.masterSwitch=old,mods,enabled
+    getLotDirectories,getMapFoldersForMod,listFilesInModDirectory=nil,nil,nil
+    mi.invalidate(true)
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.6 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3.7 RUNTIME TESTS PASSED!")

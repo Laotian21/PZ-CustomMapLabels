@@ -212,24 +212,30 @@ local function writeAllToWriter(writer, content)
     return true, nil
 end
 
-local function resolveModStorage()
-    if type(getModStorage) ~= "function" then
-        return nil
+-- Legacy APIs are only for game builds without getModStorage. A transient
+-- failure must never switch the directory between a read and a write.
+local function checkedStorage(method,verify)
+    local ms=getModStorage()
+    if not ms or (method and not ms[method]) or (verify and (not ms.reader or not ms.exists)) then
+        error("ModStorage unavailable or incomplete")
     end
-    local ok, ms = pcall(getModStorage)
-    if ok and ms ~= nil then
-        return ms
-    end
-    return nil
+    return ms
+end
+
+local function resolveModStorage(method,verify)
+    if type(getModStorage)~="function" then return nil end
+    local ok,ms=pcall(checkedStorage,method,verify)
+    if ok then return ms end
+    return nil,"ModStorage unavailable: "..tostring(ms)
 end
 
 function Storage.getBackendKind()
     if customBackend then
         return customBackend.kind or "custom"
     end
-    if resolveModStorage() then
-        return "mod_storage"
-    end
+    local ms,err=resolveModStorage()
+    if err then return "unavailable" end
+    if ms then return "mod_storage" end
     if type(getFileReader) == "function" or type(listFilesInZomboidLuaDirectory) == "function" then
         return "legacy"
     end
@@ -271,8 +277,9 @@ function Storage.listPacks()
         return extractPackFilenames(raw)
     end
 
-    local ms = resolveModStorage()
-    if ms and ms.list then
+    local ms,msErr=resolveModStorage("list")
+    if msErr then return nil,msErr end
+    if ms then
         local ok, raw = pcall(function()
             return ms:list(Storage.MOD_STORAGE_PACKS_DIR)
         end)
@@ -280,7 +287,7 @@ function Storage.listPacks()
             return nil, "ModStorage:list failed: " .. tostring(raw)
         end
         if raw == nil then
-            return {}, nil
+            return nil,"ModStorage:list returned nil"
         end
         return extractPackFilenames(raw)
     end
@@ -324,8 +331,9 @@ function Storage.readPack(filename)
         return content, nil
     end
 
-    local ms = resolveModStorage()
-    if ms and ms.reader then
+    local ms,msErr=resolveModStorage("reader")
+    if msErr then return nil,msErr end
+    if ms then
         local relPath = Storage.MOD_STORAGE_PACKS_DIR .. "/" .. filename
         local ok, reader = pcall(function()
             return ms:reader(relPath)
@@ -362,6 +370,7 @@ function Storage.packExists(filename)
             if not ok then
                 return nil, "packExists failed: " .. tostring(ex)
             end
+            if type(ex)~="boolean" then return nil,"cannot verify pack path" end
             if ex == true then
                 return true, nil
             end
@@ -378,13 +387,15 @@ function Storage.packExists(filename)
         return false, nil
     end
 
-    local ms = resolveModStorage()
-    if ms and ms.exists then
+    local ms,msErr=resolveModStorage("exists")
+    if msErr then return nil,msErr end
+    if ms then
         local relPath = Storage.MOD_STORAGE_PACKS_DIR .. "/" .. filename
         local okEx, ex = pcall(function() return ms:exists(relPath) end)
         if not okEx then
             return nil, "ModStorage:exists failed: " .. tostring(ex)
         end
+        if type(ex)~="boolean" then return nil,"cannot verify pack path" end
         if ex == true then
             return true, nil
         end
@@ -417,8 +428,9 @@ local function writePackRawOnly(filename, normalizedContent)
         return true, nil
     end
 
-    local ms = resolveModStorage()
-    if ms and ms.writer then
+    local ms,msErr=resolveModStorage("writer",true)
+    if msErr then return false,msErr end
+    if ms then
         local relPath = Storage.MOD_STORAGE_PACKS_DIR .. "/" .. filename
         local ok, writer = pcall(function()
             return ms:writer(relPath)
@@ -490,10 +502,13 @@ local function historyIO(path, value)
         if value then customBackend.history[path] = value; return true end
         return customBackend.history[path]
     end
-    local ms = resolveModStorage()
+    local ms,msErr=resolveModStorage(nil,true)
+    if msErr then return nil,msErr end
     if ms then
         if value then return writeAllToWriter(ms:writer(path), value) end
-        if not ms:exists(path) then return nil end
+        local exists=ms:exists(path)
+        if exists==false then return nil end
+        if exists~=true then return nil,"cannot verify history" end
         return readAllFromReader(ms:reader(path))
     end
     local legacy = "CustomMapLabels_Packs/" .. path
@@ -640,8 +655,9 @@ function Storage.deletePack(filename)
         return true, nil
     end
 
-    local ms = resolveModStorage()
-    if ms and ms.delete then
+    local ms,msErr=resolveModStorage("delete")
+    if msErr then return false,msErr end
+    if ms then
         local relPath = Storage.MOD_STORAGE_PACKS_DIR .. "/" .. filename
         local ok, deleted = pcall(function()
             return ms:delete(relPath)
@@ -649,13 +665,24 @@ function Storage.deletePack(filename)
         if not ok then
             return false, "ModStorage:delete failed: " .. tostring(deleted)
         end
-        if deleted == false then
+        if deleted ~= true then
             return false, "ModStorage:delete returned false for " .. filename
         end
         return true, nil
     end
 
     return false, "pack deletion requires Build 42 ModStorage API"
+end
+
+-- A missing file is normal. An existing file with a null reader is an
+-- I/O failure in B42. Never turn that into an empty lock or preferences.
+local function readOptional(ms,path,label,limit)
+    local ok,exists=pcall(function() return ms:exists(path) end)
+    if not ok or type(exists)~="boolean" then return nil,"cannot check "..label end
+    if not exists then return nil end
+    local opened,reader=pcall(function() return ms:reader(path) end)
+    if not opened or not reader then return nil,"cannot read "..label.." (IOException)" end
+    return readAllFromReader(reader,limit)
 end
 
 local function readStatesRaw()
@@ -670,35 +697,9 @@ local function readStatesRaw()
         return content, err
     end
 
-    local ms = resolveModStorage()
-    if ms and ms.reader then
-        local knownToExist = false
-        if ms.exists then
-            local okEx, exists = pcall(function() return ms:exists(Storage.MOD_STORAGE_STATES_FILE) end)
-            if not okEx then
-                return nil, "ModStorage:exists(states) failed: " .. tostring(exists)
-            end
-            if not exists then
-                return nil, nil
-            end
-            knownToExist = true
-        end
-        local ok, reader = pcall(function()
-            return ms:reader(Storage.MOD_STORAGE_STATES_FILE)
-        end)
-        if not ok then
-            return nil, "ModStorage:reader(states) failed: " .. tostring(reader)
-        end
-        if not reader then
-            -- Real B42 ModStorage.reader() catches IOException and returns Java null.
-            -- When exists() already confirmed the file is present, nil MUST be treated as io_error (I1).
-            if knownToExist then
-                return nil, "ModStorage:reader(states) returned nil for existing file (IOException)"
-            end
-            return nil, nil
-        end
-        return readAllFromReader(reader, Schema.LIMITS.MAX_FILE_CHARS)
-    end
+    local ms,msErr=resolveModStorage("reader",true)
+    if msErr then return nil,msErr end
+    if ms then return readOptional(ms,Storage.MOD_STORAGE_STATES_FILE,"states",Schema.LIMITS.MAX_FILE_CHARS) end
 
     if type(getFileReader) == "function" then
         local ok, reader = pcall(getFileReader, Storage.LEGACY_STATES_FILE, false)
@@ -749,7 +750,7 @@ function Storage.loadStates()
     if readErr then
         return {}, readErr, "io_error"
     end
-    if not raw or raw == "" then
+    if raw==nil then
         return {}, nil, "missing"
     end
     local decoded, decErr = Json.decode(raw, {
@@ -828,8 +829,9 @@ function Storage.saveStates(states)
         return true, nil
     end
 
-    local ms = resolveModStorage()
-    if ms and ms.writer then
+    local ms,msErr=resolveModStorage("writer",true)
+    if msErr then return false,msErr end
+    if ms then
         local ok, writer = pcall(function()
             return ms:writer(Storage.MOD_STORAGE_STATES_FILE)
         end)
@@ -840,10 +842,7 @@ function Storage.saveStates(states)
         if not wOk then
             return false, wErr
         end
-        if ms.reader then
-            return verifyStatesReadBack(encoded)
-        end
-        return true, nil
+        return verifyStatesReadBack(encoded)
     end
 
     if type(getFileWriter) == "function" then
@@ -883,33 +882,9 @@ local function readEditingLockRaw()
         return customEditingLockRaw, nil
     end
 
-    local ms = resolveModStorage()
-    if ms and ms.reader then
-        local knownToExist = false
-        if ms.exists then
-            local okEx, exists = pcall(function() return ms:exists(Storage.MOD_STORAGE_EDITING_LOCK_FILE) end)
-            if not okEx then
-                return nil, "ModStorage:exists(editing_lock) failed: " .. tostring(exists)
-            end
-            if not exists then
-                return nil, nil
-            end
-            knownToExist = true
-        end
-        local ok, reader = pcall(function()
-            return ms:reader(Storage.MOD_STORAGE_EDITING_LOCK_FILE)
-        end)
-        if not ok then
-            return nil, "ModStorage:reader(editing_lock) failed: " .. tostring(reader)
-        end
-        if not reader then
-            if knownToExist then
-                return nil, "ModStorage:reader(editing_lock) returned nil for existing file (IOException)"
-            end
-            return nil, nil
-        end
-        return readAllFromReader(reader, maxChars)
-    end
+    local ms,msErr=resolveModStorage("reader",true)
+    if msErr then return nil,msErr end
+    if ms then return readOptional(ms,Storage.MOD_STORAGE_EDITING_LOCK_FILE,"editing_lock",maxChars) end
 
     if type(getFileReader) == "function" then
         local ok, reader = pcall(getFileReader, Storage.LEGACY_EDITING_LOCK_FILE, false)
@@ -1230,7 +1205,7 @@ function Storage.loadEditingLock()
     if readErr then
         return nil, readErr, "io_error"
     end
-    if not raw or raw == "" then
+    if raw==nil then
         return nil, nil, "missing"
     end
     local decoded, decErr = Json.decode(raw, {
@@ -1256,7 +1231,7 @@ local function verifyEditingLockReadBack(expectedEncoded)
         return false, "editing_lock write verification read-back failed: " .. tostring(rbErr)
     end
     if expectedEncoded == "{}" then
-        if rb == nil or rb == "" or Storage.normalizeNewlines(rb) == "{}" then
+        if rb == nil or Storage.normalizeNewlines(rb) == "{}" then
             return true, nil
         end
         return false, "editing_lock clear verification failed (file still non-empty)"
@@ -1449,39 +1424,24 @@ function Storage.saveEditingLock(lockObj)
             end
             return true, nil
         end
-        customEditingLockRaw = (lockObj == nil) and nil or encoded
+        customEditingLockRaw = encoded
         return true, nil
     end
 
-    local ms = resolveModStorage()
+    local ms,msErr=resolveModStorage("writer",true)
+    if msErr then return false,msErr end
     if ms then
         if lockObj == nil and ms.delete then
             local okDel, deleted = pcall(function()
                 return ms:delete(Storage.MOD_STORAGE_EDITING_LOCK_FILE)
             end)
-            if okDel and deleted == true then
-                if ms.reader then
-                    return verifyEditingLockReadBack("{}")
-                end
-                return true, nil
-            end
+            if okDel and deleted==true then return verifyEditingLockReadBack("{}") end
         end
-        if ms.writer then
-            local ok, writer = pcall(function()
-                return ms:writer(Storage.MOD_STORAGE_EDITING_LOCK_FILE)
-            end)
-            if not ok then
-                return false, "ModStorage:writer(editing_lock) failed: " .. tostring(writer)
-            end
-            local wOk, wErr = writeAllToWriter(writer, encoded)
-            if not wOk then
-                return false, wErr
-            end
-            if ms.reader then
-                return verifyEditingLockReadBack(encoded)
-            end
-            return true, nil
-        end
+        local ok,writer=pcall(function() return ms:writer(Storage.MOD_STORAGE_EDITING_LOCK_FILE) end)
+        if not ok then return false,"ModStorage:writer(editing_lock) failed: "..tostring(writer) end
+        local written,err=writeAllToWriter(writer,encoded)
+        if not written then return false,err end
+        return verifyEditingLockReadBack(encoded)
     end
 
     if type(getFileWriter) == "function" then
@@ -1518,7 +1478,8 @@ local function coverageIO(token,backup,value)
         if value then customBackend.coverage[path]=value; return true end
         return customBackend.coverage[path]
     end
-    local ms=resolveModStorage()
+    local ms,msErr=resolveModStorage(nil,true)
+    if msErr then return nil,msErr end
     if not ms then return nil,"no ModStorage" end
     if value then return writeAllToWriter(ms:writer(path),value) end
     local exists=ms:exists(path)
@@ -1539,7 +1500,8 @@ local function paletteIO(text)
         if text then customBackend.palette=text; return true end
         return customBackend.palette
     end
-    local ms=resolveModStorage()
+    local ms,msErr=resolveModStorage(nil,true)
+    if msErr then return nil,msErr end
     if not ms then return nil,"no ModStorage" end
     local file="style_colors.json"
     if text then return writeAllToWriter(ms:writer(file),text) end

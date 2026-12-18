@@ -349,7 +349,7 @@ function Map.areaTarget(x,y)
     local entry = targetAt(owner,cell,x,y)
     if not entry then return nil end
     local saved=savedRules[entry.dir]
-    return {x=x,y=y,dir=entry.dir,id=entry.modId,revision=revision,
+    return {x=x,y=y,dir=entry.dir,id=entry.modId,ambiguous=entry.ambiguous,revision=revision,
         saved=saved~=nil and saved.id==entry.modId, temporary=localRules[entry.dir]~=nil,
         blocked=exceptions[entry.dir] or Options.get("hideCovered") ~= true}
 end
@@ -565,6 +565,13 @@ function Map.discover(add,occupied)
     end
 end
 
+function Map.isGridVisible() return overlay end
+function Map.setGridVisible(value)
+    if value then Map.ensure() end
+    overlay=value==true
+    return true
+end
+
 function Map.addMenu(menu, mapUI, x,y)
     local j = Map.ensure()
     if not j or #j.maps < 2 then return end
@@ -575,7 +582,7 @@ function Map.addMenu(menu, mapUI, x,y)
         if owner.workshopId then label = label .. " / " .. owner.workshopId end
     end
     if j.unresolved then label = label .. " - " .. getText("UI_CML_MapUncertain") end
-    menu:addOption(label, mapUI, function() overlay = not overlay end)
+    menu:addOption(label, mapUI, function() Map.setGridVisible(not overlay) end)
     if owner then
         local name = exceptions[owner.dir] and "UI_CML_MapRestore" or "UI_CML_MapExcept"
         menu:addOption(getText(name) .. " - " .. owner.dir, mapUI, function()
@@ -754,7 +761,7 @@ local function render(ui)
 end
 
 function Map.render(ui)
-    if overlay and cached and (Options.isDebugPickerEnabled() or (getDebug and getDebug())) then
+    if overlay and cached then
         local ok, err = pcall(render,ui)
         if not ok then overlay = false; print("[CML] Map overlay: " .. tostring(err)) end
     end

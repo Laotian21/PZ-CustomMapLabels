@@ -17,9 +17,47 @@ sys.path.insert(0, str(TOOLS_DIR))
 
 import validate  # noqa: E402
 import build  # noqa: E402
+import check_release  # noqa: E402
 
 
 class PipelineTests(unittest.TestCase):
+    def test_release_inventory(self) -> None:
+        check_release.check_tree(REPO_ROOT / "src")
+        names = check_release.expected_files()
+        for extra in ("my_labels_0.json", "packs/private.json", "editing_lock.json", "drafts/x.ready",
+                      "sync.bat", "sync.py", "media/lua/client/CML_LocalTemp.lua"):
+            with self.assertRaises(ValueError):
+                check_release.validate_names(names | {"CustomMapLabels/42/" + extra})
+        with self.assertRaises(ValueError):
+            check_release.validate_names(names - {"CustomMapLabels_Packs/42/mod.info"})
+
+    def test_literal_ui_keys_resolve_in_both_languages(self) -> None:
+        root = REPO_ROOT / "src"
+        optional = {"UI_CML_Packs_Title", "UI_CML_Btn_ExportArea"}
+        pattern = re.compile(r'(?:getText|tr)\(\s*"(UI_CML_\w+)"\s*[,)]')
+        for language in ("CN", "EN"):
+            available = set()
+            for mod in (check_release.CORE, check_release.PACKS):
+                folder = root / mod / "42" / "media" / "lua"
+                ui = folder / "shared" / "Translate" / language / "UI.json"
+                names = json.loads(ui.read_text(encoding="utf-8"))
+                self.assertFalse(available.intersection(names))
+                available.update(names)
+                for path in (folder / "client").rglob("*.lua"):
+                    missing = set(pattern.findall(path.read_text(encoding="ascii"))) - available
+                    if mod == check_release.CORE and path.name == "CML_DebugTool.lua":
+                        # Callbacks registered only when the addon is enabled.
+                        missing -= optional
+                    self.assertFalse(missing, (path, language, missing))
+            self.assertTrue(optional <= available)
+
+    def test_release_guidance_in_both_languages(self) -> None:
+        _, data = validate.validate_all()
+        for text in build.generate_workshop_docs(data["mods"]):
+            for token in ("CustomMapLabels_Packs", "42.23", "mod_storage", "CML", "Shift"):
+                self.assertIn(token, text)
+            self.assertNotIn("Compatible with all map mods", text)
+
     def test_validate_passes_on_repo_data(self) -> None:
         errors, data = validate.validate_all()
         self.assertEqual(errors, [], f"Unexpected validation errors: {errors}")
@@ -155,26 +193,12 @@ class PipelineTests(unittest.TestCase):
 
     def test_core_mod_has_no_expansion_requires(self) -> None:
         core_lua_dir = REPO_ROOT / "src" / "CustomMapLabels" / "42" / "media" / "lua" / "client"
-        forbidden = (
-            "CML_Json",
-            "CML_PackSchema",
-            "CML_Storage",
-            "CML_PackManager",
-            "CML_PackManagerUI",
-            "CML_PackExporter",
-            "CML_PackTools",
-            "CML_SelectionTool",
-            "CML_Packs_Options",
-            "CML_Packs_Bootstrap",
-        )
-        for lua_file in sorted(core_lua_dir.glob("*.lua")):
+        packs_dir = REPO_ROOT / "src" / "CustomMapLabels_Packs" / "42" / "media" / "lua" / "client"
+        forbidden = {p.stem for p in packs_dir.rglob("*.lua")}
+        for lua_file in sorted(core_lua_dir.rglob("*.lua")):
             text = lua_file.read_text(encoding="utf-8")
-            for mod_name in forbidden:
-                self.assertNotIn(
-                    f'require("{mod_name}")',
-                    text,
-                    f"Core file {lua_file.name} must not require expansion module {mod_name}",
-                )
+            dependencies = set(re.findall(r"""\brequire\s*\(?\s*["'](?:[^"']*/)?(CML_\w+)["']""", text))
+            self.assertFalse(dependencies & forbidden, f"Expansion dependency in {lua_file}")
 
 
 if __name__ == "__main__":

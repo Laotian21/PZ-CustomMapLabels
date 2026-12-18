@@ -1,0 +1,379 @@
+-- A separate form: never pass local edits to the author draft pipeline.
+local Personal=require("CML_PersonalLabels")
+local Picker=require("CML_MapPicker")
+local Registry=require("CML_Registry")
+local Engine=require("CML_Engine")
+local AuthorStyle=require("CML_AuthorStyle")
+local Templates=require("CML_AuthorTemplates")
+local Options=require("CML_Options")
+local Mine=require("CML_MyLabels")
+local Map=require("CML_MapIndex")
+local Visibility=require("CML_Visibility")
+local Workbench=require("CML_WorkbenchUI")
+local Editor={}
+local function tr(k) return getText("UI_CML_Personal_"..k) end
+local fields={"cn","en","x","y","scale"}
+
+local function baseFor(row)
+    local base=Registry.buildLabelProps(row.rawLabel)
+    if row.scope=="vanilla" then
+        local original=Engine.activeSites[row.id]
+        if not original then return end
+        for k,v in pairs(original) do base[k]=v end
+        for k,v in pairs(row.rawLabel) do base[k]=v end
+    end
+    base.cn,base.en=row.textCn,row.textEn
+    base.type=row.type
+    return base
+end
+
+function Editor.prepare(row)
+    local base=baseFor(row)
+    if not base then return end
+    row.base=base
+    if row.scope=="mine" then return end
+    local patch=Personal.get(row.scope,row.id,row.key)
+    row.custom=patch~=nil
+    if patch then
+        row.textCn,row.textEn=patch.cn or row.textCn,patch.en or row.textEn
+        Personal.apply(row,patch,row.type)
+    end
+end
+
+local function back(w)
+    local row=w.boundRow
+    if w.localReadFailed then Personal.reload();Mine.reload();w.localReadFailed=nil end
+    w:showList(row.scope,true)
+    local list=w.labelList
+    for i,it in ipairs(list.items) do
+        if it.item.id==row.id and it.item.key==row.key then list.selected=i;break end
+    end
+    if list.setYScroll then list:setYScroll(w.personalScroll or 0) end
+    w:refreshPin()
+end
+
+local function fail(w,key)
+    w.statusMsg,w.statusIsError=tr(key),true
+end
+
+local function disarm(w)
+    w.localResetPending=nil
+    local title=w.boundRow.scope=="mine" and tr("Delete") or tr("Restore")
+    w.localResetBtn:setTitle(w.localFit(UIFont.Small,title,w.localResetBtn.width-16))
+    w.localResetBtn:setTooltip(title)
+end
+
+function Editor.escape(w)
+    if w.localResetPending then
+        disarm(w)
+        w.statusMsg,w.statusIsError=tr("Help"),false
+    else back(w) end
+end
+
+local function setupChoices(w,row)
+    local mine=row.scope=="mine"
+    for _,box in ipairs({w.myMap,w.myTemplate}) do box:setVisible(mine) end
+    if not mine then return end
+    w.myKind=row.type
+    for i,kind in ipairs(Templates.order) do
+        if kind==row.type then w.myTemplate:setSelected(i) end
+    end
+    local choices=Mine.choices()
+    w.myChoices=choices
+    local box=w.myMap
+    if box.clear then box:clear() else box.options={} end
+    local selected=1
+    box:addOption(tr("Auto"))
+    local found=false
+    for _,entry in ipairs(choices) do
+        if row.dir==entry.dir and row.modId==entry.modId then found=true;break end
+    end
+    if row.dir and not found then
+        choices[#choices+1]={dir=row.dir,modId=row.modId,title=tr("Paused").." "..row.dir}
+    end
+    for i,entry in ipairs(choices) do
+        box:addOption(entry.title)
+        if row.dir==entry.dir and row.modId==entry.modId then selected=i+1 end
+    end
+    box:setSelected(selected)
+    w:updateMyMap()
+end
+
+local function edit(w,row)
+    local list=w.labelList
+    if not row or not row.base then return end
+    if row.scope=="mine" and not w.myMap then return end
+    if row.scope~="mine" and not Personal.unique(row.scope,row.id,row.key) then w.title=tr("Ambiguous"); return end
+    w:closeOwnedCombo()
+    w:setPage(false)
+    w.boundRow,w.stylePatch=row,{}
+    w.personalScroll=list.getYScroll and list:getYScroll()
+    w.title=tr(row.fresh and "NewTitle" or "Title").."  /  "..Templates.name(row.type)
+    w.statusMsg,w.statusIsError=tr("Help"),false
+    if row.scope~="vanilla" and Options.getColorMode()==2 then w.statusMsg=tr("Inherit") end
+    for _,k in ipairs(fields) do
+        local v=row[k]
+        if k=="cn" then v=row.textCn elseif k=="en" then v=row.textEn end
+        w:writeBox(w.localBoxes[k],tostring(v or ""))
+    end
+    if row.fresh then w.statusMsg=tr("NewHelp") end
+    setupChoices(w,row)
+    disarm(w)
+    Workbench.paint(w.localResetBtn,row.scope=="mine" and "danger" or nil)
+    w.localResetBtn:setEnable(row.custom or (row.scope=="mine" and not row.fresh))
+    w.previousPick=nil
+    w.undoPickBtn:setEnable(false)
+end
+
+function Editor.open(w)
+    if not w.browsing or w.resetAction then return end
+    local item=w.labelList.items[w.labelList.selected]
+    edit(w,item and item.item)
+end
+
+function Editor.new(w)
+    if not w.browsing or w.listScope~="mine" or w.resetAction then return end
+    local x,y=w.initX,w.initY
+    local base=Registry.buildLabelProps({key="CML_Local_new",type="Town",x=x,y=y})
+    local row={scope="mine",id="new",fresh=true,key=base.key,rawLabel=base,x=x,y=y,
+        type=base.type,scale=base.scale,textCn="",textEn=""}
+    Editor.prepare(row)
+    edit(w,row)
+end
+
+function Editor.reload(w)
+    if not Mine.reload() then w:showList("mine");w.title=tr("ReadError");return end
+    -- An asynchronous rebuild must finish before the rows are resolved.
+    if Map.ensure() then Map.invalidate(false) end
+    if not Map.ensure() then w:showList("mine");return end
+    local ok=Engine.sync(w.mapUI)
+    w:showList("mine")
+    if not ok then w.title=getText("UI_CML_Draft_PrefSyncFailed") end
+end
+
+local function changeTemplate(w,combo)
+    local kind=Templates.order[combo.selected]
+    if not kind or kind==w.myKind then return end
+    disarm(w)
+    w.myKind=kind
+    local base=Registry.resolveTemplate(kind)
+    w:writeBox(w.scaleBox,tostring(base.scale))
+    w.stylePatch={}
+    w.title=tr(w.boundRow.fresh and "NewTitle" or "Title").."  /  "..Templates.name(kind)
+    w.statusMsg,w.statusIsError=tr("TemplateApplied"),false
+end
+
+local function collect(w)
+    local row=w.boundRow
+    local mine=row.scope=="mine"
+    local kind=mine and w.myKind or row.type
+    local base=mine and Registry.resolveTemplate(kind) or row.base
+    local label={type=kind,key=row.key,text={}}
+    local patch={}
+    for _,k in ipairs(fields) do
+        local v=w:readBox(w.localBoxes[k])
+        if k=="cn" or k=="en" then
+            if v~=base[k] then v=v:gsub("^%s+",""):gsub("%s+$","") end
+            if v=="" then v=base[k] end
+            label.text[k]=v
+        else
+            v=v==tostring(row[k]) and row[k] or tonumber(v)
+            if not v then return end
+            label[k]=v
+        end
+        if v~=base[k] then patch[k]=v end
+    end
+    if mine and not (patch.cn or patch.en) then return end
+    for _,k in ipairs(AuthorStyle.fields) do
+        local v=w.stylePatch[k] or (kind==row.type and row[k]) or (mine and kind==row.type and row.base[k]) or base[k]
+        label[k]=v
+        if v~=base[k] then patch[k]=v end
+    end
+    if (patch.minZoom or patch.maxZoom) and not Templates.valid(kind,label.minZoom,label.maxZoom) then return end
+    if not Personal.valid(patch) then return end
+    return patch,{label=label,scope=row.scope,id=row.id}
+end
+
+local function style(w)
+    disarm(w)
+    local patch,rec=collect(w)
+    if not patch then return fail(w,"Invalid") end
+    if rec.scope=="mine" then
+        local full=Registry.buildLabelProps(rec.label)
+        rec.label=full
+    end
+    local ok,reason=AuthorStyle.open(w,rec,w.localFontH,w.localFit)
+    if not ok then w.statusMsg,w.statusIsError=reason,true end
+end
+
+local function saveMine(w,patch,remove)
+    local row=w.boundRow
+    local id,rec
+    if not row.fresh then id=row.id end
+    if not remove then
+        local choice=w.myChoices[w.myMap.selected-1]
+        local dir,modId
+        if choice then dir,modId=choice.dir,choice.modId
+        else
+            dir,modId=Mine.at(patch.x,patch.y)
+            if dir~=w.autoDir or modId~=w.autoModId then
+                w:updateMyMap()
+                return fail(w,"MapChanged")
+            end
+        end
+        if not dir then return fail(w,"ChooseMap") end
+        rec={dir=dir,modId=modId,kind=w.myKind,props=patch}
+    elseif not id then return end
+    local saved=Mine.save(id,rec,w.mySnapshot)
+    if not saved then
+        w.localReadFailed=true
+        disarm(w)
+        return fail(w,"Failed")
+    end
+    local cleaned=true
+    if remove then
+        if Visibility.hidden("mine",id,row.key) then cleaned=Visibility.setHidden("mine",id,row.key,false) end
+        if Visibility.get("mine",id,row.key) then cleaned=Visibility.set("mine",id,row.key,false) and cleaned end
+    end
+    w:refreshVisibility({scope="mine",id=saved,key="CML_Local_"..saved,fresh=row.fresh},false)
+    if not cleaned then w.title=tr("CleanupError") end
+end
+
+local function commit(w,reset)
+    local row=w.boundRow
+    local patch={}
+    if not reset then
+        disarm(w)
+        patch=collect(w)
+        if not patch then return fail(w,"Invalid") end
+    elseif not w.localResetPending then
+        w.localResetPending=true
+        w.localResetBtn:setTitle(w.localConfirmText)
+        w.statusMsg,w.statusIsError=tr(row.scope=="mine" and "ConfirmDelete" or "ConfirmHelp"),true
+        return
+    end
+    if row.scope=="mine" then return saveMine(w,patch,reset) end
+    if not Personal.save(row,patch,w.personalSnapshot) then
+        disarm(w)
+        w.localReadFailed=true
+        return fail(w,"Failed")
+    end
+    w:refreshVisibility(row,false)
+end
+
+function Editor.create(w,pad,bh,fh,fit,measure)
+    local width=w.width-2*pad
+    local col=math.floor((width-24)/4)
+    local bottom=w.height-pad-bh
+    w.localFontH,w.localFit=fh,fit
+    w.formWidgets,w.localBoxes,w.localLabels={},{},{}
+    local function add(b)
+        w.formWidgets[#w.formWidgets+1]=b
+        return b
+    end
+    local function button(i,key,fn)
+        local title=tr(key)
+        local b=ISButton:new(pad+(i-1)*(col+8),bottom,col,bh,fit(UIFont.Small,title,col-16),w,fn)
+        b:initialise()
+        b:setTooltip(title)
+        w:addChild(b)
+        return add(b)
+    end
+    w.localStyleBtn=button(1,"Style",style)
+    w.localResetBtn=button(2,"Restore",function(win) commit(win,true) end)
+    w.localConfirmText=fit(UIFont.Small,tr("Confirm"),col-16)
+    w.localSaveBtn=button(3,"Save",function(win) commit(win,false) end)
+    Workbench.paint(button(4,"Back",back))
+    Workbench.paint(w.localSaveBtn,"primary")
+    Workbench.paint(w.localStyleBtn,"selected")
+    w.statusY=bottom-fh-12
+    local top=w:titleBarHeight()+pad
+    local step=math.floor((w.statusY-top-8)/(#fields+2))
+    local left=math.floor(width*0.31)
+    w.localFits=step>=bh+2
+    w.localLabelsExtra={}
+    if ISComboBox and ISComboBox.new then
+        local function combo(index,key,fn)
+            local y=top+(#fields+index-1)*step
+            local box=ISComboBox:new(pad+left,y,width-left,bh,w,fn)
+            box:initialise()
+            w:addChild(box)
+            w.localLabelsExtra[index]={title=fit(UIFont.Small,tr(key),left-8),y=y+math.floor((bh-fh)/2)}
+            return add(box)
+        end
+        w.myMap=combo(1,"Map",function(win) disarm(win);win:updateMyMap() end)
+        w.myTemplate=combo(2,"Template",changeTemplate)
+        for _,kind in ipairs(Templates.order) do w.myTemplate:addOption(Templates.name(kind)) end
+        function w:updateMyMap()
+            if not self.boundRow or self.boundRow.scope~="mine" then return end
+            local dir,id=Mine.at(tonumber(self:readBox(self.xBox)),tonumber(self:readBox(self.yBox)))
+            self.autoDir,self.autoModId=dir,id
+            local title=tr("Auto")
+            for _,choice in ipairs(self.myChoices) do
+                if dir==choice.dir and id==choice.modId then title=title.."  /  "..choice.title;break end
+            end
+            self.myMap.options[1]=title
+        end
+    end
+    local pick=getText("UI_CML_AStyle_Pick")
+    local undo=tr("UndoPick")
+    local bw=math.min(math.floor((width-left)*0.48),
+        math.ceil(math.max(measure(UIFont.Small,pick),measure(UIFont.Small,undo)))+24)
+    local function side(i,title,fn)
+        local b=ISButton:new(pad+width-bw,top+(i-1)*step,bw,bh,fit(UIFont.Small,title,bw-16),w,fn)
+        b:initialise()
+        b:setTooltip(title)
+        w:addChild(b)
+        return add(b)
+    end
+    w.pickBtn=side(3,pick,function(win)
+        disarm(win)
+        Picker.pick(win,fh,fit,measure)
+    end)
+    w.undoPickBtn=side(4,undo,function(win)
+        if not win.previousPick then return end
+        disarm(win)
+        win:writeBox(win.xBox,win.previousPick.x)
+        win:writeBox(win.yBox,win.previousPick.y)
+        if win.updateMyMap then win:updateMyMap() end
+        win.previousPick=nil
+        win.undoPickBtn:setEnable(false)
+        win.statusMsg,win.statusIsError=tr("Undone"),false
+    end)
+    Workbench.paint(w.pickBtn,"selected")
+    Workbench.paint(w.undoPickBtn)
+    for i,k in ipairs(fields) do
+        local y=top+(i-1)*step
+        local reserve=(k=="x" or k=="y") and bw+8 or 0
+        local box=add(w:attachBox(w,pad+left,y,width-left-reserve,bh,""))
+        local onChange=box.onTextChange
+        box.onTextChange=function(control,...)
+            if w.localResetPending then
+                disarm(w)
+                w.statusMsg,w.statusIsError=tr("Help"),false
+            end
+            if onChange then return onChange(control,...) end
+        end
+        w.localBoxes[k]=box
+        w.localLabels[i]={title=fit(UIFont.Small,tr(k),left-8),y=y+math.floor((bh-fh)/2)}
+    end
+    w.xBox,w.yBox,w.scaleBox=w.localBoxes.x,w.localBoxes.y,w.localBoxes.scale
+end
+
+function Editor.draw(w,pad)
+    if w.boundRow and w.boundRow.scope=="mine" then
+        local x,y=w:readBox(w.xBox),w:readBox(w.yBox)
+        if x~=w.lastLocalX or y~=w.lastLocalY or Map.revision()~=w.lastMapRevision then
+            w.lastLocalX,w.lastLocalY,w.lastMapRevision=x,y,Map.revision()
+            w:updateMyMap()
+        end
+        for _,line in ipairs(w.localLabelsExtra) do
+            w:drawText(line.title,pad,line.y,0.82,0.91,0.95,1,UIFont.Small)
+        end
+    end
+    for _,line in ipairs(w.localLabels) do
+        w:drawText(line.title,pad,line.y,0.82,0.91,0.95,1,UIFont.Small)
+    end
+end
+
+return Editor

@@ -275,6 +275,7 @@ local function build()
 
     function Panel:label(x,y,width,text,r,g,b)
         local fitted=self:fit(text,width)
+        Util.hint(self,x,y,width,self.rh-5,fitted,text)
         self:drawText(fitted,x,y+(self.rh-self.fh)/2-2,
             r or 0.9,g or 0.94,b or 0.97,1,UIFont.Small)
     end
@@ -285,6 +286,7 @@ local function build()
         self:drawRect(x,y,width,h,1,on and 0.13 or 0.12,on and 0.42 or 0.18,on and 0.38 or 0.22)
         self:drawRectBorder(x,y,width,h,hot and 1 or 0.32,0.66,0.89,0.86)
         local s,size=self:fit(text,width-8)
+        Util.hint(self,x,y,width,h,s,text)
         self:drawText(s,x+math.floor((width-size)/2),y+(self.rh-self.fh)/2-2,0.94,0.97,1,1,UIFont.Small)
         Controls.zone(self,x,y,width,h,action,key)
     end
@@ -415,6 +417,7 @@ local function build()
         for i,key in ipairs({"Undo","Save","Cancel"}) do
             self:button(x+(i-1)*(bw+6),y+8*h,bw,tr(key),key,nil,key=="Save")
         end
+        Util.showHint(self)
     end
 
     function Panel:onMouseDown(x,y) return Controls.down(self,x,y) end
@@ -481,7 +484,7 @@ local Pan=require("CML_MapPan")
 function Editor.mouse(ui,phase,x,y)
     local w=ui._cmlDesk or ui._cmlStyle
     if not w then return false end
-    if (w.manager.previewModal and not w.modal) or w.gesture or w.middlePan then return true end
+    if w.guideDrag or (w.manager and w.manager.previewModal and not w.modal) or w.gesture or w.middlePan then return true end
     if phase=="down" and w.isMouseOver and w:isMouseOver() then return true end
     local api=ui.mapAPI
     if not x then x,y=ui:getMouseX(),ui:getMouseY() end
@@ -519,7 +522,7 @@ end
 
 function Editor.overlay(ui)
     local w=ui._cmlDesk or ui._cmlStyle
-    if w then Pan.update(ui,w,w.drag or w.gesture or w.manager.previewModal,Pan.overPanel) end
+    if w then Pan.update(ui,w,w.guideDrag or w.drag or w.gesture or (w.manager and w.manager.previewModal),Pan.overPanel) end
     if ui._cmlDesk or not w or w.manager.previewModal then return end
     local d=w.drag
     if d and d.mode=="Box" and d.ex then

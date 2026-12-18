@@ -140,48 +140,48 @@
     "en": "CML Author Workbench"
   },
   "UI_CML_Draft_Field_Mod": {
-    "en": "Activated Mod:",
-    "cn": "已激活模组："
+    "en": "Activated Mod",
+    "cn": "已激活模组"
   },
   "UI_CML_Draft_Field_LogicalId": {
-    "en": "Logical ID:",
-    "cn": "逻辑 ID："
+    "en": "Logical ID",
+    "cn": "逻辑 ID"
   },
   "UI_CML_Draft_Field_ModId": {
-    "en": "Mod ID:",
-    "cn": "Mod ID："
+    "en": "Mod ID",
+    "cn": "Mod ID"
   },
   "UI_CML_Draft_Field_WorkshopId": {
-    "en": "Workshop ID:",
-    "cn": "工坊 ID："
+    "en": "Workshop ID",
+    "cn": "工坊 ID"
   },
   "UI_CML_Draft_Field_Key": {
-    "en": "Label Key:",
-    "cn": "标签 Key："
+    "en": "Label key",
+    "cn": "标签键"
   },
   "UI_CML_Draft_Field_TypeScale": {
-    "en": "Template / Scale:",
-    "cn": "模板 / 缩放："
+    "en": "Template / Scale",
+    "cn": "模板 / 缩放"
   },
   "UI_CML_Draft_Field_TextCn": {
-    "en": "Chinese Name:",
-    "cn": "中文地名："
+    "en": "Chinese Name",
+    "cn": "中文地名"
   },
   "UI_CML_Draft_Field_TextEn": {
-    "en": "English Name:",
-    "cn": "英文地名："
+    "en": "English Name",
+    "cn": "英文地名"
   },
   "UI_CML_Draft_Field_Coords": {
-    "en": "World Coords:",
-    "cn": "世界坐标："
+    "en": "World X / Y",
+    "cn": "世界坐标 X / Y"
   },
   "UI_CML_Draft_NoActiveMods": {
     "en": "(No extra activated mods found)",
     "cn": "（未检测到其他已激活模组）"
   },
   "UI_CML_Draft_Btn_SavePreview": {
-    "en": "Save Draft & Preview",
-    "cn": "写入草稿并实时预览"
+    "en": "Save & preview",
+    "cn": "保存草稿并预览"
   },
   "UI_CML_Draft_Btn_CopyEntry": {
     "en": "Copy JSON Entry",
@@ -1176,12 +1176,12 @@
     "cn": "关闭常显后使用设置的缩放范围。"
   },
   "UI_CML_Coverage_Pins": {
-    "en": "Always visible",
-    "cn": "大标签常显"
+    "en": "Personal labels",
+    "cn": "个人大标签"
   },
   "UI_CML_Draft_PinTitle": {
-    "en": "Always visible  /  Local settings",
-    "cn": "大标签常显 · 仅本机"
+    "en": "Personal labels  /  This device",
+    "cn": "个人大标签 · 仅本机"
   },
   "UI_CML_Draft_PinOn": {
     "en": "Always show",
@@ -1196,8 +1196,8 @@
     "cn": "仅本机生效。让选中的大标签在全部缩放级别显示，仍受分类和地图覆盖规则限制。"
   },
   "UI_CML_Draft_PinError": {
-    "en": "Could not save local settings",
-    "cn": "未能保存本机常显设置"
+    "en": "Could not save local label settings",
+    "cn": "本机大标签设置保存失败"
   },
   "UI_CML_Coverage_Global": {
     "en": "All maps",
@@ -1210,5 +1210,321 @@
   "UI_CML_Coverage_LastWins": {
     "en": "Last drawn wins",
     "cn": "后画优先"
+  },
+  "UI_CML_Coverage_PersonalHidden": {
+    "en": "Hidden locally",
+    "cn": "本机已隐藏"
+  },
+  "UI_CML_Draft_HiddenTag": {
+    "en": "[Hidden]",
+    "cn": "[已隐藏]"
+  },
+  "UI_CML_Draft_Hide": {
+    "en": "Hide",
+    "cn": "隐藏"
+  },
+  "UI_CML_Draft_Show": {
+    "en": "Restore",
+    "cn": "恢复显示"
+  },
+  "UI_CML_Draft_HideHelp": {
+    "en": "Hide this label on this device across saves. Restoring keeps its previous zoom preference.",
+    "cn": "仅本机跨存档生效。恢复显示时沿用原来的常显设置。"
+  },
+  "UI_CML_Draft_ResetAll": {
+    "en": "Reset visibility",
+    "cn": "重置显示"
+  },
+  "UI_CML_Draft_ResetHelp": {
+    "en": "Review all local visibility settings before resetting them.",
+    "cn": "查看并重置本机所有大标签的隐藏和常显设置。"
+  },
+  "UI_CML_Draft_ResetTitle": {
+    "en": "Reset visibility across all saves?",
+    "cn": "重置所有存档共用的显示设置？"
+  },
+  "UI_CML_Draft_ResetCounts": {
+    "en": "Always visible %1   /   Hidden %2",
+    "cn": "常显 %1 项  /  隐藏 %2 项"
+  },
+  "UI_CML_Draft_ResetScope": {
+    "en": "Includes inactive maps and all tabs.",
+    "cn": "包含所有分类和未启用的地图。"
+  },
+  "UI_CML_Draft_ResetSafe": {
+    "en": "Names, styles, notes and packs stay intact.",
+    "cn": "保留改名、位置、样式、笔记和标签包。"
+  },
+  "UI_CML_Draft_ResetCancel": {
+    "en": "Press Esc to cancel.",
+    "cn": "按 Esc 取消。"
+  },
+  "UI_CML_Draft_NoSettings": {
+    "en": "Already using defaults",
+    "cn": "所有标签均使用默认显示设置"
+  },
+  "UI_CML_Draft_ConfirmReset": {
+    "en": "Confirm reset",
+    "cn": "确认重置"
+  },
+  "UI_CML_Draft_PrefSyncFailed": {
+    "en": "Settings saved. Refresh the map again.",
+    "cn": "设置已保存，请重新刷新地图。"
+  },
+  "UI_CML_Menu_Title": {
+    "en": "CML map tools and display",
+    "cn": "CML 地图工具与显示设置"
+  },
+  "UI_CML_Menu_Tools": {
+    "en": "Tools",
+    "cn": "工具"
+  },
+  "UI_CML_Menu_Display": {
+    "en": "Display",
+    "cn": "显示"
+  },
+  "UI_CML_Menu_Failed": {
+    "en": "Retry",
+    "cn": "未完成"
+  },
+  "UI_CML_Menu_Personal": {
+    "en": "Personal labels",
+    "cn": "个人大标签"
+  },
+  "UI_CML_Menu_Diagnostics": {
+    "en": "Map diagnostics",
+    "cn": "全图诊断"
+  },
+  "UI_CML_Menu_Inspect": {
+    "en": "Inspect map center",
+    "cn": "查询地图中心"
+  },
+  "UI_CML_Menu_Author": {
+    "en": "Author workbench",
+    "cn": "作者工作台"
+  },
+  "UI_CML_Menu_Reload": {
+    "en": "Reload labels",
+    "cn": "重载地图标签"
+  },
+  "UI_CML_Menu_masterSwitch": {
+    "en": "Enable CML",
+    "cn": "启用 CML"
+  },
+  "UI_CML_Menu_enableModLabels": {
+    "en": "Mod map labels",
+    "cn": "模组地图地名"
+  },
+  "UI_CML_Menu_enableVanillaRewrite": {
+    "en": "Override vanilla names",
+    "cn": "接管原版地名"
+  },
+  "UI_CML_Menu_enableVanillaExtra": {
+    "en": "Extra vanilla labels",
+    "cn": "原版补充地标"
+  },
+  "UI_CML_Menu_hideCovered": {
+    "en": "Hide covered marks",
+    "cn": "隐藏被覆盖的标记"
+  },
+  "UI_CML_Menu_discoverMaps": {
+    "en": "Label unknown maps",
+    "cn": "自动标注未收录地图"
+  },
+  "UI_CML_Menu_Grid": {
+    "en": "Coverage grid",
+    "cn": "地图覆盖网格"
+  },
+  "UI_CML_Draft_PersonalEdit": {
+    "en": "Edit",
+    "cn": "编辑"
+  },
+  "UI_CML_Personal_Title": {
+    "en": "Edit on this device",
+    "cn": "编辑个人大标签"
+  },
+  "UI_CML_Personal_Tag": {
+    "en": "[Edited]",
+    "cn": "[已修改]"
+  },
+  "UI_CML_Personal_Help": {
+    "en": "Only changed fields are saved across your local games.",
+    "cn": "仅本机生效，跨存档共享。未修改的字段跟随模组更新。"
+  },
+  "UI_CML_Personal_Inherit": {
+    "en": "Map colors are enabled. Custom colors will be saved but hidden.",
+    "cn": "当前跟随地图配色。自选颜色将保存，切换颜色模式后显示。"
+  },
+  "UI_CML_Personal_Style": {
+    "en": "Map preview",
+    "cn": "地图调样式"
+  },
+  "UI_CML_Personal_Restore": {
+    "en": "Restore",
+    "cn": "还原此条"
+  },
+  "UI_CML_Personal_Confirm": {
+    "en": "Confirm",
+    "cn": "确认还原"
+  },
+  "UI_CML_Personal_ConfirmHelp": {
+    "en": "Restore name, position and style? Visibility stays unchanged.",
+    "cn": "还原此条的名称、位置和样式？保留隐藏和常显设置。"
+  },
+  "UI_CML_Personal_Save": {
+    "en": "Save locally",
+    "cn": "保存到本机"
+  },
+  "UI_CML_Personal_Back": {
+    "en": "Cancel",
+    "cn": "取消"
+  },
+  "UI_CML_Personal_cn": {
+    "en": "Chinese name",
+    "cn": "中文名称"
+  },
+  "UI_CML_Personal_en": {
+    "en": "English name",
+    "cn": "英文名称"
+  },
+  "UI_CML_Personal_x": {
+    "en": "World X",
+    "cn": "世界坐标 X"
+  },
+  "UI_CML_Personal_y": {
+    "en": "World Y",
+    "cn": "世界坐标 Y"
+  },
+  "UI_CML_Personal_scale": {
+    "en": "Scale",
+    "cn": "大小倍率"
+  },
+  "UI_CML_Personal_Failed": {
+    "en": "Save failed or settings changed. Reopen this list and retry.",
+    "cn": "保存失败或本机配置已变化，请返回列表后重试。"
+  },
+  "UI_CML_Personal_Invalid": {
+    "en": "Check names, coordinates, scale and zoom limits.",
+    "cn": "请检查名称、坐标、大小倍率和缩放范围。"
+  },
+  "UI_CML_Personal_Ambiguous": {
+    "en": "Label source is missing or ambiguous.",
+    "cn": "无法唯一确定标签来源，已停止编辑。"
+  },
+  "UI_CML_AStyle_Pick": {
+    "en": "Pick on map",
+    "cn": "地图取点"
+  },
+  "UI_CML_AStyle_PickHint": {
+    "en": "Click to pick  /  Drag to pan  /  Wheel to zoom  /  Right-click or Esc to cancel",
+    "cn": "左键取点　拖动平移　滚轮缩放　右键或 Esc 取消"
+  },
+  "UI_CML_AStyle_Picked": {
+    "en": "Coordinates filled in. Save to apply.",
+    "cn": "已填入坐标，保存后生效。"
+  },
+  "UI_CML_Personal_UndoPick": {
+    "en": "Undo pick",
+    "cn": "撤销取点"
+  },
+  "UI_CML_Personal_Undone": {
+    "en": "Previous coordinates restored.",
+    "cn": "已恢复取点前的坐标。"
+  },
+  "UI_CML_Menu_PickInspect": {
+    "en": "Inspect a point",
+    "cn": "点选查询"
+  },
+  "UI_CML_Coverage_Repick": {
+    "en": "Pick again",
+    "cn": "重新取点"
+  },
+  "UI_CML_AStyle_InspectHint": {
+    "en": "Click to inspect  /  Drag to pan  /  Wheel to zoom  /  Right-click or Esc to cancel",
+    "cn": "左键查询　拖动平移　滚轮缩放　右键或 Esc 取消"
+  },
+  "UI_CML_Draft_Mine": {
+    "en": "My labels",
+    "cn": "我的新增"
+  },
+  "UI_CML_Personal_Delete": {
+    "en": "Delete",
+    "cn": "删除此条"
+  },
+  "UI_CML_Personal_ConfirmDelete": {
+    "en": "Delete this label across all local saves? Press Esc to cancel.",
+    "cn": "从本机所有存档中删除这条标签？按 Esc 取消。"
+  },
+  "UI_CML_Personal_Empty": {
+    "en": "Choose New to add a label to this device.",
+    "cn": "点击「新建」添加只在本机显示的大标签。"
+  },
+  "UI_CML_Personal_Paused": {
+    "en": "[Inactive]",
+    "cn": "[地图未启用]"
+  },
+  "UI_CML_Personal_Auto": {
+    "en": "Auto by position",
+    "cn": "按坐标识别"
+  },
+  "UI_CML_Personal_ChooseMap": {
+    "en": "Select a map or refresh the list after indexing.",
+    "cn": "无法确认地图归属，请手动选择地图或等索引完成后刷新。"
+  },
+  "UI_CML_Personal_TemplateApplied": {
+    "en": "Template defaults applied. Check scale and style.",
+    "cn": "已应用模板默认值，请核对大小和样式。"
+  },
+  "UI_CML_Personal_Map": {
+    "en": "Map",
+    "cn": "所属地图"
+  },
+  "UI_CML_Personal_Template": {
+    "en": "Template",
+    "cn": "显示模板"
+  },
+  "UI_CML_Draft_NewLabel": {
+    "en": "New label",
+    "cn": "新建标签"
+  },
+  "UI_CML_Draft_GroupMap": {
+    "en": "01    Map and source",
+    "cn": "01    地图与来源"
+  },
+  "UI_CML_Draft_GroupLabel": {
+    "en": "02    Label and position",
+    "cn": "02    地名与位置"
+  },
+  "UI_CML_Draft_ShowIds": {
+    "en": "Show IDs and label key",
+    "cn": "展开标识信息与标签键"
+  },
+  "UI_CML_Draft_HideIds": {
+    "en": "Hide IDs and label key",
+    "cn": "收起标识信息与标签键"
+  },
+  "UI_CML_Personal_NewTitle": {
+    "en": "New personal label",
+    "cn": "新建个人大标签"
+  },
+  "UI_CML_Personal_NewHelp": {
+    "en": "Enter at least one name. Position selects a map unless you choose one.",
+    "cn": "中英文名称至少填一项。默认按坐标识别地图，也可以手动指定。"
+  },
+  "UI_CML_Personal_Indexing": {
+    "en": "Reading map directories...",
+    "cn": "正在读取地图目录，完成后自动刷新…"
+  },
+  "UI_CML_Personal_ReadError": {
+    "en": "Cannot read local labels. Check storage and refresh.",
+    "cn": "本机标签读取失败，请检查存储后刷新。"
+  },
+  "UI_CML_Personal_MapChanged": {
+    "en": "Map changed. Check the map before saving again.",
+    "cn": "地图归属有变化，请核对后再保存。"
+  },
+  "UI_CML_Personal_CleanupError": {
+    "en": "Deleted. Could not clear display preferences.",
+    "cn": "已删除标签，未能清理对应的显示偏好。"
   }
 }

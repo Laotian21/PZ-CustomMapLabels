@@ -1,3 +1,4 @@
+local Layout=require("CML_TextLayout")
 -- Transient workbench editor. Changes return to the form only on Apply.
 -- The sample is a tracker-owned symbol, never the player's or a native one.
 local Style=require("CML_Style")
@@ -63,7 +64,7 @@ end
 
 local function renderSample(ctx)
     local w=ctx.mapUI and ctx.mapUI._cmlAuthorStyle
-    if not w then return end
+    if not w or w.pickOnly then return end
     local s=w.model.base[1]
     w.constantLayer=nil
     if (w.always or w.pinned) and ctx.masterOn and w.map.mapAPI.getStyleAPI then
@@ -154,7 +155,9 @@ local function build()
         local owner=self.owner
         if accept then
             local s=self.model:current()
-            if not Templates.valid(self.rec.label.type,s.minZoom,s.maxZoom) then
+            local base=self.model.base[1]
+            local untouched=owner.preferencesOnly and s.minZoom==base.minZoom and s.maxZoom==base.maxZoom
+            if not untouched and not Templates.valid(self.rec.label.type,s.minZoom,s.maxZoom) then
                 self.status=tr("Outside")
                 return
             end
@@ -216,6 +219,7 @@ local function build()
             cached={t=t,w=w,fit=self.fit(UIFont.Small,t,w-8)}
             self.labels[self.slot]=cached
         end
+        Layout.hint(self,x,y,w,self.h-5,cached.fit,t)
         self:drawText(cached.fit,x+4,y+4,0.93,0.95,0.97,1,UIFont.Small)
     end
     function Panel:button(x,y,w,t,k,arg,on)
@@ -285,6 +289,7 @@ local function build()
         for i,k in ipairs({"Undo","Apply","Cancel"}) do
             self:button(x+(i-1)*(bw+6),y+9*h,bw,tr(k),k,nil,k=="Apply")
         end
+        Layout.showHint(self)
     end
     function Panel:onMouseDown(x,y) return Controls.down(self,x,y) end
     function Panel:onMouseMove()
@@ -347,6 +352,7 @@ function Author.open(owner,rec,fh,fit)
 end
 
 local function mouse(w,phase,x,y)
+    if w.pickOnly then return w:mouse(phase,x,y) end
     if w.gesture or w.middlePan then return true end
     local api=w.map.mapAPI
     local over=w.isMouseOver and w:isMouseOver()
@@ -392,7 +398,11 @@ function Author.install(cls)
     cls._cmlAuthorInstalled=true
     Engine.registerSyncProvider("core_author_sample",{render=renderSample,resetSession=function()
         local w=ISWorldMap_instance and ISWorldMap_instance._cmlAuthorStyle
-        if w then
+        if w and w.pickOnly then
+            w:finish(false,true)
+            if w.owner then w.owner:close() end
+            if w.onInspect and w.map._cmlCoverage then w.map._cmlCoverage:close() end
+        elseif w then
             detach(w)
             w.live,w.middlePan,w.drag=nil,nil,nil
             w.map._cmlAuthorStyle=nil
@@ -422,6 +432,7 @@ function Author.install(cls)
             local w=self._cmlAuthorStyle
             if w then
                 Pan.update(self,w,w.drag or w.gesture,Pan.overPanel)
+                if w.pickOnly then w:draw();return result end
                 local s=w.model:current()
                 local x,y=self.mapAPI:worldToUIX(s.x,s.y),self.mapAPI:worldToUIY(s.x,s.y)
                 if w.drag and w.drag.place then x,y=self:getMouseX(),self:getMouseY() end

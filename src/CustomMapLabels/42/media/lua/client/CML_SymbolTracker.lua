@@ -73,96 +73,54 @@ end
 
 -- Immutable creation identity fingerprint: (kind, kindSpec, worldX, worldY).
 -- Never overwritten by finalize(). Returns (baseFp, true) or (nil, false).
-function Tracker.buildBaseFingerprint(sym)
-    if sym == nil then
-        return nil, false
-    end
-
-    local okText, isText = safeCall(sym, "isText")
-    local okTex, isTexture = safeCall(sym, "isTexture")
-    if not okText or not okTex or type(isText)~="boolean" or type(isTexture)~="boolean" or isText==isTexture then
-        return nil, false
-    end
-
-    local kind
-    if okTex and isTexture == true then
-        kind = "texture"
-    elseif okText and isText == true then
-        kind = "text"
+local function readBase(sym)
+    local text,texture=sym:isText(),sym:isTexture()
+    if type(text)~="boolean" or type(texture)~="boolean" or text==texture then return nil end
+    local wx,wy=quantize(sym:getWorldX(),100),quantize(sym:getWorldY(),100)
+    if not wx or not wy then return nil end
+    local spec
+    if texture then
+        local id=sym:getSymbolID()
+        if type(id)~="string" or id=="" then return nil end
+        spec="texture:tex|"..tostring(#id)..":"..id
     else
-        return nil, false
-    end
-
-    local okX, rawX = safeCall(sym, "getWorldX")
-    local okY, rawY = safeCall(sym, "getWorldY")
-    local wx = okX and quantize(rawX, 100) or nil
-    local wy = okY and quantize(rawY, 100) or nil
-    if wx == nil or wy == nil then
-        return nil, false
-    end
-
-    local kindSpec
-    if kind == "texture" then
-        local okId, symId = safeCall(sym, "getSymbolID")
-        if not okId or type(symId) ~= "string" or symId == "" then
-            return nil, false
+        local layer=sym:getLayerID()
+        if type(layer)~="string" then return nil end
+        local value=sym:getUntranslatedText()
+        local prefix="text:text_key|"
+        if value==nil or value=="" then
+            value=sym:getTranslatedText()
+            prefix="text:text_plain|"
         end
-        kindSpec = "tex|" .. tostring(#symId) .. ":" .. symId
-    else
-        local okLayer, layerId = safeCall(sym, "getLayerID")
-        if not okLayer or type(layerId) ~= "string" then
-            return nil, false
-        end
-        local okUntran, untran = safeCall(sym, "getUntranslatedText")
-        if not okUntran or (untran~=nil and type(untran)~="string") then return nil,false end
-        if untran and untran ~= "" then
-            -- Note: Illiterate trait can also mask getUntranslatedText() to "???" in B42
-            if isMaskedIlliterateText(untran) then
-                return nil, false
-            end
-            kindSpec = "text_key|" .. tostring(#layerId) .. ":" .. layerId
-                .. "|" .. tostring(#untran) .. ":" .. untran
-        else
-            local okTran, tran = safeCall(sym, "getTranslatedText")
-            if not okTran or type(tran) ~= "string" or isMaskedIlliterateText(tran) then
-                return nil, false
-            end
-            kindSpec = "text_plain|" .. tostring(#layerId) .. ":" .. layerId
-                .. "|" .. tostring(#tran) .. ":" .. tran
-        end
+        if type(value)~="string" or isMaskedIlliterateText(value) then return nil end
+        spec=prefix..tostring(#layer)..":"..layer.."|"..tostring(#value)..":"..value
     end
-
-    return table.concat({
-        kind,
-        kindSpec,
-        tostring(wx),
-        tostring(wy),
-    }, ":"), true
+    return spec..":"..tostring(wx)..":"..tostring(wy)
 end
 
--- Full structural fingerprint including style properties.
--- Returns (fingerprintString, true) or (nil, false) if any getter fails or is unreliable.
+function Tracker.buildBaseFingerprint(sym)
+    if not sym then return nil,false end
+    local ok,base=pcall(readBase,sym)
+    if not ok or not base then return nil,false end
+    return base,true
+end
+
+-- One protected boundary per group. Each lookup and invocation remains
+-- inside pcall. No Java reference or value is reused between observations.
+local function readStyle(sym)
+    return sym:getScale(),sym:getRotation(),sym:getAnchorX(),sym:getAnchorY(),
+        sym:getMinZoom(),sym:getMaxZoom(),sym:getRed(),sym:getGreen(),
+        sym:getBlue(),sym:getAlpha(),sym:isMatchPerspective(),(sym:isApplyZoom())
+end
+function Tracker.readStyle(sym)
+    local ok,sc,rot,ax,ay,lo,hi,r,g,b,a,mp,az=pcall(readStyle,sym)
+    if not ok or type(mp)~="boolean" or type(az)~="boolean" then return false end
+    return true,sc,rot,ax,ay,lo,hi,r,g,b,a,mp,az
+end
+
 local function fingerprintWithBase(sym,baseFp)
-    local okScale, rawScale = safeCall(sym, "getScale")
-    local okRot, rawRot = safeCall(sym, "getRotation")
-    local okAx, rawAx = safeCall(sym, "getAnchorX")
-    local okAy, rawAy = safeCall(sym, "getAnchorY")
-    local okMinZ, rawMinZ = safeCall(sym, "getMinZoom")
-    local okMaxZ, rawMaxZ = safeCall(sym, "getMaxZoom")
-    local okR, rawR = safeCall(sym, "getRed")
-    local okG, rawG = safeCall(sym, "getGreen")
-    local okB, rawB = safeCall(sym, "getBlue")
-    local okA, rawA = safeCall(sym, "getAlpha")
-    local okMp, rawMp = safeCall(sym, "isMatchPerspective")
-    local okAz, rawAz = safeCall(sym, "isApplyZoom")
-
-    if not (okScale and okRot and okAx and okAy and okMinZ and okMaxZ
-        and okR and okG and okB and okA and okMp and okAz
-        and type(rawMp)=="boolean" and type(rawAz)=="boolean")
-    then
-        return nil, false
-    end
-
+    local ok,rawScale,rawRot,rawAx,rawAy,rawMinZ,rawMaxZ,rawR,rawG,rawB,rawA,rawMp,rawAz=Tracker.readStyle(sym)
+    if not ok then return nil,false end
     local scale = quantize(rawScale, 1000)
     local rot = quantize(rawRot, 100)
     local ax = quantize(rawAx, 1000)

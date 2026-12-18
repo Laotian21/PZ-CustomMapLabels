@@ -15,6 +15,9 @@ local ModIndex = require("CML_ModIndex")
 local SymbolTracker = require("CML_SymbolTracker")
 local Layers=require("CML_ConstantLayers")
 local Visibility=require("CML_Visibility")
+local Personal=require("CML_PersonalLabels")
+local Mine=require("CML_MyLabels")
+local Templates=require("CML_AuthorTemplates")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -274,6 +277,8 @@ end
 function Engine.resetSession()
     syncRevision=syncRevision+1
     Visibility.reset()
+    Personal.reset()
+    Mine.reset()
     MapIndex.invalidate(true)
     boundSymbolsAPI = nil
     Engine.activeSites = {}
@@ -742,7 +747,9 @@ end
 local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain, pinned)
     local text = original.text
     local usePlain = original.plain
-    if edit and not edit.keepText then
+    if edit and edit.personalText then
+        text,usePlain=edit.personalText,true
+    elseif edit and not edit.keepText then
         local preview = Engine.getDraftDisplayText(edit.key)
         usePlain = preview ~= nil
         text = preview or edit.key
@@ -956,6 +963,24 @@ function Town.rendered(state, data)
     end
 end
 
+-- Only retain a scalar fingerprint plus the wrapper needed for restoration.
+-- An already invisible native site belongs to another filter and is left alone.
+function Town.hidePersonal(api,sym,site,records)
+    local ok,visible=safeCall(sym,"isVisible")
+    if not ok or type(visible)~="boolean" then return false end
+    if not visible then return true end
+    local fp,reliable=SymbolTracker.buildFingerprint(sym)
+    if not reliable or not fp or SymbolTracker.isProtectedSymbol(sym) then return false end
+    local rec={api=api,fp=fp,x=site.x,y=site.y,name=site.text,reason="PersonalHidden"}
+    Engine._hiddenTowns[sym]=rec
+    if not setTownVisible(sym,false) then
+        Town.restore(api,sym)
+        return false
+    end
+    records[sym]=rec
+    return true
+end
+
 function Town.reconcile(state, api)
     local hidden, failed = 0, 0
     for _, cand in ipairs(state.candidates) do
@@ -979,6 +1004,15 @@ function Town.reconcile(state, api)
         end
     end
     return hidden, failed
+end
+
+local function localProps(raw,scope,owner)
+    local full=Registry.buildLabelProps(raw)
+    if full and full.key then
+        local p=Personal.get(scope,owner,full.key)
+        if p then Personal.apply(full,p,full.type or "POI",isChineseRuntimeLocale() and "cn" or "en") end
+    end
+    return full
 end
 
 local function visitGroups(activatedIndex, modLabelsOn, vanillaExtraOn, visit)
@@ -1006,20 +1040,28 @@ function Engine.visitCoverageLabels(visit)
     visitGroups(index, Options.get("enableModLabels") == true, Options.get("enableVanillaExtra") == true,
         function(labels, ids,scope,owner)
             for _, raw in ipairs(labels) do
-                local full = Registry.buildLabelProps(raw)
+                local full = localProps(raw,scope,owner)
                 if full and full.key and Options.isCategoryEnabled(full.category) then
-                    local text = Engine.getDraftDisplayText(full.key)
+                    local text = full.personalText or Engine.getDraftDisplayText(full.key)
                     if not text then
                         if getTextOrNull then text = getTextOrNull(full.key) else text = full.key end
                     end
                     if text then
                         local pinned=Visibility.get(scope,owner,full.key)
-                        visit(full.x,full.y,ids,text,full.key,nil,nil,"text",nil,nil,
+                        local reason=Visibility.hidden(scope,owner,full.key) and "PersonalHidden" or nil
+                        visit(full.x,full.y,ids,text,full.key,reason,nil,"text",nil,nil,
                             pinned and 0 or full.minZoom,pinned and 24 or full.maxZoom)
                     end
                 end
             end
         end)
+    Mine.visit(function(full,ids,id)
+        if not Options.isCategoryEnabled(full.category) then return end
+        local pin=Visibility.get("mine",id,full.key)
+        local reason=Visibility.hidden("mine",id,full.key) and "PersonalHidden" or nil
+        visit(full.x,full.y,ids,Engine.localDraftName(full.text),full.key,reason,nil,"text",nil,nil,
+            pin and 0 or full.minZoom,pin and 24 or full.maxZoom)
+    end)
     for _, rec in pairs(Engine._hiddenTowns) do
         visit(rec.x,rec.y,nil,rec.name,nil,rec.reason,rec.owner)
     end
@@ -1081,12 +1123,12 @@ function Engine.sync(mapUI)
     local function enqueueBuiltInLabels(labels, modIds,scope,owner)
         for _, rawLabel in ipairs(labels) do
             local author=mapUI and mapUI._cmlAuthorStyle
-            local full = (not author or author.source~=rawLabel) and Registry.buildLabelProps(rawLabel)
-            if full and full.key and Options.isCategoryEnabled(full.category)
-                and not MapIndex.hidden(full.x, full.y, modIds) then
+            local full = (not author or author.source~=rawLabel) and localProps(rawLabel,scope,owner)
+            if full and full.key and not Visibility.hidden(scope,owner,full.key)
+                and Options.isCategoryEnabled(full.category) and not MapIndex.hidden(full.x, full.y, modIds) then
                 local hasGameText = (not getTextOrNull) or (getTextOrNull(full.key) ~= nil)
                 local hasDraftText = (Engine.getDraftDisplayText(full.key) ~= nil)
-                if hasGameText or hasDraftText or full.autoText then
+                if hasGameText or hasDraftText or full.autoText or full.personalText then
                     local dedupe = full.key .. "@" .. buildPositionKey(full.x, full.y)
                     if not seenPlacement[dedupe] then
                         seenPlacement[dedupe] = true
@@ -1105,6 +1147,21 @@ function Engine.sync(mapUI)
     end
 
     visitGroups(activatedIndex, modLabelsOn, vanillaExtraOn, enqueueBuiltInLabels)
+
+    -- Private labels never supply aliases or replacements for town suppression.
+    if masterOn then
+        local panel=mapUI and mapUI._cmlAuthorStyle
+        local sample=panel and panel.rec
+        Mine.visit(function(full,ids,id)
+            if sample and sample.scope=="mine" and sample.id==id then return end
+            if Visibility.hidden("mine",id,full.key) or not Options.isCategoryEnabled(full.category)
+                or MapIndex.hidden(full.x,full.y,ids) then return end
+            full.personalText=Engine.localDraftName(full.text)
+            full.localPin=Visibility.get("mine",id,full.key)
+            full.privateId=id
+            labelsToInsert[#labelsToInsert+1]=full
+        end)
+    end
 
     local townEnabled = modLabelsOn and Options.isCategoryEnabled("Town")
     -- B42 isVisible() also returns false for a globally disabled PlaceNames layer.
@@ -1162,6 +1219,7 @@ function Engine.sync(mapUI)
     local suppressCandidates = {}
     local spatialTowns = type(getLotDirectories) == "function"
     local towns = {occupied={}, candidates={}, rendered={}, catalog={}, incomplete=false}
+    local personalSites = {}
     local index=spatialTowns and townEnabled and MapIndex.ensure()
     local facts={revision=MapIndex.revision(),byDir={}}
     local restoreFailures = 0
@@ -1223,6 +1281,10 @@ function Engine.sync(mapUI)
                     if spatialTown and townEnabled and not site then
                         Town.observe(towns,sym,untranslated)
                     end
+                    local sample=mapUI and mapUI._cmlAuthorStyle
+                    local preview=sample and sample.rec and sample.owner and sample.owner.preferencesOnly and sample.rec.scope=="vanilla" and sample.rec.id==siteId
+                    local hideSite=site and (preview or (vanillaRewriteOn and Visibility.hidden("vanilla",siteId)))
+                    local patch=site and vanillaRewriteOn and Personal.get("vanilla",siteId)
                     local override = site and vanillaRewriteOn and site.override
                     if not override and vanillaRewriteOn and site and originalSite.plain then
                         local key = site.sourceKey
@@ -1231,18 +1293,26 @@ function Engine.sync(mapUI)
                         end
                     end
                     local pinned
-                    if site and vanillaRewriteOn and Visibility.get("vanilla",siteId) and sym.setLayerID then
+                    if site and vanillaRewriteOn and not hideSite and Visibility.get("vanilla",siteId) and sym.setLayerID then
                         pinned=Layers.resolve(mapUI,originalSite.layerID,usedLayers,addRenderDiag)
-                        if pinned and not override then
-                            -- Preserve native text (including its localized key) unless
-                            -- the normal rewrite path would have supplied a translation.
-                            local key=Registry.findRewriteKey(originalSite.text)
-                            if not key or not (Engine.getDraftDisplayText(key) or (getTextOrNull and getTextOrNull(key))) then
-                                key=nil
-                            end
-                            override={key=key or originalSite.text,keepText=not key,
-                                x=originalSite.x,y=originalSite.y,scale=originalSite.scale}
+                    end
+                    if (pinned or patch) and not override then
+                        local key=Registry.findRewriteKey(originalSite.text)
+                        if not key or not (Engine.getDraftDisplayText(key) or (getTextOrNull and getTextOrNull(key))) then
+                            key=nil
                         end
+                        override={key=key or originalSite.text,keepText=not key,
+                            x=originalSite.x,y=originalSite.y,scale=originalSite.scale}
+                    end
+                    if patch then
+                        local copy={}
+                        for k,v in pairs(override) do copy[k]=v end
+                        if patch.minZoom or patch.maxZoom then
+                            copy.minZoom=copy.minZoom or originalSite.minZoom
+                            copy.maxZoom=copy.maxZoom or originalSite.maxZoom
+                        end
+                        Personal.apply(copy,patch,Templates.fromLayer(site.layerID),isChineseRuntimeLocale() and "cn" or "en")
+                        override=copy
                     end
                     if override or (previous and previous.siteId) then
                         if applySite(symAPI, sym, siteId, originalSite, override, untranslated, plain, pinned) then
@@ -1323,8 +1393,13 @@ function Engine.sync(mapUI)
                     end
                     -- A local zoom override changes both layer ID and fingerprint.
                     -- Reconcile the original town role against the final symbol.
-                    if site and spatialTowns and townEnabled and originalSite.layerID=="text-town" then
-                        Town.observe(towns,sym,untranslated,siteId,originalSite)
+                    if hideSite then
+                        if not Town.hidePersonal(symAPI,sym,originalSite,personalSites) then
+                            rewriteEnumErrors=rewriteEnumErrors+1
+                            addRenderDiag("warning","PERSONAL_HIDE_FAILED","",siteId,"Will retry next sync")
+                        end
+                    elseif site and spatialTowns and townEnabled and originalSite.layerID=="text-town" then
+                        Town.observe(towns,sym,originalSite.text,siteId,originalSite)
                     end
                 end
             end
@@ -1334,8 +1409,9 @@ function Engine.sync(mapUI)
     -- B2: Only prune stale rewrite entries when enumeration completed cleanly!
     if rewriteEnumComplete and rewriteEnumErrors == 0 then
         Engine.activeSites = activeSites
-        -- Remaining references no longer occur in the current API.
-        Engine._hiddenTowns = {}
+        -- Drop stale wrappers only after a complete scan. Keep this pass's
+        -- verified personal hides for restoration before the next rewrite.
+        Engine._hiddenTowns = personalSites
         for sym, _ in pairs(Engine._rewritesBySymbol) do
             if not presentRewrites[sym] then
                 Engine._rewritesBySymbol[sym] = nil
@@ -1372,17 +1448,17 @@ function Engine.sync(mapUI)
     local renderedPlacementsByKey = {} -- [canonicalKey] = array of { x, y }
 
     for _, data in ipairs(labelsToInsert) do
-        local draftDisplayText = data.autoText or Engine.getDraftDisplayText(data.key)
+        local draftDisplayText = data.personalText or data.autoText or Engine.getDraftDisplayText(data.key)
         local layer=data.layerID or "text-place"
         local pinned=data.localPin==true and Layers.resolve(mapUI,layer,usedLayers,addRenderDiag)
         local trackableText = draftDisplayText or data.key
         if SymbolTracker.isTrackableText(trackableText) then
             local okTx, txErr, rbFailed = Engine._tracker:applyTransaction(symAPI, function(tx)
                 local meta = {
-                    packId = "__builtin__",
+                    packId = data.privateId and "__personal__" or "__builtin__",
                     regionId = data.category or "POI",
                     symbolId = data.key,
-                    uid = "__builtin__/" .. data.key,
+                    uid = (data.privateId and "__personal__/" or "__builtin__/") .. data.key,
                     kind = "text",
                 }
                 local sym
@@ -1427,12 +1503,14 @@ function Engine.sync(mapUI)
             rollbackFailures = rollbackFailures + (rbFailed or 0)
             if okTx then
                 builtinRendered = builtinRendered + 1
-                if townsComplete and spatialTowns then Town.rendered(towns,data) end
+                if not data.privateId and townsComplete and spatialTowns then Town.rendered(towns,data) end
                 if data.autoDir then
                     facts.byDir[data.autoDir]={state="Auto",name=data.autoText,x=data.x,y=data.y}
                 end
-                renderedPlacementsByKey[data.key] = renderedPlacementsByKey[data.key] or {}
-                table.insert(renderedPlacementsByKey[data.key], { x = data.x, y = data.y })
+                if not data.privateId then
+                    renderedPlacementsByKey[data.key] = renderedPlacementsByKey[data.key] or {}
+                    table.insert(renderedPlacementsByKey[data.key], { x = data.x, y = data.y })
+                end
             else
                 addRenderDiag("warning", "BUILTIN_RENDER_FAILED", "__builtin__", data.key, txErr)
             end
@@ -1586,6 +1664,8 @@ end
 -- Unified hot-reload entry point used by ModOptions Force Refresh, DebugTool Force Sync, and addons.
 function Engine.reloadAll(mapUI)
     Visibility.reload()
+    Personal.reload()
+    Mine.reload()
     MapIndex.invalidate(false)
     local reloadOk = true
     local reloadErr = nil

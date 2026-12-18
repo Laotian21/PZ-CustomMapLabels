@@ -1459,9 +1459,15 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         ISWorldMap_instance = wm
         wm:createChildren()
 
+        local reads=0
+        local scale=mapSymbols[1].getScale
+        mapSymbols[1].getScale=function(self) reads=reads+1;return scale(self) end
         -- Standalone Full-Map Export Modal (WITHOUT entering Selection Mode: s.active == false!)
         local modal = SelectionTool.openFullMapExportModal(wm)
         assertTrue(modal ~= nil and modal.fullMapMode == true, "standalone full-map export modal opened")
+        assertEq(reads,1,"frozen snapshot does not re-read style for an unused outline")
+        assertTrue(modal.playerScan.items[1].fp==nil)
+        mapSymbols[1].getScale=scale
         assertFalse(SelectionTool.isActive(wm), "selection mode stays inactive for standalone full-map modal")
         assertTrue(SelectionTool.isExportModalOpen(wm), "isExportModalOpen true in standalone mode")
 
@@ -2348,6 +2354,13 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     local _, _, stTamper = Storage.loadEditingLock()
     assertEq(stTamper, "corrupted", "B3 lock missing preExistingFps MUST fail closed as corrupted!")
     assertFalse(PackEditor.unlockRegion(wm, "edit_pack", "r2"), "B3 corrupted lock blocks unlocking another region")
+    local newJson=assert(Json.encode({schemaVersion=1,packId="fork_local",name="Fork",regions={
+        {id="one",name="One",scope={type="vanilla"},symbols=Json.array()}}}))
+    assertTrue(PackManager.previewJsonImport(newJson).ok)
+    local imported,lockErr=PackManager.importFromJson(newJson)
+    assertFalse(imported)
+    assertTrue(lockErr:find("editing_lock",1,true)~=nil)
+    assertEq(memFiles["fork_local.json"],nil)
     -- Restore valid lock & discard cleanly
     memEditLock = validLockJson
     assertTrue(PackEditor.discardAndRelock(wm), "Restored & discarded lock cleanly")
@@ -3024,6 +3037,15 @@ runTest("15. Author list, actual mod settings, preview and per-site native edits
     assertEq(tonumber(draft.x), 11556, "original Atlanta X")
     assertEq(tonumber(draft.y), 12987, "original Atlanta Y")
     assertEq(draft.workshopId, "3580819781", "existing workshop")
+    win.pickBtn.onclick(win)
+    assertFalse(win:isVisible())
+    wm:onMouseDown(77,51)
+    wm:onMouseUp(77,51)
+    assertTrue(win:isVisible())
+    assertEq(tonumber(win:collectDraftTable().x),10770)
+    assertEq(tonumber(win:collectDraftTable().y),9510)
+    assertEq(win:collectDraftTable().textCn,"Atlanta-CN")
+    assertEq(queue,nil,"pick cannot save a draft")
     win:onNewLabel()
     assertEq(tonumber(win:collectDraftTable().x), 6388, "new label uses click")
     win.keyBox:setText("MapLabel_Atlanta")
@@ -4903,6 +4925,24 @@ runTest("26. Template guide, native combo and current map label limits",function
     assertTrue(win.guideBtn.y>=combo.y+combo.height or win.guideBtn.x>=win.scaleBox.x+win.scaleBox.width)
     assertEq(combo.options[2],"Landmark")
     assertEq(#combo.options,8)
+    assertFalse(win.idsOpen or win.modIdBox.visible)
+    assertTrue(win.formScrollPanel.y>win.listBtn.y+win.listBtn.height)
+    assertTrue(win.formScrollPanel.y+win.formScrollPanel.height<win.dividerY)
+    assertTrue(win.listBtn.x+win.listBtn.width<=win.newBtn.x)
+    assertTrue(win.newBtn.x+win.newBtn.width<=win.copyBtn.x)
+    assertTrue(win.styleBtn.x+win.styleBtn.width<=win.closeBtn.x)
+    assertTrue(win.closeBtn.x+win.closeBtn.width<=win.saveBtn.x)
+    assertTrue(win.saveBtn.x+win.saveBtn.width<=win.width-16)
+    assertTrue(win.yBox.y+win.yBox.height<=win.idToggle.y)
+    local oldKey=win.keyBox:getText()
+    win.idToggle.onclick(win)
+    assertTrue(win.idsOpen and win.keyBox.visible and win.idsY<win.keyBox.y)
+    win.formScrollPanel:prerender()
+    win.formScrollPanel:render()
+    assertTrue(win.formScrollPanel._scrollHeight>=win.keyBox.y+win.keyBox.height)
+    win.idToggle.onclick(win)
+    assertFalse(win.idsOpen or win.keyBox.visible)
+    assertEq(win.keyBox:getText(),oldKey)
     local T=require("CML_AuthorTemplates")
     local before=win:collectDraftTable()
     T.open(win)
@@ -5098,7 +5138,7 @@ runTest("28. Logical source selection, translated diagnostics and outside-map co
         if id==second.modIds[1] then return {"Other"} end
     end
     function listFilesInModDirectory(id,path)
-        if path:find("First",1,true) then return {"39_39.lotheader","40_39.lotheader"} end
+        if path:find("First",1,true) then return {"38_38.lotheader","39_39.lotheader","40_39.lotheader"} end
         return {"41_39.lotheader"}
     end
     getTextOrNull=function(k)
@@ -5115,6 +5155,24 @@ runTest("28. Logical source selection, translated diagnostics and outside-map co
     local hot=Engine.buildNames
     Engine.buildNames={}
     local r=require("CML_Diagnostics").inspect(mapAPI)
+    local names=require("CML_MapNames")
+    local castle=assert(Json.decode('"\u7470\u62c9\u57ce\u5821"'))
+    local previousText=getTextOrNull
+    getTextOrNull=function(k)
+        if k=="UI_CML_MapName_quella_s_castle" then return castle end
+        return previousText(k)
+    end
+    assertEq(names.directory("Quella's Castle","Quella's Castle",false),castle)
+    getTextOrNull=previousText
+    assertEq(names.directory("First",first.modIds[1],true),"First")
+    assertEq(names.directory("First",nil,false),"First")
+    local coverage=assert(DebugTool.openCoverage(wm,10025,10025))
+    assertEq(coverage.areaTarget.dir,"First")
+    assertTrue(coverage.areaButton.title:find("Translated A",1,true)~=nil,coverage.areaButton.title)
+    local area=assert(require("CML_CoverageAreas").begin(10025,10025))
+    assertEq(area.name,"Translated A")
+    assertEq(area.target.dir,"First")
+    coverage:close()
     Engine.buildNames=hot
     assertTrue(r.Maps[1].title:find("Translated A / First",1,true)~=nil,r.Maps[1].title)
     assertTrue(r.Maps[2].title:find("Translated B / Other",1,true)~=nil)
@@ -5189,7 +5247,7 @@ runTest("29. Per-player label visibility, no draft, safe storage and native rest
         return {readLine=function() i=i+1;return lines[i] end,close=function() end}
     end
     function store:writer(path)
-        assertTrue(path:find("^always_visible_")~=nil,"only local preferences")
+        assertTrue(path:find("^always_visible_") or path:find("^personal_labels_"),"only local preferences")
         return {write=function(_,text) files[path]=truncate and "CML1 2 1" or text end,close=function() end}
     end
     getModStorage=function() return store end
@@ -5221,6 +5279,8 @@ runTest("29. Per-player label visibility, no draft, safe storage and native rest
         function sym:setLayerID(id) self._layerID=id end
         function sym:setPosition(x,y) self._x=x;self._y=y end
         sym:setMinZoom(4)
+        function sym:isVisible() return self._visible~=false end
+        function sym:setVisible(v) self._visible=v end
         return sym
     end
     local native,note=river(false),river(true)
@@ -5287,9 +5347,262 @@ runTest("29. Per-player label visibility, no draft, safe storage and native rest
     assertEq(native:getMinZoom(),0)
     assertEq(note:getLayerID(),"text-water-nofade")
     assertEq(note:getMinZoom(),4)
+    local other,shared=river(false),river(false)
+    other:setPosition(12901,6907)
+    shared._shared=true
+    mapSymbols[#mapSymbols+1]=other
+    mapSymbols[#mapSymbols+1]=shared
+    win.hideBtn.onclick(win)
+    assertFalse(native:isVisible())
+    assertTrue(note:isVisible() and shared:isVisible() and other:isVisible())
+    assertFalse(win.pinBtn.enabled)
+    assertTrue(V.get("vanilla","12511_6734"))
+    assertTrue(V.hidden("vanilla","12511_6734"))
+    assertFalse(V.hidden("vanilla","12901_6907"))
+    assertTrue(Engine.sync(wm))
+    assertFalse(native:isVisible())
+    local opts=require("CML_Options")
+    local rewrite=opts.controls.enableVanillaRewrite
+    opts.controls.enableVanillaRewrite={value=false}
+    assertTrue(Engine.sync(wm))
+    assertTrue(native:isVisible(),"disable takeover restores native visibility")
+    opts.controls.enableVanillaRewrite=rewrite
+    assertTrue(Engine.sync(wm))
+    assertFalse(native:isVisible())
+    local setter=native.setVisible
+    native.setVisible=function() error("transient visibility failure") end
+    win:toggleHidden()
+    assertEq(win.title,getText("UI_CML_Draft_PrefSyncFailed"))
+    assertFalse(native:isVisible())
+    native.setVisible=setter
+    assertTrue(Engine.sync(wm))
+    assertTrue(native:isVisible())
+    assertEq(native:getLayerID(),"cml-always-text-water-nofade")
     win:togglePin()
     assertEq(native:getLayerID(),"text-water-nofade")
     assertEq(native:getMinZoom(),4)
+    native:setVisible(false)
+    win:toggleHidden()
+    win:toggleHidden()
+    assertFalse(native:isVisible(),"never restore a symbol hidden by someone else")
+    native:setVisible(true)
+    local oldExtras,oldIndex,extraOption=R.vanillaGroups,R.vanillaGroupsById,opts.controls.enableVanillaExtra
+    R.vanillaGroups={{id="local_test",defaultEnabled=true,labels={
+        {key=a.key,type="Town",x=1320,y=1600}}}}
+    R.vanillaGroupsById={local_test=1}
+    opts.controls.enableVanillaExtra={value=true}
+    assertTrue(Engine.sync(wm))
+    assertTrue(find(1320)~=nil)
+    win:showList("extra")
+    win:toggleHidden()
+    assertFalse(pcall(find,1320))
+    assertTrue(find(1200)~=nil,"same key in mod scope stays visible")
+    win:toggleHidden()
+    assertTrue(find(1320)~=nil)
+    win.personalEditBtn.onclick(win)
+    win.xBox:setText("1325")
+    win.localSaveBtn.onclick(win)
+    assertTrue(win.browsing,win.statusMsg)
+    assertTrue(find(1325)~=nil and find(1200)~=nil,"independent sources with the same key")
+    win.personalEditBtn.onclick(win)
+    win.localResetBtn.onclick(win)
+    win.localResetBtn.onclick(win)
+    assertEq(find(1320):getWorldX(),1320)
+    R.vanillaGroups,R.vanillaGroupsById,opts.controls.enableVanillaExtra=oldExtras,oldIndex,extraOption
+    win:showList("mod")
+    win:togglePin()
+    win:toggleHidden()
+    assertFalse(pcall(find,1200))
+    assertEq(find(1300):getLayerID(),"text-town")
+    assertTrue(V.get("mod","local_test",a.key))
+    assertFalse(win.pinBtn.enabled)
+    assertTrue(win.labelList.items[1].text:find("HiddenTag")~=nil)
+    V.reset()
+    assertTrue(V.hidden("mod","local_test",a.key))
+    assertFalse(V.hidden("mod","other",a.key))
+    assertFalse(V.hidden("extra","local_test",a.key))
+    local reason
+    Engine.visitCoverageLabels(function(x,y,ids,text,key,why)
+        if key==a.key then reason=why end
+    end)
+    assertEq(reason,"PersonalHidden")
+    win:toggleHidden()
+    assertEq(find(1200):getLayerID(),id)
+    win:toggleHidden()
+    win.resetBtn.onclick(win)
+    assertTrue(win.confirmResetBtn.visible)
+    win:handleEscape()
+    assertTrue(wm._cmlDraftWindow==win and not win.confirmResetBtn.visible)
+    assertTrue(V.hidden("mod","local_test",a.key))
+    win:reviewVisibilityReset()
+    assertTrue(V.setHidden("extra","disabled_map","test",true))
+    win:confirmVisibilityReset()
+    assertEq(win.title,getText("UI_CML_Draft_PinError"))
+    assertTrue(V.hidden("extra","disabled_map","test"),"stale reset refused")
+    win:reviewVisibilityReset()
+    truncate=true
+    win:confirmVisibilityReset()
+    truncate=false
+    assertTrue(V.hidden("mod","local_test",a.key),"failed reset keeps old slot")
+    win:reviewVisibilityReset()
+    win.confirmResetBtn.onclick(win)
+    V.reset()
+    assertFalse(V.hidden("extra","disabled_map","test"))
+    assertFalse(V.hidden("mod","local_test",a.key))
+    assertFalse(V.get("mod","local_test",a.key))
+    assertEq(find(1200):getMaxZoom(),12)
+    assertTrue(note:isVisible() and shared:isVisible() and other:isVisible())
+    do
+        local P=require("CML_PersonalLabels")
+        local oldZoom=mapAPI.getZoomF
+        mapAPI.getZoomF=function() return 10 end
+        local function edit()
+            assertTrue(win.personalEditBtn.visible and win.personalEditBtn.enabled)
+            win.personalEditBtn.onclick(win)
+            assertFalse(win.browsing)
+            win:render()
+        end
+        local function save()
+            win.localSaveBtn.onclick(win)
+            assertTrue(win.browsing,win.statusMsg)
+        end
+        local function restore()
+            win.localResetBtn.onclick(win)
+            assertTrue(win.localResetPending)
+            win:handleEscape()
+            assertFalse(win.browsing)
+            win.localResetBtn.onclick(win)
+            win.localResetBtn.onclick(win)
+            assertTrue(win.browsing,win.statusMsg)
+        end
+        win:showList("mod")
+        edit()
+        mapHotkeyHit=false
+        wm:onKeyRelease(Keyboard.KEY_C)
+        assertFalse(mapHotkeyHit)
+        win.localBoxes.cn:onOtherKey(Keyboard.KEY_ESCAPE)
+        wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+        assertTrue(wm._cmlDraftWindow==win and win.browsing,"single Esc must leave list open")
+        edit()
+        win.localBoxes.cn:setText("Local Name")
+        assertFalse(win.undoPickBtn.enabled)
+        win.pickBtn.onclick(win)
+        assertTrue(wm._cmlAuthorStyle.pickOnly and not win:isVisible())
+        assertTrue(Engine.sync(wm))
+        assertTrue(find(1200)~=nil and native:isVisible(),"picking never creates or hides labels")
+        wm:render()
+        wm:onMouseDown(100,200)
+        wm:onMouseUpOutside(100,200)
+        wm:onMouseUp(100,200)
+        assertFalse(win:isVisible())
+        wm:onRightMouseDown(4,4)
+        wm:onRightMouseUp(4,4)
+        assertTrue(win:isVisible() and not win.browsing)
+        assertFalse(win.undoPickBtn.enabled)
+        win.pickBtn.onclick(win)
+        wm:onMouseDown(10,20)
+        wm:onMouseUp(10.09,20.03)
+        assertTrue(win:isVisible() and win.undoPickBtn.enabled)
+        assertEq(tonumber(win.xBox:getText()),10101)
+        assertEq(tonumber(win.yBox:getText()),9200)
+        assertEq(win.localBoxes.cn:getText(),"Local Name")
+        assertEq(P.get("mod","local_test",a.key),nil,"not saved on pick")
+        win.undoPickBtn.onclick(win)
+        assertEq(tonumber(win.xBox:getText()),1200)
+        assertEq(tonumber(win.yBox:getText()),1600)
+        assertFalse(win.undoPickBtn.enabled)
+        win.localBoxes.x:setText("1234")
+        win.scaleBox:setText("0")
+        win.localSaveBtn.onclick(win)
+        assertTrue(win.statusIsError)
+        assertFalse(win.browsing)
+        win.scaleBox:setText("2.75")
+        win.localStyleBtn.onclick(win)
+        local panel=wm._cmlAuthorStyle
+        assertTrue(panel~=nil,win.statusMsg)
+        assertTrue(Engine.sync(wm))
+        assertFalse(pcall(find,1200))
+        assertEq(panel.model:current().text,"Local Name")
+        assertTrue(panel.model:commit({rotation=35,r=0.44,minZoom=9}))
+        panel:finish(true)
+        assertTrue(win:isVisible())
+        save()
+        assertEq(find(1234):getTranslatedText(),"Local Name")
+        assertEq(find(1234):getRotation(),35)
+        assertEq(find(1234):getScale(),2.75)
+        assertEq(find(1234):getMinZoom(),9)
+        assertEq(find(1234):getMaxZoom(),12)
+        assertEq(a.x,1200)
+        assertEq(a.rotation,nil)
+        assertEq(Engine.getDraftDisplayText(a.key),"One")
+        assertEq(DebugTool.listMapLabels("mod",1200,1600)[1].x,1200)
+        P.reset()
+        local patch=P.get("mod","local_test",a.key)
+        local oldLang=Translator
+        Translator={getLanguage=function() return {name=function()return "EN" end} end}
+        assertTrue(Engine.sync(wm))
+        assertEq(find(1234):getTranslatedText(),"One","one locale never replaces the other")
+        Translator=oldLang
+        assertEq(patch.en,nil)
+        assertEq(patch.maxZoom,nil)
+        assertEq(patch.y,nil)
+        assertEq(patch.g,nil)
+        a.maxZoom,a.y=11,1620
+        assertTrue(Engine.sync(wm))
+        assertEq(find(1234):getMaxZoom(),11)
+        assertEq(find(1234):getWorldY(),1620)
+        a.maxZoom,a.y=12,1600
+        win:showList("mod")
+        edit()
+        win.localBoxes.cn:setText("Never saved")
+        truncate=true
+        win.localSaveBtn.onclick(win)
+        truncate=false
+        assertTrue(win.statusIsError and not win.browsing)
+        assertTrue(P.reload())
+        assertEq(P.get("mod","local_test",a.key).cn,"Local Name")
+        unreadable=true
+        win.localSaveBtn.onclick(win)
+        unreadable=false
+        assertFalse(win.browsing)
+        local original=files["personal_labels_0.json"]
+        files["personal_labels_0.json"]=original:gsub("Local Name","Changed elsewhere")
+        win.localSaveBtn.onclick(win)
+        assertTrue(win.statusIsError and not win.browsing)
+        files["personal_labels_0.json"]=original
+        win:handleEscape()
+        assertTrue(win.browsing)
+        edit()
+        restore()
+        assertEq(find(1200):getTranslatedText(),"One")
+        assertEq(P.get("mod","local_test",a.key),nil)
+        win:showList("vanilla")
+        for i,it in ipairs(win.labelList.items) do
+            if it.item.id=="12511_6734" then win.labelList.selected=i end
+        end
+        edit()
+        win.localBoxes.cn:setText("My River")
+        win.xBox:setText("12520")
+        win.localStyleBtn.onclick(win)
+        assertTrue(wm._cmlAuthorStyle~=nil,win.statusMsg)
+        assertTrue(Engine.sync(wm))
+        assertFalse(native:isVisible())
+        assertTrue(note:isVisible() and shared:isVisible() and other:isVisible())
+        wm._cmlAuthorStyle:finish(false)
+        assertTrue(native:isVisible())
+        save()
+        assertTrue(Engine.sync(wm))
+        assertEq(native:getTranslatedText(),"My River")
+        assertEq(native:getWorldX(),12520)
+        assertEq(note:getWorldX(),12511)
+        assertEq(shared:getWorldX(),12511)
+        assertEq(other:getUntranslatedText(),"MapLabel_SaltRiver")
+        edit()
+        restore()
+        assertEq(native:getWorldX(),12511)
+        assertEq(native:getUntranslatedText(),"MapLabel_SaltRiver")
+        mapAPI.getZoomF=oldZoom
+    end
     win:handleEscape()
     assertEq(wm._cmlDraftWindow,nil)
     getModStorage,mapAPI.getStyleAPI,ISWorldMap_instance,mockActiveMods,ISComboBox=oldStorage,oldStyle,oldMap,oldMods,oldCombo
@@ -5442,6 +5755,19 @@ runTest("31. Guide without packs, shortcuts, paging, organize form and ESC",func
     assertTrue(pm:isBlockedByModal())
     assertFalse(SelectionTool.start(wm))
     assertEq(guide.topic,1)
+    local gx,gy=guide.x,guide.y
+    function guide:setCapture(v) self.captured=v end
+    guide:onMouseDown(12,6)
+    assertTrue(guide.captured)
+    guide:onMouseMove(17,12)
+    assertEq(guide.x,gx+17)
+    assertEq(guide.y,gy+12)
+    guide:onMouseMoveOutside(-10000,-10000)
+    assertTrue(guide.x+guide.width>=96 and guide.y==0)
+    guide:onMouseUpOutside()
+    assertFalse(guide.captured)
+    guide:setX(gx)
+    guide:setY(gy)
     local function press(k,arg)
         guide:render()
         for _,zone in ipairs(guide.zones) do
@@ -5642,6 +5968,315 @@ runTest("32. Private drawings vs verified live marks, bounded read-only scan and
     Engine.resetSession()
 end)
 
+runTest("33. Menu routes at the map center, standalone help drag and export locks",function()
+    installMemoryBackend()
+    memFiles,memStates,mapSymbols={},{},{}
+    PackManager.reset()
+    Engine.resetSession()
+    local old,oldTick,oldTM=ISWorldMap_instance,ISTickBox,getTextManager
+    ISTickBox=ISPanel:derive("MenuTick")
+    function ISTickBox:addOption(text) self.text=text end
+    function ISTickBox:setSelected(_,value) self.value=value end
+    getTextManager=function() return {getFontHeight=function() return 16 end,
+        MeasureStringX=function(_,font,s) return #s*7 end} end
+    local ui=makeMockWorldMap()
+    ui.symbolsUI.currentTool=nil
+    ISWorldMap_instance=ui
+    ui:createChildren()
+    local btn=ui._cmlPacksBtn
+    local function open(id)
+        ui:render()
+        btn.onclick(ui)
+        local menu=assert(ui._cmlMenu)
+        local ctl=assert(menu.controls[id])
+        assertTrue(ctl.visible and ctl.enabled,id)
+        ctl.onclick(menu,ctl)
+        assertFalse(ui._cmlMenu,id)
+    end
+    open("Guide")
+    assertFalse(ui._cmlPackManagerWin)
+    local desk=assert(ui._cmlDesk)
+    assertEq(desk.topic,1)
+    desk:render()
+    ui:render()
+    function desk:setCapture(on) self.captured=on end
+    desk:onMouseDown(10,7)
+    ui:onMouseMove(2,1)
+    desk:onMouseMove(2,1)
+    assertTrue(desk.captured and desk.guideDrag and not desk.drag)
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertFalse(desk.captured or ui._cmlDesk or ui._cmlPackManagerWin)
+    open("Personal")
+    assertTrue(ui._cmlDraftWindow.preferencesOnly)
+    ui._cmlDraftWindow:close()
+    open("PickInspect")
+    local prevX,prevY,prevCenter=mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn
+    local presses=isMouseButtonDown
+    local held=false
+    isMouseButtonDown=function(i) return i==2 and held end
+    local moved
+    mapAPI.getCenterWorldX=function() return 12345 end
+    mapAPI.getCenterWorldY=function() return 12345 end
+    mapAPI.centerOn=function(_,x,y) moved=x end
+    mapWheelZoomed=false
+    ui:onMouseWheel(-1)
+    assertTrue(mapWheelZoomed)
+    ui:onMouseDown(45,55)
+    ui._mx,ui._my=60,65
+    ui:onMouseMove(15,10)
+    ui:onMouseUp(60,65)
+    assertEq(moved,12195)
+    assertFalse(ui._cmlCoverage)
+    assertTrue(ui._cmlAuthorStyle.pickOnly)
+    held=true
+    ui:render()
+    ui._mx=80
+    ui:render()
+    held=false
+    ui:render()
+    assertEq(moved,12145)
+    mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn=prevX,prevY,prevCenter
+    isMouseButtonDown=presses
+    ui:onMouseDown(19.99,60)
+    ui:onMouseUp(19.99,60)
+    local report=assert(ui._cmlCoverage)
+    assertEq(report.wx,mapAPI:uiToWorldX(19.99,60),"never round 10199.9 across the cell boundary")
+    assertEq(report.wy,9600)
+    assertFalse(ui._cmlAuthorStyle)
+    report.repick.onclick(report)
+    assertFalse(report:isVisible())
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(report:isVisible() and ui._cmlCoverage==report)
+    assertEq(report.wy,9600)
+    report.repick.onclick(report)
+    ui:onMouseDown(56,87)
+    ui:onMouseUp(56,87)
+    assertTrue(report:isVisible() and ui._cmlCoverage==report)
+    assertEq(report.wx,10560)
+    assertEq(report.wy,9870)
+    report:close()
+    open("PickInspect")
+    ui:onRightMouseDown(15,77)
+    ui:onRightMouseUp(15,77)
+    assertFalse(ui._cmlAuthorStyle or ui._cmlCoverage)
+    open("Inspect")
+    assertEq(ui._cmlCoverage.wx,mapAPI:uiToWorldX(ui.width/2,ui.height/2))
+    ui._cmlCoverage:close()
+    open("Diagnostics")
+    assertTrue(ui._cmlCoverage.report~=nil)
+    ui._cmlCoverage:close()
+    open("Area")
+    assertTrue(SelectionTool.isActive(ui))
+    btn.onclick(ui)
+    assertFalse(ui._cmlMenu)
+    SelectionTool.stop(ui)
+    open("Full")
+    assertTrue(SelectionTool.isExportModalOpen(ui))
+    btn.onclick(ui)
+    assertFalse(ui._cmlMenu)
+    ui:close()
+    assertFalse(ui._cmlDesk or ui._cmlMenu)
+    open("PickInspect")
+    ui.symbolsUI.currentTool="AddSymbol"
+    ui:render()
+    assertFalse(ui._cmlAuthorStyle or ui._cmlCoverage,"yield to a newly selected native map tool")
+    open("PickInspect")
+    ui:close()
+    assertFalse(ui._cmlAuthorStyle or ui._cmlCoverage)
+    ISWorldMap_instance,ISTickBox,getTextManager=old,oldTick,oldTM
+    Engine.resetSession()
+end)
+
+runTest("34. Private creations: exact directory, duplicate names, offline recovery and checked writes",function()
+    local oldStore,oldCombo,oldMap,oldMods=getModStorage,ISComboBox,ISWorldMap_instance,mockActiveMods
+    local dirs,folders,lots=getLotDirectories,getMapFoldersForMod,listFilesInModDirectory
+    local Mine=require("CML_MyLabels")
+    local Map=require("CML_MapIndex")
+    local V=require("CML_Visibility")
+    local saved,store={},{}
+    local torn=false
+    function store:exists(k) return saved[k]~=nil end
+    function store:writer(k)
+        assertTrue(k:find("^my_labels_") or k:find("^always_visible_"),"no author or pack writes")
+        return {write=function(_,s) saved[k]=torn and "{" or s end,close=function() end}
+    end
+    function store:reader(k)
+        local lines={}
+        for line in saved[k]:gmatch("[^\n]+") do lines[#lines+1]=line end
+        local i=0
+        return {readLine=function() i=i+1;return lines[i] end,close=function() end}
+    end
+    getModStorage=function()return store end
+    local owner="TestCity"
+    mockActiveMods={owner}
+    getLotDirectories=function() return {"City","Village","Muldraugh, KY"} end
+    getMapFoldersForMod=function(id) if id==owner then return {"City","Village"} end end
+    listFilesInModDirectory=function(_,path)
+        if path:find("City",1,true) then return {"38_38.lotheader","39_39.lotheader"} end
+        return {"40_38.lotheader","41_39.lotheader"}
+    end
+    installAuthorCombo()
+    Engine.resetSession()
+    local ui=makeMockWorldMap()
+    ISWorldMap_instance=ui
+    local note=makeSym("text",10025,10025,{user=true,tran="Home"})
+    mapSymbols={note}
+    assertTrue(Engine.sync(ui))
+    local win=DebugTool.openModLabelWorkbench(ui,10025,10025,true)
+    win.tabs.mine.onclick(win)
+    assertTrue(win.myAdd.visible and win.myAdd.enabled)
+    assertFalse(win.sourceCombo.visible)
+    local function count(x)
+        local n=0
+        for _,sym in ipairs(mapSymbols) do
+            if sym~=note and sym:getTranslatedText()=="Home" and (not x or sym:getWorldX()==x) then
+                n=n+1
+                assertFalse(sym:isUserDefined())
+                assertTrue(Engine.isExportExcluded(symAPI,sym))
+            end
+        end
+        return n
+    end
+    local function add(x)
+        win.myAdd.onclick(win)
+        win.localBoxes.en:setText("Home")
+        win.xBox:setText(tostring(x))
+        win:render()
+        assertTrue(win.myTemplate.visible and win.myMap.visible)
+        assertTrue(win.myMap.options[1]:find("City",1,true)~=nil,win.myMap.options[1])
+        win.localSaveBtn.onclick(win)
+        assertTrue(win.browsing,win.statusMsg)
+    end
+    add(10025)
+    assertEq(#Mine.rows(),1)
+    assertEq(Mine.rows()[1].dir,"City")
+    assertEq(count(10025),1)
+    local first=Mine.rows()[1].id
+    local stale=Mine.snapshot()
+    add(10035)
+    assertEq(#Mine.rows(),2)
+    assertEq(count(),2)
+    assertFalse(Mine.save(first,nil,stale))
+    assertEq(#DebugTool.listMapLabels("mod",10025,10025),0)
+    win:toggleHidden()
+    assertEq(count(10035),0)
+    assertEq(count(10025),1)
+    win:toggleHidden()
+    win.personalEditBtn.onclick(win)
+    win.myTemplate:setSelected(2)
+    win.myTemplate.onChange(win,win.myTemplate)
+    win.xBox:setText("10050")
+    win.localStyleBtn.onclick(win)
+    local panel=assert(ui._cmlAuthorStyle)
+    assertTrue(Engine.sync(ui))
+    assertEq(count(),2,"other label + sample only")
+    assertTrue(panel.model:commit({rotation=12}))
+    panel:finish(true)
+    torn=true
+    win.localSaveBtn.onclick(win)
+    torn=false
+    assertTrue(win.statusIsError and not win.browsing)
+    assertTrue(Mine.reload())
+    assertEq(count(10035),1)
+    win.localSaveBtn.onclick(win)
+    assertTrue(win.browsing,win.statusMsg)
+    assertEq(count(10050),1)
+    assertEq(Mine.rows()[1].type,"POI")
+    assertEq(Mine.rows()[1].rawLabel.rotation,12)
+    assertEq(Mine.rows()[1].rawLabel.minZoom,13.5)
+    win:close()
+    mockActiveMods={}
+    Map.invalidate(false)
+    assertTrue(Engine.sync(ui))
+    assertEq(count(),0)
+    assertTrue(Mine.rows()[1].paused)
+    owner="Different"
+    mockActiveMods={owner}
+    Map.invalidate(false)
+    assertTrue(Engine.sync(ui))
+    assertEq(count(),0,"same folder, changed mod")
+    owner="TestCity"
+    mockActiveMods={owner}
+    getLotDirectories=function() return {"Village","Muldraugh, KY"} end
+    Map.invalidate(false)
+    assertTrue(Engine.sync(ui))
+    assertEq(count(),0,"same mod, different directory")
+    getLotDirectories=function() return {"City","Village","Muldraugh, KY"} end
+    win=DebugTool.openModLabelWorkbench(ui,10025,10025,true)
+    win:showList("mine")
+    local oldEvents=Events
+    local onTick=nil
+    Events={OnTickEvenPaused={Add=function(fn) onTick=fn end,Remove=function()onTick=nil end}}
+    win.myRefresh.onclick(win)
+    assertTrue(win.waitingForMaps and not win.myAdd.enabled)
+    for i=1,10 do if onTick then onTick() end end
+    win:render()
+    assertFalse(win.waitingForMaps)
+    assertTrue(win.myAdd.enabled)
+    Events=oldEvents
+    assertTrue(Engine.sync(ui))
+    assertEq(count(),2)
+    local jump=mapAPI.transitionTo
+    local destination
+    mapAPI.transitionTo=function(_,x) destination=x end
+    win:jumpToSelected()
+    assertEq(destination,10050)
+    mapAPI.transitionTo=jump
+    win.personalEditBtn.onclick(win)
+    win.localResetBtn.onclick(win)
+    win.localBoxes.cn:setText("Different")
+    assertFalse(win.localResetPending)
+    win.localResetBtn.onclick(win)
+    win:handleEscape()
+    assertEq(count(),2)
+    win.localResetBtn.onclick(win)
+    win.localResetBtn.onclick(win)
+    assertEq(count(),1)
+    assertEq(Mine.rows()[1].id,first)
+    win.myAdd.onclick(win)
+    win.localBoxes.cn:setText("Base")
+    win.xBox:setText("500")
+    for i,v in ipairs(win.myChoices) do
+        if v.dir=="Muldraugh, KY" then win.myMap:setSelected(i+1) end
+    end
+    win.localSaveBtn.onclick(win)
+    assertEq(Mine.rows()[1].modId,"")
+    assertTrue(mapSymbols[1]==note and note:isUserDefined())
+    win.labelList.selected=2
+    owner="AnotherCity"
+    mockActiveMods={owner}
+    Map.invalidate(false)
+    win.personalEditBtn.onclick(win)
+    assertEq(win.myChoices[win.myMap.selected-1].modId,"TestCity","retain exact inactive binding")
+    win.localSaveBtn.onclick(win)
+    assertTrue(win.browsing)
+    win.myAdd.onclick(win)
+    win.localBoxes.en:setText("Changed")
+    win:render()
+    owner="TestCity"
+    mockActiveMods={owner}
+    Map.invalidate(false)
+    win.localSaveBtn.onclick(win)
+    assertTrue(not win.browsing and win.statusIsError,"changed automatic map needs review")
+    win:handleEscape()
+    local good=saved
+    saved={["my_labels_0.json"]="{",["my_labels_1.json"]="{"}
+    win.myRefresh.onclick(win)
+    assertTrue(Mine.readFailed() and not win.myAdd.enabled and not win.personalEditBtn.enabled)
+    assertEq(saved["my_labels_1.json"],"{")
+    saved=good
+    win.myRefresh.onclick(win)
+    assertTrue(not Mine.readFailed() and win.myAdd.enabled)
+    assertEq(#Mine.rows(),2)
+    win:close()
+    getModStorage,ISComboBox,ISWorldMap_instance,mockActiveMods=oldStore,oldCombo,oldMap,oldMods
+    getLotDirectories,getMapFoldersForMod,listFilesInModDirectory=dirs,folders,lots
+    Engine.resetSession()
+    mapSymbols={}
+end)
+
 Storage.resetBackend()
 PackManager.reset()
-print("ALL " .. tostring(passed) .. " P3.11 RUNTIME TESTS PASSED!")
+print("ALL " .. tostring(passed) .. " P3 RUNTIME TESTS PASSED!")

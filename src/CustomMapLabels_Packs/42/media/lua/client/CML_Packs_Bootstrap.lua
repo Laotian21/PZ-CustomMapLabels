@@ -249,15 +249,6 @@ function Bootstrap.installHooks()
         return false
     end
 
-    if type(ISWorldMap.createChildren) == "function" then
-        local origCreateChildren = ISWorldMap.createChildren
-        function ISWorldMap:createChildren(...)
-            local result = origCreateChildren(self, ...)
-            PackManagerUI.attachToWorldMap(self)
-            return result
-        end
-    end
-
     if type(ISWorldMap.render) == "function" then
         local origRender = ISWorldMap.render
         function ISWorldMap:render(...)
@@ -324,7 +315,7 @@ function Bootstrap.installHooks()
         function ISWorldMap:onMouseWheel(del, ...)
             local desk=self._cmlDesk
             if desk then
-                if desk.drag or desk.middlePan or (desk.isMouseOver and desk:isMouseOver()) then return true end
+                if desk.guideDrag or desk.drag or desk.middlePan or (desk.isMouseOver and desk:isMouseOver()) then return true end
                 return origOnMouseWheel(self,del,...)
             end
             local w=self._cmlStyle

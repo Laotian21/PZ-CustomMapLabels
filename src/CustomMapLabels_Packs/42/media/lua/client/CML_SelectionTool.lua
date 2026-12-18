@@ -493,6 +493,7 @@ local function buildExportModalClass()
             self.pendingOverwrite = nil
             if self.saveLocalBtn and self.saveLocalBtn.setTitle then
                 self.saveLocalBtn:setTitle(tr("UI_CML_Export_Btn_SaveLocal"))
+                UIUtil.paint(self.saveLocalBtn,"primary")
             end
         end
     end
@@ -1315,14 +1316,17 @@ local function buildExportModalClass()
         -- Bottom action buttons placed by flow-wrap layout
         self.copyJsonBtn = ISButton:new(btnPos[1].x, btnPos[1].y, btnPos[1].w, btnPos[1].h, tr("UI_CML_Export_Btn_CopyJson"), self, self.onCopyJson)
         self.copyJsonBtn:initialise()
+        UIUtil.paint(self.copyJsonBtn,"selected")
         self:addChild(self.copyJsonBtn)
 
         self.saveLocalBtn = ISButton:new(btnPos[2].x, btnPos[2].y, btnPos[2].w, btnPos[2].h, tr("UI_CML_Export_Btn_SaveLocal"), self, self.onSaveLocal)
         self.saveLocalBtn:initialise()
+        UIUtil.paint(self.saveLocalBtn,"primary")
         self:addChild(self.saveLocalBtn)
 
         self.cancelBtn = ISButton:new(btnPos[3].x, btnPos[3].y, btnPos[3].w, btnPos[3].h, tr("UI_CML_Btn_Cancel"), self, self.close)
         self.cancelBtn:initialise()
+        UIUtil.paint(self.cancelBtn,"")
         self:addChild(self.cancelBtn)
 
         self:syncToggleTitles()
@@ -1679,6 +1683,7 @@ local function buildExportModalClass()
             end
             return Exporter.scanSymbols(symAPI, scanOps, {
                 fullMap = self.fullMapMode,
+                skipFingerprint = true, -- no outline renderer consumes the frozen dialog data
                 includeShared = nextShared,
             })
         end)
@@ -1882,6 +1887,7 @@ local function buildExportModalClass()
             }
             if self.saveLocalBtn and self.saveLocalBtn.setTitle then
                 self.saveLocalBtn:setTitle(tr("UI_CML_Export_Btn_ConfirmOverwrite"))
+                UIUtil.paint(self.saveLocalBtn,"danger")
             end
             local isEnabled = PackManager.isPackEnabled(preview.packId)
             if isEnabled then
@@ -2019,12 +2025,7 @@ local function buildExportModalClass()
             if self.statusIsError then
                 r, g, b = 1.0, 0.45, 0.45
             end
-            local sLines = wrapTextLines(font, self.statusMsg, innerW, 2)
-            local sy = statusTopY + 2
-            for li = 1, #sLines do
-                self:drawText(sLines[li], pad, sy, r, g, b, 1, font)
-                sy = sy + lh
-            end
+            UIUtil.footer(self,self.statusMsg,pad,statusTopY+2,innerW,lh*2,2,r,g,b)
         end
     end
 
@@ -2153,6 +2154,7 @@ local function buildToolbarClass()
             local p = m.placements[idx] or { x = 10, y = 8, w = 68, h = m.btnH }
             local b = ISButton:new(p.x, p.y, p.w, p.h, title, self, fn)
             b:initialise()
+            UIUtil.paint(b)
             self:addChild(b)
             return b
         end
@@ -2185,6 +2187,9 @@ local function buildToolbarClass()
             self.exitBtn = addBtn(8, tr("UI_CML_Sel_Exit"), function(t) SelectionTool.stop(t.mapUI) end)
         end
 
+        UIUtil.paint(self.clearBtn,"danger")
+        UIUtil.paint(self.exportBtn,"primary")
+        UIUtil.paint(self.saveBtn,"primary")
         self:syncButtons()
     end
 
@@ -2201,6 +2206,12 @@ local function buildToolbarClass()
         if not s then return end
         local function mark(active, key)
             return (active and "* " or "") .. tr(key)
+        end
+        if self.paintedMode~=s.mode then
+            self.paintedMode=s.mode
+            UIUtil.paint(self.rectBtn,s.mode=="rect" and "selected" or nil)
+            UIUtil.paint(self.penBtn,s.mode=="pen" and "selected" or nil)
+            UIUtil.paint(self.panBtn,s.mode=="pan" and "selected" or nil)
         end
         if self.rectBtn then self.rectBtn:setTitle(mark(s.mode == "rect", "UI_CML_Sel_ModeRect")) end
         if self.penBtn then self.penBtn:setTitle(mark(s.mode == "pen", "UI_CML_Sel_ModePen")) end
@@ -2239,12 +2250,12 @@ local function buildToolbarClass()
         if s.area and s.area.error then
             hint = tr(s.area.error)
         elseif s.area and s.area.confirmReset then
-            hint = tr("UI_CML_Area_ResetWarning") .. "  /  " .. s.area.target.dir
+            hint = tr("UI_CML_Area_ResetWarning") .. "  /  " .. (s.area.name or s.area.target.dir)
         elseif s.statusMsg and s.statusMsg ~= "" then
             hint = s.statusMsg
         elseif s.area then
             local p=s.area.preview
-            hint=tr("UI_CML_Area_Preview",p and p.show or 0,p and p.hide or 0,#s.ops) .. "  /  " .. s.area.target.dir
+            hint=tr("UI_CML_Area_Preview",p and p.show or 0,p and p.hide or 0,#s.ops) .. "  /  " .. (s.area.name or s.area.target.dir)
             if p and p.cursor then hint=hint.."  /  "..tr("UI_CML_Area_Cursor_"..p.cursor) end
         else
             hint = tr("UI_CML_Sel_StatusBar", tCnt, iCnt, cCnt)
@@ -2547,7 +2558,7 @@ function SelectionTool.openFullMapExportModal(mapUI)
     if not symAPI then
         return nil
     end
-    local freshScan = Exporter.scanSymbols(symAPI, nil, { fullMap = true, includeShared = false })
+    local freshScan = Exporter.scanSymbols(symAPI, nil, { fullMap = true, includeShared = false, skipFingerprint = true })
     if not freshScan then
         return nil
     end

@@ -123,6 +123,16 @@ local function makeBaseWidget(clsName)
     return cls
 end
 
+ISPanel=makeBaseWidget("ISPanel")
+ISTickBox=makeBaseWidget("ISTickBox")
+function ISTickBox:new(x,y,w,h,label,target,method)
+    local o=ISPanel.new(self,x,y,w,h)
+    o.target,o.method=target,method
+    return o
+end
+function ISTickBox:addOption(name) self.label=name end
+function ISTickBox:setSelected(index,value) assertEq(index,1);self.value=value end
+function ISTickBox:click() self.method(self.target,1,not self.value,nil,nil,self) end
 ISCollapsableWindow = makeBaseWidget("ISCollapsableWindow")
 ISButton = makeBaseWidget("ISButton")
 function ISButton:new(x, y, w, h, title, target, onclick)
@@ -149,9 +159,9 @@ function ISScrollingListBox:new(x, y, w, h)
     return o
 end
 function ISScrollingListBox:clear() self.items = {}; self.selected = 0 end
-function ISScrollingListBox:addItem(text, data)
+function ISScrollingListBox:addItem(text, data, tooltip)
     local idx = #self.items + 1
-    self.items[idx] = { text = text, item = data, index = idx }
+    self.items[idx] = { text = text, item = data, index = idx, tooltip=tooltip }
 end
 function ISScrollingListBox:setOnMouseDownFunction(target, fn)
     self.onMouseTarget = target
@@ -252,6 +262,9 @@ local function makeMockWorldMap()
         _mx = -999, _my = -999,
     }, { __index = ISWorldMap })
     function m:addChild(c) table.insert(self.children, c) end
+    function m:removeChild(c)
+        for i,v in ipairs(self.children) do if v==c then table.remove(self.children,i);return end end
+    end
     function m:drawRect() end
     function m:drawRectBorder() end
     function m:drawText() end
@@ -390,8 +403,10 @@ runTest("2. P2 PackManagerUI: open, clipboard import modal, toggle live sync, Ju
     worldMap:createChildren()
     assertTrue(worldMap._cmlPacksBtn ~= nil, "CML button attached to WorldMap")
 
-    -- Click CML button -> opens PackManagerWindow
+    -- Click CML, then choose the pack manager.
     worldMap._cmlPacksBtn.onclick(worldMap)
+    assertTrue(worldMap._cmlMenu and not worldMap._cmlPackManagerWin)
+    worldMap._cmlMenu.controls.Packs.onclick(worldMap._cmlMenu)
     local win = worldMap._cmlPackManagerWin
     assertTrue(win ~= nil and win:isVisible(), "PackManagerWindow opened")
     assertEq(#win.packList.items, 1, "lists muldraugh_guide")
@@ -412,6 +427,12 @@ runTest("2. P2 PackManagerUI: open, clipboard import modal, toggle live sync, Ju
 
     -- Click region row right side ([Jump] pill) -> calls mapAPI:transitionTo(10680, 9850, 13.5)!
     lastJump = nil
+    local listW=win.regionList:getWidth()
+    for _,mx in ipairs({listW-3,listW-18-win.regionJumpBtnW-3}) do
+        win.regionList._mouseX=mx
+        win:onClickRegionRow(win.regionList.items[1].item)
+        assertTrue(lastJump==nil and PackManager.isRegionEnabled("muldraugh_guide","muldraugh"))
+    end
     win.regionList._mouseX = win.regionList:getWidth() - 30
     win:onClickRegionRow(win.regionList.items[1].item)
     assertTrue(lastJump ~= nil and lastJump.x == 10680 and lastJump.y == 9850, "Jump calls mapAPI:transitionTo")
@@ -442,6 +463,15 @@ runTest("2. P2 PackManagerUI: open, clipboard import modal, toggle live sync, Ju
     win:onSelectPack(win.packList.items[2].item)
     win:onDeleteSelectedPack() -- First click arms confirmation
     assertTrue(PackManager.getPack("westpoint_clip") ~= nil, "first delete click asks confirmation")
+    local name=win:getSelectedPackEntry().sourceId
+    pack2.version="2.0.0"
+    memFiles[name]=assert(Json.encode(pack2))
+    assertTrue(PackManager.reload())
+    win:onDeleteSelectedPack()
+    assertTrue(memFiles[name]~=nil and win.confirmDeletePackId==nil)
+    assertEq(win.statusMsg,"UI_CML_DeleteChanged")
+    assertTrue(win.packList.items[2].tooltip:find("2.0.0",1,true)~=nil)
+    win:onDeleteSelectedPack()
     win:onDeleteSelectedPack() -- Second click deletes
     assertEq(PackManager.getPack("westpoint_clip"), nil, "second delete click deletes local pack file")
 
@@ -456,6 +486,7 @@ runTest("Missing mod clicks and world map focus", function()
     ISWorldMap_instance = wm
     wm:createChildren()
     wm._cmlPacksBtn.onclick(wm)
+    wm._cmlMenu.controls.Packs.onclick(wm._cmlMenu)
     local win = wm._cmlPackManagerWin
     assertTrue(win.top, "native window pinned after instantiation")
     mapDragged = false
@@ -463,8 +494,9 @@ runTest("Missing mod clicks and world map focus", function()
     assertTrue(mapDragged and win:isVisible() and win.top, "map interaction allowed with manager on top")
     win:close()
     wm._cmlPacksBtn.onclick(wm)
+    wm._cmlMenu.controls.Packs.onclick(wm._cmlMenu)
     win = wm._cmlPackManagerWin
-    assertTrue(win and win:isVisible(), "one click reopens window")
+    assertTrue(win and win:isVisible(), "menu reopens manager")
     local first = {name="Add More Map Symbols (AMMS)", modId="AMMS_Standalone", workshopId="3020323164"}
     local second = {name="Map Symbols Plus (Hand-drawn)", modId="MapSymbolsPlusDeonHand", workshopId="3399645148"}
     win.selectedMissingMods = {first, second, {modId="", symbolIds={"unknown"}}}
@@ -1396,7 +1428,25 @@ runTest("7. UI polish gates: B1 no ModOptions:save, B2 overwrite banner visible,
 
         -- I1: PackManagerWindow at 800x600 with 28px font -> ZERO button overlaps across all 6 top buttons!
         local win = PackManagerUI.open(wm)
-        local topBtns = { win.reloadBtn, win.importBtn, win.exportAreaBtn, win.exportFullMapBtn, win.quickPinsBtn, win.closeBtn }
+        local util=require("CML_Packs_UIUtil")
+        assertEq(util.truncateText(UIFont.Small,"x",0),"")
+        assertEq(util.truncateText(UIFont.Small,"xx",5),"")
+        assertFalse(util.itemHint("<RGB:1,0,0>","identifier",400):find("<RGB",1,true)~=nil)
+        assertTrue(win.packList.items[1].tooltip:find("existing_pack",1,true)~=nil)
+        local footer={drawText=function() end,drawRectBorder=function() end,
+            drawRect=function(self)self.open=true end,getMouseX=function()return 20 end,getMouseY=function()return 405 end}
+        util.footer(footer,string.rep("x",60),10,400,240,40,1,1,1,1)
+        assertTrue(footer.open and #footer._footer.full>1)
+        footer.open=false
+        footer.width,footer.height,footer.mx,footer.my=400,400,20,320
+        util.hint(footer,10,310,120,40,"Short","Long version of the original caption")
+        util.showHint(footer)
+        assertTrue(footer.open and #footer.hintCache.lines>=2 and not footer.hintText)
+        footer.open=false
+        util.hint(footer,10,10,120,40,"Short","Long")
+        util.showHint(footer)
+        assertFalse(footer.open)
+        local topBtns = win.normalButtons
         for i = 1, #topBtns do
             for j = i + 1, #topBtns do
                 assertFalse(rectsOverlap(topBtns[i], topBtns[j]), "I1 top toolbar btns " .. i .. " and " .. j .. " do NOT overlap at 800x600")
@@ -1565,6 +1615,89 @@ runTest("7. UI polish gates: B1 no ModOptions:save, B2 overwrite banner visible,
         end
         getTextManager = prevTM
     end
+end)
+
+runTest("CML menu, outside click, ESC, settings and pagination",function()
+    local wm=makeMockWorldMap()
+    local old=ISWorldMap_instance
+    ISWorldMap_instance=wm
+    wm:createChildren()
+    wm:createChildren()
+    local btn=wm._cmlPacksBtn
+    assertEq(#wm.children,1,"one entry point")
+    wm.optionsUI=ISPanel:new(0,0,10,10)
+    local function open()
+        btn.onclick(wm)
+        local m=assert(wm._cmlMenu)
+        assertFalse(wm.optionsUI:isVisible())
+        assertTrue(m.y+m.height<btn.y)
+        return m
+    end
+    local w=open()
+    assertTrue(w.controls.Packs and w.controls.Import and w.controls.Guide)
+    assertFalse(wm._cmlPackManagerWin)
+    btn.isMouseOver=function() return true end
+    w:onMouseDownOutside()
+    assertEq(w,wm._cmlMenu)
+    btn.onclick(wm)
+    assertFalse(wm._cmlMenu)
+    btn.isMouseOver=function() return false end
+    open():onMouseDownOutside()
+    assertFalse(wm._cmlMenu)
+    w=open()
+    mapClosedByEsc=false
+    assertTrue(wm:onKeyPress(1))
+    assertEq(w,wm._cmlMenu)
+    assertTrue(wm:onKeyRelease(1))
+    assertFalse(mapClosedByEsc)
+    assertFalse(wm._cmlMenu)
+    w=open()
+    w.display.onclick(w)
+    assertTrue(w.controls.Pins.visible and not w.controls.Packs.visible)
+    local before=PacksOptions.areQuickTogglePinsEnabled()
+    w.controls.Pins:click()
+    assertEq(PacksOptions.areQuickTogglePinsEnabled(),not before)
+    w.controls.Pins:click()
+    local Map=require("CML_MapIndex")
+    local grid=Map.isGridVisible()
+    w.controls.Grid:click()
+    assertEq(Map.isGridVisible(),not grid)
+    w.controls.Grid:click()
+    local opts=require("CML_Options")
+    local was=opts.controls.hideCovered
+    local ctrl={value=true,setValue=function(self,v) self.value=v end}
+    opts.controls.hideCovered=ctrl
+    w:showTab(2)
+    w.controls.hideCovered:click()
+    assertFalse(opts.get("hideCovered"))
+    assertFalse(w.controls.hideCovered.value)
+    ctrl.setValue=function() error("fault") end
+    w.controls.hideCovered:click()
+    assertFalse(w.controls.hideCovered.value,"failed checkbox reverts")
+    opts.controls.hideCovered=was
+    wm:close()
+    assertFalse(wm._cmlMenu)
+    assertEq(#wm.children,1)
+    wm.width,wm.height=800,480
+    wm.buttonPanel.x,wm.buttonPanel.y=28,410
+    local tm=getTextManager
+    getTextManager=function() return {getFontHeight=function() return 32 end,
+        MeasureStringX=function(_,font,s) return #s*12 end} end
+    wm:render()
+    w=open()
+    assertTrue(btn.y+btn.height<wm.buttonPanel.y,"do not overlap the native toolbar")
+    assertTrue(w.x>=0 and w.y>=0 and w.x+w.width<=wm.width)
+    assertTrue(w.nextPage.visible)
+    w.nextPage.onclick(w)
+    assertEq(w.page,2)
+    w:onMouseWheel(-1)
+    assertEq(w.page,1)
+    w.controls.Organize.onclick(w)
+    assertTrue(wm._cmlPackManagerWin and wm._cmlPackManagerWin.toolMode)
+    assertFalse(wm._cmlMenu)
+    getTextManager=tm
+    wm:close()
+    ISWorldMap_instance=old
 end)
 
 Storage.resetBackend()

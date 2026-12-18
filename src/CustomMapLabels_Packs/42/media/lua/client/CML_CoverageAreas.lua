@@ -1,6 +1,7 @@
 -- Local coverage drafts share geometry with the exporter, never its player
 -- symbol scan. Only the explicit Apply action publishes a new predicate.
 local Map = require("CML_MapIndex")
+local Names = require("CML_MapNames")
 local Engine = require("CML_Engine")
 local Exporter = require("CML_PackExporter")
 local Packs = require("CML_PackManager")
@@ -83,7 +84,8 @@ function Areas.begin(x,y)
     local existing=snapshot.entries[target.dir]
     local canSave=not snapshot.error and (not existing or existing.id==target.id)
     local initial,priority=Map.copyAreas(target)
-    return {target=target, initial=initial, priority=priority, brush="add", history={},
+    return {target=target, name=Names.directory(target.dir,target.id,target.ambiguous),
+        initial=initial, priority=priority, brush="add", history={},
         snapshot=snapshot, canSave=canSave}
 end
 

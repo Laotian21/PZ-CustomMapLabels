@@ -1264,12 +1264,12 @@
     "en": "Shortcuts"
   },
   "UI_CML_Guide_Keys1Title": {
-    "cn": "Shift + 右键 · 地图覆盖查询",
-    "en": "Shift + right-click"
+    "cn": "CML 菜单与 Shift + 右键",
+    "en": "CML menu and Shift + right-click"
   },
   "UI_CML_Guide_Keys1": {
-    "cn": "退出框选和绘图工具，关闭 CML 窗口。在大地图空白处按住 Shift 再点右键。开启坐标采集后也可在 CML 右键菜单中打开查询。",
-    "en": "Exit selection and drawing tools. Close CML and Shift + right-click empty map space. With coordinate picking enabled, use the CML context menu."
+    "cn": "点击地图下方 CML，在「工具」中点选查询或打开全图诊断。选「个人大标签 → 编辑」可改名、定位和调样式，仅保存在本机。「显示」可切换地名、网格和图钉。退出绘图后，按住 Shift 右键单击地图空白处可查询指定位置。拖动本窗口顶栏可以移动说明。",
+    "en": "Choose CML below the map. Use Tools to inspect a point or choose Personal labels > Edit to rename, move and style a label on this device. Display toggles names, grid and pins. Leave drawing mode and Shift + right-click empty map space to inspect a point. Drag this title bar to move the guide."
   },
   "UI_CML_Guide_Keys2Title": {
     "cn": "框选与钢笔",
@@ -1296,8 +1296,8 @@
     "en": "Shift + right-click"
   },
   "UI_CML_Guide_Coverage1": {
-    "cn": "在地图空白处打开覆盖查询，点「全图诊断」。选择有结果的分类，点列表中的条目跳转，点首行回总览。",
-    "en": "Open the inspector on empty map space and choose Map diagnostics. Open a nonempty category, click a result to locate it, or use the first row to return."
+    "cn": "点「点选查询」后单击地图，或按 Shift + 右键。点「重新取点」可换位置，右键或 Esc 取消。进入「全图诊断」后选择分类，点条目跳转，点首行回总览。",
+    "en": "Choose Inspect a point and click, or Shift + right-click. Pick again changes the location. Right-click or Esc cancels. In Map diagnostics, open a category and click a row to locate it. The first row returns to the list."
   },
   "UI_CML_Guide_Coverage2Title": {
     "cn": "重叠范围",
@@ -1582,5 +1582,73 @@
   "UI_CML_Guide_Overlap3": {
     "cn": "点击 A、B 分别定位。记下包和地区，返回管理器关闭对应地区核对。检查不会删除、复制或保存手绘内容。",
     "en": "Click A or B to locate each mark. Note the pack and region, then disable that region in the manager to compare. This check never deletes, copies or saves drawings."
+  },
+  "UI_CML_Menu_Packs": {
+    "en": "Label packs",
+    "cn": "标签包管理器"
+  },
+  "UI_CML_Menu_Organize": {
+    "en": "Organize packs",
+    "cn": "整理标签包"
+  },
+  "UI_CML_Menu_Guide": {
+    "en": "How to use CML",
+    "cn": "操作说明"
+  },
+  "UI_CML_Menu_Area": {
+    "en": "Export selection",
+    "cn": "框选导出"
+  },
+  "UI_CML_Menu_Full": {
+    "en": "Export full map",
+    "cn": "全图导出"
+  },
+  "UI_CML_Menu_EditArea": {
+    "en": "Edit coverage at center",
+    "cn": "编辑中心覆盖范围"
+  },
+  "UI_CML_Menu_NoArea": {
+    "en": "Center unavailable",
+    "cn": "中心无可编辑范围"
+  },
+  "UI_CML_Menu_Pins": {
+    "en": "Quick pins",
+    "cn": "快捷图钉"
+  },
+  "UI_CML_Menu_Import": {
+    "en": "Import from clipboard",
+    "cn": "从剪贴板导入"
+  },
+  "UI_CML_Menu_Overlap": {
+    "en": "Check drawing overlap",
+    "cn": "检查手绘重影"
+  },
+  "UI_CML_StateOn": {
+    "en": "On",
+    "cn": "开启"
+  },
+  "UI_CML_StateOff": {
+    "en": "Off",
+    "cn": "关闭"
+  },
+  "UI_CML_StateWait": {
+    "en": "Paused",
+    "cn": "暂停"
+  },
+  "UI_CML_StateEdit": {
+    "en": "Editing",
+    "cn": "编辑中"
+  },
+  "UI_CML_DeleteChanged": {
+    "en": "Pack changed. Review the refreshed list before deleting.",
+    "cn": "标签包已变化，请重新核对列表后再删除。"
+  },
+  "UI_CML_WaitHint": {
+    "en": "Region enabled. Enable its pack to show it.",
+    "cn": "地区已勾选，开启所属标签包后生效。"
+  },
+  "UI_CML_RefreshFailed": {
+    "en": "Saved. Map refresh failed. Reload the map.",
+    "cn": "已保存，地图刷新失败，请重新打开地图。"
   }
 }

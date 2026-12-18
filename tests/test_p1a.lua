@@ -432,6 +432,39 @@ runTest("6. Storage: ModStorage, Java List mid-enumeration error (I2), read-back
     assertTrue(silentErr ~= nil and silentErr:find("read%-back") ~= nil, "read-back mismatch error (I3)")
     dropWriteSilently = false
 
+    -- A broken modern API may not accidentally read or mutate the legacy tree.
+    local legacyCalls=0
+    local function legacy() legacyCalls=legacyCalls+1 end
+    _G.listFilesInZomboidLuaDirectory,_G.getFileReader,_G.getFileWriter=legacy,legacy,legacy
+    for _,resolve in ipairs({function() error("io") end,function() return nil end,function() return {} end}) do
+        _G.getModStorage=resolve
+        assertEq(Storage.listPacks(),nil)
+        assertEq(Storage.readPack("alpha.json"),nil)
+        assertFalse(Storage.writePack("alpha.json","{}"))
+        assertFalse(Storage.deletePack("alpha.json"))
+        local _,_,status=Storage.loadStates()
+        assertEq(status,"io_error")
+        local _,_,lockStatus=Storage.loadEditingLock()
+        assertEq(lockStatus,"io_error")
+        assertFalse(Storage.saveStates({}))
+        assertFalse(Storage.saveEditingLock(nil))
+    end
+    local payload=""
+    _G.getModStorage=function()
+        return {list=function() return {} end,exists=function() return true end,
+            reader=function() return makeMockReader(payload) end}
+    end
+    assertEq(#Storage.listPacks(),0)
+    local _,_,emptyLock=Storage.loadEditingLock()
+    assertEq(emptyLock,"corrupted","torn empty lock must block new editing")
+    local _,_,emptyStates=Storage.loadStates()
+    assertEq(emptyStates,"corrupted")
+    payload="{}"
+    local _,_,cleared=Storage.loadEditingLock()
+    assertEq(cleared,"missing","explicit clear marker")
+    payload="new"
+    assertEq(Storage.readPack("legacy.json"),"new")
+    assertEq(legacyCalls,0)
     -- Legacy fallback
     _G.getModStorage = nil
     _G.listFilesInZomboidLuaDirectory = function() return { "legacy.json" } end
@@ -1192,6 +1225,17 @@ runTest("13. Tracker preserves a retryable batch on uncertain identity and parti
     a.getScale=function() error("transient read") end
     blocked()
     a.getScale=original
+    assertEq(Tracker.buildBaseFingerprint(a),"texture:tex|3:car:1000:2000")
+    for _,field in ipairs({"getWorldX","getWorldY","isText","isTexture","getSymbolID",
+        "getRed","getGreen","getBlue","getAlpha","getScale","getRotation","getAnchorX","getAnchorY",
+        "getMinZoom","getMaxZoom","isMatchPerspective","isApplyZoom"}) do
+        local old=a[field]
+        a[field]=function() error("read error") end
+        blocked()
+        a[field]=function() return nil end
+        blocked()
+        a[field]=old
+    end
     local get=api.getSymbolByIndex
     api.getSymbolByIndex=function(self,i) if i~=1 then return get(self,i) end end
     blocked()

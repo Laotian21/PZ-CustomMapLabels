@@ -622,6 +622,26 @@ do
 
     msFiles = {}
     corruptJsonReadBack = false
+    local realStorage=getModStorage
+    for _,mode in ipairs({"busy","error","missing"}) do
+        getModStorage=function()
+            if mode=="missing" then return nil end
+            local ms=realStorage()
+            ms.exists=function(_,path)
+                if path:find("drafts/",1,true) then
+                    if mode=="error" then error("unknown path") end
+                    return true
+                end
+                return false
+            end
+            return ms
+        end
+        local wrote=DebugTool.saveModLabelDraft({id="busy",modId="Busy",key="MapLabel_Busy",x=1,y=2,
+            type="Town",scale=3,textCn="Busy",textEn="Busy"},ISWorldMap_instance)
+        assertFalse(wrote,mode)
+        for _ in pairs(msFiles) do error("draft file overwritten") end
+    end
+    getModStorage=realStorage
     local okInd, errInd = DebugTool.saveModLabelDraft({
         id = "ready_mod", modId = "ReadyMod", workshopId = "12345",
         key = "MapLabel_ReadyMod", x = 333, y = 444, type = "Town", scale = 3.0,
@@ -1013,4 +1033,78 @@ do
         assertFalse(A.validate({type=id},{minZoom=lo,maxZoom=hi+0.1}))
     end
 end
-print("ALL 15 RUNTIME TESTS PASSED!")
+-- Core-only, upgrade a real CML1 slot, verify reset is bound to disk contents.
+do
+    local V=require("CML_Visibility")
+    local old=getModStorage
+    local files={["always_visible_0.txt"]="CML1 7 1\nmod:city:town\nEND\n"}
+    local store={}
+    function store:exists(path) return files[path]~=nil end
+    function store:reader(path)
+        local lines={}
+        for line in files[path]:gmatch("[^\n]+") do lines[#lines+1]=line end
+        local i=0
+        return {readLine=function() i=i+1;return lines[i] end,close=function() end}
+    end
+    function store:writer(path)
+        assertTrue(path:find("^always_visible_") or path:find("^personal_labels_"))
+        return {write=function(_,text) files[path]=text end,close=function() end}
+    end
+    getModStorage=function() return store end
+    V.reset()
+    assertTrue(V.get("mod","city","town"))
+    assertTrue(V.setHidden("extra","city","town",true))
+    assertFalse(V.hidden("mod","city","town"))
+    local pins,hidden,confirm=V.reviewReset()
+    assertEq(pins,1)
+    assertEq(hidden,1)
+    files["always_visible_1.txt"]="CML1 8 1\nhidden:extra:city:other\nEND\n"
+    assertFalse(confirm(),"same revision, external content changed")
+    assertTrue(V.reload())
+    assertTrue(V.hidden("extra","city","other"))
+    assertFalse(V.hidden("extra","city","town"))
+    local _,_,resetAll=V.reviewReset()
+    assertTrue(resetAll())
+    assertFalse(resetAll(),"one-shot confirmation")
+    V.reset()
+    assertFalse(V.hidden("extra","city","other"))
+    local P=require("CML_PersonalLabels")
+    local codec=require("CML_JsonCodec")
+    local chinese=assert(codec.decode('"\u7470\u62c9\u57ce\u5821"'))
+    local row={scope="vanilla",id="12511_6734"}
+    P.reset()
+    assertTrue(P.save(row,{cn=chinese,scale=1.25},nil))
+    P.reset()
+    assertEq(P.get(row.scope,row.id).cn,chinese)
+    assertFalse(P.save(row,{x=123},nil),"stale snapshot")
+    assertFalse(P.save(row,{layerID="arbitrary"},P.snapshot()))
+    assertFalse(P.save(row,{cn="???"},P.snapshot()))
+    assertFalse(P.save(row,{scale=-1},P.snapshot()))
+    assertFalse(P.save(row,{minZoom=12,maxZoom=4},P.snapshot()))
+    assertTrue(P.save(row,{},P.snapshot()))
+    P.reset()
+    assertEq(P.get(row.scope,row.id),nil)
+    assertEq(CustomMapLabels.Json,nil,"Packs API must remain optional")
+    getModStorage=old
+    P.reset()
+    V.reset()
+end
+do
+    local menu=require("CML_MapMenu")
+    local ui={mapAPI={getCenterWorldX=function() return 10754 end,getCenterWorldY=function() return 9926 end}}
+    local entries={}
+    for _,row in ipairs(menu.entries(ui)) do entries[row.id]=row end
+    assertTrue(entries.Personal and entries.Inspect and entries.PickInspect and entries.Diagnostics and entries.Grid)
+    assertFalse(entries.Packs or entries.Pins or entries.Full or entries.Guide,"core menu has no add-on dependencies")
+    local old=DebugTool.openModLabelWorkbench
+    DebugTool.openModLabelWorkbench=function(map,x,y,personal)
+        assertEq(map,ui)
+        assertEq(x,10754)
+        assertEq(y,9926)
+        assertTrue(personal)
+        return {}
+    end
+    assertTrue(entries.Personal.run())
+    DebugTool.openModLabelWorkbench=old
+end
+print("ALL 17 RUNTIME TESTS PASSED!")

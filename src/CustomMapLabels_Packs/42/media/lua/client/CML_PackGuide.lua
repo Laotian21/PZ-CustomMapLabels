@@ -65,7 +65,11 @@ function Guide.render(w)
     local h,x=w.h,w.left
     local y=h+16
     local bottom=w.height-h-10
-    w:label(12,9,w.width-24,tr("Title"))
+    w:drawRect(1,1,w.width-2,h+5,1,0.10,0.16,0.20)
+    w:label(12,7,w.width-72,tr("Title"))
+    for i=1,3 do
+        w:drawRect(w.width-40,math.floor(h/2)+i*4-6,24,2,0.8,0.68,0.77,0.8)
+    end
     w:drawRect(12,y-7,w.width-24,1,0.7,0.36,0.52,0.58)
     for i,key in ipairs(topics) do
         w:btn(12,y+(i-1)*h,x-28,tr(key),"topic",i,w.topic==i)
@@ -89,9 +93,9 @@ function Guide.render(w)
     end
 end
 
-function Guide.open(manager,cls)
-    local ui=manager.worldMap
-    if not ui or manager:isBlockedByModal() then return false end
+function Guide.open(manager,cls,ui)
+    ui=ui or (manager and manager.worldMap)
+    if not ui or ui._cmlDesk or (manager and manager:isBlockedByModal()) then return false end
     local fh=Util.getFontHeight(UIFont.Small)
     local h=math.max(30,fh+14)
     local width=math.min(ui.width-24,math.max(820,fh*38))
@@ -101,7 +105,7 @@ function Guide.open(manager,cls)
         left=math.max(left,math.ceil(Util.measureTextWidth(UIFont.Small,tr(key)))+46)
     end
     if height<(#topics+2)*h+42 or width-left<260 then
-        manager:setStatus(getText("UI_CML_Style_Screen"),true)
+        if manager then manager:setStatus(getText("UI_CML_Style_Screen"),true) end
         return false
     end
     local w=ISPanel.new(cls,math.floor((ui.width-width)/2),math.floor((ui.height-height)/2),width,height)
@@ -110,13 +114,15 @@ function Guide.open(manager,cls)
     w.boxes,w.zones,w.labels={},{},{}
     w.backgroundColor={r=0.055,g=0.075,b=0.095,a=0.98}
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
-    Guide.select(w,manager.toolMode and 3 or 1)
+    Guide.select(w,manager and manager.toolMode and 3 or 1)
     w:initialise()
     w:addToUIManager()
     if w.setAlwaysOnTop then w:setAlwaysOnTop(true) end
-    manager.confirmDeletePackId=nil
-    manager:blurTools()
-    manager:setVisible(false)
+    if manager then
+        manager.confirmDeletePackId=nil
+        manager:blurTools()
+        manager:setVisible(false)
+    end
     w:resume()
     return true
 end

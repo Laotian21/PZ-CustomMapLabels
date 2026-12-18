@@ -1393,8 +1393,9 @@ function PackManager.importFromJson(rawJsonText, opts)
             return false, "editing lock ownership mismatch on disk; save cancelled", preview
         end
     else
-        if preview.conflictType == "overwrite_file" and (lockStatus == "corrupted" or lockStatus == "io_error") then
-            return false, "cannot overwrite pack while editing_lock.json is " .. tostring(lockStatus), preview
+        -- A damaged lock can reserve an as-yet absent API fork name.
+        if lockStatus == "corrupted" or lockStatus == "io_error" then
+            return false, "cannot import pack while editing_lock.json is " .. tostring(lockStatus), preview
         end
         if diskLock ~= nil and (diskLock.packId == preview.packId or diskLock.targetPackId == preview.packId) then
             return false, "pack '" .. tostring(preview.packId) .. "' is currently locked for in-place editing; save or discard the edit session first", preview
@@ -1494,7 +1495,7 @@ end
 
 -- Safe file pack deletion with pre-delete disk verification, post-delete reload verification,
 -- and mandatory state binding cleanup (B2, B3, B4, I3).
-function PackManager.deleteFilePack(packId)
+function PackManager.deleteFilePack(packId, displayed)
     ensureStatesLoaded(false)
     local diskLock, _, lockStatus = reloadEditingLockFromDisk()
     if lockStatus == "corrupted" or lockStatus == "io_error" then
@@ -1511,6 +1512,10 @@ function PackManager.deleteFilePack(packId)
         return false, "cannot delete non-file pack '" .. tostring(packId) .. "'"
     end
 
+    if displayed and (displayed.packId~=packId or displayed.sourceId~=entry.sourceId
+        or not displayed.rawText or displayed.rawText~=entry.rawText) then
+        return false, "UI_CML_DeleteChanged"
+    end
     local targetFilename = entry.sourceId
 
     -- B3: Re-read target file from disk right before deleting to ensure it was NOT externally replaced!

@@ -6,6 +6,7 @@
 
 local Engine = require("CML_Engine")
 local MapIndex = require("CML_MapIndex")
+local Menu = require("CML_MapMenu")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -29,6 +30,38 @@ function Hooks.install()
     if not ISWorldMap then
         return false
     end
+
+    -- One button in either load order. The optional add-on only supplies rows.
+    local create=ISWorldMap.createChildren
+    if create then
+        function ISWorldMap:createChildren(...)
+            local result=create(self,...)
+            Menu.attach(self)
+            return result
+        end
+    end
+    local close=ISWorldMap.close
+    if close then
+        function ISWorldMap:close(...)
+            Menu.close(self)
+            return close(self,...)
+        end
+    end
+    local release=ISWorldMap.onKeyRelease
+    local function hook(name)
+        local original=ISWorldMap[name]
+        if not original then return end
+        ISWorldMap[name]=function(self,key,...)
+            if self._cmlMenu and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
+                if name=="onKeyRelease" or (name=="onKeyPress" and not release) then Menu.close(self) end
+                return true
+            end
+            return original(self,key,...)
+        end
+    end
+    hook("isKeyConsumed")
+    hook("onKeyPress")
+    hook("onKeyRelease")
 
     -- Native visibility depends on PlaceNames. Recheck once on toggle,
     -- without polling the option or scanning the map during ordinary frames.
@@ -107,6 +140,7 @@ function Hooks.install()
         local original = ISWorldMap.render
         function ISWorldMap:render(...)
             local result = original(self, ...)
+            Menu.sync(self)
             MapIndex.render(self)
             if self._cmlCoverage then self._cmlCoverage:drawLocator() end
             return result

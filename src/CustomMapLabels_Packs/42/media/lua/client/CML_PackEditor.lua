@@ -1862,6 +1862,11 @@ local function buildEditBannerClass()
         self.jumpBtn = ISButton:new(pos[5].x, pos[5].y, pos[5].w, pos[5].h, tr("UI_CML_Btn_Jump"), self, self.onJump)
         self.jumpBtn:initialise()
         self:addChild(self.jumpBtn)
+        UIUtil.paint(self.saveBtn,"primary")
+        UIUtil.paint(self.copyBtn)
+        UIUtil.paint(self.keepBtn,"selected")
+        UIUtil.paint(self.discardBtn,"danger")
+        UIUtil.paint(self.jumpBtn)
 
         self.layoutPad = pad
         self.buttonY,self.buttonBlockH=btnStartY,btnBlockH

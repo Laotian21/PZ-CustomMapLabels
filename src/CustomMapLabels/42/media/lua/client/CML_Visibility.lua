@@ -60,13 +60,38 @@ function Visibility.get(scope,owner,key)
     return state.keys[token(scope,owner,key)]==true
 end
 
-local function save(id,enabled)
-    if not id or #id>300 or not id:match("^[A-Za-z0-9_:%.%-]+$") then return false end
+-- The extra namespace keeps every original CML1 pin intact, even on downgrade.
+local function hiddenId(scope,owner,key)
+    local id=token(scope,owner,key)
+    return id and "hidden:"..id
+end
+
+function Visibility.hidden(scope,owner,key)
+    if not scope then return false end
+    if not state then Visibility.reload() end
+    return state.keys[hiddenId(scope,owner,key)]==true
+end
+
+local function sameKeys(a,b)
+    for k in pairs(a) do if not b[k] then return false end end
+    for k in pairs(b) do if not a[k] then return false end end
+    return true
+end
+
+local function save(id,enabled,expected)
+    if not expected and (not id or #id>300 or not id:match("^[A-Za-z0-9_:%.%-]+$")) then return false end
     local store=getModStorage and getModStorage()
     if not store then return false end
     local current=load(store)
-    if (current.keys[id]==true)==enabled then state=current;return true end
-    current.keys[id]=enabled or nil
+    if expected then
+        if state~=expected or current.version~=expected.version or not sameKeys(current.keys,expected.keys) then
+            return false
+        end
+        current.keys={}
+    else
+        if (current.keys[id]==true)==enabled then state=current;return true end
+        current.keys[id]=enabled or nil
+    end
     local ids={}
     for k in pairs(current.keys) do ids[#ids+1]=k end
     if #ids>20000 then return false end
@@ -82,8 +107,7 @@ local function save(id,enabled)
     if not ok then return false end
     local check=readSlot(store,slot)
     if not check or check.version~=version then return false end
-    for _,k in ipairs(ids) do if not check.keys[k] then return false end end
-    for k in pairs(check.keys) do if not current.keys[k] then return false end end
+    if not sameKeys(current.keys,check.keys) then return false end
     state=check
     return true
 end
@@ -91,6 +115,27 @@ end
 function Visibility.set(scope,owner,key,enabled)
     local ok,result=pcall(save,token(scope,owner,key),enabled==true)
     return ok and result==true
+end
+
+function Visibility.setHidden(scope,owner,key,hidden)
+    local ok,result=pcall(save,hiddenId(scope,owner,key),hidden==true)
+    return ok and result==true
+end
+
+-- Return a one-shot action bound to the exact preview, never expose mutable keys.
+function Visibility.reviewReset()
+    if not state then Visibility.reload() end
+    local expected=state
+    local pins,hidden=0,0
+    for k in pairs(expected.keys) do
+        if k:find("^hidden:") then hidden=hidden+1 else pins=pins+1 end
+    end
+    return pins,hidden,function()
+        if not expected then return false end
+        local ok,result=pcall(save,nil,nil,expected)
+        expected=nil
+        return ok and result==true
+    end
 end
 
 return Visibility

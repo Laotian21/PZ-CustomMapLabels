@@ -100,6 +100,7 @@ local function run(n,overlap)
     end)
     local on=measure(function() assert(pm.setPackEnabled("bench1",true));sync() end)
     local edit,outline,selectScan,wall,slices,freeze=0,0,0,0,0,0
+    local withOutline,withoutOutline=0,0
     if not overlap then
         local ok,why=editor.unlockRegion(ui,"bench1","r")
         assert(ok,tostring(why))
@@ -135,12 +136,19 @@ local function run(n,overlap)
             local done=exporter.scanSymbols(h.api,session.ops,{skipFingerprint=true})
             assert(done.complete and done.matchedTotal==n and done.exportedCount==math.min(n,2000))
         end)
+        local function full(skip)
+            local result=exporter.scanSymbols(h.api,nil,{fullMap=true,skipFingerprint=skip})
+            assert(result.complete and result.matchedTotal==n and result.exportedCount==math.min(n,2000))
+            assert((result.items[1].fp==nil)==skip)
+        end
+        withOutline=median(function() full(false) end)
+        withoutOutline=median(function() full(true) end)
         selection.stop(ui)
     end
     print("BENCH "..table.concat({overlap and "overlap" or "single",n,ms(load),ms(first),ms(rebuild),
-        ms(pan),ms(reopen),ms(scan),ms(off),ms(on),ms(edit),ms(selectScan),ms(outline),ms(delta),ms(wall),slices,ms(freeze)},","))
+        ms(pan),ms(reopen),ms(scan),ms(off),ms(on),ms(edit),ms(selectScan),ms(outline),ms(delta),ms(wall),slices,ms(freeze),ms(withOutline),ms(withoutOutline)},","))
 end
-print("BENCH layout,n,register,first,sync,pan,reopen,exportScan,off,on,editDiff,maxSlice,outline,heapDeltaKiB,totalPreview,slices,freeze")
+print("BENCH layout,n,register,first,sync,pan,reopen,exportScan,off,on,editDiff,maxSlice,outline,heapDeltaKiB,totalPreview,slices,freeze,fullWithFp,fullDialog")
 run(50,false)
 for _,n in ipairs({100,500,2000,5000}) do
     run(n,false)

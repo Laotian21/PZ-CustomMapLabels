@@ -152,6 +152,7 @@ local function build()
     end
 
     function Panel:hide()
+        self:stopGuideDrag()
         self:blur()
         self.drag=nil
         self.ui._cmlDesk=nil
@@ -170,6 +171,7 @@ local function build()
         if self.mode=="overlap" then self.scan,self.selected,self.sourceLines=nil,nil,nil end
         self:removeFromUIManager()
         local back=self.modal or self.style or self.manager
+        if not back then return end
         back:setVisible(true)
         back:bringToTop()
         if self.modal and self.showManager then self.manager:setVisible(true); self.modal:bringToTop() end
@@ -188,7 +190,7 @@ local function build()
     function Panel:action(k,arg)
         self:blur()
         self.status=nil
-        if self.ui._cmlDesk~=self or self.drag then return end
+        if self.ui._cmlDesk~=self or self.drag or self.guideDrag then return end
         if k=="back" then self:close()
         elseif self.mode=="overlap" then Overlap.action(self,k,arg,focus)
         elseif self.mode=="guide" then
@@ -245,7 +247,36 @@ local function build()
         end
     end
 
+    function Panel:stopGuideDrag()
+        if self.mode~="guide" or not self.guideDrag then return end
+        self.guideDrag=nil
+        if self.setCapture then self:setCapture(false) end
+    end
+
+    function Panel:onMouseMove(dx,dy)
+        if self.mode~="guide" or not self.guideDrag then return end
+        local sw,sh=self.ui.width,self.ui.height
+        if getCore then sw,sh=getCore():getScreenWidth(),getCore():getScreenHeight() end
+        -- Keep enough of the title accessible even with a full-width large font window.
+        local grip=math.min(self.width,math.max(96,self.h*3))
+        self:setX(math.max(grip-self.width,math.min(sw-grip,self.x+dx)))
+        self:setY(math.max(0,math.min(sh-self.h-8,self.y+dy)))
+        return true
+    end
+    Panel.onMouseMoveOutside=Panel.onMouseMove
+    function Panel:onMouseUp()
+        if self.mode=="guide" then self:stopGuideDrag();return true end
+    end
+    Panel.onMouseUpOutside=Panel.onMouseUp
+
     function Panel:onMouseDown(x,y)
+        if self.mode=="guide" and y>=0 and y<self.h+8 then
+            self.drag,self.middlePan=nil,nil
+            self.guideDrag=true
+            self:bringToTop()
+            if self.setCapture then self:setCapture(true) end
+            return true
+        end
         for _,z in ipairs(self.zones) do
             if x>=z.x and x<z.x+z.w and y>=z.y and y<z.y+z.h then
                 self:action(z.k,z.arg)
@@ -256,6 +287,7 @@ local function build()
     end
 
     function Panel:onMouseWheel(delta)
+        if self.guideDrag then return true end
         if self.mode=="overlap" then self:action("page",self.page+(delta>0 and 1 or -1)); return true end
         if self.mode=="guide" then Guide.turn(self,delta>0 and 1 or -1); return true end
         if self.modal then self:action("page",math.max(1,math.min(self.page+(delta>0 and 1 or -1),math.ceil(#self.rows/5)))) end
@@ -270,6 +302,7 @@ local function build()
             c={text=text,w=w,fit=Util.truncateText(UIFont.Small,Registry.singleLine(text),w-10)}
             self.labels[self.slot]=c
         end
+        Util.hint(self,x,y,w,self.h-5,c.fit,text)
         self:drawText(c.fit,x+5,y+4,color[2],color[3],color[4],1,UIFont.Small)
     end
 
@@ -322,8 +355,8 @@ local function build()
     function Panel:render()
         self.zones,self.slot={},0
         if self.getMouseX then self.mx,self.my=self:getMouseX(),self:getMouseY() end
-        if self.mode=="overlap" then Overlap.render(self); return end
-        if self.mode=="guide" then Guide.render(self); return end
+        if self.mode=="overlap" then Overlap.render(self);Util.showHint(self);return end
+        if self.mode=="guide" then Guide.render(self);Util.showHint(self);return end
         local x,y,w,h=12,self.top,self.width-24,self.h
         local mode=self.mode
         self:label(x,y-2*h,w,tr(mode).." / "..self.pack.packId)
@@ -378,6 +411,7 @@ local function build()
         end
         if self.status then self:label(x,y+8*h,w,self.status,colors.changed) end
         self:btn(x+w*0.64,y+9*h,w*0.36,tr("back"),"back")
+        Util.showHint(self)
     end
     return Panel
 end
@@ -427,6 +461,7 @@ end
 
 function Desk.overlap(manager) return open(manager,nil,nil,nil,true) end
 function Desk.guide(manager) return Guide.open(manager,build()) end
+function Desk.openMapGuide(ui) return Guide.open(nil,build(),ui) end
 function Desk.manage(manager,entry) return open(manager,entry) end
 function Desk.review(modal) return open(modal.parentManager,nil,modal) end
 function Desk.batch(style)

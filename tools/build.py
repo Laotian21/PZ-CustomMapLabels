@@ -244,7 +244,10 @@ def generate_workshop_docs(mods: list[dict[str, Any]]) -> tuple[str, str]:
     cn_doc = "\n".join(
         [
             "[h1]为 Build 42 模组地图与原版地标提供可定制、即时生效的世界地图标签[/h1]",
-            "支持中途安全启用与卸载（自动清理已卸载地图的残留标签，不再留脏数据）。",
+            "只需地图地名时启用 CustomMapLabels。要导入、编辑或分享标记包，再启用 CustomMapLabels_Packs。",
+            "打开大地图，点击底部 CML。个人大标签可新增、隐藏、改名和调样式。Shift + 右键可查询指定地点。",
+            "覆盖过滤默认开启，按地图加载顺序隐藏已确认被覆盖的下层托管标记。可在显示菜单关闭，或用拓展绘制局部例外。",
+            "升级前先完成地区编辑。退出游戏后分别备份存档、Zomboid/mod_storage 下两个模组目录以及旧 Lua/CustomMapLabels_Packs。旧包请逐个预览导入，复核同名冲突和启用状态。",
             "",
             "[h2]主要特性 (v3.0 架构重构)[/h2]",
             "[list]",
@@ -262,7 +265,7 @@ def generate_workshop_docs(mods: list[dict[str, Any]]) -> tuple[str, str]:
             "",
             "[hr][/hr]",
             "[h1][b]兼容性[/b][/h1]",
-            "仅支持 Project Zomboid Build 42+（JSON 翻译格式），理论上与所有地图模组兼容。",
+            "面向 Build 42。建议使用 42.23 或更新版本以使用 ModStorage 本机设置。升级后请复核选项。地图组合、旧存档和联机环境请先用副本验证。",
             "",
             "Workshop ID: 3559737194",
             "Mod ID: CustomMapLabels (主模组，核心地图地标)",
@@ -274,7 +277,10 @@ def generate_workshop_docs(mods: list[dict[str, Any]]) -> tuple[str, str]:
     en_doc = "\n".join(
         [
             "[h1]Customizable, live-refreshing world map labels for Build 42 mod maps & vanilla landmarks[/h1]",
-            "Safe to enable or remove mid-save — labels from deactivated map mods are cleaned up automatically.",
+            "Enable CustomMapLabels for place names. Add CustomMapLabels_Packs to import, edit or share symbol packs.",
+            "Open CML at the bottom of the world map to add, hide, rename or style personal labels. Use Shift + right-click to inspect a location.",
+            "Coverage filtering is on by default. It hides managed marks on confirmed lower maps. Disable it in Display or draw local exceptions with the addon.",
+            "Finish active edits before upgrading. Exit and back up saves, both mod folders under Zomboid/mod_storage and the old Lua/CustomMapLabels_Packs folder. Preview old packs individually and check conflicts and switches.",
             "",
             "[h2]Key Features (v3.0 Rewrite)[/h2]",
             "[list]",
@@ -292,7 +298,7 @@ def generate_workshop_docs(mods: list[dict[str, Any]]) -> tuple[str, str]:
             "",
             "[hr][/hr]",
             "[h1][b]Compatibility[/b][/h1]",
-            "Requires Project Zomboid Build 42+ (JSON translation format). Compatible with all map mods.",
+            "For Build 42. Use 42.23 or newer for ModStorage preferences. Recheck options after updating. Test map combinations, older saves and multiplayer on a copy first.",
             "",
             "Workshop ID: 3559737194",
             "Mod ID: CustomMapLabels (Core mod: built-in mod map & vanilla labels)",

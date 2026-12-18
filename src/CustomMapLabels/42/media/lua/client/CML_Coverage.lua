@@ -1,3 +1,5 @@
+local Theme=require("CML_Theme")
+local Layout=require("CML_TextLayout")
 -- On-demand point inspection. No retained Java objects or per-frame searches.
 local Map = require("CML_MapIndex")
 local Engine = require("CML_Engine")
@@ -67,6 +69,10 @@ function Coverage.rows(report)
         row(tr("Pending"),"","warn")
         return rows
     end
+    local captions={}
+    for _,m in ipairs(report.maps) do
+        captions[m.dir]=Names.caption(Names.directory(m.dir,m.id,m.status=="Ambiguous"),m.dir)
+    end
     if report.warning then row(tr(report.warning),"","warn") end
     if report.areaIssue then row(tr(report.areaIssue),tr("AreaSessionOnly"),"warn") end
     for _,dir in ipairs(report.paused or {}) do
@@ -77,17 +83,17 @@ function Coverage.rows(report)
         if report.areaPriority then
             title=title.." / "..tr(report.areaPriority=="last" and "LastWins" or "KeepWins")
         end
-        row(title,report.areaDir,"header")
+        row(title,captions[report.areaDir] or report.areaDir,"header")
     end
     if report.pendingSync then row(tr("NotReady"),"","warn") end
-    row(tr("Policy"),decision(report.vanillaHidden,report.reason,report.filterDir),
+    row(tr("Policy"),decision(report.vanillaHidden,report.reason,captions[report.filterDir] or report.filterDir),
         report.vanillaHidden and "warn" or "header")
     for _, m in ipairs(report.maps) do
         local id = m.id or ""
         if m.workshopId then id = id .. "  /  " .. m.workshopId end
         local style = m.status=="Winner" and "winner" or nil
         if m.status=="UnknownDir" or m.status=="Ambiguous" or m.status=="MissingLots" then style="warn" end
-        local caption=Names.caption(Names.directory(m.dir,m.id,m.status=="Ambiguous"),m.dir)
+        local caption=captions[m.dir]
         row(tr("Priority") .. " #" .. m.rank .. "    " .. caption,
             tr(m.status) .. (id~="" and "    " .. id or ""),style)
     end
@@ -95,7 +101,7 @@ function Coverage.rows(report)
         #report.labels>0 and tr("Focus") or tr("NoLabels"), "header")
     for _, mark in ipairs(report.labels) do
         row((mark.hidden and "[-] " or "[+] ") .. mark.name .. "  (" .. point(mark.x,mark.y) .. ")",
-            decision(mark.hidden,mark.reason,mark.owner) .. "    " .. mark.source,
+            decision(mark.hidden,mark.reason,captions[mark.owner] or mark.owner) .. "    " .. mark.source,
             mark.hidden and "warn" or nil,mark)
     end
     return rows
@@ -132,7 +138,7 @@ local function windowClass()
         if self.list.setScrollHeight then self.list:setScrollHeight(0) end
         if self.list.setYScroll then self.list:setYScroll(0) end
         self.list.selected = 0
-        self.copy:setTitle(tr("Copy"))
+        self.copy:setTitle(self.fit(UIFont.Small,tr("Copy"),self.copy.width-16))
         if self.areaButton then self.areaButton:setVisible(not self.report) end
         if self.list.setHeight then
             self.list:setHeight(self.report and self.diagHeight or self.pointHeight)
@@ -141,17 +147,20 @@ local function windowClass()
             local target=Map.areaTarget(self.wx,self.wy)
             self.areaTarget=target
             self.areaButton:setEnable(target~=nil and not target.blocked)
-            local label = tr("AreaNone")
+            local label,raw = tr("AreaNone"),nil
             if target then
-                label = target.blocked and tr("AreaBlocked") or tr("AreaEdit") .. "  /  " .. target.dir
+                local name=Names.directory(target.dir,target.id,target.ambiguous)
+                if target.blocked or name~=target.dir then raw=target.dir end
+                label = target.blocked and tr("AreaBlocked") or tr("AreaEdit") .. "  /  " .. name
             end
             self.areaButton:setTitle(self.fit(UIFont.Small,label,self.areaButton.width-20))
+            self.areaButton:setTooltip(raw and Names.caption(label,raw) or label)
         end
         for _, row in ipairs(self.rows) do
             local w = self.list.width - 38
             local title,detail=self.fit(UIFont.Small,row.title,w),self.fit(UIFont.Small,row.detail,w)
             local tooltip
-            if title~=row.title or detail~=row.detail then tooltip=row.title.." <LINE> "..row.detail end
+            if title~=row.title or detail~=row.detail then tooltip=Layout.itemHint(row.title,row.detail,math.min(w,500)) end
             self.list:addItem(title,{detail=detail,style=row.style,anchor=row.anchor,
                 group=row.group,home=row.home,page=row.page},tooltip)
         end
@@ -229,7 +238,7 @@ local function windowClass()
             local rows=self.report and Diagnostics.report(self.report,self.group) or self.rows
             return Clipboard.setClipboard(Coverage.text(rows))
         end)
-        self.copy:setTitle(tr(ok and result~=false and "Copied" or "Failed"))
+        self.copy:setTitle(self.fit(UIFont.Small,tr(ok and result~=false and "Copied" or "Failed"),self.copy.width-16))
     end
 
     function Window:createChildren()
@@ -292,15 +301,27 @@ local function windowClass()
             return y+h
         end
         self:addChild(list)
-        local w = math.floor((self.width-28)/2)
+        local w = math.floor((self.width-36)/3)
         local function button(x,label,fn)
-            local b=ISButton:new(x,bottom,w,fh+14,tr(label),self,fn)
+            local b=ISButton:new(x,bottom,w,fh+14,self.fit(UIFont.Small,tr(label),w-16),self,fn)
+            Theme.paint(b)
+            b:setTooltip(tr(label))
             b:initialise()
             self:addChild(b)
             return b
         end
         button(10,"Refresh",Window.refresh)
-        self.copy=button(w+18,"Copy",Window.copyReport)
+        self.repick=button(w+18,"Repick",function(win)
+            if not CustomMapLabels.DebugTool.pickCoverage(win.ui) then
+                win.title=getText("UI_CML_AStyle_Busy")
+            end
+        end)
+        self.copy=button(2*w+26,"Copy",Window.copyReport)
+        Theme.paint(self.pins)
+        Theme.paint(self.switch,"selected")
+        Theme.paint(self.areaButton)
+        Theme.paint(self.repick,"primary")
+        Theme.paint(self.copy)
         self:refresh()
     end
     return Window

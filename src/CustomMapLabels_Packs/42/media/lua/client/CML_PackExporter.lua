@@ -522,24 +522,10 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
     end
 
     -- These B42 getters are part of the serialized identity.
-    local okR, r = safeCall(sym, "getRed")
-    local okG, g = safeCall(sym, "getGreen")
-    local okB, b = safeCall(sym, "getBlue")
-    local okA, a = safeCall(sym, "getAlpha")
-    local okSc, sc = safeCall(sym, "getScale")
-    local okRot, rot = safeCall(sym, "getRotation")
-    local okAX, ax = safeCall(sym, "getAnchorX")
-    local okAY, ay = safeCall(sym, "getAnchorY")
-    local okMP, mp = safeCall(sym, "isMatchPerspective")
-    local okAZ, az = safeCall(sym, "isApplyZoom")
-    local okMinZ, minZ = safeCall(sym, "getMinZoom")
-    local okMaxZ, maxZ = safeCall(sym, "getMaxZoom")
-
-    -- A failed style read must not turn into a destructive edit with defaults.
-    if not (okR and okG and okB and okA and isFinite(r) and isFinite(g) and isFinite(b) and isFinite(a)
-        and okSc and okRot and okAX and okAY and okMinZ and okMaxZ and okMP and okAZ
+    local okStyle,sc,rot,ax,ay,minZ,maxZ,r,g,b,a,mp,az=SymbolTracker.readStyle(sym)
+    if not (okStyle and isFinite(r) and isFinite(g) and isFinite(b) and isFinite(a)
         and isFinite(sc) and isFinite(rot) and isFinite(ax) and isFinite(ay)
-        and isFinite(minZ) and isFinite(maxZ) and type(mp)=="boolean" and type(az)=="boolean") then
+        and isFinite(minZ) and isFinite(maxZ)) then
         return nil,"style_getter_error",true
     end
     -- Editing compares save bytes, so do not round before the 1/255 conversion.
@@ -551,13 +537,11 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
     if not okCC or (cc~=nil and type(cc)~="boolean") then return nil,"style_getter_error",true end
     if cc==false then hasColor=false end
 
-    local scaleVal = (okSc and isFinite(sc) and sc > 0) and roundNumber(sc, 4) or 1.0
-    if scaleVal > 50.0 then scaleVal = 50.0 end
-    local rotVal = (okRot and isFinite(rot)) and roundNumber(rot, 3) or 0.0
-    local axVal = (okAX and isFinite(ax)) and roundNumber(ax, 4) or 0.5
-    local ayVal = (okAY and isFinite(ay)) and roundNumber(ay, 4) or 0.5
-    local minZVal = (okMinZ and isFinite(minZ) and minZ >= 0) and roundNumber(minZ, 2) or 0.0
-    local maxZVal = (okMaxZ and isFinite(maxZ) and maxZ >= 0) and roundNumber(maxZ, 2) or 24.0
+    local scaleVal=sc>0 and math.min(50,roundNumber(sc,4)) or 1.0
+    local rotVal=roundNumber(rot,3)
+    local axVal,ayVal=roundNumber(ax,4),roundNumber(ay,4)
+    local minZVal=minZ>=0 and roundNumber(minZ,2) or 0.0
+    local maxZVal=maxZ>=0 and roundNumber(maxZ,2) or 24.0
     if maxZVal > 24.0 then maxZVal = 24.0 end
     if minZVal > maxZVal then minZVal = maxZVal end
 
@@ -575,8 +559,8 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
         rotation = rotVal,
         anchorX = axVal,
         anchorY = ayVal,
-        matchPerspective = (okMP and mp == true) or false,
-        applyZoom = (not okAZ) or (az ~= false),
+        matchPerspective = mp,
+        applyZoom = az,
         minZoom = minZVal,
         maxZoom = maxZVal,
     }

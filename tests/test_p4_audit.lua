@@ -74,6 +74,18 @@ assert(Import.apply(c,latest,"merge") and writes==n and #c.undo==0)
 local bad=Model.clone(first);bad.source.items[1].revision=bad.source.revision+1
 assert(not Share.encode(bad.doc,bad.source))
 
+-- A receipt-only merge must survive undo/redo of another sender's copy.
+world="independent";s,c=open()
+local other=Model.clone(first);other.source.boardId="other"
+assert(Import.apply(c,first,"copy") and Import.apply(c,other,"copy"))
+assert(Import.apply(c,latest,"merge") and #c.undo==2)
+assert(c:undoOnce() and not s.receipts.other and #s.doc.items==1)
+assert(s.receipts.sender.revision==latest.source.revision and not Import.preview(c,middle,"merge"))
+assert(c:redoOnce() and s.receipts.other and #s.doc.items==2)
+assert(Store.saveCurrent(s))
+s,c=open()
+assert(not Import.preview(c,middle,"merge") and Import.preview(c,other,"merge").unchanged==1)
+
 -- Deleted mappings must stay reserved across copies from different boards.
 world="cross";s,c=open();assert(Import.apply(c,first,"copy"))
 c.selectedId=s.doc.items[1].id;assert(c:deleteSelected());assert(c:removeLayer(s.receipts.sender.layers.default))

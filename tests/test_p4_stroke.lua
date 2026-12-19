@@ -97,4 +97,13 @@ local edge=assert(Stroke.erase({thin},{p(5,1.2)},1))
 eq(#edge,2,"visible half-pixel edge")
 eq(edge[1].style.width,.1,"preserve authored width")
 eq(Stroke.erase({thin},{p(5,1.26)},1)[1],thin,"outside half-pixel edge")
+-- A reverse sweep generates 5000 descending entry times on one segment.
+do
+    local sweep={}
+    for i=5004,4,-1 do sweep[#sweep+1]=p(i,0) end
+    local parts=assert(Stroke.erase({{p(0,0),p(5010,0)}},sweep,1))
+    eq(#parts,2,"ordered eraser cuts")
+    near(parts[1].points[2].x,3,"reverse sweep entry")
+    near(parts[2].points[1].x,5005,"reverse sweep exit")
+end
 print("test_p4_stroke: all assertions passed")

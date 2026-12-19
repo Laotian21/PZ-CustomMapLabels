@@ -452,7 +452,7 @@ local function unusedPackId(root,entries)
     return id
 end
 
-local function shareCanvas(ui,s,modal,ops,packJson,validatePack)
+local function shareCanvas(ui,s,modal,ops,packJson,validatePack,sources)
     if s.sharing or not CML.openCanvasShare or canvasBusy(ui) then return false end
     local region
     if ops then
@@ -479,7 +479,7 @@ local function shareCanvas(ui,s,modal,ops,packJson,validatePack)
             if modal.bringToTop then modal:bringToTop() end
         end
     end
-    local called,ok,err=pcall(CML.openCanvasShare,ui,{region=region,packJson=packJson,includePack=packJson~=nil,validatePack=validatePack,onClose=restore})
+    local called,ok,err=pcall(CML.openCanvasShare,ui,{region=region,packJson=packJson,includePack=packJson~=nil,validatePack=validatePack,sources=sources,onClose=restore})
     if not called then restore() return false,"UI_CML_CanvasShareUI_Unavailable" end
     if not ok then restore() return false,err end
     if not finished then s.sharing=true end
@@ -769,7 +769,7 @@ local function buildExportModalClass()
 
     -- I3: Filter out icons already attributed in basePack.requiredIconMods and bind extraIconWidBox strictly
     -- to the current sorted unattributedIcons set (auto-clearing stale manual Workshop ID whenever the set changes!).
-    function ExportPackWindow:updateIconAnalysis(items, baseEntry)
+    local function analyzeIcons(items, baseEntry)
         local analysis = Exporter.analyzeCustomIcons(items or {})
         if baseEntry and baseEntry.pack and type(baseEntry.pack.requiredIconMods) == "table" then
             local coveredByBase = {}
@@ -786,6 +786,11 @@ local function buildExportModalClass()
             end
             analysis.unattributedIcons = filteredUnattr
         end
+        return analysis
+    end
+
+    function ExportPackWindow:updateIconAnalysis(items, baseEntry)
+        local analysis=analyzeIcons(items,baseEntry)
         self.iconAnalysis = analysis
         local nextKey = table.concat(analysis.unattributedIcons or {}, ",")
         if nextKey ~= self.lastUnattributedKey then
@@ -910,7 +915,6 @@ local function buildExportModalClass()
                 ps.items,
                 Engine.buildActivatedModsIndex(),
                 {
-                    otherAreasNameEn = "Other Areas",
                     otherAreasNameCn = tr("UI_CML_Export_OtherAreas"),
                 }
             )
@@ -918,7 +922,7 @@ local function buildExportModalClass()
         self:updateIconAnalysis(ps.items or {}, nil)
     end
 
-    function ExportPackWindow:collectMeta()
+    function ExportPackWindow:collectMeta(share)
         local modIds = {}
         local workshopId = ""
         if self.scopeType == "mod" then
@@ -949,14 +953,17 @@ local function buildExportModalClass()
 
         local reqMods = {}
         local origin = self:getSelectedBasePackEntry()
-        if self.targetMode == "new" and origin then
+        if share then origin=share.origin end
+        if (share or self.targetMode == "new") and origin then
             for _, rm in ipairs(origin.pack.requiredIconMods or {}) do reqMods[#reqMods + 1] = rm end
         end
-        for _, rm in ipairs((self.iconAnalysis and self.iconAnalysis.requiredIconMods) or {}) do
+        local analysis=share and share.analysis or self.iconAnalysis
+        for _, rm in ipairs((analysis and analysis.requiredIconMods) or {}) do
             reqMods[#reqMods + 1] = rm
         end
-        local unattr = (self.iconAnalysis and self.iconAnalysis.unattributedIcons) or {}
+        local unattr = (analysis and analysis.unattributedIcons) or {}
         local extraWid = self:readBoxText(self.extraIconWidBox):gsub("^%s+", ""):gsub("%s+$", "")
+        if share and table.concat(unattr,",")~=self.lastUnattributedKey then extraWid="" end
         local extraWidErr = nil
         if #unattr > 0 and extraWid ~= "" then
             if extraWid:find("^[0-9]+$") then
@@ -1844,6 +1851,12 @@ local function buildExportModalClass()
 
     function ExportPackWindow:buildJsonForCopy()
         self:unfocusAllTextBoxes()
+        if self.targetMode=="update" and not PackManager.sourceIsCurrent(self:getSelectedBasePackEntry()) then
+            self:invalidateOverwriteConfirm()
+            self.statusMsg=tr("UI_CML_Export_ErrBasePackStale")
+            self.statusIsError=true
+            return false
+        end
         if not self:checkNewSource() then return false end
         if not self.scan or not self.scan.ok or not self.scan.complete then
             self.statusMsg = tr("UI_CML_Export_ErrIncomplete", tostring(self.scan and self.scan.readErrorCount or 1))
@@ -1883,14 +1896,14 @@ local function buildExportModalClass()
         return false
     end
 
-    function ExportPackWindow:shareSnapshot(packJson,validatePack)
+    function ExportPackWindow:shareSnapshot(packJson,validatePack,sources)
         if self.session.exportModal~=self or not self:isVisible() then return false end
         if not self.fullMapMode and not self.frozenOps then
             self.statusMsg=tr("UI_CML_CanvasShareUI_InvalidRegion")
             self.statusIsError=true
             return false
         end
-        local ok,err=shareCanvas(self.mapUI,self.session,self,self.frozenOps,packJson,validatePack)
+        local ok,err=shareCanvas(self.mapUI,self.session,self,self.frozenOps,packJson,validatePack,sources)
         if not ok then
             self.statusMsg=tr(err or "UI_CML_CanvasShareUI_Unavailable")
             self.statusIsError=true
@@ -1899,51 +1912,103 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:onShareCanvas()
-        return self:shareSnapshot(nil)
+        return self:openSources(false)
     end
 
     function ExportPackWindow:onShareCombined()
+        return self:openSources(true)
+    end
+
+    function ExportPackWindow:openSources(combined)
         if self.session.exportModal~=self or not self:isVisible() then return false end
-        if not self.scan or (self.scan.exportedCount or 0)==0 then
+        if combined and (not self.scan or (self.scan.exportedCount or 0)==0) then
             self.statusMsg=tr("UI_CML_Export_ErrEmpty")
             self.statusIsError=true
             return false
         end
-        if self.targetMode=="update" and not PackManager.sourceIsCurrent(self:getSelectedBasePackEntry()) then
-            self:invalidateOverwriteConfirm()
-            self.statusMsg=tr("UI_CML_Export_ErrBasePackStale")
+        if combined and (not self.scan.ok or not self.scan.complete or self.scan.truncated or self.scan.incrementalBlocked) then
+            self.statusMsg=tr("UI_CML_Export_ErrIncrementalOverLimit")
             self.statusIsError=true
             return false
         end
-        local raw=self:buildJsonForCopy()
-        if not raw then return false end
+        self:unfocusAllTextBoxes()
         local base=self:getSelectedBasePackEntry()
-        local origin
-        if base then
-            origin={packId=base.packId,source=base.source,sourceId=base.sourceId,
-                generation=base.generation,rawSnapshot=base.rawSnapshot}
-        end
+        local selected=base or (self.existingPacks or {})[self.selectedBasePackIdx]
+        local regions=selected and selected.pack.regions
+        local reg=regions and (regions[self.selectedBaseRegionIdx] or regions[1])
+        local origin=reg and {packId=selected.packId,source=selected.source,sourceId=selected.sourceId,
+            generation=selected.generation,rawSnapshot=selected.rawSnapshot}
         local full,shared=self.fullMapMode,self.includeShared
         local ops=self.frozenOps and snapshotOps(self.frozenOps)
         local scope=Json.encode(ops and {ops=ops} or {})
         local form=self:computeFormSignature()
-        local native
-        if self.sourceMode~="pack_only" then
-            -- Frozen scans contain scalar export fields only. Ignore transient
-            -- Java indices, which can move when unrelated map marks change.
-            native={}
-            for i,item in ipairs(self.playerScan.items) do
+        local ps=self.playerScan
+        local native={}
+        if ps and ps.ok and ps.complete and not ps.truncated then
+            for i,item in ipairs(ps.items) do
                 local copy={}
                 for k,v in pairs(item) do if k~="index" then copy[k]=v end end
                 native[i]=copy
             end
         end
-        local function validatePack(text,region)
-            if self.session.exportModal~=self or not self.session.sharing or text~=raw
+        local sources={nativeCount=#native,packLabel=reg and (selected.packId.." / "..reg.id),
+            native=combined and self.sourceMode~="pack_only" and #native>0,pack=combined and self.sourceMode~="player_only"}
+        -- This share contains only a subset, never an incremental replacement.
+        -- Give it a distinct ID when the local update points at a known pack.
+        if self.targetMode=="update" then
+            local id=self:readBoxText(self.packIdBox):match("^%s*(.-)%s*$")
+            for _,entry in ipairs(self.existingPacks or {}) do
+                if entry.packId:lower()==id:lower() then
+                    sources.shareId=unusedPackId(id:sub(1,Schema.LIMITS.MAX_ID_LENGTH-13).."_share",self.existingPacks)
+                    break
+                end
+            end
+        end
+        local cache={}
+        -- Share only the selected region. Updating a local pack preserves unrelated
+        -- regions and out-of-scope points, which must never enter this envelope.
+        function sources.build(player,pack)
+            if not player and not pack then return nil end
+            local key=player and (pack and "both" or "native") or "pack"
+            if cache[key] then return cache[key] end
+            if (player and #native==0) or (pack and not reg) then return nil end
+            local items,center=native,ps and ps.center
+            if pack then
+                if self.targetMode=="new" and self:readBoxText(self.packIdBox):match("^%s*(.-)%s*$"):lower()==selected.packId:lower() then
+                    return nil,tr("UI_CML_Export_SameSource")
+                end
+                local merged=Exporter.mergeSymbols(reg.symbols or {},player and native or {},
+                    {clipBase=not full,ops=ops,allowTruncate=false})
+                if merged.overLimit or merged.truncated then return nil,tr("UI_CML_Export_ErrIncrementalOverLimit") end
+                if merged.baseCount==0 then return nil,tr("UI_CML_Export_ErrEmpty") end
+                items,center=merged.items,merged.center
+            end
+            local entry=pack and selected or nil
+            local meta=self:collectMeta({origin=entry,analysis=analyzeIcons(items,entry)})
+            if meta._extraIconWidErr then return nil,meta._extraIconWidErr end
+            meta.basePack,meta.targetRegionId,meta.multiRegions,meta.center=nil,nil,nil,center
+            if sources.shareId then meta.packId=sources.shareId end
+            if not pack and base and meta.author==(base.pack.author or "") then
+                meta.author=self.playerAuthor or ""
+            elseif pack and not base and meta.author=="" then
+                meta.author=selected.pack.author or ""
+            end
+            if full and not pack and self.autoGroupFullMap then
+                meta.multiRegions=Exporter.groupItemsByKnownRegions(native,Engine.buildActivatedModsIndex(),
+                    {otherAreasNameCn=tr("UI_CML_Export_OtherAreas")})
+            end
+            local raw,err=Exporter.exportToJson(items,meta)
+            if not raw then return nil,tr("UI_CML_Export_ErrBuild",tostring(err)) end
+            cache[key]=raw
+            return raw
+        end
+        local function validatePack(text,region,player,pack)
+            if player==nil then player,pack=sources.native,sources.pack end
+            if self.session.exportModal~=self or not self.session.sharing or not text or text~=sources.build(player,pack)
                 or not scope or Json.encode(region or {})~=scope or self:computeFormSignature()~=form
                 or self:getSelectedBasePackEntry()~=base then return false end
-            if origin and not PackManager.sourceIsCurrent(origin) then return false end
-            if not native then return true end
+            if pack and (not origin or not PackManager.sourceIsCurrent(origin)) then return false end
+            if not player then return true end
             local api=Engine._resolveMapSymbolsAPI(self.mapUI)
             if not api then return false end
             local live=Exporter.scanSymbols(api,ops,{fullMap=full,includeShared=shared,skipFingerprint=true})
@@ -1954,7 +2019,13 @@ local function buildExportModalClass()
             end
             return true
         end
-        return self:shareSnapshot(raw,validatePack)
+        local raw,err=sources.build(sources.native,sources.pack)
+        if combined and (not raw or (sources.pack and not PackManager.sourceIsCurrent(origin))) then
+            self.statusMsg=err or tr(raw and "UI_CML_Export_ErrBasePackStale" or "UI_CML_Export_ErrEmpty")
+            self.statusIsError=true
+            return false
+        end
+        return self:shareSnapshot(raw,validatePack,sources)
     end
 
     -- Local Save -> Pure JSON -> previewJsonImport -> Frozen Overwrite Confirm + B1/B2 base-pack freshness & overlimit guards

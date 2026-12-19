@@ -332,10 +332,8 @@ function Controller:beginEraser(x,y,opts)
         grid={},large={},entries={},fragments={},count=0}
     g.totalItems,g.totalPoints=#self.doc.items,g.before.cost
     for i,v in ipairs(self.doc.items) do
-        local s=v.style or {}
-        if v.kind=="freehand" and (v.layerId or "default")==layer and s.visible~=false
-            and (not opts.selectedOnly or v.id==self.selectedId)
-            and (not opts.zoom or (opts.zoom>=(s.minZoom or 0) and opts.zoom<=(s.maxZoom or 24))) then
+        if v.kind=="freehand" and (v.layerId or "default")==layer and Geometry.isMapVisible(v,opts.zoom)
+            and (not opts.selectedOnly or v.id==self.selectedId) then
             if not indexStroke(g,v,i) then return false,"projection unavailable" end
         end
     end

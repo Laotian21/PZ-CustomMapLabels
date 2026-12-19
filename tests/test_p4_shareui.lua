@@ -29,15 +29,17 @@ assert(Model.add(doc,{id="a",kind="text",x=2,y=2,text="Hi"}))
 assert(Model.add(doc,{id="b",kind="rect",x1=1,y1=1,x2=12,y2=4}))
 assert(Model.add(doc,{id="c",kind="text",x=2,y=2,text="private",layerId="secret"}))
 local state={controller={doc=doc},writes=0}
-function state:previewShare(d,mode)
-    if mode=="merge" and not self.receipt then return nil,"missing receipt" end
-    return Share.preview(self.controller.doc,d,mode=="merge" and self.receipt or nil)
+function state:previewShare(d,mode,region)
+    local out,err,report=Share.planImport(self.controller.doc,d,self.receipts or {},mode,region)
+    if not out then return nil,err end
+    return report
 end
-function state:importShare(d,mode)
+function state:importShare(d,mode,region)
     if self.fail then return nil,"storage" end
-    local fn=mode=="merge" and Share.mergeInto or Share.copyInto
-    local out,receipt=fn(self.controller.doc,d,self.receipt)
-    self.controller.doc,self.receipt=assert(out),receipt
+    self.receipts=self.receipts or {}
+    local out,receipt=Share.planImport(self.controller.doc,d,self.receipts,mode,region)
+    self.controller.doc=assert(out)
+    if receipt then self.receipts[receipt.boardId]=receipt end
     self.writes=self.writes+1
     return true
 end
@@ -58,6 +60,45 @@ local function onClose()
     UI.close(ui)
 end
 local opts={region={kind="rect",x1=0,x2=10,y1=0,y2=10},packJson=pack,onClose=onClose}
+local chosen,valid={},true
+local sources={native=false,pack=false,nativeCount=1,packLabel="roads / west"}
+function sources.build(n,p)
+    if n or p then return pack end
+end
+w=open({region=opts.region,sources=sources,validatePack=function(text,region,n,p)
+    chosen={n,p}
+    return valid and text==pack and region==opts.region
+end})
+assert(w.buttons["source:native"] and w.buttons["source:regionPack"] and not w.previewPackJson)
+w.buttons.Scope:click()
+assert(w.full)
+w.buttons["source:native"]:click()
+assert(w.native and not w.regionPack and not w.full and not w.buttons.Scope)
+w.buttons.Apply:click()
+assert(clip==pack and chosen[1] and not chosen[2])
+w.buttons["source:regionPack"]:click()
+w.buttons["layer:default"]:click()
+w.buttons.Apply:click()
+assert(chosen[1] and chosen[2] and Share.decode(clip).packJson==pack)
+w.buttons["source:native"]:click()
+local last=clip
+valid=false w.buttons.Apply:click()
+assert(clip==last and w.error and not chosen[1] and chosen[2])
+w.buttons["source:regionPack"]:click()
+w.buttons.Apply:click()
+assert(not w.previewPackJson and not Share.decode(clip).packJson)
+w.buttons.ImportSelection:click()
+assert(w.importing and w.buttons.ReturnExport)
+w.buttons.ReturnExport:click()
+assert(not w.importing and not w.native and not w.regionPack and not w.previewPackJson)
+w.buttons["source:native"]:click()
+assert(w.previewPackJson and w.native)
+assert(Model.update(doc,"a",{text="edited"}))
+local beforeRefresh=clip
+w.buttons.Apply:click()
+assert(w.error and not w.native and not w.regionPack and not w.previewPackJson and clip==beforeRefresh)
+w.buttons.Cancel:click()
+clip="old"
 assert(not UI.open(ISPanel:new(0,0,240,180),state,opts) and closed==0)
 w=open(opts)
 assert(not w.pack and not w.previewPackJson and closed==0)
@@ -147,7 +188,13 @@ state.fail=true w.buttons.Apply:click() assert(w.error and UI.isOpen(ui))
 assert(closed==3 and w.status=="UI_CML_CanvasShareUI_Failed")
 state.fail=false w.buttons.Apply:click() assert(state.writes==1 and not UI.isOpen(ui) and #state.controller.doc.items==3)
 assert(closed==4)
-clip=combined w=open({import=true}) w.buttons.merge:click()
+clip=combined w=open({import=true})
+assert(w.report.independentCopy)
+local warning=""
+for _,l in ipairs(w.lines) do if l.warning then warning=warning..l.text end end
+assert(warning:find("IndependentCopy"))
+w.buttons.merge:click()
+assert(not w.report.independentCopy)
 assert(w.report.unchanged==2 and state.writes==1)
 w.buttons.Apply:click() assert(state.writes==2 and not UI.isOpen(ui))
 Clipboard=nil w=open({import=true}) assert(w.error and not w.report)

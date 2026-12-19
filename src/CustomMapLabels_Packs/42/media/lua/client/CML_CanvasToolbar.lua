@@ -5,7 +5,7 @@ local Util=require("CML_Packs_UIUtil")
 local Layers=require("CML_CanvasLayers")
 local Toolbar={}
 local tools={"select","text","note","line","arrow","polyline","polygon","rect","square","circle","ellipse","triangle","regular","freehand","eraser"}
-local actions={"undo","redo","properties","finish","back","region","share","import"}
+local actions={"undo","redo","properties","region","share","import"}
 local function tr(k) return getText("UI_CML_BoardBar_"..k) end
 local function layerName(l) return l.name or (l.nameKey and getText(l.nameKey)) or l.id end
 local function bounds(w,x,y,width,height)
@@ -34,6 +34,8 @@ local function click(owner,b)
     local bar=owner.bar or owner
     if bar.map._cmlCanvasProps or bar.state.modal or bar.map._cmlCanvasToolbar~=bar or (bar.popup or bar)~=owner or bar.state.controller.gesture then return end
     if b.enable==false or b.enabled==false then return end
+    if b.key=="discard" and b.confirmation~=bar.state.reload then return end
+    if bar.state.validateContext and not bar.state:validateContext() then return end
     owner:dispatch(b.key,b.arg)
 end
 local function button(p,key,title,x,y,w,h,role,arg,enabled)
@@ -164,8 +166,8 @@ local function showLayers(bar)
     entry:initialise();entry:instantiate();p:addChild(entry);p.entry=entry
     entry.onOtherKey=function(_,key)
         if bar.popup~=p or key~=((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return end
-        if bar.map.onKeyRelease then bar.map._cmlCanvasEsc=key end
-        Toolbar.key(bar.map,key,false)
+        -- Text input consumes ESC in Core. No map key release follows.
+        dismiss(bar)
     end
     if entry.setMaxTextLength then entry:setMaxTextLength(128) end
     local c=bar.state.controller
@@ -185,7 +187,13 @@ local function commands(state)
     local function add(key,title,arg,selected)
         list[#list+1]={key=key,title=title or tr(key),arg=arg,role=selected and "selected" or "flat"}
     end
-    if state.tool=="eraser" then
+    if state.tool=="polyline" or state.tool=="polygon" then
+        add("finish")
+        if state.tool=="polyline" then add("closePath") end
+        add("back")
+    elseif state.tool=="select" then
+        add("back")
+    elseif state.tool=="eraser" then
         add("whole",tr(state.whole and "whole" or "partial"),nil,state.whole)
         add("selectedOnly",tr(state.selectedOnly and "selectedOnly" or "all"),nil,state.selectedOnly)
         add("radius","-",-1);add("radius","+",1)
@@ -207,6 +215,7 @@ local function layout(bar)
     local step=h+4
     bar.row,bar.fontH,bar.mapW,bar.mapH,bar.theme=h,fontH,map.width,map.height,Theme.revision()
     bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
+    bar.conflict,bar.reload=state.conflict,state.reload
     local pages={{}}
     local x,row=0,1
     for _,def in ipairs(commands(state)) do
@@ -221,6 +230,7 @@ local function layout(bar)
     local page=pages[bar.page]
     local visibleRows=page[#page].row
     bar.statusY=8+(visibleRows+1)*step
+    if state.conflict then bar.statusY=bar.statusY+step end
     bounds(bar,math.floor((map.width-w)/2),8,w,bar.statusY+fontH+8)
     local arrow=math.min(h,math.floor(inner/6))
     button(bar,"page","<",8,8,arrow,h,nil,-1,#pages>1)
@@ -232,6 +242,15 @@ local function layout(bar)
         button(bar,key,tr(key),8+left+a,8,b-a-4,h,key=="save" and "primary" or "flat")
     end
     for _,d in ipairs(page) do button(bar,d.key,d.title,8+d.x,8+d.row*step,d.w,h,d.role,d.arg) end
+    if state.conflict then
+        local half=math.floor((inner-4)/2)
+        local y=bar.statusY-step
+        -- Move the destructive action away from the first click.
+        local key=state.reload and "discard" or "reload"
+        local action=button(bar,key,tr(key),state.reload and 8 or 12+half,y,half,h,state.reload and "danger" or "primary")
+        action.confirmation=state.reload
+        button(bar,"share",tr("share"),state.reload and 12+half or 8,y,half,h)
+    end
     if bar.popup then bar.popup:layout() end
 end
 local function dispatch(bar,key,arg)
@@ -239,12 +258,14 @@ local function dispatch(bar,key,arg)
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         showLayers(bar);return
     end
-    if key=="page" then bar.page=wrap(bar.page+arg,bar.pages)
+    if key=="page" then
+        if bar.state.cancelReload then bar.state:cancelReload() end
+        bar.page=wrap(bar.page+arg,bar.pages)
     else
         local old=bar.state.tool
         bar.state:action(key,arg)
         if bar.map._cmlCanvasToolbar~=bar then return end
-        if old~=bar.state.tool and (old=="eraser" or bar.state.tool=="eraser" or old=="regular" or bar.state.tool=="regular") then bar.page=1 end
+        if old~=bar.state.tool then bar.page=1 end
     end
     layout(bar)
 end
@@ -259,13 +280,15 @@ function Toolbar.open(map,state)
     function bar:render()
         local s=self.state
         if self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
-            or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly then layout(self) end
+            or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly
+            or self.conflict~=s.conflict or self.reload~=s.reload then layout(self) end
         local layer=Layers.find(s.controller.doc,s.controller.activeLayerId)
         local status=self.page.."/"..self.pages.."  "..(s.dirty and "* " or "")..tr(s.tool or "select")
         if s.tool=="eraser" then status=status.."  "..tostring(s.radius).." "..tr("pixels") end
         if s.tool=="regular" then status=status.."  "..tr("sides").." "..tostring(s.sides) end
         if s.statusKey and s.statusKey~="" then status=status.."  "..getText(s.statusKey) end
         if layer then status=status.."  /  "..layerName(layer) end
+        if s.conflict then status=getText(s.statusKey or "UI_CML_Canvas_Conflict") end
         line(self,status,self.statusY)
     end
     return bar

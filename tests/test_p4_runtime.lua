@@ -8,7 +8,8 @@ Clipboard={setClipboard=function(v) clip=v end,getClipboard=function() return cl
 function getCurrentSaveName() return "Sandbox/"..world end
 function isClient() return false end
 function getTimestampMs() return now end
-function isMouseButtonDown(button) return button==0 and held end
+local middle=false
+function isMouseButtonDown(button) return (button==0 and held) or (button==2 and middle) end
 function getModStorage()
     return {
         exists=function(_,path) return files[path]~=nil end,
@@ -71,6 +72,14 @@ local function map()
     function a:worldToUIY(x,y) return y end
     a.uiToWorldX,a.uiToWorldY=a.worldToUIX,a.worldToUIY
     u.mapAPI,u.lines,u.labels=a,0,0
+    u.nativeClicks=0
+    function u:nativeClose(button,arg)
+        assert(button==self.closeBtn and arg==17)
+        self.nativeClicks=self.nativeClicks+1
+        return 37
+    end
+    u.closeBtn={onclick=u.nativeClose}
+    function u:clickClose() return self.closeBtn.onclick(self,self.closeBtn,17) end
     function u:getMouseX() return self.mx or 300 end
     function u:getMouseY() return self.my or 350 end
     function u:setCapture(v) self.capture=v end
@@ -111,6 +120,7 @@ assert(s:action("regular") and s:action("sides",-1000) and s.sides==3)
 assert(s:action("sides",1000) and s.sides==128)
 assert(s:action("polygon"));click(300,400);click(340,450)
 assert(s.pen and #s.pen.points==2)
+assert(not ui:clickClose() and ui.nativeClicks==0 and s.pen and s.statusKey=="UI_CML_Canvas_Unfinished","native close lost a pending pen")
 for _,key in ipairs({"close","share","save","import","select","region"}) do
     assert(not s:action(key) and s.pen and #s.pen.points==2 and s.statusKey=="UI_CML_Canvas_Unfinished")
 end
@@ -118,7 +128,9 @@ bar:dispatch("layers");assert(not bar.popup and s.pen)
 assert(s:action("back") and #s.pen.points==1);esc();assert(not s.pen and R.isEditing(ui))
 ui.onKeyRelease=noop;s:action("note");click(300,400)
 ui._cmlCanvasProps.boxes.text:onOtherKey(1)
-assert(ui._cmlCanvasEsc==1 and not ui._cmlCanvasProps and R.isEditing(ui));ui._cmlCanvasEsc=nil
+assert(not ui._cmlCanvasEsc and not ui._cmlCanvasProps and R.isEditing(ui))
+-- B42 eats the release. A fresh ESC must still close the editor.
+esc();detached();s,c=open();bar=ui._cmlCanvasToolbar
 local y=bar.y+math.floor(bar.height/2)
 local left,right=bar.x-30,bar.x+bar.width+30
 assert(left>0 and right<ui.width)
@@ -137,14 +149,30 @@ assert(not c.gesture and not s.drag and not ui.capture and #c.doc.items==2,"lost
 down(300,300);bar:setVisible(false);R.render(ui)
 assert(not ui.capture and not c.gesture and not s.drag and #c.doc.items==2,"hidden toolbar cancels capture")
 held=false;bar:setVisible(true)
+down(300,300);R.move(ui,340,300);held=false -- no up callback or render before the next press
+down(600,300);assert(ui.capture);up(700,300)
+assert(not ui.capture and not s.drag and not c.gesture and #c.doc.items==3,"new down cancels stale drag before starting")
+assert(c.doc.items[3].points[1].x==600 and #c.doc.items[3].points==2,"no bridge to abandoned stroke")
+s:action("undo");assert(#c.doc.items==2,"recovered gesture remains undoable")
 down(300,300);esc();held=false
 assert(R.isEditing(ui) and not c.gesture and not s.drag and #c.doc.items==2,"escape cancels drag")
 ui.buttonPanel=widget(365,280,70,50)
+assert(s:action("eraser"))
+down(left,y);assert(ui.capture and c.gesture);held=false
+down(375,300);assert(not ui.capture and not s.drag and not c.gesture,"blocked press abandons stale eraser")
+up(right,y);assert(#c.doc.items==2 and #c.undo==1,"blocked press cannot commit an old erase")
+assert(s:action("freehand"))
 down(375,300);assert(not ui.capture and not c.gesture);up(375,300)
 down(300,300);up(500,300)
 assert(#c.doc.items==4 and #c.doc.items[4].points==1,"native panel interrupts sparse event")
 s:action("undo")
 ui.buttonPanel:setVisible(false)
+for _,field in ipairs({"optionsUI","stashMapUI"}) do
+    ui[field]=widget(365,280,70,50)
+    assert(s:segmentBlocked(300,300,500,300) and s:segmentBlocked(375,300,375,300))
+    ui[field]:setVisible(false)
+    assert(not s:segmentBlocked(300,300,500,300))
+end
 s:action("line");down(300,300);up(500,300)
 assert(#c.doc.items==3 and c.doc.items[3].kind=="line")
 s:action("text");click(400,450)
@@ -152,6 +180,7 @@ local props=assert(ui._cmlCanvasProps)
 assert(props.draft and props.boxes.text.focused and R.wheel(ui) and not s:action("undo"))
 click(310,390);assert(not c.gesture and not s.drag and ui._cmlCanvasProps==props)
 props.boxes.text:setText("Alpha")
+assert(not ui:clickClose() and ui.nativeClicks==0 and ui._cmlCanvasProps==props,"native close lost pending text")
 props.buttons.Apply:click()
 assert(#c.doc.items==4 and not ui._cmlCanvasProps and c:selected().text=="Alpha")
 s:action("select")
@@ -167,7 +196,9 @@ s:action("share");assert(ui.cmlCanvasShareUI)
 esc();assert(R.isEditing(ui) and not ui.cmlCanvasShareUI)
 assert(s:action("save") and not s.dirty and writes>0)
 assert(#persisted().items==4)
+assert(ui:clickClose()==37 and ui.nativeClicks==1)
 assert(R.close(ui));detached()
+assert(ui.closeBtn.onclick==ui.nativeClose,"native handler was not restored")
 -- A fresh UI in browse mode must draw saved data without acquiring input.
 R.reset();ui=map()
 local before=writes
@@ -179,18 +210,39 @@ local loaded=reads;R.render(ui);assert(reads==loaded,"no per-frame reread")
 local closed=0
 assert(R.openShare(ui,{onClose=function() closed=closed+1 end}))
 assert(R.isEditing(ui) and ui.cmlCanvasShareUI and not ui._cmlCanvasToolbar)
+assert(not ui:clickClose() and ui.nativeClicks==0,"native close bypasses standalone import")
 ui.cmlCanvasShareUI.buttons["layer:default"]:click()
 ui.cmlCanvasShareUI.buttons.Apply:click()
 assert(clip and #clip>0 and writes==before)
 esc();detached();assert(closed==1 and writes==before)
+assert(ui.closeBtn.onclick==ui.nativeClose)
+do
+    local prior=clip
+    assert(R.openShare(ui,{}))
+    ui.cmlCanvasShareUI.buttons["layer:default"]:click()
+    clip="untouched";world="other"
+    ui.cmlCanvasShareUI.buttons.Apply:click()
+    assert(clip=="untouched" and not ui.cmlCanvasShareUI,"stale share copied another world")
+    detached();clip=prior
+    world="alpha";assert(R.render(ui) and #ui._cmlCanvasRuntime.controller.doc.items==4)
+    world="other";assert(R.render(ui) and #ui._cmlCanvasRuntime.controller.doc.items==0,"browse leaked unrelated board")
+    world=nil;assert(not R.render(ui) and not ui._cmlCanvasRuntime)
+    world="alpha";assert(R.render(ui) and #ui._cmlCanvasRuntime.controller.doc.items==4,"resume after transient missing scope")
+    assert(writes==before)
+end
 s,c=open()
 assert(#c.doc.items==4 and c.doc.items[4].text=="Alpha")
 s:action("rect");down(600,400);up(650,460)
 assert(#c.doc.items==5 and s.dirty)
 fault="write"
+assert(not ui:clickClose() and ui.nativeClicks==0 and s.dirty and s.statusKey=="UI_CML_Canvas_SaveFailed")
 assert(R.close(ui)==false and R.isEditing(ui) and ui._cmlCanvasToolbar and s.dirty)
 assert(#persisted().items==4 and #c.doc.items==5,"ordinary close preserves editor")
+local previous=ui.closeBtn.onclick
+local external=function(target,button,arg) return previous(target,button,arg) end
+ui.closeBtn.onclick=external
 R.close(ui,true);detached()
+assert(ui.closeBtn.onclick==external and ui:clickClose()==37 and ui.nativeClicks==1,"third party wrapper must survive")
 assert(#persisted().items==4)
 fault=nil;ui=map()
 world="unrelated";now=now+1000
@@ -206,6 +258,7 @@ world="beta";now=now+1000
 s,c=open()
 assert(#c.doc.items==0 and #c.undo==0)
 s:action("circle");down(200,350);up(250,350)
+assert(ui:clickClose()==37 and not s.dirty and #persisted().items==1,"native close did not persist changes")
 assert(R.close(ui) and #persisted().items==1)
 world="alpha";now=now+1000
 s,c=open()
@@ -242,4 +295,120 @@ assert(not ui.cmlCanvasShareUI and not s.dirty and #c.doc.items==4 and #persiste
 assert(s:action("undo") and s.dirty and #c.doc.items==0)
 assert(R.close(ui) and #persisted().items==0)
 R.reset();detached()
+world="locate";s,c=open()
+assert(c:create({kind="text",x=4,y=5,text="test",style={visible=false,minZoom=12}}))
+local located=c:selected().id
+assert(s:action("locate",located) and s.statusKey=="UI_CML_Canvas_LocateHidden")
+assert(s:action("properties"))
+local w=ui._cmlCanvasProps
+w.buttons.visible:click();w.buttons.Apply:click()
+assert(c:selected().style.visible==true and c:selected().style.minZoom==12)
+assert(s:action("locate",located) and s.statusKey=="UI_CML_Canvas_LocateZoom")
+assert(s:action("properties"));w=ui._cmlCanvasProps
+w.boxes.minZoom:setText("2");world="other";w.buttons.Apply:click()
+assert(not ui._cmlCanvasProps and c:selected().style.minZoom==12,"stale property edit committed")
+world="locate";s,c=open();assert(s:action("properties"));w=ui._cmlCanvasProps
+w.boxes.minZoom:setText("2");w.buttons.Apply:click()
+assert(s:action("locate",located) and not s.statusKey and c:selected().style.minZoom==2)
+assert(R.close(ui) and persisted().items[1].style.visible==true)
+R.reset();detached()
+world="pen-close";s,c=open()
+assert(not s:action("closePath") and s:action("polyline"))
+click(300,400);click(350,400)
+assert(not s:action("closePath") and s.pen and #s.pen.points==2 and #c.doc.items==0)
+click(350,450);click(300,400)
+assert(s:action("closePath") and not s.pen and #c.doc.items==1)
+assert(c:selected().kind=="polygon" and #c:selected().points==3 and #c.undo==1)
+assert(s:action("undo") and #c.doc.items==0)
+assert(s:action("polyline"));click(300,400);down(500,450);held=false;click(350,400)
+assert(#s.pen.points==2 and s.pen.points[1].x==300 and s.pen.points[2].x==350,"missed release preserves earlier anchors")
+down(550,450);held=false;R.render(ui)
+assert(not s.drag and not ui.capture and #s.pen.points==2,"render recovery preserves the same anchors")
+assert(s:action("finish") and c:selected().kind=="polyline" and #c:selected().points==2)
+assert(R.close(ui) and persisted().items[1].kind=="polyline")
+R.reset();detached()
+world="pen-nav";ui=map();s,c=open()
+local api=ui.mapAPI
+api.cx,api.cy=0,0
+function api:getCenterWorldX() return self.cx end
+function api:getCenterWorldY() return self.cy end
+function api:centerOn(x,y) self.cx,self.cy=x,y end
+function api:worldToUIX(x,y) return x-self.cx end
+function api:worldToUIY(x,y) return y-self.cy end
+function api:uiToWorldX(x,y,z,cx,cy) return x+(cx or self.cx) end
+function api:uiToWorldY(x,y,z,cx,cy) return y+(cy or self.cy) end
+assert(s:action("polyline"))
+down(300,400);middle=true;R.render(ui)
+assert(R.wheel(ui) and not s.middlePan)
+middle=false;R.render(ui);up(300,400)
+assert(not R.wheel(ui) and not R.canUserClose(ui))
+api.zoom=9;ui.mx,ui.my=300,400;middle=true;R.render(ui)
+assert(s.middlePan and R.wheel(ui))
+ui.mx,ui.my=350,410;R.render(ui)
+assert(api.cx==-50 and api.cy==-10 and #s.pen.points==1)
+middle=false;R.render(ui);click(400,450)
+assert(s:action("finish"))
+local points=c:selected().points
+assert(points[1].x==300 and points[1].y==400 and points[2].x==350 and points[2].y==440)
+assert(R.canUserClose(ui) and not s.dirty)
+R.reset();detached()
+do
+    world="stale";ui=map();s,c=open()
+    local function text(controller,value)
+        assert(controller:create({kind="text",x=10,y=20,text=value}))
+    end
+    local function press(key)
+        local bar=ui._cmlCanvasToolbar
+        bar:render()
+        for _,b in ipairs(bar.buttons) do if b.key==key then b:click();return end end
+        error("missing button "..key)
+    end
+    text(c,"baseline");s:changed();assert(s:save())
+    local ext=assert(Store.openCurrent())
+    ext.doc.items[1].text="external";assert(Store.saveCurrent(ext))
+    text(c,"draft");s:changed();before=writes
+    assert(not R.close(ui) and s.statusKey=="UI_CML_Canvas_Conflict" and s.dirty)
+    press("reload");assert(s.reload and s.statusKey=="UI_CML_Canvas_ConfirmReload")
+    local staleButton
+    for _,b in ipairs(ui._cmlCanvasToolbar.buttons) do if b.key=="discard" then staleButton=b end end
+    esc();assert(not s.reload and R.isEditing(ui))
+    press("reload");staleButton:click();assert(s.reload and s.controller==c)
+    press("share");assert(not s.reload)
+    clip=nil;ui.cmlCanvasShareUI.buttons["layer:default"]:click()
+    ui.cmlCanvasShareUI.buttons.Apply:click()
+    assert(clip and clip:find("draft") and not clip:find("external") and writes==before)
+    esc();press("reload");press("save");assert(not s.reload)
+    press("reload");fault="read";press("discard");fault=nil
+    assert(s.controller==c and s.dirty and not s.reload and s.statusKey=="UI_CML_Canvas_ReloadFailed")
+    press("reload");local saved=files;files={};press("discard");files=saved
+    assert(s.controller==c and s.dirty and not s.reload and s.statusKey=="UI_CML_Canvas_ReloadFailed")
+    press("reload");c.doc.items[2].text="new draft";press("discard")
+    assert(s.controller==c and s.dirty and not s.reload and writes==before)
+    press("reload");ext.doc.items[1].text="latest";assert(Store.saveCurrent(ext))
+    before=writes;press("discard")
+    assert(not s.reload and s.controller==c and s.dirty)
+    press("reload");assert(not R.close(ui,true));s,c=open()
+    assert(not s.reload and s.dirty and c.doc.items[2].text=="new draft")
+    press("reload");press("discard")
+    assert(s.controller~=c and not s.dirty and not s.conflict and #s.controller.undo==0)
+    assert(s.controller.doc.items[1].text=="latest" and #s.controller.doc.items==1 and writes==before)
+    text(s.controller,"after");s:changed();assert(R.close(ui) and persisted().items[2].text=="after")
+    R.reset();detached()
+end
+do
+    world="two-maps";local a,b=map(),map()
+    assert(R.open(a) and R.open(b))
+    local first=a._cmlCanvasRuntime
+    assert(first.controller:create({kind="text",x=1,y=2,text="recover"}));first:changed()
+    fault="write";assert(not R.close(a,true));fault=nil
+    assert(b._cmlCanvasRuntime:save() and R.close(b,true) and R.open(a))
+    assert(a._cmlCanvasRuntime==first and first.dirty and first.controller.doc.items[1].text=="recover")
+    assert(R.open(b));local second=b._cmlCanvasRuntime
+    assert(second.controller:create({kind="text",x=3,y=4,text="other"}));second:changed()
+    fault="write";assert(not R.close(a,true) and not R.close(b,true));fault=nil
+    assert(R.open(a) and R.open(b) and a._cmlCanvasRuntime==first and b._cmlCanvasRuntime==second)
+    assert(first:save() and not second:save() and second.conflict)
+    assert(second:action("reload") and second:action("discard") and second.controller.doc.items[1].text=="recover")
+    R.reset()
+end
 print("P4 runtime offline integration passed")

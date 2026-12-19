@@ -79,11 +79,24 @@ function G.contains(item,x,y,margin)
     local p=pts(item)[1]
     return p and G.distance2(x,y,p.x,p.y)<=margin*margin
 end
+-- Match the renderer's color precedence. Do not filter exports or list
+-- selection: even a transparent path must remain editable from the list.
+function G.isMapVisible(item,zoom)
+    local s=item.style
+    if item.visible==false then return false end
+    if not s then return not zoom or (zoom>=0 and zoom<=24) end
+    if s.visible==false or (zoom and (zoom<(s.minZoom or 0) or zoom>(s.maxZoom or 24))) then return false end
+    if item.kind~="freehand" then return true end
+    local ink=s.color or s.stroke
+    local a=type(ink)=="table" and (ink.a or ink[4])
+    return (a or s.a or s.alpha or 1)>0
+end
 function G.hitTest(items,x,y,margin,layerId)
     margin=margin or 4
     for i=#items,1,-1 do
         local item=items[i]
-        if (not layerId or (item.layerId or "default")==layerId) and G.contains(item,x,y,margin) then return item,i end
+        if (not layerId or (item.layerId or "default")==layerId) and G.isMapVisible(item)
+            and G.contains(item,x,y,margin) then return item,i end
     end
 end
 function G.translate(item,dx,dy)

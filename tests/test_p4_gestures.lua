@@ -97,6 +97,29 @@ for _,kind in ipairs({"text","note"}) do
     drag(s,45,41,55,41);click(s,55,41);assert(s.edits==1 and s.n==1)
     local clock=getTimestampMs;getTimestampMs=nil;click(s,55,41);click(s,55,41);assert(s.edits==1);getTimestampMs=clock
 end
+for _,kind in ipairs({"text","note"}) do
+    s,c=state("select")
+    api.iso=true;api.scale=2
+    assert(c:create({kind=kind,x=55,y=15,text="A",style={color="#123456"}}))
+    local pad=kind=="note" and 4 or 0
+    local x,y=80+8+pad+3,70+16+pad+3
+    G.draw(s)
+    assert(G.down(s,x,y));G.move(s,x+8,y+16);G.draw(s)
+    local v=c:selected()
+    assert(v.style.fontSize==28 and v.x==55 and v.y==15 and v.style.color=="#123456")
+    assert(G.cancel(s) and not c.gesture and not c:selected().style.fontSize and #c.undo==1)
+    G.draw(s);drag(s,x,y,x-20,y-30)
+    assert(c:selected().style.fontSize==4 and M.validate(c.doc) and s.n==1)
+    assert(c:undoOnce());G.draw(s)
+    drag(s,x,y,396,297)
+    v=c:selected()
+    assert(v.style.fontSize==256 and v.x==55 and v.y==15 and M.validate(c.doc) and s.n==2)
+    assert(c:undoOnce() and not c:selected().style.fontSize)
+    assert(c:updateSelected({style={fontSize=28}}));G.draw(s)
+    drag(s,x+8,y+16,x,y)
+    assert(c:selected().style.fontSize==14 and c:selected().x==55 and c:selected().y==15)
+    api.iso=false;api.scale=1
+end
 s,c=state("select")
 assert(c:create({kind="text",x=40,y=40,text="Editable"}))
 assert(c:create({kind="line",points={{x=30,y=90},{x=130,y=90}}}))
@@ -122,5 +145,31 @@ G.down(s,40,40);G.move(s,60,60,true);G.move(s,100,100);G.up(s,110,110)
 assert(#s.pen.points==2 and s.pen.paused and not G.active(s))
 local before=ui.lines;G.draw(s);assert(ui.lines==before+1)
 click(s,120,120);assert(#s.pen.points==3 and not s.pen.paused)
-api.scale=1.25;assert(not G.finish(s) and not G.pending(s) and #c.doc.items==0)
+api.scale=1.25;api.zoom=9;G.draw(s)
+assert(s.pen and s.pen.frame[1]==9 and #s.pen.points==3 and not s.error)
+api.offset=10;api.iso=true;click(s,110,100)
+assert(G.finish(s) and not G.pending(s) and #c.undo==1)
+local vertices=c:selected().points
+assert(vertices[1].x==15 and vertices[1].y==15 and vertices[3].x==120 and vertices[3].y==120)
+assert(vertices[4].x==120 and vertices[4].y==40)
+api.scale=1;api.offset=0;api.iso=false
+s,c=state("polygon");click(s,20,20);click(s,60,20);click(s,60,60)
+api.offset=5;assert(G.finish(s) and c:selected().points[1].x==20)
+s,c=state("polyline");click(s,20,20);assert(G.down(s,30,30))
+api.offset=10;G.draw(s);assert(not G.pending(s) and s.error=="projection changed" and #c.doc.items==0)
+click(s,20,20);c.doc.revision=c.doc.revision+1;api.offset=0
+assert(not G.validate(s) and not G.pending(s) and s.error=="stale gesture")
+for _,kind in ipairs({"polygon","polyline"}) do
+    s,c=state(kind)
+    click(s,10,10);click(s,60,10);click(s,10,10)
+    local draft=s.pen
+    assert(not G.finish(s,kind=="polyline") and s.pen==draft and #draft.points==3 and #c.undo==0)
+    assert(G.back(s));click(s,60,60);click(s,10,10)
+    assert(G.finish(s,kind=="polyline") and not s.pen and #c.undo==1)
+    assert(c:selected().kind=="polygon" and #c:selected().points==3 and M.validate(c.doc))
+end
+s,c=state("polyline")
+click(s,10,10);click(s,60,60);click(s,10,60);click(s,60,10)
+assert(not G.finish(s,true) and #s.pen.points==4 and #c.doc.items==0)
+assert(G.finish(s) and c:selected().kind=="polyline" and #c:selected().points==4)
 print("p4_gestures OK")

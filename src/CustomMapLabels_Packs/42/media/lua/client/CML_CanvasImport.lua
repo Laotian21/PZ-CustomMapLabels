@@ -5,11 +5,31 @@ local Share=require("CML_CanvasShare")
 local Json=require("CML_Json")
 local Model=require("CML_CanvasModel")
 local Import={}
+-- A receipt-only merge has no history step of its own. Keep its replay
+-- boundary on both stacks without changing any historical item mappings.
+local function advanceHistory(stack,receipt)
+    for _,entry in ipairs(stack) do
+        if entry.receiptSource==receipt.boardId and entry.receipt and entry.receipt.revision<receipt.revision then
+            local updated={}
+            for k,v in pairs(entry.receipt) do updated[k]=v end
+            updated.revision=receipt.revision
+            entry.receipt=updated
+        end
+    end
+end
 local function history(c,entry,current)
     local session=Store.forDocument(c.doc)
     if not session then return end
-    if entry.receipts then current.receipts=session.receipts end
-    local receipts=entry.receipts or session.receipts
+    local receipts=session.receipts
+    local sourceId=entry.receiptSource
+    if sourceId then
+        -- Other senders may have advanced without creating an undo step.
+        current.receiptSource=sourceId
+        current.receipt=receipts[sourceId]
+        receipts={}
+        for id,r in pairs(session.receipts) do receipts[id]=r end
+        receipts[sourceId]=entry.receipt
+    end
     local items={}
     for _,v in ipairs(c.doc.items) do items[v.id]=v end
     -- History stamps restored objects with a fresh revision. Refresh only
@@ -62,17 +82,22 @@ function Import.apply(c,decoded,mode,region)
             receipts[receipt.boardId]=receipt
             local ok,err=Store.commitImport(session,c.doc,receipts)
             if not ok then return false,err end
+            advanceHistory(c.undo,receipt)
+            advanceHistory(c.redo,receipt)
         end
         return true,report
     end
     local before=c:snapshot()
-    before.receipts=session.receipts
     local receipts={}
     for id,r in pairs(session.receipts) do receipts[id]=r end
-    -- A new copy becomes the target of later merges for this source.
-    if receipt then receipts[receipt.boardId]=receipt end
+    -- Detached copies leave the original receipt and its undo history intact.
+    if receipt then
+        before.receiptSource=receipt.boardId
+        before.receipt=receipts[receipt.boardId]
+        receipts[receipt.boardId]=receipt
+    end
     for i,item in ipairs(c.doc.items) do
-        if doc.items[i].revision==item.revision then doc.items[i]=item end
+        if doc.items[i].id==item.id and doc.items[i].revision==item.revision then doc.items[i]=item end
     end
     local ok,err=Store.commitImport(session,doc,receipts)
     if not ok then return false,err end

@@ -46,18 +46,53 @@ local function content(item)
     return assert(Json.encode(v))
 end
 -- Check all properties except the revision, which advances on undo and redo.
-local function edit(c,id,patch)
+local function edit(c,id,patch,vertex)
     c.selectedId=id
     local initial=assert(c:selected())
     local old,rev,n=content(initial),c.doc.revision,#c.undo
     local expected=Model.clone(initial)
     for k,v in pairs(patch) do expected[k]=v end
     local changed=content(expected)
-    assert(changed~=old and c:updateSelected(patch))
+    assert(changed~=old)
+    if vertex then
+        local p=patch.points[vertex]
+        assert(c:beginVertex(vertex) and c:vertexTo(p.x,p.y))
+        assert(content(c:selected())==changed and c.doc.revision==rev and #c.undo==n)
+        assert(c:commit())
+    else
+        assert(c:updateSelected(patch))
+    end
     assert(#c.undo==n+1 and c.doc.revision==rev+1 and content(c:selected())==changed)
     assert(c:undoOnce() and c.selectedId==id and content(c:selected())==old)
     assert(c:redoOnce() and c.selectedId==id and content(c:selected())==changed)
     assert(c:selected().revision==c.doc.revision and c.doc.revision==rev+3)
+end
+-- Exercise the same editable properties after storage and after ID remapping.
+local function revise(c,item,recipient)
+    local k,step=item.kind,recipient and 2 or 1
+    local style=Model.clone(item.style)
+    if k=="text" or k=="note" then
+        style.fontSize=(style.fontSize or 16)+step
+        style.align=recipient and "right" or "left"
+        if k=="note" then
+            style.wrapWidth=style.wrapWidth+10*step
+            style.lineColors[3]=recipient and "#007755" or "#aa5500"
+        end
+        edit(c,item.id,{text=item.text..(recipient and " / local" or " / shared"),style=style})
+    elseif k=="circle" then edit(c,item.id,{r=item.r+step})
+    elseif k=="ellipse" then edit(c,item.id,{rx=item.rx+step,ry=item.ry+step/2})
+    elseif k=="rect" then edit(c,item.id,{x2=item.x2+step,y2=item.y2+step})
+    elseif k=="freehand" then
+        style.width=style.width+step
+        style.smoothing=recipient and 0.75 or 0.25
+        edit(c,item.id,{style=style})
+    else
+        local points=Model.clone(item.points)
+        local index=k=="polygon" and 3 or 2
+        points[index].x=points[index].x+step
+        points[index].y=points[index].y+step
+        edit(c,item.id,{points=points},index)
+    end
 end
 local source,c=open()
 local examples={
@@ -95,6 +130,15 @@ assert(c:redoOnce() and #c.doc.items==12 and content(c.doc.items[11])==content(l
 edit(c,left.id,{style={width=4,color="#111111"}})
 edit(c,right.id,{style={width=5,color="#222222"}})
 source,c=reopen(source)
+local reopenedRevision=source.doc.revision
+for i=1,12 do
+    local item=source.doc.items[i]
+    assert(c:setActiveLayer(item.layerId))
+    revise(c,item,false)
+    assert(c:selected().id==item.id and c:selected().revision>reopenedRevision)
+end
+assert(#c.undo==12 and source.doc.revision==reopenedRevision+36)
+source,c=reopen(source)
 local sourceRaw=assert(Model.encode(source.doc))
 local exported,report=assert(Export.makeDocument(source.doc,{kind="full"}))
 assert(#exported.items==12 and #exported.layers==2)
@@ -124,17 +168,25 @@ for i,original in ipairs(source.doc.items) do
     assert(item.id==receipt.items[original.id].localId and item.id~=original.id and item.id~=share.doc.items[i].id)
     assert(item.layerId==receipt.layers[original.layerId] and item.layerId~=original.layerId)
     assert(content(item)==content(original) and receiver:setActiveLayer(item.layerId))
-    local style=Model.clone(item.style);style.alpha=0.25+i/100
+    revise(receiver,item,true)
+    local revised=receiver:selected()
+    local style=Model.clone(revised.style);style.alpha=0.25+i/100
     edit(receiver,item.id,{style=style})
     assert(receiver:beginMove(0,0) and receiver:moveTo(2,3) and receiver:commit())
     local moved=receiver:selected()
-    if moved.points then assert(moved.points[1].x==original.points[1].x+2 and moved.points[1].y==original.points[1].y+3)
-    elseif moved.cx then assert(moved.cx==original.cx+2 and moved.cy==original.cy+3)
-    elseif moved.x1 then assert(moved.x1==original.x1+2 and moved.y2==original.y2+3)
-    else assert(moved.x==original.x+2 and moved.y==original.y+3) end
+    if moved.points then
+        for j,p in ipairs(revised.points) do
+            assert(moved.points[j].x==p.x+2 and moved.points[j].y==p.y+3)
+        end
+    elseif moved.cx then assert(moved.cx==revised.cx+2 and moved.cy==revised.cy+3)
+    elseif moved.x1 then assert(moved.x1==revised.x1+2 and moved.y2==revised.y2+3)
+    else assert(moved.x==revised.x+2 and moved.y==revised.y+3) end
 end
 target,receiver=reopen(target)
 assert(Import.preview(receiver,share,"merge").conflicts==12)
+assert(target.doc.items[1].text=='Road "A" / shared / local' and target.doc.items[1].style.fontSize==21)
+assert(target.doc.items[2].style.wrapWidth==155 and target.doc.items[2].style.lineColors[3]=="#007755")
+assert(target.doc.items[8].points[2].x==55 and target.doc.items[9].points[3].y==50)
 assert(target.doc.items[11].points[3].x==49 and target.doc.items[12].points[1].x==55)
 assert(Share.encode(share.doc,share.source)==wire)
 world="M35Sender"

@@ -287,6 +287,8 @@ ISContextMenu = {
 local showWorldMapCalls = 0
 local symbolClickHandled = false
 ISWorldMap = {}
+function ISWorldMap:prerender() return "pre" end
+function ISWorldMap:render() return "post" end
 function ISWorldMap:getAbsoluteX() return 0 end
 function ISWorldMap:getAbsoluteY() return 0 end
 function ISWorldMap:initDataAndStyle()
@@ -1096,7 +1098,7 @@ do
     for _,row in ipairs(menu.entries(ui)) do entries[row.id]=row end
     assertTrue(entries.Personal and entries.PickInspect and entries.Diagnostics and entries.Grid and entries.Reload)
     assertFalse(entries.Inspect or entries.EditArea,"no implicit center inspection")
-    assertFalse(entries.Packs or entries.Area or entries.Pins or entries.Full or entries.Guide,"core menu has no add-on dependencies")
+    assertFalse(entries.Packs or entries.Area or entries.Pins or entries.Full or entries.Guide or entries.Canvas,"core menu has no add-on dependencies")
     local old=DebugTool.openModLabelWorkbench
     DebugTool.openModLabelWorkbench=function(map,x,y,personal)
         assertEq(map,ui)
@@ -1107,5 +1109,15 @@ do
     end
     assertTrue(entries.Personal.run())
     DebugTool.openModLabelWorkbench=old
+end
+do
+    local index=require("CML_MapIndex")
+    local original,count=index.render,0
+    index.render=function(ui) assertEq(ui,ISWorldMap_instance) count=count+1 end
+    assertEq(ISWorldMap_instance:prerender(),"pre")
+    assertEq(count,1,"grid precedes child panels")
+    assertEq(ISWorldMap_instance:render(),"post")
+    assertEq(count,1,"grid is not redrawn over panels")
+    index.render=original
 end
 print("ALL 17 RUNTIME TESTS PASSED!")

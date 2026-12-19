@@ -40,3 +40,28 @@ for i=1,10 do c:recordSnapshot(c:snapshot()) end
 assert(#c.undo==math.floor(c.maxHistoryPoints/g.totalPoints))
 print("P4 offline stress items="..n.."/"..M.MAX_ITEMS.." points="..points.."/"..M.MAX_POINTS.." history="..#c.undo.." candidates="..g.candidates.." erase projections="..erase)
 print("P4 offline render cold="..cold.." warm=3 previews="..steps.." projections="..projections.." lines="..lines)
+-- Compare against full projection for the same camera and world objects.
+ui.width,ui.height=160,160
+local origin=400
+local iso=false
+function ui.mapAPI:worldToUIX(x,y)
+    projections=projections+1
+    return iso and x-y or x-origin
+end
+function ui.mapAPI:worldToUIY(x,y) return (iso and (x+y)*.5 or y)-origin end
+function ui.mapAPI:uiToWorldX(x,y) return origin+(iso and y+x*.5 or x) end
+function ui.mapAPI:uiToWorldY(x,y) return origin+(iso and y-x*.5 or y) end
+for i=1,4 do
+    iso=i>2
+    origin=i%2==1 and 400 or 720
+    projections,lines=0,0
+    local full=R.draw(ui,doc,{noCache=true})
+    local refLines,fullWork=lines,projections
+    assert(full>0 and full<n and fullWork>=points)
+    R.invalidate(ui)
+    projections,lines=0,0
+    assert(R.draw(ui,doc)==full and lines==refLines,"projection culling changed visible geometry")
+    local work=projections
+    assert(work<fullWork/10 and R.draw(ui,doc)==full and projections==work+3)
+    print("P4 viewport iso="..tostring(iso).." visible="..full.." projections="..work.."/"..fullWork)
+end

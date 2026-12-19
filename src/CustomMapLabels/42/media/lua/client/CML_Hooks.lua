@@ -154,6 +154,8 @@ function Hooks.install()
                     end
                 end
             end
+            -- Draw the grid below label text and the map's child panels.
+            MapIndex.render(self)
             if not self._cmlOverlayFailed and not pcall(LabelRenderer.render,self,Engine._activeLabelOverlay) then
                 self._cmlOverlayFailed=true
                 Engine.markDirty(false)
@@ -167,7 +169,6 @@ function Hooks.install()
         function ISWorldMap:render(...)
             local result = original(self, ...)
             Menu.sync(self)
-            MapIndex.render(self)
             if self._cmlCoverage then self._cmlCoverage:drawLocator() end
             return result
         end

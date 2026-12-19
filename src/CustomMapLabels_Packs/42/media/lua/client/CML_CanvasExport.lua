@@ -2,6 +2,7 @@
 local Json=require("CML_Json")
 local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
+local Stroke=require("CML_CanvasStroke")
 local Pack=require("CML_PackExporter")
 local Export={FORMAT="CML_CANVAS_SHARE_V1"}
 local EPS=1e-9
@@ -66,7 +67,7 @@ local function split(ts,a,b,c,d)
     end
 end
 local function visit(ts,a,b,probe)
-    table.sort(ts)
+    ts=Stroke.sortedCuts(ts)
     local dx,dy=b.x-a.x,b.y-a.y
     local prev
     for _,t in ipairs(ts) do
@@ -145,12 +146,20 @@ local function classify(item,s)
     if oval then
         probe(item.cx,item.cy)
     else
+        local function crosses(path)
+            for i=1,closed and #path or #path-1 do
+                local a,b=path[i],path[i%#path+1]
+                local ts={0,1}
+                for _,e in ipairs(edges) do split(ts,a,b,e.a,e.b) end
+                if visit(ts,a,b,probe) then return true end
+            end
+        end
         probe(p[1].x,p[1].y)
-        for i=1,closed and #p or #p-1 do
-            local a,b=p[i],p[i%#p+1]
-            local ts={0,1}
-            for _,e in ipairs(edges) do split(ts,a,b,e.a,e.b) end
-            if visit(ts,a,b,probe) then return "crossed" end
+        if crosses(p) then return "crossed" end
+        if item.kind=="freehand" then
+            -- Smoothing stays within the raw bounds but can cut across holes.
+            local rendered=Geometry.smoothedPoints(item)
+            if rendered~=p and crosses(rendered) then return "crossed" end
         end
     end
     -- A selection island or hole can lie entirely inside a face. Every change

@@ -74,4 +74,20 @@ assert(split:beginEraser(50,-10,{radius=1}))
 assert(not split:addEraserPoint(50,10) and split:erasePreview()==split.doc)
 assert(not split:finishEraser() and Model.encode(split.doc)==raw and #split.undo==1)
 Model.MAX_POINTS=points
+-- Kahlua's recursive sort exhausts the stack on full-size source ID maps.
+local Json=require("CML_Json")
+for _,size in ipairs({32,33,64,65,5000}) do
+    local forward,backward={},{}
+    for i=1,size do forward["o"..i]=i end
+    for i=size,1,-1 do backward["o"..i]=i end
+    local encoded=assert(Json.encode(forward))
+    assert(encoded==Json.encode(backward))
+    local decoded=assert(Json.decode(encoded))
+    local previous,count="",0
+    for key in encoded:gmatch('"([^"]+)":') do
+        assert(key>previous and decoded[key]==forward[key])
+        count,previous=count+1,key
+    end
+    assert(count==size)
+end
 print("P4 revision, gesture, history and serialization limits passed")

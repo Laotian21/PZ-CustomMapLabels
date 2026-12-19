@@ -54,6 +54,18 @@ local outer=assert(Pack.makeRectOp("add",0,0,10,10))
 local hole=assert(Pack.makeRectOp("sub",4,4,6,6))
 local restore=assert(Pack.makeRectOp("add",4,4,6,6))
 local ring={ops={outer,hole}}
+-- Both rendered and serialized paths must stay within the selection.
+local stroke={kind="freehand",points={pt(1,1),pt(5,9),pt(9,1)},style={smoothing=1}}
+check(stroke,ring,"crossed")
+check(stroke,{outer,hole,restore},"included")
+check({kind="freehand",points={pt(1,1),pt(5,5),pt(9,1)},style={smoothing=1}},ring,"crossed")
+local strokes=assert(Model.new("strokes"))
+assert(Model.add(strokes,stroke))
+local optIn,strokeReport=assert(Export.makeDocument(strokes,ring,{includeCrossing={check=true}}))
+assert(#optIn.items==1 and optIn.items[1].points[2].y==9 and optIn.items[1].style.smoothing==1)
+local Share=require("CML_CanvasShare")
+local scoped,_,scopeReport=Share.planImport(d,{doc=optIn,source=strokeReport.source},{},"copy",ring)
+assert(scoped and scopeReport.outside==1 and #scoped.items==#d.items)
 check(rect(1,1,9,9),ring,"crossed")
 check({kind="circle",cx=5,cy=5,r=3},ring,"crossed")
 check(line(1,5,9,5),ring,"crossed")
@@ -85,6 +97,39 @@ assert(#assert(Export.inspect(board,nil,{fullMap=true,layerIds={"locked"}})).inc
 assert(#assert(Export.inspect(board,{fullMap=true},{layerIds={secret=true},includeHidden=true})).included==1)
 local data=assert(Export.encode(exported,preview.source))
 assert(not data:find("hidden") and not data:find("secretLayer"))
+-- The same allowlists govern canvas data and provenance in both envelopes.
+local pack=[[{"schemaVersion":1,"packId":"roads","name":"Roads","regions":[{"id":"west","name":{"en":"West"},"scope":{"type":"global"},"symbols":[{"kind":"text","x":2,"y":3,"text":"Hi","id":"one"}]}]}]]
+local function filteredShare(doc,opts,ids)
+    local out,r=assert(Export.makeDocument(doc,box,opts))
+    assert(#out.items==#ids and #r.source.items==#ids)
+    for i,id in ipairs(ids) do
+        assert(r.source.items[i].sourceId==id and r.source.items[i].id==out.items[i].id)
+    end
+    local raw=assert(Share.encode(out,r.source,pack))
+    assert(not raw:find("hidden") and not raw:find("secretLayer"))
+    local decoded=assert(Share.decode(raw))
+    assert(decoded.packJson==pack and #decoded.doc.items==#ids and #decoded.source.items==#ids)
+    return decoded
+end
+local only=filteredShare(board,{itemIds={"a","c","d","e"},includeCrossing=true},{"a"})
+assert(#only.doc.layers==1 and only.doc.layers[1].id=="default")
+filteredShare(board,{layerIds={default=true,secret=true},includeCrossing={b=true}},{"a","f"})
+filteredShare(board,{itemIds={a=true,b=true},layerIds={"locked"},includeCrossing=true},{"b"})
+filteredShare(board,{itemIds={},includeCrossing=true},{})
+filteredShare(board,{layerIds={},includeCrossing=true},{})
+-- A later partial update cannot delete omitted items or their merge baselines.
+local receiver,receipt=Share.copyInto(Model.new("receiver"),assert(Share.decode(data)))
+local changed=Model.clone(board)
+assert(Model.update(changed,"a",{text="new"}))
+assert(Model.update(changed,"f",{style={visible=false},text="hiddenLater"}))
+changed.layers[3].visible=false
+local partial=filteredShare(changed,{layerIds={default=true,locked=true},includeCrossing=true},{"a"})
+local merged,nextReceipt,stats=Share.mergeInto(receiver,partial,receipt)
+assert(stats.updated==1 and #merged.items==3 and merged.items[1].text=="new")
+for i,id in ipairs({"b","f"}) do
+    assert(Json.encode(merged.items[i+1])==Json.encode(receiver.items[i+1]))
+    assert(nextReceipt.items[id].baseline==receipt.items[id].baseline)
+end
 local imported,source=assert(Export.decode(data))
 assert(imported.source==nil and source.boardId==board.boardId and source.revision==board.revision)
 assert(source.items[1].revision==board.items[1].revision and source.items[2].sourceId=="b" and source.items[2].id==imported.items[2].id)
@@ -114,4 +159,15 @@ assert(Model.update(imported,imported.items[1].id,{text="edited"}))
 assert(board.items[1].text=="keep" and imported.items[1].text=="edited")
 local sparse={[1]=outer,[3]=hole}
 assert(not Export.inspect(d,sparse))
+-- One line crosses 64 simple, ordered zigzag polygons (3968 cuts).
+do
+    local ops={}
+    for j=1,64 do
+        local points,x={},j*100
+        for i=1,62 do points[i]=pt(x+i,i%2==1 and -5 or 5) end
+        points[63],points[64]=pt(x+63,-10),pt(x+1,-10)
+        ops[j]={mode="add",kind="poly",points=points}
+    end
+    check(line(0,0,10000,0),{ops=ops},"crossed")
+end
 print("P4 C-a3 canvas export/import tests passed")

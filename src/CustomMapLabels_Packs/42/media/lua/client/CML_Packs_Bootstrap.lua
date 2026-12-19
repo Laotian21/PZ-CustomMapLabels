@@ -30,10 +30,21 @@ local function enterCanvas(ui,open,arg)
         or ui._cmlAuthorStyle or ui._cmlStyle or ui._cmlDesk or ui._cmlPackManagerWin or PackEditor.isEditing() then
         return false,"UI_CML_Canvas_Unavailable"
     end
+    local symbols=ui.symbolsUI
+    local tool=symbols and symbols.currentTool
+    -- Deactivating a vanilla note tool cancels its open text dialog.
+    if type(tool)=="table" and tool.modal then return false,"UI_CML_Canvas_Unavailable" end
     local ok,err=open(ui,arg)
     if ok then
         ui.dragging=false
-        local symbols=ui.symbolsUI
+        if ui.stashMapUI and ui.closeStashMap and not Visibility.hidden(ui.stashMapUI) then ui:closeStashMap() end
+        local options=ui.optionsUI
+        if options and not Visibility.hidden(options) then
+            for _,entry in pairs(options.doubleBoxes or {}) do
+                if entry.isFocused and entry.unfocus and entry:isFocused() then entry:unfocus() end
+            end
+            options:setVisible(false)
+        end
         if symbols and symbols.currentTool then
             if symbols.setCurrentTool then symbols:setCurrentTool(nil) else symbols.currentTool=nil end
         end
@@ -436,8 +447,27 @@ function Bootstrap.installHooks()
         end
     end
     if type(ISWorldMap.close) == "function" then
+        -- Let vanilla tools, stash maps and other handlers consume B before guarding close.
+        local joypadOwner
+        if type(ISWorldMap.onJoypadDown) == "function" then
+            local original = ISWorldMap.onJoypadDown
+            local function restoreOwner(previous,ok,...)
+                joypadOwner=previous
+                if not ok then error((...)) end
+                return ...
+            end
+            function ISWorldMap:onJoypadDown(button,...)
+                if not (Joypad and button==Joypad.BButton and self.joyfocus and CanvasRuntime.isEditing(self)) then
+                    return original(self,button,...)
+                end
+                local previous=joypadOwner
+                joypadOwner=self
+                return restoreOwner(previous,pcall(original,self,button,...))
+            end
+        end
         local origClose = ISWorldMap.close
         function ISWorldMap:close(...)
+            if joypadOwner==self and not CanvasRuntime.canUserClose(self) then return false end
             closeTools(self)
             PackEditor.closeForWorldMap(self)
             local hadStyle=self._cmlStyle~=nil

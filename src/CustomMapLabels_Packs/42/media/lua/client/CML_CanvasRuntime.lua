@@ -1,5 +1,6 @@
 -- The map owns the input surface. No native symbols are created or modified.
 local Store=require("CML_CanvasStore")
+local Model=require("CML_CanvasModel")
 local Controller=require("CML_CanvasController")
 local Import=require("CML_CanvasImport")
 local Renderer=require("CML_CanvasRenderer")
@@ -35,6 +36,12 @@ local function cancel(s)
     capture(s,false);s.middlePan=nil
     return Gestures.cancel(s)
 end
+local function missedRelease(s)
+    -- Only the unfinished drag is stale. Keep previously placed pen anchors.
+    local pen=s.pen
+    cancel(s)
+    s.pen=pen
+end
 local function axis(a,b,x,w,t0,t1)
     if b==a then if a>=x and a<=x+w then return t0,t1 end;return nil end
     local l,h=(x-a)/(b-a),(x+w-a)/(b-a)
@@ -47,7 +54,7 @@ local function crosses(w,x,y,a,b)
     l,h=axis(y,b,w.y,w.height,l,h)
     return l and l<=h
 end
-local panels={"_cmlCanvasToolbar","buttonPanel","symbolsUI","keyUI","_cmlPacksBtn"}
+local panels={"_cmlCanvasToolbar","buttonPanel","symbolsUI","keyUI","_cmlPacksBtn","optionsUI","stashMapUI"}
 function State:segmentBlocked(x,y,a,b)
     for _,key in ipairs(panels) do if crosses(self.ui[key],x,y,a,b) then return true end end
     return false
@@ -55,7 +62,14 @@ end
 local function blocked(s,x,y)
     return type(x)~="number" or type(y)~="number" or s:segmentBlocked(x,y,x,y)
 end
+local conflict="UI_CML_Canvas_Conflict"
+function State:cancelReload()
+    if not self.reload then return false end
+    self.reload,self.statusKey=nil,conflict
+    return true
+end
 function State:changed()
+    self:cancelReload()
     self.dirty,self.statusKey=true,nil
     Renderer.invalidate(self.ui)
 end
@@ -64,33 +78,78 @@ function State:fail(reason)
     return false,self.statusKey
 end
 function State:save()
-    local ok=not self.controller.gesture and Store.isCurrent(self.session) and (not self.dirty or Store.saveCurrent(self.session))
+    self:cancelReload()
+    local ok,why=not self.controller.gesture and Store.isCurrent(self.session)
+    if ok and self.dirty then ok,why=Store.saveCurrent(self.session) end
     self.statusKey=ok and "UI_CML_Canvas_Saved" or "UI_CML_Canvas_SaveFailed"
-    if ok then self.dirty=false;recovery[self.session.route.key]=nil end
+    if why=="canvas changed on disk" then self.conflict,self.statusKey=true,conflict end
+    if ok and self.dirty then self.dirty,self.conflict=false,nil
+    elseif ok and self.conflict then self.statusKey=conflict end
     return ok,self.statusKey
+end
+local function boundController(session)
+    local c=session and Controller.new(session.doc)
+    if c and Import.bind(c) then return c end
+end
+function State:reloadDisk(confirm)
+    local pending=self.reload
+    self:cancelReload()
+    if not self.conflict or (confirm and not pending) or not Store.isCurrent(self.session) then return false end
+    local fresh=Store.openCurrent()
+    local raw=Model.encode(self.controller.doc)
+    -- openCurrent also creates a blank document when both files disappear.
+    -- Only a validated, persisted snapshot is a safe replacement.
+    if not fresh or not fresh.active or not raw or not Store.isCurrent(self.session) then
+        self.statusKey="UI_CML_Canvas_ReloadFailed";return false,self.statusKey
+    end
+    if not confirm then
+        self.reload={session=self.session,raw=raw,files=fresh.files}
+        self.statusKey="UI_CML_Canvas_ConfirmReload";return true
+    end
+    if pending.session~=self.session or pending.raw~=raw or pending.files[1]~=fresh.files[1] or pending.files[2]~=fresh.files[2] then
+        return false,self.statusKey
+    end
+    local c=boundController(fresh)
+    if not c then self.statusKey="UI_CML_Canvas_ReloadFailed";return false,self.statusKey end
+    self.session,self.controller,self.tool=fresh,c,"select"
+    self.dirty,self.conflict,self.statusKey=false,nil,nil
+    Renderer.invalidate(self.ui)
+    return true
+end
+function State:validateContext()
+    local u=self.ui
+    if not u or u._cmlCanvasRuntime~=self then return false end
+    if Store.isCurrent(self.session) then return true end
+    Runtime.close(u,true);return false
 end
 function State:previewShare(decoded,mode,region) return Import.preview(self.controller,decoded,mode,region) end
 function State:importShare(decoded,mode,region)
+    self:cancelReload()
     local n=self.session.generation
     local ok,report=Import.apply(self.controller,decoded,mode,region)
     if ok and n~=self.session.generation then
-        self.dirty=false;recovery[self.session.route.key]=nil;Renderer.invalidate(self.ui)
+        self.dirty,self.conflict=false,nil;Renderer.invalidate(self.ui)
         self.statusKey="UI_CML_Canvas_Saved"
+    elseif not ok and report=="canvas changed on disk" then
+        self.conflict,self.statusKey=true,conflict
     end
     return ok,report
 end
 function State:openText(draft)
+    self:cancelReload()
     self.middlePan=nil
     local ok,err=Props.open(self.ui,self.controller,function(changed)
         self.modal=false
         if changed then self:changed() end
     end,draft)
     self.modal=ok
-    if not ok then self.statusKey=err end
+    if ok then self.ui._cmlCanvasProps.validate=function() return self:validateContext() end
+    else self.statusKey=err end
     return ok,err
 end
 function State:editSelectedText() return self:openText() end
 function State:beforeLayers()
+    self:cancelReload()
     if Gestures.pending(self) then return self:fail("unfinished") end
     cancel(self);return true
 end
@@ -98,12 +157,20 @@ local tools={select=true,text=true,note=true,line=true,arrow=true,polyline=true,
     square=true,circle=true,ellipse=true,triangle=true,regular=true,freehand=true,eraser=true}
 function State:action(key,arg)
     local c,u=self.controller,self.ui
+    if key~="discard" then self:cancelReload() end
     if key=="changed" then self:changed();return true end
     if u._cmlCanvasRuntime~=self or modal(u) or Gestures.active(self) or paused(u) then return false end
+    if key=="closePath" then
+        if self.tool~="polyline" and self.tool~="polygon" then return false end
+        return Gestures.finish(self,true)
+    end
     if key=="finish" then return Gestures.finish(self) end
     if key=="back" then return Gestures.back(self) end
     if self.pen then return self:fail("unfinished") end
     if key=="close" then return Runtime.close(u) end
+    if key=="reload" or key=="discard" then
+        cancel(self);return self:reloadDisk(key=="discard")
+    end
     cancel(self);self.statusKey=nil
     if tools[key] then self.tool=key
     elseif key=="properties" then return self:openText()
@@ -131,7 +198,13 @@ function State:action(key,arg)
             if v.id==arg and c:layerVisible(v.layerId) then
                 local x,y,a,b=Geo.bounds(v)
                 if x and u.mapAPI.centerOn then u.mapAPI:centerOn((x+a)/2,(y+b)/2) end
-                c.activeLayerId=v.layerId or "default";c.selectedId=v.id;self.tool="select";return true
+                c.activeLayerId=v.layerId or "default";c.selectedId=v.id;self.tool="select"
+                local style=v.style or {}
+                local z=u.mapAPI.getZoomF and u.mapAPI:getZoomF() or 0
+                if c:layerLocked(v.layerId) then self.statusKey="UI_CML_Canvas_LocateLocked"
+                elseif style.visible==false then self.statusKey="UI_CML_Canvas_LocateHidden"
+                elseif z<(style.minZoom or 0) or z>(style.maxZoom or 24) then self.statusKey="UI_CML_Canvas_LocateZoom" end
+                return true
             end
         end
         return false
@@ -142,7 +215,7 @@ local function detach(u)
     local s=u._cmlCanvasRuntime
     if s then
         cancel(s)
-        if s.dirty then recovery[s.session.route.key]=s end
+        if s.dirty then recovery[#recovery+1]=s end
         s.ui=nil
     end
     u._cmlCanvasRuntime,u._cmlCanvasReadFailed=nil,nil
@@ -152,39 +225,75 @@ local function ensure(u,retry)
     if not u or not u.mapAPI then return nil,unavailable end
     local s=u._cmlCanvasRuntime
     if s then
-        if not retry or Store.isCurrent(s.session) then return s end
+        if (not retry and Store.isViewing(s.session)) or (retry and Store.isCurrent(s.session)) then return s end
         Runtime.close(u,true)
     end
     if u._cmlCanvasReadFailed and not retry then return nil,unavailable end
     maps[u]=true
-    for key,draft in pairs(recovery) do
+    for index,draft in ipairs(recovery) do
         if Store.isCurrent(draft.session) then
-            recovery[key]=nil;draft.ui=u;u._cmlCanvasRuntime=draft;u._cmlCanvasReadFailed=nil;return draft
+            table.remove(recovery,index);draft.ui=u;u._cmlCanvasRuntime=draft;u._cmlCanvasReadFailed=nil;return draft
         end
     end
-    local session=Store.openCurrent()
-    local c=session and Controller.new(session.doc)
-    if not c or not Import.bind(c) then u._cmlCanvasReadFailed=true;return nil,unavailable end
+    local session,why=Store.openCurrent()
+    if not session and why=="canvas context unavailable" then return nil,unavailable end
+    local c=boundController(session)
+    if not c then u._cmlCanvasReadFailed=true;return nil,unavailable end
     s=setmetatable({ui=u,session=session,controller=c,tool="select",radius=8,sides=6,whole=false,selectedOnly=false,dirty=false},State)
     u._cmlCanvasReadFailed=nil;u._cmlCanvasRuntime=s
     return s
+end
+-- B42 caches the close callback in the native child button.
+-- Both the button and focused joypad B use canUserClose before teardown.
+local function restoreClose(u)
+    local binding=u._cmlCanvasClose
+    if not binding then return end
+    u._cmlCanvasClose=nil
+    if binding.button.onclick==binding.callback then binding.button.onclick=binding.original end
+end
+function Runtime.canUserClose(u)
+    if not Runtime.isEditing(u) then return true end
+    local s=u._cmlCanvasRuntime
+    if not s then return false end
+    s:cancelReload()
+    if modal(u) or Gestures.pending(s) then return s:fail("unfinished") end
+    return not s.dirty or s:save()
+end
+local function guardClose(u)
+    local button=u.closeBtn
+    local bound=u._cmlCanvasClose
+    if bound and bound.button==button then return end
+    restoreClose(u)
+    if not button or type(button.onclick)~="function" then return end
+    local binding={button=button,original=button.onclick}
+    binding.callback=function(target,clicked,...)
+        if u._cmlCanvasClose==binding and not Runtime.canUserClose(u) then return false end
+        return binding.original(target,clicked,...)
+    end
+    button.onclick=binding.callback;u._cmlCanvasClose=binding
 end
 function Runtime.open(u)
     if not u or paused(u) or modal(u) then return false,unavailable end
     local s,err=ensure(u,true);if not s then return false,err end
     if not u._cmlCanvasToolbar then Toolbar.open(u,s) end
+    guardClose(u)
     return true
 end
 function Runtime.openShare(u,opts)
     if not u or paused(u) or modal(u) then return false,unavailable end
     local s,err=ensure(u,true);if not s then return false,err end
     if Gestures.pending(s) then return false,unavailable end
+    s:cancelReload()
     cancel(s)
     local frozen={};for k,v in pairs(opts or {}) do frozen[k]=v end
     local onClose=frozen.onClose
-    frozen.onClose=function() s.modal=false;if onClose then onClose() end end
+    frozen.onClose=function()
+        s.modal=false
+        if not u._cmlCanvasToolbar then restoreClose(u) end
+        if onClose then onClose() end
+    end
     local ok,w=ShareUI.open(u,s,frozen);s.modal=ok
-    if not ok then s.statusKey=w end
+    if not ok then s.statusKey=w else guardClose(u) end
     return ok,w
 end
 function Runtime.copySelection(u,region)
@@ -193,18 +302,19 @@ function Runtime.copySelection(u,region)
     if Runtime.isEditing(u) then return false,unavailable end
     local ok,err=Runtime.open(u);if not ok then return false,err end
     local s=u._cmlCanvasRuntime
-    if not s.controller:create(draft) then Toolbar.close(u);return false,"UI_CML_Canvas_Layer" end
+    if not s.controller:create(draft) then restoreClose(u);Toolbar.close(u);return false,"UI_CML_Canvas_Layer" end
     s:changed();s.tool="select";return true
 end
 function Runtime.close(u,force)
     if not u then return false end
     local s=u._cmlCanvasRuntime
     ShareUI.close(u);Props.close(u)
-    if not s then Toolbar.close(u);u._cmlCanvasReadFailed=nil;return true end
+    if not s then restoreClose(u);Toolbar.close(u);u._cmlCanvasReadFailed=nil;return true end
+    s:cancelReload()
     cancel(s)
     local ok=not s.dirty or s:save()
     if not ok and not force then return false,s.statusKey end
-    Toolbar.close(u);s.modal=false;s.middleHeld=false
+    restoreClose(u);Toolbar.close(u);s.modal=false;s.middleHeld=false
     if force then detach(u) end
     return ok,s.statusKey
 end
@@ -216,11 +326,15 @@ local function input(u)
     if not Runtime.isEditing(u) then return nil end
     local s=u._cmlCanvasRuntime
     if not s then return nil end
+    if not Store.isViewing(s.session) then Runtime.close(u,true);return nil end
     if paused(u) then cancel(s);return nil end
     return s
 end
 function Runtime.down(u,x,y,outside)
     local s=input(u);if not s then return false end
+    -- A new press can precede the render check for a missed release.
+    if Gestures.active(s) then missedRelease(s) end
+    if s.reload and (outside or not x or not y or not Toolbar.contains(u,x,y)) then s:cancelReload() end
     if modal(u) or s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then return true end
     if not Store.isCurrent(s.session) then Runtime.close(u,true);return true end
     if Gestures.down(s,x,y,outside or blocked(s,x,y)) then capture(s,true) end
@@ -240,13 +354,19 @@ function Runtime.up(u,x,y,outside)
 end
 function Runtime.wheel(u)
     local s=input(u)
-    return s~=nil and (modal(u) or Gestures.pending(s) or s.middlePan~=nil or
+    if s then s:cancelReload() end
+    return s~=nil and (modal(u) or Gestures.active(s) or s.middlePan~=nil or
         (u.getMouseX and u.getMouseY and blocked(s,u:getMouseX(),u:getMouseY())) or false)
 end
-function Runtime.right(u) return input(u)~=nil end
+function Runtime.right(u)
+    local s=input(u)
+    if s then s:cancelReload() end
+    return s~=nil
+end
 function Runtime.consumesKey(u,key) return input(u)~=nil end
 function Runtime.key(u,key,release)
     local s=input(u);if not s then return false end
+    if not release and s:cancelReload() then return true end
     if ShareUI.key(u,key,release) or Props.key(u,key,release) or Toolbar.key(u,key,release) then return true end
     if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         if not cancel(s) then Runtime.close(u) end
@@ -255,13 +375,15 @@ function Runtime.key(u,key,release)
 end
 function Runtime.render(u)
     local s=ensure(u,false);if not s then return false end
+    if Runtime.isEditing(u) and (not u._cmlCanvasClose or u._cmlCanvasClose.button~=u.closeBtn) then guardClose(u) end
     if not u._cmlCanvasToolbar then
         if #s.controller.doc.items>0 then Renderer.draw(u,s.controller.doc,{}) end
         return true
     end
-    if paused(u) then cancel(s);return false end
-    if Gestures.active(s) and isMouseButtonDown and not isMouseButtonDown(0) then cancel(s) end
-    Pan.update(u,s,modal(u) or Gestures.pending(s),blocked)
+    if paused(u) then s:cancelReload();cancel(s);return false end
+    if Gestures.active(s) and isMouseButtonDown and not isMouseButtonDown(0) then missedRelease(s) end
+    Pan.update(u,s,modal(u) or Gestures.active(s),blocked)
+    if s.middlePan then s:cancelReload() end
     Gestures.draw(s)
     if not Gestures.active(s) then capture(s,false) end
     return true

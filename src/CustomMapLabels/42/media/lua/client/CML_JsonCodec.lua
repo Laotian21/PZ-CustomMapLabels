@@ -839,6 +839,32 @@ local function classifyTable(tbl)
     return "object", strCount
 end
 
+-- B42's table.sort can exhaust the Kahlua stack on large dictionaries
+-- (notably the 5000 source IDs of a canvas import). Keep the same string
+-- order without recursion. Small DTOs need no temporary merge buffer.
+local function sortedKeys(keys, n)
+    if n <= 32 then
+        if n > 1 then table.sort(keys) end
+        return keys
+    end
+    local buf, width = {}, 1
+    while width < n do
+        for first = 1, n, width * 2 do
+            local mid, last = math.min(first + width, n + 1), math.min(first + width * 2 - 1, n)
+            local i, j = first, mid
+            for k = first, last do
+                if j > last or (i < mid and keys[i] < keys[j]) then
+                    buf[k], i = keys[i], i + 1
+                else
+                    buf[k], j = keys[j], j + 1
+                end
+            end
+        end
+        keys, buf, width = buf, keys, width * 2
+    end
+    return keys
+end
+
 function Json.encode(value, opts)
     opts = opts or {}
     local maxDepth = opts.maxDepth or Json.DEFAULT_MAX_DEPTH
@@ -896,7 +922,7 @@ function Json.encode(value, opts)
                     kc = kc + 1
                     keys[kc] = k
                 end
-                table.sort(keys)
+                keys = sortedKeys(keys, kc)
                 local parts = {}
                 for i = 1, kc do
                     local k = keys[i]

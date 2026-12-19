@@ -23,7 +23,7 @@ end
 local function current()
     local ctx=Coverage.context()
     if not ctx or not safe(ctx.file) or type(ctx.key)~="string" then return nil,"canvas context unavailable" end
-    return {base="canvas/world_"..ctx.file..".scope",key=ctx.key}
+    return {base="canvas/world_"..ctx.file..".scope",key=ctx.key,scope=ctx.scope}
 end
 local function path(route,i)
     if i==3 then return route.base end
@@ -58,6 +58,37 @@ end
 local function same(a,b)
     return a and b and a[1]==b[1] and a[2]==b[2] and a[3]==b[3]
 end
+-- A failed readback may outlive the editor that attempted the write. Keep
+-- the unverified bytes quarantined until this Lua instance can read again.
+local pending={}
+local function stableFiles(s,route)
+    local files,err=inspect(s,route)
+    if not files then return nil,err end
+    local job=pending[route.base]
+    if not job then return files end
+    if job.key~=route.key then return nil,"canvas recovery scope mismatch" end
+    local i=job.target
+    local actual=files[i]
+    local previous=job.previous
+    if actual~=previous and actual and (job.raw:sub(1,#actual)==actual
+        or (job.restoring and previous and previous:sub(1,#actual)==actual)) then
+        local p=path(route,i)
+        if previous then
+            local opened,w=pcall(s.writer,s,p)
+            if opened and w then
+                job.restoring=true
+                pcall(w.write,w,previous);pcall(w.close,w)
+            end
+        elseif s.delete then pcall(s.delete,s,p) end
+        files,err=inspect(s,route)
+        if not files then return nil,err end
+        if files[i]~=previous then return nil,"canvas recovery failed" end
+    end
+    -- Unrelated replacement bytes belong to another writer. Leave them in
+    -- place and let the caller's normal baseline comparison reject stale saves.
+    pending[route.base]=nil
+    return files
+end
 local function map(v)
     return type(v)=="table" and v~=Json.null and Json.getContainerType(v)~="array"
 end
@@ -67,51 +98,91 @@ end
 local function revision(v,max)
     return type(v)=="number" and v>=0 and v<=max and v==math.floor(v)
 end
+local receiptFields={boardId=true,destination=true,revision=true,localRevision=true,items=true,layers=true}
+local mappingFields={localId=true,revision=true,baseline=true,order=true}
 local function validReceipts(receipts,doc)
     if not map(receipts) then return false end
+    -- A destination ID belongs to one sender, including after a local delete.
+    -- Sharing it across receipts could redirect a later incremental edit.
+    local claimedLayers,claimedItems={},{}
     for source,r in pairs(receipts) do
         if not id(source) or not map(r) or r.boardId~=source or r.destination~=doc.boardId
             or not revision(r.revision,9007199254740990) or not revision(r.localRevision,doc.revision)
             or not map(r.items) or not map(r.layers) then return false end
-        local layers,items={},{}
+        for k in pairs(r) do if not receiptFields[k] then return false end end
         for k,v in pairs(r.layers) do
-            if not id(k) or not id(v) or layers[v] then return false end
-            layers[v]=true
+            if not id(k) or not id(v) or #k>64 or #v>64 or claimedLayers[v] then return false end
+            claimedLayers[v]=source
         end
         for k,v in pairs(r.items) do
-            if not id(k) or not map(v) or not id(v.localId) or items[v.localId]
-                or not revision(v.revision,9007199254740990) or type(v.baseline)~="string" then return false end
+            if not id(k) or not map(v) or not id(v.localId) or claimedItems[v.localId]
+                or not revision(v.revision,r.revision) or type(v.baseline)~="string" then return false end
+            for field in pairs(v) do if not mappingFields[field] then return false end end
+            if v.order~=nil and (not revision(v.order,Model.MAX_ITEMS) or v.order<1) then return false end
             local item=Json.decode(v.baseline,{maxDepth=8,maxLength=MAX})
-            if not Model.validateItem(item) or item.id~=v.localId or not layers[item.layerId]
+            if not Model.validateItem(item) or item.id~=v.localId or claimedLayers[item.layerId]~=source
                 or not revision(item.revision,doc.revision) then return false end
-            items[v.localId]=true
+            claimedItems[v.localId]=true
         end
     end
     return true
 end
+-- The strict codec reports most truncated tokens one past the last unit.
+-- A few errors point to the start of the incomplete token instead.
+local function cutOff(raw,err)
+    local pos,reason=err:match("^at pos (%d+): (.*)$")
+    pos=tonumber(pos)
+    if not pos then return false end
+    if pos==#raw+1 then return true end
+    if reason=="invalid literal" then
+        local tail=raw:sub(pos,pos+4)
+        return ("true"):sub(1,#tail)==tail or ("false"):sub(1,#tail)==tail or ("null"):sub(1,#tail)==tail
+    end
+    if reason=="invalid unicode escape sequence" then
+        return #raw-pos<4 and raw:sub(pos):match("^u%x*$")~=nil
+    end
+    if reason=="unpaired raw high surrogate in string" then return pos==#raw end
+    return reason=="incomplete fractional number" or reason=="incomplete exponent in number"
+        or (reason=="invalid number" and pos==#raw and raw:sub(pos)=="-")
+end
 local function unpackSlot(raw,route)
-    local rec=Json.decode(raw,{maxDepth=6,maxLength=LIMIT})
-    if type(rec)~="table" then return nil end
+    local rec,err=Json.decode(raw,{maxDepth=6,maxLength=LIMIT})
+    -- A truncated write can fall back to the other slot. A complete but
+    -- unreadable document may belong to a newer client. Never recycle it.
+    if not map(rec) then
+        -- Only the decoder knows whether a final brace closed the root, a
+        -- nested receipt, or was just text inside the escaped payload.
+        if rec==nil then
+            if cutOff(raw,err) then return nil end
+            -- Preserve recovery from empty files and non-JSON debris.
+            if raw=="" or (err:find("unexpected token",1,true) and not raw:match("^%s*[%[{]")
+                and not raw:match("[}%]]%s*$")) then return nil end
+        end
+        return nil,"unreadable canvas snapshot"
+    end
     if (rec.version~=nil and rec.version~=1) or (rec.scope~=nil and rec.scope~=route.key) then
         return nil,"foreign or unsupported canvas snapshot"
     end
-    if rec.version==nil or rec.scope==nil then return nil end
+    local empty=true
     for k in pairs(rec) do
+        empty=false
         if k~="version" and k~="scope" and k~="generation" and k~="payload" and k~="receipts" then
             return nil,"unsupported canvas snapshot fields"
         end
     end
+    if empty then return nil end
     local n=rec.generation
-    if type(n)~="number" or n<1 or n>9007199254740991 or n~=math.floor(n)
-        or type(rec.payload)~="string" or #rec.payload>MAX then return nil end
+    if rec.version==nil or rec.scope==nil or type(n)~="number" or n<1 or n>9007199254740991 or n~=math.floor(n)
+        or type(rec.payload)~="string" or #rec.payload>MAX then return nil,"invalid canvas envelope" end
     local doc=Model.decode(rec.payload)
     if doc and (rec.receipts==nil or validReceipts(rec.receipts,doc)) then
         return {doc=doc,generation=n,receipts=rec.receipts or {}}
     end
+    return nil,"unsupported canvas data or import receipts"
 end
 local function load(route)
     local s,err=backend(); if not s then return nil,err end
-    local files,why=inspect(s,route); if not files then return nil,why end
+    local files,why=stableFiles(s,route); if not files then return nil,why end
     local best={route=route,files=files,generation=0,receipts={}}
     for i=1,2 do
         if files[i] then
@@ -134,6 +205,9 @@ local function load(route)
     if best.doc then best.boardId=best.doc.boardId end
     return best
 end
+function Store.isViewing(session)
+    return session and session.route and Coverage.matchesContext(session.route.scope)
+end
 function Store.isCurrent(session)
     if type(session)~="table" or type(session.route)~="table" or session.route.legacy then return false end
     local route=current()
@@ -142,14 +216,9 @@ end
 -- Only roll back bytes from our own write. A concurrent replacement must
 -- survive even if the other slot failed verification.
 local function rollback(s,session,target,raw)
-    local p=path(session.route,target)
-    local actual=readFile(s,p)
-    if not actual or #actual>#raw or raw:sub(1,#actual)~=actual then return end
-    local previous=session.files[target]
-    if previous and #actual==#raw then
-        local opened,w=pcall(s.writer,s,p)
-        if opened and w then pcall(w.write,w,previous);pcall(w.close,w) end
-    elseif not previous and s.delete then pcall(s.delete,s,p) end
+    local route=session.route
+    pending[route.base]={key=route.key,target=target,raw=raw,previous=session.files[target]}
+    return stableFiles(s,route)
 end
 local function commit(session,doc,importReceipts)
     if session.boardId and (type(doc)~="table" or session.boardId~=doc.boardId) then return false,"canvas identity changed" end
@@ -163,7 +232,7 @@ local function commit(session,doc,importReceipts)
     local raw=Json.encode(rec)
     if not raw or #raw>LIMIT or not unpackSlot(raw,route) then return false,"invalid canvas snapshot" end
     local s,issue=backend(); if not s then return false,issue end
-    local before,why=inspect(s,route)
+    local before,why=stableFiles(s,route)
     if not same(before,session.files) then return false,why or "canvas changed on disk" end
     if not route.legacy and not Store.isCurrent(session) then return false,"canvas context changed" end
     local target=session.active==1 and 2 or 1
@@ -179,8 +248,7 @@ local function commit(session,doc,importReceipts)
     before[target]=raw
     if not same(before,after) or not wrote or res==false or not closed or closeRes==false then
         if importReceipts or after[target]==raw or not session.active then
-            rollback(s,session,target,raw)
-            after=inspect(s,route)
+            after=rollback(s,session,target,raw)
             if not after then return false,"canvas recovery failed" end
         end
         -- A truncated write to our inactive slot can be retried from the same
@@ -263,7 +331,7 @@ end
 function Store.delete(id)
     local route,why=named(id); if not route then return false,why end
     local s,err=backend(); if not s or not s.delete then return false,err or "canvas delete unavailable" end
-    local files,issue=inspect(s,route); if not files then return false,issue end
+    local files,issue=stableFiles(s,route); if not files then return false,issue end
     for i=3,1,-1 do
         if files[i] then
             local ok,res=pcall(s.delete,s,path(route,i))

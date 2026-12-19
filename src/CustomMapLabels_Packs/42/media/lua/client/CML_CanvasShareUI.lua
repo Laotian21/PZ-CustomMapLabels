@@ -43,7 +43,8 @@ function UI.key(ui,key,release)
 end
 local function button(w,parent,key,text,x,y,width,role,action)
     local b=ISButton:new(x,y,width,w.rh-4,Layout.truncateText(UIFont.Small,text,width-14),w,function()
-        if w.map.cmlCanvasShareUI==w and (parent==w.focus or (not w.focus and (parent==w or parent==w.body))) then action() end
+        if w.map.cmlCanvasShareUI==w and (parent==w.focus or (not w.focus and (parent==w or parent==w.body)))
+            and (not w.state.validateContext or w.state:validateContext()) then action() end
     end)
     b:initialise()
     b.tooltip=text
@@ -198,6 +199,7 @@ local function previewImport(w)
     local r=w.state:previewShare(d,w.mode,w.opts.region)
     w.report=r
     if r then
+        if r.independentCopy then line(w,tr("IndependentCopy"),true) end
         line(w,tr("Added").." "..r.added.."   "..tr("Updated").." "..r.updated.."   "..tr("Unchanged").." "..r.unchanged)
         line(w,tr("Conflicts").." "..r.conflicts.."   "..tr("Outside").." "..r.outside,r.conflicts+r.outside>0)
         w.status=tr("ReadOnly")
@@ -218,6 +220,22 @@ local function previewImport(w)
 end
 local function previewExport(w)
     local opts=w.opts
+    local sources=opts.sources
+    if sources then
+        local function source(key,label)
+            local enabled=w[key]==true
+            row(w,"source:"..key,(enabled and "[x] " or "[ ] ")..label,enabled,function()
+                w[key]=not enabled
+                w.pack=w.native or w.regionPack
+                if w.pack and w.full and opts.region and not opts.region.fullMap and opts.region.kind~="full" then
+                    w.full=false resetEdges(w)
+                end
+                refresh(w,true)
+            end)
+        end
+        if sources.nativeCount>0 then source("native",tr("Native").." ("..sources.nativeCount..")") end
+        if sources.packLabel then source("regionPack",tr("RegionPack").." / "..sources.packLabel) end
+    end
     local out,r=Export.makeDocument(w.doc,opts.region,{fullMap=w.full,layerIds=w.layers,includeCrossing=w.crossing})
     w.output=out
     if out then w.report=r else w.error=true w.status=tr("InvalidRegion") end
@@ -228,7 +246,18 @@ local function previewExport(w)
     else line(w,tr("Full")) end
     if out and not w.full then row(w,"ImportSelection",tr("ImportSelection"),false,function() switchMode(w,true) end) end
     w.previewPackJson=w.pack and w.packJson or nil
-    if type(w.packJson)=="string" and w.packJson~="" then
+    if sources then
+        local text,err=sources.build(w.native,w.regionPack)
+        w.previewPackJson=text
+        if text then
+            packLabel(w,text)
+            if sources.shareId then line(w,tr("SeparateId"),true) end
+            if out and #out.items==0 then line(w,tr("V1Only"),true) end
+        elseif w.pack then
+            w.report=nil w.error=true w.status=err or tr("Empty")
+            line(w,w.status,true)
+        end
+    elseif type(w.packJson)=="string" and w.packJson~="" then
         row(w,"Pack",tr(w.pack and "WithPack" or "Only"),w.pack,function()
             w.pack=not w.pack
             if w.pack and w.full and opts.region and opts.region.kind~="full" and not opts.region.fullMap then
@@ -238,7 +267,7 @@ local function previewExport(w)
         end)
         if w.previewPackJson then packLabel(w,w.previewPackJson) line(w,tr("WholePack"),true) end
     end
-    if out then
+    if out and w.report then
         w.status=tr("Selected").." "..#r.selected.."   "..tr("Crossing").." "..#r.crossed
         if #r.crossed>0 then edges(w,r.crossed) end
     end
@@ -274,7 +303,7 @@ refresh=function(w,resetScroll)
         if not resetScroll and w.body.getYScroll then offset=w.body:getYScroll() end
         w:removeChild(w.body)
         if stale(w) then
-            w.layers={} resetEdges(w) w.pack=false w.changed=true
+            w.layers={} resetEdges(w) w.pack=false w.native=false w.regionPack=false w.changed=true
             local region=w.opts.region
             w.full=not region or region.fullMap or region.kind=="full"
         end
@@ -303,13 +332,14 @@ local function apply(w)
     if w.importing then
         local ok=w.state:importShare(w.decoded,w.mode,w.opts.region)
         if ok then UI.close(w.map) else w.error=true w.status=tr("Failed") end
-    elseif #w.output.items==0 then w.error=true w.status=tr("Empty")
+    elseif #w.output.items==0 and not (w.opts.sources and w.previewPackJson) then w.error=true w.status=tr("Empty")
     else
         if w.previewPackJson and w.validatePack then
-            local ok,current=pcall(w.validatePack,w.previewPackJson,w.opts.region)
+            local ok,current=pcall(w.validatePack,w.previewPackJson,w.opts.region,w.native,w.regionPack)
             if not ok or current~=true then w.error=true w.status=tr("PackChanged") return end
         end
         local text=Share.encode(w.output,w.report.source,w.previewPackJson)
+        if text and #w.output.items==0 then text=w.previewPackJson end
         if text then clipboard(w,text) else w.error=true w.status=tr("EncodeError") end
     end
 end
@@ -326,6 +356,7 @@ function UI.open(ui,state,opts)
     w.map,w.state,w.opts,w.importing=ui,state,opts,opts.import==true
     w.onClose=opts.onClose
     w.validatePack=opts.validatePack
+    if opts.sources then w.native,w.regionPack=opts.sources.native,opts.sources.pack end
     w.pack=not w.importing and opts.includePack==true and type(opts.packJson)=="string" and opts.packJson~=""
     w.full=not opts.region or opts.region.fullMap or opts.region.kind=="full"
     w.rh,w.fh,w.inner,w.buttons,w.layers=rh,fh,width-46,{},{}

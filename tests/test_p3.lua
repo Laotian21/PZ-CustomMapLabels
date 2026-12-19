@@ -360,6 +360,14 @@ ISWorldMap = {
         return false
     end,
     setVisible = function(self,v) self.visible=v end,
+    onJoypadDown = function(self,button,data,extra)
+        self.joyCalls=(self.joyCalls or 0)+1
+        if button==Joypad.BButton then
+            if self.stashMapUI and self.stashMapUI.visible then self:closeStashMap();return "stash" end
+            return self:close()
+        end
+        return data,extra
+    end,
     close = function(self) self:setVisible(false) end,
 }
 
@@ -1698,6 +1706,7 @@ runTest("10. P3.5a.1 release gates: B1 consecutive region updates, B2 no silent 
             schemaVersion = 1, packId = "consec_pack", name = "External Edit", version = "9.9.9",
             regions = { { id = "muldraugh", name = "M", scope = { type = "vanilla", modIds = Json.array() }, symbols = Json.array() } },
         }))
+        assertFalse(modal:onCopyJson(), "B1 stale base cannot be copied after external change")
         assertFalse(modal:onSaveLocal(), "B1 stale base rejected when disk changed externally")
         assertTrue(modal.statusIsError, "B1 error status shown on stale base pack")
         assertEq(modal.pendingOverwrite, nil, "B1 overwrite NOT armed on stale base pack")
@@ -3807,12 +3816,18 @@ runTest("20. Per-world coverage persistence, isolation and recovery",function()
         return {"41_48.lotheader","42_49.lotheader"}
     end
     local files,reads,fail={},0,nil
+    local readFault,afterWrite
     Storage.setBackend({
         listPacks=function() return {} end,readStates=function() return {} end,
-        readCoverage=function(path) reads=reads+1; return files[path] end,
+        readCoverage=function(path)
+            reads=reads+1
+            if readFault and readFault(path) then return nil,"injected read failure" end
+            return files[path]
+        end,
         writeCoverage=function(path,text)
             if fail==path then fail=nil; files[path]=text:sub(1,16); return false end
             files[path]=text
+            if afterWrite then afterWrite(path) end
             return true
         end
     })
@@ -3976,6 +3991,92 @@ runTest("20. Per-world coverage persistence, isolation and recovery",function()
     assertEq(err,"WriteFailed")
     assertEq(files[path],both,"partial write restored")
     assertEq(files[bak],both)
+    do
+        local function blocked()
+            local main,copy=files[path],files[bak]
+            local snap=Store.load(ctx)
+            assertTrue(snap.error~=nil)
+            assertEq(Store.save(snap,target,{}),nil)
+            assertEq(files[path],main)
+            assertEq(files[bak],copy)
+            return snap
+        end
+        files[path]=nil
+        local fallback=blocked()
+        assertTrue(fallback.entries.Top and fallback.entries.East,"verified orphan backup is read-only")
+        local future=Json.decode(both)
+        future.version=3
+        local foreign=Json.decode(both)
+        foreign.scope.world="Two"
+        for _,invalid in ipairs({Json.encode(future),Json.encode(foreign),"{"}) do
+            files[path],files[bak]=invalid,both
+            assertEq(blocked().entries.Top,nil,"never mask an invalid main with its backup")
+            files[path],files[bak]=nil,invalid
+            assertEq(blocked().entries.Top,nil,"never route a foreign backup")
+            files[path]=both
+            assertTrue(blocked().entries.Top~=nil,"valid main stays visible")
+        end
+        files[bak]=first
+        readFault=function(p) return p==bak end
+        assertEq(blocked().error,"AreaRead")
+        readFault=nil
+        local snap=Store.load(ctx)
+        files[bak]=ordered
+        result,err=Store.save(snap,target,{})
+        assertEq(err,"DiskChanged")
+        assertEq(files[bak],ordered)
+        assertEq(files[path],both)
+        snap=Store.load(ctx)
+        afterWrite=function(p)
+            if p==bak then readFault=function(k) return k==bak end end
+        end
+        result,err=Store.save(snap,target,{})
+        afterWrite,readFault=nil,nil
+        assertEq(err,"WriteFailed")
+        assertEq(files[path],both,"unverified backup blocks main write")
+        files[bak]=ordered
+        snap=Store.load(ctx)
+        afterWrite=function(p) if p==bak then world="Two" end end
+        result,err=Store.save(snap,target,{})
+        afterWrite=nil
+        assertEq(err,"Stale")
+        assertEq(files[path],both,"world switch during rotation blocks main write")
+        world="One"
+        snap=Store.load(ctx)
+        afterWrite=function(p) if p==path then world="Two" end end
+        result,err=Store.save(snap,target,{})
+        afterWrite=nil
+        assertEq(err,"Stale","never publish an old world's verified result")
+        assertEq(Store.load(ctx).error,"AreaNoSave")
+        world="One"
+        files[path]=both
+        for _,replacement in ipairs({false,first}) do
+            snap=Store.load(ctx)
+            afterWrite=function(p)
+                if p==path then readFault=function(k) return k==path end end
+            end
+            result,err=Store.save(snap,target,{})
+            afterWrite=nil
+            assertEq(err,"Recovery")
+            assertEq(Store.load(ctx).error,"AreaRead")
+            assertEq(Store.save(snap,target,{}),nil,"cannot retry unverified write")
+            if replacement then files[path]=replacement end
+            readFault=nil
+            assertEq(Store.load(ctx).raw,replacement or both,"restore ours, preserve unrelated bytes")
+            assertEq(files[bak],both)
+        end
+        files[path]=both
+        snap=Store.load(ctx)
+        afterWrite=function(p)
+            if p==path then readFault=function(k) return k==path end end
+        end
+        result,err=Store.save(snap,target,{})
+        afterWrite,readFault=nil,nil
+        assertEq(err,"Recovery")
+        files[path]=nil
+        assertTrue(blocked().entries.East~=nil,"lost main after read failure stays absent")
+        files[path]=both
+    end
     local bad=Json.decode(both)
     bad.maps[2].extra=true
     files[path]=Json.encode(bad)
@@ -6476,6 +6577,7 @@ runTest("36. Canvas menu, native tools, event ownership and teardown order",func
         return editing
     end
     Runtime.isEditing=function() return editing end
+    Runtime.canUserClose=function(owner) assertEq(owner,ui);return not editing end
     Runtime.open=function(owner)
         assertEq(owner,ui)
         if fail then return false,"UI_CML_Canvas_Unavailable" end
@@ -6531,13 +6633,44 @@ runTest("36. Canvas menu, native tools, event ownership and teardown order",func
     ui._cmlPacksBtn.onclick(ui)
     local menu=assert(ui._cmlMenu)
     local ctl=assert(menu.controls.Canvas)
+    local field={focused=true}
+    function field:isFocused() return self.focused end
+    function field:unfocus() self.focused=false end
+    ui.stashMapUI={visible=true}
+    function ui:closeStashMap() self.stashMapUI.visible=false end
+    ui.optionsUI={visible=true,doubleBoxes={[4]=field}}
+    function ui.optionsUI:isVisible() return self.visible end
+    function ui.optionsUI:setVisible(v) self.visible=v end
     ctl.onclick(menu,ctl)
     assertEq(ctl.tooltip,getText("UI_CML_Canvas_Unavailable"))
     assertTrue(ui.symbolsUI.currentTool and ui._cmlMenu)
+    assertTrue(ui.stashMapUI.visible and ui.optionsUI.visible and field.focused)
     fail=false
+    local pending={modal={}}
+    ui.symbolsUI.currentTool=pending
+    assertFalse(CustomMapLabels.openCanvas(ui))
+    assertFalse(CustomMapLabels.openCanvasShare(ui,{}))
+    assertFalse(CustomMapLabels.copySelectionToCanvas(ui,{ok=true}))
+    assertEq(ui.symbolsUI.currentTool,pending)
+    assertFalse(editing)
+    assertTrue(ui.stashMapUI.visible and ui.optionsUI.visible and field.focused)
+    pending.modal=nil
     ctl.onclick(menu,ctl)
     assertTrue(CustomMapLabels.isCanvasEditing(ui))
+    assertFalse(ui.stashMapUI.visible or ui.optionsUI.visible or field.focused)
     assertFalse(ui._cmlMenu or ui.symbolsUI.currentTool)
+    local priorJoypad=Joypad
+    Joypad={BButton=1}
+    ui.joyfocus={}
+    ui.stashMapUI.visible=true
+    assertEq(ui:onJoypadDown(1,{}),"stash")
+    assertFalse(ui.stashMapUI.visible)
+    assertFalse(ui:onJoypadDown(1,{}))
+    assertTrue(editing and #order==0)
+    local data,extra=ui:onJoypadDown(2,"other",17)
+    assertEq(data,"other");assertEq(extra,17);assertEq(ui.joyCalls,3)
+    ui.joyfocus=nil
+    Joypad=priorJoypad
     ui.symbolsUI:setCurrentTool("AddSymbol")
     assertFalse(ui.symbolsUI.currentTool)
     assertFalse(PackManagerUI.open(ui) or SelectionTool.start(ui))

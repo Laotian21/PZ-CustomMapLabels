@@ -2131,6 +2131,10 @@
     "en": "px",
     "cn": "像素"
   },
+  "UI_CML_CanvasShareUI_IndependentCopy": {
+    "en": "Copying again creates an independent copy. Future merges still update the first import and add new objects to its layers.",
+    "cn": "再次复制会创建独立副本。后续增量合并仍会更新首次导入的对象，并将新增对象加入原来的画板图层。"
+  },
   "UI_CML_CanvasShareUI_Export": {
     "en": "Share canvas",
     "cn": "分享画板"
@@ -2410,5 +2414,69 @@
   "UI_CML_Canvas_Unfinished": {
     "en": "Finish the path or press Esc to cancel.",
     "cn": "请先完成路径，或按 Esc 取消。"
+  },
+  "UI_CML_CanvasProps_Visibility": {
+    "en": "Visibility",
+    "cn": "可见性"
+  },
+  "UI_CML_CanvasProps_shown": {
+    "en": "Visible",
+    "cn": "显示"
+  },
+  "UI_CML_CanvasProps_hidden": {
+    "en": "Hidden",
+    "cn": "隐藏"
+  },
+  "UI_CML_Canvas_LocateLocked": {
+    "en": "Layer locked. Unlock it in Layers.",
+    "cn": "所在图层已锁定，可在图层中解锁。"
+  },
+  "UI_CML_Canvas_LocateHidden": {
+    "en": "Hidden. Open Properties to show it.",
+    "cn": "对象已隐藏，可在属性中恢复显示。"
+  },
+  "UI_CML_Canvas_LocateZoom": {
+    "en": "Outside zoom range. Adjust it in Properties.",
+    "cn": "当前缩放超出显示范围，可在属性中调整。"
+  },
+  "UI_CML_BoardBar_closePath": {
+    "cn": "闭合为多边形",
+    "en": "Close as polygon"
+  },
+  "UI_CML_Canvas_Conflict": {
+    "cn": "磁盘画板已更改，可先通过分享导出本地草稿。",
+    "en": "Board changed on disk. Use Share to export your draft first."
+  },
+  "UI_CML_Canvas_ConfirmReload": {
+    "cn": "将丢弃本地草稿和撤销记录，按 Esc 取消。",
+    "en": "Discard draft and undo history? Esc cancels."
+  },
+  "UI_CML_Canvas_ReloadFailed": {
+    "cn": "无法安全重载，已保留本地草稿。",
+    "en": "Can't reload safely. Draft kept."
+  },
+  "UI_CML_BoardBar_reload": {
+    "cn": "重载磁盘画板",
+    "en": "Reload from disk"
+  },
+  "UI_CML_BoardBar_discard": {
+    "cn": "确认丢弃并重载",
+    "en": "Discard and reload"
+  },
+  "UI_CML_CanvasShareUI_Native": {
+    "cn": "原生自绘标记",
+    "en": "Player-drawn marks"
+  },
+  "UI_CML_CanvasShareUI_RegionPack": {
+    "cn": "标签包地区",
+    "en": "Pack region"
+  },
+  "UI_CML_CanvasShareUI_V1Only": {
+    "cn": "未选择画板对象，将仅复制标准 v1 标签包。",
+    "en": "No canvas objects selected. Only the standard v1 pack will be copied."
+  },
+  "UI_CML_CanvasShareUI_SeparateId": {
+    "cn": "分享仅包含所选内容，已分配独立包 ID。原包和本地更新设置不变。",
+    "en": "Only selected content is shared under a separate pack ID. The original pack and local update settings are unchanged."
   }
 }

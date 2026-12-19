@@ -3,6 +3,7 @@ local R=require("CML_CanvasRenderer")
 local M=require("CML_CanvasModel")
 local Geo=require("CML_CanvasGeometry")
 local Shapes=require("CML_CanvasShapes")
+local Layout=require("CML_TextLayout")
 local G={}
 local function pt(x,y) return {x=x,y=y} end
 local function finite(x) return type(x)=="number" and math.abs(x)<math.huge end
@@ -57,7 +58,11 @@ function G.validate(s)
         or (not d.empty and not c:editable(d.layer)) or d.gesture~=c.gesture or d.selected~=c.selectedId then
         return abort(s,"stale gesture")
     end
-    if not sameCamera(f,d.frame) then return abort(s,"projection changed") end
+    if not sameCamera(f,d.frame) then
+        -- Between clicks the pen stores world vertices. A live drag still depends on the old projection.
+        if s.drag or not d.points or #d.points==0 then return abort(s,"projection changed") end
+        d.frame=f
+    end
     return true
 end
 local function result(s,ok,err)
@@ -93,12 +98,21 @@ local function handles(s)
     local v=c:selected();local out={}
     if not v or not c:editable(v.layerId) then return out end
     local style=v.style or {};local z=u.mapAPI.getZoomF and u.mapAPI:getZoomF() or 0
-    if style.visible==false or z<(style.minZoom or 0) or z>(style.maxZoom or 24) then return out end
+    if not Geo.isMapVisible(v,z) then return out end
     local function add(p,anchor,index,insert)
         local x,y=R.project(u,p.x,p.y)
         if x and inside(s,x,y) then out[#out+1]={x=x,y=y,p=p,anchor=anchor,index=index,insert=insert} end
     end
-    if v.points and v.kind~="freehand" then
+    if v.kind=="text" or v.kind=="note" then
+        -- Use the painted bounds, including soft wrapping, note padding and halo.
+        local cache=u._cmlCanvasCache
+        local r=cache and cache.doc==c.doc and cache.revision==c.doc.revision and cache.objects[v]
+        if r and r.projected and inside(s,r.x2+3,r.y2+3) then
+            local t=r.text
+            out[1]={x=r.x2+3,y=r.y2+3,anchor=pt(v.x,v.y),w=t.width,h=t.height,
+                fontSize=style.fontSize or Layout.getFontHeight(t.style.font)}
+        end
+    elseif v.points and v.kind~="freehand" then
         for i,p in ipairs(v.points) do add(p,nil,i) end
         if v.kind=="polyline" or v.kind=="polygon" then
             for i,p in ipairs(v.points) do
@@ -120,6 +134,8 @@ local function handles(s)
 end
 local function selectDown(s,d,x,y)
     local c=s.controller;local best=37
+    -- Refresh projected text bounds even if input arrives before the next draw.
+    local v=R.hitTest(s.ui,c.doc,x,y,4)
     for _,h in ipairs(handles(s)) do
         local dist=Geo.distance2(x,y,h.x,h.y)
         if dist<best then d.handle=h;best=dist end
@@ -130,7 +146,6 @@ local function selectDown(s,d,x,y)
         if h.index then return c:beginVertex(h.index) end
         return c:beginTransform(d.a.x,d.a.y,h.anchor)
     end
-    local v=R.hitTest(s.ui,c.doc,x,y,4)
     c.selectedId=v and v.id or nil
     if not v then d.empty=true;return true end
     c.activeLayerId=v.layerId or "default"
@@ -144,6 +159,18 @@ local function updateSelection(s,d,p)
     R.invalidate(s.ui)
     if not h then return c:moveTo(p.x,p.y) end
     if h.index then return c:vertexTo(h.p.x+dx,h.p.y+dy) end
+    if h.fontSize then
+        -- Text stays screen-aligned even on an isometric map. Project the
+        -- pointer delta onto the initial diagonal, independent of reflow.
+        local delta=(s.cursor.x-d.x)*h.w+(s.cursor.y-d.y)*h.h
+        local size=math.max(4,math.min(256,h.fontSize*(1+delta/(h.w*h.w+h.h*h.h))))
+        local ok=c:transformTo(size/h.fontSize)
+        if ok then
+            -- Preserve exact limits and the native font height used by unsized text.
+            c.gesture.previewItem.style.fontSize=size
+        end
+        return ok
+    end
     local x,y=h.p.x-h.anchor.x,h.p.y-h.anchor.y
     if c.gesture.original.kind=="circle" then
         return c:transformTo(math.sqrt(((x+dx)^2+(y+dy)^2)/(x*x+y*y)))
@@ -261,7 +288,7 @@ function G.up(s,x,y,blocked)
             local ok,err=c:commit()
             result(s,ok,err)
             local v=c:selected()
-            if err=="unchanged" then textClick(s,d,v) end
+            if err=="unchanged" and not d.handle then textClick(s,d,v) end
             if d.handle and d.handle.index and v and (v.kind=="polygon" or v.kind=="polyline") then
                 s.vertex={item=v,index=d.handle.index}
             end
@@ -279,10 +306,20 @@ function G.up(s,x,y,blocked)
     end
     return true
 end
-function G.finish(s)
+function G.finish(s,closePath)
     if s.drag or not s.pen or not G.validate(s) then return false end
     local d=s.pen
-    local ok,err=s.controller:create({kind=d.tool,points=d.points,layerId=d.layer,style=d.style})
+    local kind=closePath==true and "polygon" or d.tool
+    local ps=d.points
+    if kind=="polygon" and #ps>1 then
+        local a,b=ps[1],ps[#ps]
+        if math.abs(a.x-b.x)<1e-7 and math.abs(a.y-b.y)<1e-7 then
+            -- The model closes rings implicitly. Keep the original draft on failure.
+            ps={}
+            for i=1,#d.points-1 do ps[i]=d.points[i] end
+        end
+    end
+    local ok,err=s.controller:create({kind=kind,points=ps,layerId=d.layer,style=d.style})
     if ok then s.pen=nil end
     return result(s,ok,err)
 end

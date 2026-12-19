@@ -10,7 +10,7 @@ local function validText(s)
     return type(s)=="string" and #s<=512 and s:find("%S") and not s:find("%c")
 end
 
-local function identity()
+local function liveScope()
     -- getCurrentSaveName returns the full save directory in B42.23. Retain
     -- mode and world only. A character change is not a new map.
     local path=getCurrentSaveName()
@@ -27,6 +27,19 @@ local function identity()
         if tonumber(port)<1 or tonumber(port)>65535 then return nil end
         scope.host,scope.port=host,port
     end
+    return scope
+end
+
+-- Browse frames must not read disk, encode JSON or hash the routing key.
+function Store.matchesContext(scope)
+    local ok,now=pcall(liveScope)
+    return ok and now~=nil and type(scope)=="table" and now.mode==scope.mode
+        and now.world==scope.world and now.host==scope.host and now.port==scope.port
+end
+
+local function identity()
+    local scope=liveScope()
+    if not scope then return nil end
     local key=Json.encode(scope)
     if not key then return nil end
     local a,b=1,7
@@ -126,37 +139,87 @@ local function encode(ctx,entries)
     return Json.encode({version=version,scope=ctx.scope,maps=maps})
 end
 
-function Store.load(ctx)
-    local snapshot={ctx=ctx,entries={}}
-    if not ctx then snapshot.error="AreaNoSave"; return snapshot end
-    local raw,err=Storage.coverageFile(ctx.file,false)
-    if err then snapshot.error="AreaRead"; return snapshot end
-    if raw then
-        local ok,entries=pcall(decode,raw,ctx)
-        if not ok or not entries then snapshot.error="AreaInvalid"; return snapshot end
-        snapshot.entries=entries
-        snapshot.raw=raw
-    end
-    return snapshot
-end
-
-local function unchanged(snapshot)
-    local live,err=Storage.coverageFile(snapshot.ctx.file,false)
-    return not err and live==snapshot.raw
+local function current(ctx)
+    local live=Store.context()
+    return live and live.key==ctx.key and live.file==ctx.file
 end
 
 local function writeVerified(ctx,backup,text)
+    if not current(ctx) then return false end
     local ok=Storage.coverageFile(ctx.file,backup,text)
     if not ok then return false end
     local raw,err=Storage.coverageFile(ctx.file,backup)
     return not err and raw==text
 end
 
+-- A failed readback can outlive the editor. Only undo a known attempted
+-- write in this VM, never a missing file or an unrelated replacement.
+local pending={}
+local function reconcile(ctx,raw,backup)
+    local job=pending[ctx.file]
+    if not job then return true end
+    if job.key~=ctx.key or not current(ctx) then return false end
+    if raw and raw~=job.before and (job.text:sub(1,#raw)==raw
+        or (job.restoring and job.before and job.before:sub(1,#raw)==raw)) then
+        if backup~=job.backup then return false end
+        local live,err=Storage.coverageFile(ctx.file,false)
+        if err or live~=raw then return false end
+        job.restoring=true
+        if not writeVerified(ctx,false,job.before or encode(ctx,{})) then return false end
+    end
+    pending[ctx.file]=nil
+    return true
+end
+
+local function checked(raw,ctx)
+    local ok,entries=pcall(decode,raw,ctx)
+    if ok then return entries end
+end
+
+function Store.load(ctx)
+    local snapshot={ctx=ctx,entries={}}
+    if not ctx then snapshot.error="AreaNoSave"; return snapshot end
+    local raw,err=Storage.coverageFile(ctx.file,false)
+    if err then snapshot.error="AreaRead"; return snapshot end
+    local backup,backupErr=Storage.coverageFile(ctx.file,true)
+    if pending[ctx.file] then
+        if backupErr or not reconcile(ctx,raw,backup) then snapshot.error="AreaRead"; return snapshot end
+        raw,err=Storage.coverageFile(ctx.file,false)
+        if err then snapshot.error="AreaRead"; return snapshot end
+    end
+    if not current(ctx) then snapshot.error="AreaNoSave"; return snapshot end
+    if raw~=nil then
+        local entries=checked(raw,ctx)
+        if not entries then snapshot.error="AreaInvalid"; return snapshot end
+        snapshot.entries,snapshot.raw=entries,raw
+    end
+    snapshot.backupRaw=backup
+    if backupErr then
+        snapshot.error="AreaRead"
+    elseif backup~=nil then
+        local entries=checked(backup,ctx)
+        if not entries then
+            snapshot.error="AreaInvalid"
+        elseif raw==nil then
+            -- Deletion may be intentional. Keep the verified fallback read-only.
+            snapshot.entries,snapshot.error=entries,"AreaRead"
+        end
+    end
+    return snapshot
+end
+
+local function unchanged(snapshot,backup)
+    local copy,issue=Storage.coverageFile(snapshot.ctx.file,true)
+    local live,err=Storage.coverageFile(snapshot.ctx.file,false)
+    return not issue and not err and copy==backup and live==snapshot.raw
+end
+
 -- No change to the active predicate until the new document verifies.
 function Store.save(snapshot,target,ops,priority)
     if priority~=nil and priority~="keep" and priority~="last" then return nil,"Stale" end
     local ctx=Store.context()
-    if snapshot.error or not ctx or ctx.key~=snapshot.ctx.key then return nil,"Stale" end
+    if snapshot.error or not ctx or ctx.key~=snapshot.ctx.key or ctx.file~=snapshot.ctx.file
+        or pending[ctx.file] then return nil,"Stale" end
     local existing=snapshot.entries[target.dir]
     if existing and existing.id~=target.id then return nil,"Stale" end
     local entries={}
@@ -171,26 +234,27 @@ function Store.save(snapshot,target,ops,priority)
     if not text or #text>Json.DEFAULT_MAX_LENGTH then return nil,"Limit" end
     local ok,verified=pcall(decode,text,ctx)
     if not ok or not verified then return nil,"Limit" end
-    if not unchanged(snapshot) then return nil,"DiskChanged" end
+    if not unchanged(snapshot,snapshot.backupRaw) then return nil,"DiskChanged" end
+    if not current(ctx) then return nil,"Stale" end
     if snapshot.raw==text then return snapshot end
     if snapshot.raw then
-        if not writeVerified(ctx,true,snapshot.raw) then return nil,"WriteFailed" end
-        if not unchanged(snapshot) then return nil,"DiskChanged" end
+        if snapshot.backupRaw~=snapshot.raw and not writeVerified(ctx,true,snapshot.raw) then
+            return nil,"WriteFailed"
+        end
+        if not unchanged(snapshot,snapshot.raw) then return nil,"DiskChanged" end
+        if not current(ctx) then return nil,"Stale" end
+        snapshot.backupRaw=snapshot.raw
     end
     if not writeVerified(ctx,false,text) then
-        -- Recover only our own write (including a truncated prefix).
-        -- Never replace an unrelated edit or overwrite an unreadable file.
+        pending[ctx.file]={key=ctx.key,before=snapshot.raw,backup=snapshot.backupRaw,text=text}
+        local backup,issue=Storage.coverageFile(ctx.file,true)
         local live,err=Storage.coverageFile(ctx.file,false)
-        if not err and live==snapshot.raw then return nil,"WriteFailed" end
-        if not err and live and text:sub(1,#live)==live then
-            local previous=snapshot.raw or encode(ctx,{})
-            if not writeVerified(ctx,false,previous) then return nil,"Recovery" end
-        else
-            return nil,"Recovery"
-        end
+        if issue or err or not reconcile(ctx,live,backup) then return nil,"Recovery" end
+        if live~=snapshot.raw and (not live or text:sub(1,#live)~=live) then return nil,"Recovery" end
         return nil,"WriteFailed"
     end
-    return {ctx=ctx,raw=text,entries=verified}
+    if not current(ctx) then return nil,"Stale" end
+    return {ctx=ctx,raw=text,entries=verified,backupRaw=snapshot.backupRaw}
 end
 
 return Store

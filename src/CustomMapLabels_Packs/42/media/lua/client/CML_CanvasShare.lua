@@ -107,12 +107,86 @@ local function checkReceipt(receipt,dest,source)
     for id,v in pairs(receipt.items) do
         if type(id)~="string" or type(v)~="table" or type(v.localId)~="string" or seen[v.localId]
             or type(v.revision)~="number" or type(v.baseline)~="string" then return nil,"invalid import receipt" end
+        if v.order~=nil and (type(v.order)~="number" or not (v.order>=1 and v.order<=Model.MAX_ITEMS)
+            or v.order~=math.floor(v.order)) then return nil,"invalid import order" end
         seen[v.localId]=true
     end
+    local mapped={}
     for id,v in pairs(receipt.layers) do
-        if type(id)~="string" or type(v)~="string" then return nil,"invalid layer mapping" end
+        if type(id)~="string" or type(v)~="string" or mapped[v] then return nil,"invalid layer mapping" end
+        mapped[v]=true
     end
     return true
+end
+-- Revisions alone cannot tell whether a neighbour was reordered locally.
+-- Only permute slots in a fully represented layer with a known local order.
+local function orderPlan(dest,incoming,source,receipt,positions,layers,region,inScope,localScope)
+    local groups,rank,counts,edited={},{},{},{}
+    for _,item in ipairs(dest.items) do
+        local layer=item.layerId or "default"
+        counts[layer]=(counts[layer] or 0)+1
+        rank[item.id]=counts[layer]
+    end
+    for i,item in ipairs(incoming.items) do
+        local layer=item.layerId or "default"
+        local mapped=receipt.layers[layer]
+        local meta=source.items[i]
+        local old=receipt.items[meta.sourceId]
+        local pos=old and positions[old.localId]
+        local current=pos and dest.items[pos]
+        if current then edited[current.id]=Json.encode(current)~=old.baseline end
+        if mapped then
+            local g=groups[layer] or {ids={},last=0,fixed=0,known=0}
+            groups[layer]=g
+            g.ids[#g.ids+1]=meta.sourceId
+            if region and (not inScope[item.id] or (current and not localScope[current.id])) then g.unsafe=true end
+            if not old then
+                g.added=true
+            elseif not current or current.layerId~=mapped then
+                g.unsafe=true
+            else
+                g.known=g.known+1
+                if g.added or pos<g.last then g.changed=true end
+                g.last=pos
+                if old.order~=rank[current.id] or meta.revision<old.revision or edited[current.id] then g.unsafe=true end
+                -- Unchanged neighbours must retain their relative order.
+                if meta.revision==old.revision then
+                    if pos<g.fixed then g.unsafe=true end
+                    g.fixed=pos
+                end
+            end
+        end
+    end
+    local reorder=false
+    for layer,g in pairs(groups) do
+        local mapped=receipt.layers[layer]
+        local l=layers[mapped]
+        g.partial=g.known~=(counts[mapped] or 0)
+        if g.changed then
+            g.conflict=g.unsafe or g.partial or not l or l.locked or l.visible==false
+            if not g.conflict then reorder=true end
+        end
+    end
+    return groups,counts,edited,reorder
+end
+local function applyOrder(out,nextReceipt,groups)
+    local slots,items={},{}
+    for i,item in ipairs(out.items) do
+        local layer=item.layerId or "default"
+        local list=slots[layer] or {}
+        slots[layer]=list;list[#list+1]=i
+        items[item.id]=item
+    end
+    for layer,g in pairs(groups) do
+        if g.changed and not g.conflict then
+            local list=slots[nextReceipt.layers[layer]]
+            for i,id in ipairs(g.ids) do
+                local mapping=nextReceipt.items[id]
+                out.items[list[i]]=items[mapping.localId]
+                mapping.order=i
+            end
+        end
+    end
 end
 -- Never infer a deletion from absence. A partial share may omit other layers,
 -- crossing objects or hidden content. Compare exact local snapshots as edits
@@ -150,6 +224,10 @@ local function apply(dest,decoded,receipt,region,receipts)
     if receipt then reserve(receipt) end
     for _,r in pairs(receipts or {}) do reserve(r) end
     local nextReceipt=receipt and Model.clone(receipt) or {destination=dest.boardId,items={},layers={}}
+    local groups,counts,edited,reorder={},{},{}
+    if receipt then
+        groups,counts,edited,reorder=orderPlan(dest,incoming,source,receipt,positions,layers,region,inScope,localScope)
+    end
     if source then nextReceipt.boardId=source.boardId;nextReceipt.revision=source.revision end
     local report={added=0,updated=0,unchanged=0,conflicts=0,outside=0,details={},hasPack=decoded.packJson~=nil}
     local function record(action,id,reason)
@@ -165,14 +243,16 @@ local function apply(dest,decoded,receipt,region,receipts)
         if region and (not inScope[item.id] or (current and not localScope[current.id])) then
             return record("outside",id,"outside or crossing")
         end
+        local layerId=item.layerId or "default"
+        local group=groups[layerId]
+        if group and group.conflict then return record("conflicts",id,"unsafe layer order") end
         if old then
             if not current then return record("conflicts",id,"locally removed") end
             local currentLayer=layers[current.layerId or "default"]
-            if Json.encode(current)~=old.baseline then return record("conflicts",id,"local edits") end
+            if edited[current.id] then return record("conflicts",id,"local edits") end
             if meta.revision<=old.revision then return record("unchanged",id,"no newer revision") end
             if currentLayer.locked or currentLayer.visible==false then return record("conflicts",id,"protected layer") end
         end
-        local layerId=item.layerId or "default"
         local mapped=nextReceipt.layers[layerId]
         if mapped then
             if not layers[mapped] or layers[mapped].locked or (layers[mapped].visible==false and not created[mapped]) then
@@ -188,12 +268,24 @@ local function apply(dest,decoded,receipt,region,receipts)
         local copy=Model.clone(item)
         copy.id=old and old.localId or allocate(used,"import_",item.id,96)
         copy.layerId=mapped
+        -- A partial export can hide the only evidence of a move. Preserve
+        -- the old revision so a later full share can still apply that move.
+        if old and group and group.partial then
+            copy.revision=current.revision
+            if Json.encode(copy)==old.baseline then return record("conflicts",id,"incomplete layer order") end
+        end
         out.revision=out.revision+1;copy.revision=out.revision
         out.items[pos or (#out.items+1)]=copy
-        if meta then nextReceipt.items[id]={localId=copy.id,revision=meta.revision,baseline=Json.encode(copy)} end
+        if meta then
+            local order=old and old.order
+            if not old then counts[mapped]=(counts[mapped] or 0)+1;order=counts[mapped]
+            elseif current.layerId~=mapped then order=nil end
+            nextReceipt.items[id]={localId=copy.id,revision=meta.revision,baseline=Json.encode(copy),order=order}
+        end
         record(old and "updated" or "added",id)
     end
     for i,v in ipairs(incoming.items) do importItem(i,v) end
+    if reorder then applyOrder(out,nextReceipt,groups) end
     -- Item insertion order is independent of z-order. Preserve existing
     -- local layers and append only populated new layers in source order.
     for _,l in ipairs(incoming.layers or {{id="default"}}) do
@@ -215,7 +307,16 @@ end
 -- Session imports also reserve IDs owned by other sources, including
 -- mappings whose local items or layers were deleted.
 function Share.planImport(dest,decoded,receipts,mode,region)
-    if mode=="copy" then return apply(dest,decoded,nil,region,receipts) end
+    if mode=="copy" then
+        local doc,receipt,report=apply(dest,decoded,nil,region,receipts)
+        -- A subsequent copy is detached, even for previously unseen items.
+        -- Only a merge can extend an existing source's mappings.
+        if doc and receipt and receipts and receipts[receipt.boardId] then
+            report.independentCopy=true
+            return doc,nil,report
+        end
+        return doc,receipt,report
+    end
     if mode~="merge" then return nil,"invalid import mode" end
     local source=decoded.source
     if type(source)~="table" or type(source.boardId)~="string" then return nil,"missing source" end

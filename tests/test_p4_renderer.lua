@@ -91,6 +91,58 @@ box.style={fill="#AACCEE"};R.invalidate(ui)
 assert(R.hitTest(ui,overlap,50,45)==box and R.hitTest(ui,overlap,60,70)==box,"fill above text and line")
 box.layerId="locked";disk.layerId="locked";R.invalidate(ui)
 assert(R.hitTest(ui,overlap,60,70)==line and not R.hitTest(ui,overlap,70,90),"locked fill and fallback ignored")
+local invisible={kind="freehand",points=line.points,style={color={r=1,g=0,b=0,a=0},width=12}}
+local stacked={items={line,invisible}}
+lines={}
+assert(R.draw(ui,stacked)==1 and #lines==1 and R.hitTest(ui,stacked,60,70)==line)
+assert(not R.hitTest(ui,stacked,60,75,0),"transparent path cannot intercept clicks")
+function api:uiToWorldX(x,y) return x-offset end
+function api:uiToWorldY(x,y) return y end
+local edge={kind="line",points={{x=30,y=-3},{x=140,y=-3}},style={width=8}}
+local wing={kind="arrow",points={{x=10,y=-5},{x=110,y=-5}},style={width=4}}
+local distant={kind="circle",cx=600,cy=80,r=10,style={fill="#AACCEE"}}
+local leftNote={kind="note",x=-90,y=15,text="abcdefgh",style=note.style}
+local edges={items={edge,wing,distant,leftNote}}
+local edgeLines=0
+function ui:drawLine() assert(depth==1);edgeLines=edgeLines+1 end
+zoom=8
+assert(R.draw(ui,edges)==3 and edgeLines==2 and depth==0)
+assert(not ui._cmlCanvasCache.objects[distant].world and R.hitTest(ui,edges,96,2,0)==wing)
+assert(R.hitTest(ui,edges,10,20)==leftNote)
+offset=-500
+assert(R.draw(ui,edges)==1 and R.hitTest(ui,edges,100,80)==distant)
+offset=0
+assert(R.draw(ui,edges)==3)
+local plain={items={line}}
+zoom=-1;assert(R.draw(ui,plain)==0)
+zoom=25;assert(R.draw(ui,plain)==0)
+zoom=8
+function api:uiToWorldX(x,y) return x+9000 end
+R.invalidate(ui)
+assert(R.draw(ui,plain)==1 and not ui._cmlCanvasCache.view)
+function api:uiToWorldX(x,y) error("map inverse unavailable") end
+R.invalidate(ui)
+assert(R.draw(ui,plain)==1 and not ui._cmlCanvasCache.view)
 ui.drawLine=function() error("draw failure") end
 assert(not pcall(R.draw,ui,doc) and depth==0,"stencil restored on failure")
+do
+    local size,checks,drawScale=12,0,0
+    function getTextManager()
+        return {getFontHeight=function() checks=checks+1;return size end,
+            MeasureStringX=function(_,_,s) return size*#s end}
+    end
+    function ui:drawTextZoomed(_,x,y,scale) drawScale=scale end
+    local a={kind="text",text="AB",x=10,y=10}
+    local b={kind="text",text="CD",x=10,y=100,style={fontSize=24}}
+    local page={items={a,b}}
+    assert(R.draw(ui,page)==2 and drawScale==2)
+    checks=0
+    assert(not R.hitTest(ui,page,49,12,0) and checks==1,"one font probe, no layout rebuild")
+    size=24
+    assert(R.hitTest(ui,page,49,12,0)==a,"hit bounds changed without pan")
+    assert(R.draw(ui,page)==2 and drawScale==1,"explicit size remains stable")
+    assert(R.hitTest(ui,page,49,102,0)==b)
+    size=12
+    assert(not R.hitTest(ui,page,49,12,0) and R.hitTest(ui,page,49,102,0)==b)
+end
 print("P4 RENDERER PASS")

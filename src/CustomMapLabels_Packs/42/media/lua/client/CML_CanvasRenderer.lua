@@ -76,10 +76,44 @@ local function path(item)
     if item.kind=="freehand" then return Geometry.smoothedPoints(item),false end
     return item.points,item.kind=="polygon"
 end
-local function prepare(item)
+-- The map plane is affine in both B42 projections. Reject a mismatched
+-- inverse (including a camera transition) instead of trusting stale corners.
+local function viewport(ui)
+    local api,w,h=ui.mapAPI,ui.width,ui.height
+    if not api.uiToWorldX or not api.uiToWorldY or w<=0 or h<=0 then return nil end
+    local x1,y1,x2,y2=math.huge,math.huge,-math.huge,-math.huge
+    local dx,dy=0,0
+    local ox,oy
+    for i=0,3 do
+        local x,y=(i%2)*w,math.floor(i/2)*h
+        local a,b=api:uiToWorldX(x,y),api:uiToWorldY(x,y)
+        if not finite(a) or not finite(b) then return nil end
+        local u,v=Renderer.project(ui,a,b)
+        if not u or math.abs(u-x)>1 or math.abs(v-y)>1 then return nil end
+        x1,y1,x2,y2=math.min(x1,a),math.min(y1,b),math.max(x2,a),math.max(y2,b)
+        if i==0 then ox,oy=a,b
+        elseif i<3 then
+            local size=i==1 and w or h
+            dx,dy=dx+math.abs(a-ox)/size,dy+math.abs(b-oy)/size
+        end
+    end
+    if dx<=0 or dy<=0 then return nil end
+    return {x1=x1,y1=y1,x2=x2,y2=y2,dx=dx,dy=dy}
+end
+local function inView(r,view)
+    if not view or not r.wx1 then return true end
+    -- Pixel widths stay constant under zoom. Allow for rounding at each edge.
+    local pad=r.width*.5+3
+    if r.item.kind=="arrow" or (r.item.style and r.item.style.arrow) then
+        pad=pad+4+r.width*.75
+    end
+    local dx,dy=pad*view.dx,pad*view.dy
+    return r.wx2>=view.x1-dx and r.wy2>=view.y1-dy and r.wx1<=view.x2+dx and r.wy1<=view.y2+dy
+end
+local function prepare(item,r)
     local s=item.style or {}
     local ink=rgba(s.color or s.stroke,rgba(s,{r=1,g=1,b=1,a=bounded(s.alpha,1,0,1)}))
-    local r={item=item,width=Stroke.screenWidth(s.width),ink=ink}
+    r.ink=ink
     if item.kind=="text" or item.kind=="note" then
         local font=UIFont and (UIFont[s.font or "Small"] or UIFont.Small)
         local scale=bounded(s.scale,1,.01,32)
@@ -108,6 +142,19 @@ local function prepare(item)
     end
     return r
 end
+local function arrowWings(pts,index,step,wings,width)
+    local tip=pts[index]
+    local b=pts[index+step]
+    while b and tip.x==b.x and tip.y==b.y do index=index+step b=pts[index+step] end
+    if not b then return end
+    local dx,dy=b.x-tip.x,b.y-tip.y
+    local len=math.sqrt(dx*dx+dy*dy)
+    local scale=math.min(.45,(8+width*1.5)/len)
+    dx,dy=dx*scale,dy*scale
+    for side=-1,1,2 do
+        wings[#wings+1]={tip=tip,x=tip.x+dx-side*dy*.5,y=tip.y+dy+side*dx*.5}
+    end
+end
 local function projectItem(ui,r)
     local item=r.item
     if r.text then
@@ -129,6 +176,15 @@ local function projectItem(ui,r)
             x1,y1,x2,y2=math.min(x1,x),math.min(y1,y),math.max(x2,x),math.max(y2,y)
         end
     end
+    local direction=(item.style and item.style.arrow) or (item.kind=="arrow" and "end")
+    if direction then
+        r.wings={}
+        if direction=="start" or direction=="both" then arrowWings(pts,1,1,r.wings,r.width) end
+        if direction=="end" or direction=="both" then arrowWings(pts,#pts,-1,r.wings,r.width) end
+        for _,wing in ipairs(r.wings) do
+            x1,y1,x2,y2=math.min(x1,wing.x),math.min(y1,wing.y),math.max(x2,wing.x),math.max(y2,wing.y)
+        end
+    end
     local pad=r.width*.5
     r.points=pts
     r.x1,r.y1,r.x2,r.y2=x1-pad,y1-pad,x2+pad,y2+pad
@@ -142,9 +198,25 @@ local function frame(ui,doc,noCache)
     if not x or not u or not p then return nil end
     local z=ui.mapAPI.getZoomF and ui.mapAPI:getZoomF() or 0
     local cache=ui._cmlCanvasCache
+    -- Text extents and handle positions depend on the live UI font even
+    -- when the camera and the board have not moved. Check once per font.
+    if cache and cache.fonts then
+        for name,metric in pairs(cache.fonts) do
+            local font=UIFont and (UIFont[name] or UIFont.Small)
+            if metric.font~=font or metric.height~=Layout.getFontHeight(font) then
+                cache=nil
+                break
+            end
+        end
+    end
     local sameView=not noCache and cache and cache.x==x and cache.y==y and cache.u==u and cache.v==v
         and cache.p==p and cache.q==q and cache.zoom==z and cache.w==ui.width and cache.h==ui.height
-    local previous
+    local previous,view
+    if sameView then view=cache.view
+    elseif not noCache and #doc.items>0 and ui.mapAPI.uiToWorldX and ui.mapAPI.uiToWorldY then
+        local ok,box=pcall(viewport,ui)
+        if ok then view=box end
+    end
     if noCache or not cache or cache.doc~=doc or cache.items~=doc.items or cache.revision~=doc.revision then
         -- Eraser previews share immutable items. Keep only objects in the new frame.
         if sameView and doc.previewSource and doc.previewSource==(cache.doc.previewSource or cache.doc)
@@ -158,14 +230,33 @@ local function frame(ui,doc,noCache)
     for _,item in ipairs(doc.items) do
         local rank=layers[item.layerId or "default"] or #groups
         local layer=doc.layers and doc.layers[rank]
-        local s=item.style or {}
-        if item.visible~=false and s.visible~=false and (not layer or layer.visible~=false)
-            and z>=(s.minZoom or 0) and z<=(s.maxZoom or 24) then
+        if (not layer or layer.visible~=false) and Geometry.isMapVisible(item,z) then
             local reused=previous and previous[item]
-            local r=reused or cache.objects[item] or prepare(item)
+            local r=reused or cache.objects[item]
+            if not r then
+                r={item=item,width=Stroke.screenWidth(item.style and item.style.width)}
+                -- Text has screen-space extents and may reach in from outside.
+                if item.kind~="text" and item.kind~="note" then
+                    r.wx1,r.wy1,r.wx2,r.wy2=Geometry.bounds(item)
+                end
+            end
             cache.objects[item]=r
+            if item.kind=="text" or item.kind=="note" then
+                local name=(item.style and item.style.font) or "Small"
+                cache.fonts=cache.fonts or {}
+                if not cache.fonts[name] then
+                    local font=UIFont and (UIFont[name] or UIFont.Small)
+                    cache.fonts[name]={font=font,height=Layout.getFontHeight(font)}
+                end
+            end
             r.locked=item.locked or (layer and layer.locked)
-            if not reused then r.projected=projectItem(ui,r) end
+            if not reused then
+                r.projected=false
+                if inView(r,view) then
+                    if not r.ink then prepare(item,r) end
+                    r.projected=projectItem(ui,r)
+                end
+            end
             if r.projected and r.x2>=0 and r.y2>=0 and r.x1<=ui.width and r.y1<=ui.height then
                 local group=groups[rank]
                 group[#group+1]=r
@@ -175,7 +266,7 @@ local function frame(ui,doc,noCache)
     cache.visible={}
     for _,group in ipairs(groups) do for _,r in ipairs(group) do cache.visible[#cache.visible+1]=r end end
     cache.x,cache.y,cache.u,cache.v,cache.p,cache.q=x,y,u,v,p,q
-    cache.zoom,cache.w,cache.h=z,ui.width,ui.height
+    cache.zoom,cache.w,cache.h,cache.view=z,ui.width,ui.height,view
     return cache
 end
 -- Clip before splitting a dash. Invisible lengths still advance its phase.
@@ -193,6 +284,12 @@ local function segment(ui,r,a,b,phase,on,gap)
     if len<=0 or not finite(len) then return phase end
     local lo,hi=slab(0,1,a.x,dx,ui.width)
     lo,hi=slab(lo,hi,a.y,dy,ui.height)
+    if lo>=hi and ui.setStencilRect and ui.clearStencilRect then
+        -- A thick stroke can touch the map even if its centreline never does.
+        local pad=r.width*.5
+        lo,hi=slab(0,1,a.x+pad,dx,ui.width+2*pad)
+        lo,hi=slab(lo,hi,a.y+pad,dy,ui.height+2*pad)
+    end
     local ink=r.ink
     if lo<hi then
         dx,dy=dx/len,dy/len
@@ -212,19 +309,6 @@ local function segment(ui,r,a,b,phase,on,gap)
         else line(first,last) end
     end
     return on and (phase+len)%(on+gap) or 0
-end
-local function arrow(ui,r,index,step)
-    local tip=r.points[index]
-    local b=r.points[index+step]
-    while b and tip.x==b.x and tip.y==b.y do index=index+step b=r.points[index+step] end
-    if not b then return end
-    local dx,dy=b.x-tip.x,b.y-tip.y
-    local len=math.sqrt(dx*dx+dy*dy)
-    local scale=math.min(.45,(8+r.width*1.5)/len)
-    dx,dy=dx*scale,dy*scale
-    for side=-1,1,2 do
-        segment(ui,r,tip,{x=tip.x+dx-side*dy*.5,y=tip.y+dy+side*dx*.5},0)
-    end
 end
 local function paintPath(ui,r,allowFill)
     local pts,c=r.points,r.fill
@@ -253,9 +337,9 @@ local function paintPath(ui,r,allowFill)
     local phase=bounded(s.dashPhase,0,-100000,100000)
     for i=2,#pts do phase=segment(ui,r,pts[i-1],pts[i],phase,on,gap) end
     if r.closed then segment(ui,r,pts[#pts],pts[1],phase,on,gap) end
-    local direction=s.arrow or (r.item.kind=="arrow" and "end")
-    if direction=="start" or direction=="both" then arrow(ui,r,1,1) end
-    if direction=="end" or direction=="both" then arrow(ui,r,#pts,-1) end
+    if r.wings then
+        for _,wing in ipairs(r.wings) do segment(ui,r,wing.tip,wing,0) end
+    end
 end
 local function paint(ui,cache,opts,stencil)
     local selected
@@ -296,6 +380,11 @@ function Renderer.hitTest(ui,doc,x,y,margin)
             if r.text then return r.item end
             local pts=r.points
             local limit=(margin+r.width*.5)^2
+            if r.wings then
+                for _,wing in ipairs(r.wings) do
+                    if Geometry.distanceToSegment2(x,y,wing.tip.x,wing.tip.y,wing.x,wing.y)<=limit then return r.item end
+                end
+            end
             if #pts==1 and Geometry.distance2(x,y,pts[1].x,pts[1].y)<=limit then return r.item end
             for j=1,#pts do
                 local a,b=pts[j],pts[j+1] or (r.closed and pts[1])

@@ -107,12 +107,57 @@ modal:recomputeEffectiveExport()
 assert(modal:onShareCombined(),modal.statusMsg)
 assert(valid()) current=false assert(not valid()) current=true
 sym.text="unrelated" assert(valid())
+opts.onClose()
+-- Updating an existing pack keeps other regions on disk, but sharing must
+-- never attach them or points outside the frozen selection.
+local fixture=modal.existingPacks[1].pack
+local firstRegion=fixture.regions[1]
+firstRegion.symbols[1].text="inside pack"
+firstRegion.symbols[1].x=4
+firstRegion.symbols[2]={kind="text",id="outside",x=50,y=50,text="private"}
+fixture.regions[2]={id="other",name="Other",scope={type="global"},symbols={{kind="text",id="other",x=3,y=2,text="other region"}}}
+fixture.author="roads author"
+modal:writeBoxText(modal.authorBox,fixture.author)
+modal:writeBoxText(modal.packIdBox,"roads")
+modal.existingPacks[2]={packId="roads_share"}
+modal.targetMode="update"
+modal:recomputeEffectiveExport()
+sym.text="native"
+assert(modal:onShareCombined(),modal.statusMsg)
+local sources=opts.sources
+assert(sources.pack and not sources.native and sources.nativeCount==1)
+local nativeOnly=assert(sources.build(true,false))
+local regionOnly=assert(sources.build(false,true))
+local both=assert(sources.build(true,true))
+assert(not sources.build(false,false) and opts.packJson==regionOnly)
+for _,raw in ipairs({nativeOnly,regionOnly,both}) do
+    assert(#Json.decode(raw).regions==1 and not raw:find("private") and not raw:find("other region"))
+    assert(Json.decode(raw).packId=="roads_share_2")
+end
+assert(modal:readBoxText(modal.packIdBox)=="roads")
+assert(not nativeOnly:find("roads author") and regionOnly:find("roads author") and both:find("roads author"))
+assert(nativeOnly:find("native") and not nativeOnly:find("inside pack"))
+assert(regionOnly:find("inside pack") and not regionOnly:find("native"))
+assert(both:find("native") and both:find("inside pack"))
+assert(opts.validatePack(both,opts.region,true,true))
+current=false
+assert(opts.validatePack(nativeOnly,opts.region,true,false) and not opts.validatePack(both,opts.region,true,true))
+current=true sym.text="later"
+assert(opts.validatePack(regionOnly,opts.region,false,true) and not opts.validatePack(both,opts.region,true,true))
+assert(not opts.validatePack(nativeOnly,opts.region,false,true))
+sym.text="native"
 manager.sourceIsCurrent=original
 opts.onClose() now=now+250 assert(S.onKeyRelease(ui,1) and not S.isExportModalOpen(ui) and S.isActive(ui))
 fail=true s.toolbar.toolSlots.canvasOutline:click() assert(S.isActive(ui))
 fail=false s.toolbar.toolSlots.canvasOutline:click() assert(outline.ops[3].mode=="sub" and not S.isActive(ui))
 modal=assert(S.openFullMapExportModal(ui))
 assert(modal:onShareCanvas() and not opts.region and not opts.packJson)
+assert(not opts.sources.native and not opts.sources.pack and opts.sources.nativeCount==1)
+local wholeNative=assert(opts.sources.build(true,false))
+assert(opts.validatePack(wholeNative,nil,true,false))
+sym.text="changed after preview"
+assert(not opts.validatePack(wholeNative,nil,true,false))
+sym.text="native"
 opts.onClose() modal:close()
 api=nil
 assert(S.openFullMapExportModal(ui) and not opts.region and S.isExportModalOpen(ui))

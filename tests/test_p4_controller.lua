@@ -46,4 +46,20 @@ local cut=edit:erasePreview()
 assert(#cut.items==4 and cut.items[3].style.width==.1)
 assert(edit:addEraserPoint(5,10) and edit:erasePreview()==cut)
 assert(edit:cancel() and #doc.items==3)
+local hidden=assert(Model.new("unpainted"))
+for i,style in ipairs({{alpha=0},{a=0},{stroke={r=1,g=0,b=0,a=0}},{color={r=0,g=1,b=0,a=0},alpha=1}}) do
+    assert(Model.add(hidden,{id="h"..i,kind="freehand",style=style,points={{x=0,y=0},{x=22,y=0}}}))
+end
+local h=assert(Controller.new(hidden))
+assert(not h:selectAt(11,0,1))
+for _,whole in ipairs({false,true}) do
+    h.selectedId="h4"
+    assert(h:selected() and h:beginEraser(11,-10,{radius=3,whole=whole}))
+    assert(h:addEraserPoint(11,10) and h.gesture.candidates==0 and not h:finishEraser())
+    assert(h:beginEraser(11,0,{radius=4,whole=whole,selectedOnly=true}) and not h:finishEraser())
+    assert(#hidden.items==4 and #h.undo==0)
+end
+assert(h:create({kind="freehand",id="painted",style={alpha=0,color={r=0,g=1,b=0,a=.2}},points={{x=0,y=0},{x=22,y=0}}}))
+assert(h:selectAt(11,0,1).id=="painted" and h:beginEraser(11,0,{radius=3,whole=true}))
+assert(h:finishEraser() and #hidden.items==4 and h:undoOnce() and #hidden.items==5)
 print("P4 C-a2 controller transactions passed")

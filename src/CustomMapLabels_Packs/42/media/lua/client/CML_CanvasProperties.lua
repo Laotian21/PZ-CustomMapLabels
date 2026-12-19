@@ -4,6 +4,7 @@ local Geometry=require("CML_CanvasGeometry")
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 local Layout=require("CML_TextLayout")
+local CanvasText=require("CML_CanvasText")
 local Style=require("CML_Style")
 local Props={}
 local function tr(k) return getText("UI_CML_CanvasProps_"..k) end
@@ -11,13 +12,34 @@ local function hex(c,alpha)
     if not c then return "" end
     local rgb=type(c)=="string" and c or Style.hex(c)
     local a=type(c)=="table" and c.a or alpha
-    if a and a<1 then return rgb..string.format("%02X",math.floor(a*255+.5)) end
+    if a then return rgb..string.format("%02X",math.floor(a*255+.5)) end
     return rgb
 end
-local function parseColor(value)
+local function primary(s,isText)
+    local color=(isText and s.ink) or s.color or (not isText and s.stroke) or {r=s.r or 1,g=s.g or 1,b=s.b or 1}
+    local alpha=(type(color)=="table" and color.a) or (type(s.color)=="table" and s.color.a) or s.a or s.alpha
+    return color,alpha
+end
+-- Hex fields only display eight bits per channel. Keep the original values
+-- for unchanged channels, including an alpha omitted during an RGB edit.
+local function parseColor(value,old,alpha,inherited,restore)
     local rgb,a=value:match("^%s*(#?%x%x%x%x%x%x)(%x%x)%s*$")
     local c=Style.parseRGB(rgb or value)
-    if c and a then c.a=tonumber(a,16)/255 end
+    if not c then return nil end
+    if type(old)=="table" then
+        for _,k in ipairs({"r","g","b"}) do
+            if c[k]==math.floor(old[k]*255+.5)/255 then c[k]=old[k] end
+        end
+        alpha=old.a or alpha
+    end
+    c.a=alpha
+    -- Clearing a note background or outline stores transparent black.
+    -- A subsequent RGB edit enables it again. Explicit AA always wins.
+    if restore and not a and alpha==0 and type(old)=="table" and old.r==0 and old.g==0 and old.b==0 then
+        c.a=inherited
+    end
+    local shown=alpha or inherited
+    if a and (not shown or tonumber(a,16)~=math.floor(shown*255+.5)) then c.a=tonumber(a,16)/255 end
     return c
 end
 local function raw(box)
@@ -73,7 +95,7 @@ local function entry(w,key,title,value,rows)
     end
     box.onOtherKey=function(_,keyCode)
         if w.map._cmlCanvasProps~=w then return end
-        if keyCode==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and w.map.onKeyRelease then w.map._cmlCanvasEsc=keyCode end
+        -- Core consumes the release after dispatching a text-entry ESC.
         Props.key(w.map,keyCode,false)
     end
     w.body:addChild(box)
@@ -91,7 +113,9 @@ local function cycle(w,key,title,initial,values)
     button(w,w.body,key,initial,w.split,w.nextY,w.inner-w.split,"flat",function(_,b)
         i=i%#values+1
         w.choices[key]=values[i]
-        b:setTitle(tr(values[i]))
+        local full=tr(values[i])
+        b:setTitle(Layout.truncateText(UIFont.Small,full,w.inner-w.split-14))
+        if b.setTooltip then b:setTooltip(full) end
     end)
     w.nextY=w.nextY+w.rh+1
 end
@@ -103,6 +127,43 @@ local function readPoints(input)
         ps[#ps+1]={x=tonumber(x),y=tonumber(y)}
     end
     return ps
+end
+-- Match hard lines only, taking duplicate lines in their original order.
+-- Pair remaining edits in sequence so renaming a line retains its color.
+local function alignColors(before,after,style)
+    local old=CanvasText.parse(before)
+    local new=CanvasText.parse(after)
+    local queues,used,source={},{},{}
+    for i,line in ipairs(old) do
+        local q=queues[line] or {next=1}
+        queues[line]=q
+        q[#q+1]=i
+    end
+    for i,line in ipairs(new) do
+        local q=queues[line]
+        if q and q[q.next] then
+            source[i]=q[q.next]
+            used[source[i]]=true
+            q.next=q.next+1
+        end
+    end
+    local result,nextOld,last={},1,0
+    local ink=primary(style,true)
+    for i=1,#new do
+        if not source[i] then
+            while used[nextOld] do nextOld=nextOld+1 end
+            if nextOld<=#old then source[i]=nextOld;nextOld=nextOld+1 end
+        end
+        local c=source[i] and style.lineColors[source[i]]
+        if c then
+            if i>256 then return false end
+            -- The model requires a dense list. New gaps use the current ink.
+            for j=last+1,i-1 do result[j]=Model.clone(ink) end
+            result[i],last=c,i
+        end
+    end
+    style.lineColors=last>0 and result or nil
+    return true
 end
 local function readChanges(w)
     local item=Model.clone(w.original)
@@ -121,13 +182,20 @@ local function readChanges(w)
             elseif k=="lineColors" then
                 local list={}
                 for token in v:gmatch("%S+") do
-                    local c=parseColor(token)
+                    local c=parseColor(token,style.lineColors and style.lineColors[#list+1])
                     if not c then return nil end
                     list[#list+1]=c
                 end
                 style.lineColors=#list>0 and list or nil
             elseif k=="color" or k=="fill" or k=="halo" or k=="background" then
-                local c=parseColor(v)
+                local old,alpha,inherited=style[k],nil,nil
+                if k=="color" then old,alpha=primary(style,w.isText)
+                elseif k=="fill" and old then
+                    local _,inkAlpha=primary(w.original.style,false)
+                    inherited=style.fillAlpha or (inkAlpha or 1)*.25
+                elseif k=="halo" then inherited=.9
+                elseif k=="background" then inherited=.8 end
+                local c=parseColor(v,old,alpha,inherited,k=="halo" or k=="background")
                 if not c and (k=="color" or v:find("%S")) then return nil end
                 if k=="color" then
                     style.r,style.g,style.b,style.a,style.alpha,style.color=nil,nil,nil,nil,nil,nil
@@ -145,17 +213,25 @@ local function readChanges(w)
             end
         end
     end
+    if w.isText and style.lineColors and item.text~=w.original.text
+        and raw(w.boxes.lineColors)==w.boxes.lineColors.initial then
+        if not alignColors(w.original.text,item.text,style) then return nil end
+    end
     if anchor.anchorX or anchor.anchorY then
         local p=item.points[1]
         Geometry.translate(item,(anchor.anchorX or p.x)-p.x,(anchor.anchorY or p.y)-p.y)
     end
     for k,v in pairs(w.choices) do
-        if v~=w.initial[k] then changed=true style[k]=v end
+        if v~=w.initial[k] then
+            changed=true
+            if k=="visible" then style.visible=v=="shown" else style[k]=v end
+        end
     end
     if changed then item.style=style end
     return item,changed
 end
 local function submit(w,action)
+    if w.map._cmlCanvasProps~=w or (w.validate and not w.validate()) then return end
     local c=w.controller
     if not w.draft and (c.selectedId~=w.original.id or c.doc.revision~=w.revision) then
         w.status=tr("Unavailable")
@@ -181,8 +257,8 @@ local function buildForm(w)
     local s=item.style or {}
     local function field(key,title,v,rows) entry(w,key,tr(title),v,rows) end
     if w.isText then field("text","Text",item.text,3) end
-    local ink=(w.isText and s.ink) or s.color or (not w.isText and s.stroke) or {r=s.r or 1,g=s.g or 1,b=s.b or 1}
-    field("color","Color",hex(ink,s.a or s.alpha))
+    local ink,alpha=primary(s,w.isText)
+    field("color","Color",hex(ink,alpha))
     if w.isText then
         local list={}
         for i,c in ipairs(s.lineColors or {}) do list[i]=hex(c) end
@@ -205,9 +281,10 @@ local function buildForm(w)
         if item.kind=="arrow" then cycle(w,"arrow","Arrow",s.arrow or "end",{"end","both","start"}) end
         if item.kind=="freehand" then field("smoothing","Smoothing",s.smoothing or 0) end
         if item.kind=="rect" or item.kind=="polygon" or item.kind=="circle" or item.kind=="ellipse" then
-            field("fill","Fill",hex(s.fill,s.fillAlpha or .25))
+            field("fill","Fill",hex(s.fill,s.fillAlpha or (alpha or 1)*.25))
         end
     end
+    cycle(w,"visible","Visibility",s.visible==false and "hidden" or "shown",{"shown","hidden"})
     field("minZoom","MinZoom",s.minZoom or 0)
     field("maxZoom","MaxZoom",s.maxZoom or 24)
     if item.points then

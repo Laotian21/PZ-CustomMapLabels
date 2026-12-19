@@ -85,9 +85,10 @@ local latest=s.route.base..(s.active==1 and ".a" or ".b")
 local intact=files[latest]
 local invalid=assert(Json.decode(intact));invalid.receipts.sender.destination="foreign"
 files[latest]=assert(Json.encode(invalid))
-local recovered=open();assert(recovered.doc.items[1].text=="first" and recovered.receipts.sender.revision==first.source.revision)
+assert(not Store.openCurrent())
 files[latest]=intact
 s,c=open();c.selectedId=c.doc.items[1].id
+assert(s.doc.items[1].text=="second" and s.receipts.sender.revision==second.source.revision)
 assert(c:updateSelected({text="mine"}))
 assert(Model.update(src,"a",{text="third"}))
 local third=bundle()
@@ -96,7 +97,8 @@ assert(c:undoOnce() and Import.preview(c,third,"merge").updated==1)
 assert(c:redoOnce() and Import.preview(c,third,"merge").conflicts==1)
 assert(c:undoOnce() and Import.apply(c,third,"merge"))
 local firstId=c.doc.items[1].id
-assert(Import.apply(c,first,"copy") and s.receipts.sender.items.a.localId~=firstId)
+assert(Import.apply(c,first,"copy") and s.receipts.sender.items.a.localId==firstId)
+assert(c.doc.items[2].id~=firstId and c.doc.items[2].text=="first" and not Import.preview(c,second,"merge"))
 assert(c:undoOnce() and s.receipts.sender.items.a.localId==firstId)
 local legacy={doc=first.doc}
 assert(Import.apply(c,legacy,"copy") and s.receipts.sender.items.a.localId==firstId)
@@ -128,5 +130,85 @@ assert(Import.apply(c,inward,"merge"))
 assert(Model.update(src,"a",{text="changed"}));local last=bundle()
 assert(Import.preview(c,last,"merge",scope).updated==1)
 assert(Import.apply(c,last,"merge",scope) and open().doc.items[1].text=="changed")
+-- Receipt-only advances must survive both directions of merge history.
+src=assert(Model.new("sender"))
+assert(Model.add(src,{kind="text",id="a",x=1,y=1,text="a"}));local v1=bundle()
+assert(Model.add(src,{kind="text",id="b",x=2,y=1,text="b"}));local v2=bundle()
+assert(Model.add(src,{kind="text",id="c",x=3,y=1,text="c"}));local v3=bundle()
+assert(Model.remove(src,"b") and Model.remove(src,"c"));local v5=bundle()
+for _,direction in ipairs({"undo","redo"}) do
+    world=direction;s,c=open()
+    assert(Import.apply(c,v1,"copy") and Import.apply(c,v2,"merge"))
+    fault="close";assert(not Import.apply(c,v5,"merge"));fault=nil
+    assert(c:undoOnce() and s.receipts.sender.revision==1 and Import.preview(c,v2,"merge").added==1)
+    if direction=="redo" then
+        assert(#c.redo==1)
+    else
+        assert(c:redoOnce() and s.receipts.sender.revision==2)
+    end
+    assert(Import.apply(c,v5,"merge") and s.receipts.sender.revision==5)
+    if direction=="redo" then
+        assert(c:redoOnce() and #c.doc.items==2 and s.receipts.sender.items.b)
+    else
+        assert(c:undoOnce() and #c.doc.items==1 and not s.receipts.sender.items.b)
+    end
+    assert(s.receipts.sender.revision==5 and not Import.apply(c,v3,"merge"),direction.." lowered replay boundary")
+    if direction=="undo" then
+        assert(c:undoOnce() and not s.receipts.sender)
+        assert(c:redoOnce() and s.receipts.sender.revision==5)
+    end
+    assert(Store.saveCurrent(s))
+    s,c=open()
+    assert(not Import.preview(c,v3,"merge") and Import.preview(c,v5,"merge").unchanged==1)
+end
+-- Redo stamps every restored item with the same revision. Reusing by slot
+-- and revision alone would silently duplicate the displaced neighbour.
+world="stack";s,c=open();src=assert(Model.new("sender"))
+for _,id in ipairs({"a","b","c"}) do assert(Model.add(src,{kind="text",id=id,x=1,y=2,text=id})) end
+assert(Import.apply(c,bundle(),"copy") and c:undoOnce() and c:redoOnce())
+assert(c.doc.items[1].revision==c.doc.items[2].revision)
+local sender=Controller.new(src);sender.selectedId="a";assert(sender:reorder(true))
+local reordered=bundle()
+assert(Import.preview(c,reordered,"merge").updated==1)
+assert(Import.apply(c,reordered,"merge"))
+assert(c.doc.items[1].text=="b" and c.doc.items[2].text=="c" and c.doc.items[3].text=="a")
+assert(c:undoOnce() and c.doc.items[1].text=="a" and s.receipts.sender.items.a.order==1)
+assert(c:redoOnce() and c.doc.items[1].text=="b" and s.receipts.sender.items.a.order==3)
+assert(Store.saveCurrent(s));s,c=open()
+assert(s.receipts.sender.items.a.order==3 and Import.preview(c,reordered,"merge").unchanged==3)
+c.selectedId=c.doc.items[1].id;assert(c:reorder(true) and c:undoOnce() and c:redoOnce())
+assert(sender:reorder(false))
+local conflict=Import.preview(c,bundle(),"merge")
+assert(conflict.conflicts>0 and conflict.updated==0 and c.doc.items[3].text=="b")
+-- A scoped repeat copy must not replace the original mapping, including
+-- edits outside the scope. Only a merge enrolls newly seen source items.
+world="detached";s,c=open();src=assert(Model.new("sender"))
+assert(Model.add(src,{kind="text",id="a",x=1,y=1,text="one"}))
+assert(Model.add(src,{kind="text",id="b",x=51,y=1,text="two"}))
+assert(Import.apply(c,bundle(),"copy"))
+local original=s.receipts.sender
+c.selectedId=original.items.b.localId
+assert(c:updateSelected({text="mine"}))
+assert(Model.update(src,"a",{text="two-a"}))
+assert(Model.update(src,"b",{text="two-b"}))
+assert(Model.add(src,{kind="text",id="n",x=2,y=2,text="new"}))
+local repeatWire=bundle()
+local duplicate=assert(Import.preview(c,repeatWire,"copy",scope))
+assert(duplicate.independentCopy and duplicate.added==2 and duplicate.outside==1)
+assert(Import.apply(c,repeatWire,"copy",scope) and #c.doc.items==4)
+assert(c:undoOnce() and #c.doc.items==2 and c:redoOnce() and #c.doc.items==4)
+assert(Store.saveCurrent(s));s,c=open()
+assert(s.receipts.sender.revision==original.revision and not s.receipts.sender.items.n)
+assert(s.receipts.sender.items.a.localId==original.items.a.localId)
+assert(Model.update(src,"a",{text="three-a"}))
+assert(Model.update(src,"n",{text="three-n"}))
+local nextWire=bundle()
+local plan=assert(Import.preview(c,nextWire,"merge"))
+assert(plan.updated==1 and plan.conflicts==1 and plan.added==1 and not plan.independentCopy)
+assert(Import.apply(c,nextWire,"merge") and #c.doc.items==5)
+assert(c.doc.items[1].text=="three-a" and c.doc.items[2].text=="mine")
+assert(c.doc.items[3].text=="two-a" and c.doc.items[4].text=="new")
+assert(c.doc.items[5].text=="three-n" and c.doc.items[5].layerId==c.doc.items[1].layerId)
+assert(c.doc.items[5].layerId~=c.doc.items[4].layerId and s.receipts.sender.items.n.localId==c.doc.items[5].id)
 getModStorage,getCurrentSaveName,isClient,getTimestampMs=savedStorage,savedName,savedClient,savedClock
 print("P4 import transaction and history tests passed")

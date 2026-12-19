@@ -150,6 +150,34 @@ local function capsule(a,b,c,d,r)
     return lo,hi
 end
 local function earlier(a,b) return a[1]<b[1] end
+-- Export uses scalar cuts; the eraser uses intervals ordered by entry.
+-- B42's recursive first-pivot sort overflows on long ordered sequences.
+-- Return the final merge buffer, which may differ from the input table.
+function Stroke.sortedCuts(cuts,intervals)
+    local n=#cuts
+    if n<=32 then
+        if n>1 then
+            if intervals then table.sort(cuts,earlier) else table.sort(cuts) end
+        end
+        return cuts
+    end
+    local buf,width={},1
+    while width<n do
+        for first=1,n,2*width do
+            local mid,last=math.min(first+width,n+1),math.min(first+2*width-1,n)
+            local i,j=first,mid
+            for k=first,last do
+                local left=j>last
+                if not left and i<mid then
+                    if intervals then left=cuts[i][1]<=cuts[j][1] else left=cuts[i]<=cuts[j] end
+                end
+                if left then buf[k],i=cuts[i],i+1 else buf[k],j=cuts[j],j+1 end
+            end
+        end
+        cuts,buf,width=buf,cuts,width*2
+    end
+    return cuts
+end
 local function splitOne(src,screen,sweep,r,whole)
     if #src==1 then
         if distanceToSweep2(screen[1],sweep)<=r*r then return {} end
@@ -185,7 +213,7 @@ local function splitOne(src,screen,sweep,r,whole)
                 for j=1,i-1 do push(src[j],src[j+1],0); push(src[j],src[j+1],1) end
                 hit=true
             end
-            if #cuts>1 then table.sort(cuts,earlier) end
+            if #cuts>1 then cuts=Stroke.sortedCuts(cuts,true) end
             local cursor=0
             for _,cut in ipairs(cuts) do
                 if cursor<cut[1] then push(a,b,cursor); push(a,b,cut[1]) end

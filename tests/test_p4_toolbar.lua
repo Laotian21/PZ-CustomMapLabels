@@ -49,7 +49,7 @@ function state:action(k,arg)
     elseif k=="whole" then self.whole=not self.whole
     elseif k=="selectedOnly" then self.selectedOnly=not self.selectedOnly
     elseif k=="sides" then self.sides=self.sides+arg
-    elseif k=="regular" or k=="eraser" or k=="select" then self.tool=k end
+    elseif k=="regular" or k=="eraser" or k=="select" or k=="polyline" or k=="polygon" then self.tool=k end
 end
 local map=widget(120,50,360,480)
 local bar=Toolbar.open(map,state)
@@ -85,7 +85,17 @@ for i=1,bar.pages do
     for _,b in ipairs(bar.buttons) do seen[b.key]=true end
     press(bar,"page",1)
 end
-for _,k in ipairs({"select","text","note","line","arrow","polyline","polygon","rect","square","circle","ellipse","triangle","regular","freehand","eraser","undo","redo","properties","finish","back","region","close","save","share","import"}) do assert(seen[k],k) end
+for _,k in ipairs({"select","text","note","line","arrow","polyline","polygon","rect","square","circle","ellipse","triangle","regular","freehand","eraser","undo","redo","properties","back","region","close","save","share","import"}) do assert(seen[k],k) end
+assert(not seen.closePath and not seen.finish)
+state.conflict=true;bar:render();check(bar)
+local reload=assert(find(bar,"reload"));assert(find(bar,"share"))
+state.reload={};bar:render();check(bar)
+local discard=assert(find(bar,"discard"))
+assert(discard.x+discard.width<=reload.x and not find(bar,"reload"))
+state.conflict,state.reload=nil,nil;bar:render();assert(not find(bar,"discard"))
+reach("polyline");assert(bar.page==1);check(bar)
+reach("closePath");assert(state.last=="closePath");reach("back");reach("finish")
+reach("polygon");assert(bar.page==1 and not find(bar,"closePath"));check(bar);reach("finish")
 reach("regular");assert(bar.page==1);reach("sides",1);assert(state.sides==7);check(bar)
 reach("sides",-1);assert(state.sides==6)
 reach("eraser");reach("whole");reach("selectedOnly");reach("radius",1)
@@ -115,7 +125,7 @@ assert(bar.mapW==1440 and bar.fontH==16)
 press(bar,"layers");check(bar.popup);p=bar.popup
 p.entry:setText("Travel");press(p,"add");assert(c.activeLayerId~=oldId)
 map.onKeyRelease=function() end
-p.entry:onOtherKey(1);assert(map._cmlCanvasEsc==1 and not bar.popup)
+p.entry:onOtherKey(1);assert(not map._cmlCanvasEsc and not bar.consume and not bar.popup)
 Toolbar.close(map)
 for _ in pairs(map.children) do error("toolbar child leaked") end
 assert(not Toolbar.contains(map,0,0))

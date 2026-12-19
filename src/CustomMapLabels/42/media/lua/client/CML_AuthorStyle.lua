@@ -1,3 +1,4 @@
+local Visibility = require("CML_MapVisibility")
 local Layout=require("CML_TextLayout")
 -- Transient workbench editor. Changes return to the form only on Apply.
 -- The sample is a tracker-owned symbol, never the player's or a native one.
@@ -9,6 +10,10 @@ local Sample=require("CML_LiveSample")
 local Registry=require("CML_Registry")
 local Engine=require("CML_Engine")
 local Options=require("CML_Options")
+local Theme=require("CML_Theme")
+local ThemeControls=require("CML_ThemeControls")
+local Assets=require("CML_ThemeAssets")
+local Workbench=require("CML_WorkbenchUI")
 local Author={fields={"rotation","anchorX","anchorY","minZoom","maxZoom","r","g","b","a"}}
 local allowed={}
 for _,key in ipairs(Author.fields) do allowed[key]=true end
@@ -62,6 +67,12 @@ local function attach(w,source)
     return Layers.create(w.map.mapAPI:getStyleAPI(),source,previewId,w.previewLayers)
 end
 
+local function hasInk(t)
+    return t and (t.r~=nil or t.g~=nil or t.b~=nil or t.a~=nil)
+end
+local function updateInheritance(w)
+    w.inheritColor=w.followMap and not (w.explicitInk or hasInk(w.model.changes[1]) or hasInk(w.model.pending))
+end
 local function renderSample(ctx)
     local w=ctx.mapUI and ctx.mapUI._cmlAuthorStyle
     if not w or w.pickOnly then return end
@@ -72,7 +83,8 @@ local function renderSample(ctx)
         if ok and ready then w.constantLayer=previewId end
     end
     if not w.constantLayer then detach(w) end
-    w.inheritColor=ctx.colorMode==2 and w.rec.scope~="vanilla"
+    w.followMap=ctx.colorMode==2 and w.rec.scope~="vanilla"
+    updateInheritance(w)
     Sample.render(ctx,w,{uid=s.uid,kind="text",packId="__author__",regionId=w.rec.id,symbolId=s.key},
         w.rec.scope=="vanilla" and 1 or ctx.scaleMultiplier)
 end
@@ -90,6 +102,7 @@ local function build()
         box:instantiate()
         self:addChild(box)
         self.rgbBox=box
+        Workbench.field(box)
         box.onOtherKey=function(_,key)
             if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
                 self.map._cmlAuthorEsc=true
@@ -113,6 +126,7 @@ local function build()
     end
     function Panel:changed(finish)
         if finish then self:bind() end
+        updateInheritance(self)
         Sample.change(self,finish)
     end
     function Panel:flush()
@@ -212,7 +226,7 @@ local function build()
             elseif self.model:commit({[arg]=v}) then self:changed(true) end
         end
     end
-    function Panel:label(x,y,w,t)
+    function Panel:label(x,y,w,t,ink)
         self.slot=self.slot+1
         local cached=self.labels[self.slot]
         if not cached or cached.t~=t or cached.w~=w then
@@ -220,16 +234,24 @@ local function build()
             self.labels[self.slot]=cached
         end
         Layout.hint(self,x,y,w,self.h-5,cached.fit,t)
-        self:drawText(cached.fit,x+4,y+4,0.93,0.95,0.97,1,UIFont.Small)
+        Workbench.text(self,cached.fit,x+4,y+4,ink or Theme.current().colors.fgPrimary)
     end
     function Panel:button(x,y,w,t,k,arg,on)
         local h=self.h-5
         local hover=self.mx and self.mx>=x and self.mx<x+w and self.my>=y and self.my<y+h
-        self:drawRect(x,y,w,h,1,0.11,on and 0.4 or 0.18,on and 0.37 or 0.21)
-        self:drawRectBorder(x,y,w,h,hover and 1 or 0.4,0.65,0.9,0.86)
-        self:label(x,y,w,t)
-        if k then Controls.zone(self,x,y,w,h,k,arg)
-        else self:drawRect(x,y,w,h,0.55,0,0,0) end
+        local c=Theme.current().colors
+        local primary=k=="Apply"
+        local bg=primary and c.primaryBtnBg or ((hover or on) and c.content4 or c.content3)
+        local ink=primary and c.primaryBtnFg or (not k and c.fgMuted or (on and c.accent or c.fgPrimary))
+        if Theme.isClassic() then
+            Workbench.rect(self,x,y,w,h,bg)
+            local edge=hover and c.accent or c.borderStrong
+            self:drawRectBorder(x,y,w,h,edge.a,edge.r,edge.g,edge.b)
+        elseif primary or hover or on or k~="Cancel" then
+            Assets.drawNinePatch(self,"media/ui/cml/widgets/btn_round_b42_9patch.png",x,y,w,h,bg,{fallbackColor=bg})
+        end
+        self:label(x,y,w,t,ink)
+        if k then Controls.zone(self,x,y,w,h,k,arg) end
     end
     function Panel:render()
         self.zones,self.slot={},0
@@ -327,7 +349,10 @@ function Author.open(owner,rec,fh,fit)
     if width<340 or h*12+40>ui.height then return false,tr("Screen") end
     local cls=build()
     local w=ISPanel.new(cls,10,10,width,h*12+20)
+    ThemeControls.window(w)
     w.owner,w.map,w.rec=owner,ui,rec
+    w.explicitInk=rec.explicitInk
+    if w.explicitInk==nil then w.explicitInk=hasInk(rec.label) or hasInk(owner.boundRow and owner.boundRow.rawLabel) end
     w.pinned=owner.boundRow and require("CML_Visibility").get(rec.scope,rec.id,rec.label.key)
     w.source=owner.boundRow and owner.boundRow.rawLabel
     w.model,w.fit,w.tab=Style.new({symbol}),fit,"Color"
@@ -388,7 +413,7 @@ local function hook(cls,name,phase)
     local orig=cls[name]
     if not orig then return end
     cls[name]=function(ui,x,y,...)
-        if ui._cmlAuthorStyle then return mouse(ui._cmlAuthorStyle,phase,x,y) end
+        if ui._cmlAuthorStyle and not Visibility.editorPaused(ui,ui._cmlAuthorStyle) then return mouse(ui._cmlAuthorStyle,phase,x,y) end
         return orig(ui,x,y,...)
     end
 end
@@ -421,7 +446,7 @@ function Author.install(cls)
     if wheel then
         function cls:onMouseWheel(delta,...)
             local w=self._cmlAuthorStyle
-            if w and (w.drag or w.gesture or w.middlePan or (w.isMouseOver and w:isMouseOver())) then return true end
+            if w and not Visibility.editorPaused(self,w) and (w.drag or w.gesture or w.middlePan or (w.isMouseOver and w:isMouseOver())) then return true end
             return wheel(self,delta,...)
         end
     end
@@ -430,7 +455,7 @@ function Author.install(cls)
         function cls:render(...)
             local result=render(self,...)
             local w=self._cmlAuthorStyle
-            if w then
+            if w and not Visibility.editorPaused(self,w) then
                 Pan.update(self,w,w.drag or w.gesture,Pan.overPanel)
                 if w.pickOnly then w:draw();return result end
                 local s=w.model:current()

@@ -24,6 +24,10 @@ class PipelineTests(unittest.TestCase):
     def test_release_inventory(self) -> None:
         check_release.check_tree(REPO_ROOT / "src")
         names = check_release.expected_files()
+        assets = {name for name in names if "/media/ui/cml/" in name}
+        self.assertEqual(len(assets), 113)
+        with self.assertRaises(ValueError):
+            check_release.validate_names(names - {min(assets)})
         for extra in ("my_labels_0.json", "packs/private.json", "editing_lock.json", "drafts/x.ready",
                       "sync.bat", "sync.py", "media/lua/client/CML_LocalTemp.lua"):
             with self.assertRaises(ValueError):

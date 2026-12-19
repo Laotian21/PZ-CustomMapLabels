@@ -6,6 +6,7 @@ local Packs=require("CML_PackManager")
 local Registry=require("CML_Registry")
 local Options=require("CML_Options")
 local Util=require("CML_Packs_UIUtil")
+local Theme=require("CML_Theme")
 local Overlap={}
 local radius=1.25
 local huge=math.huge or 1/0
@@ -194,10 +195,11 @@ function Overlap.render(w)
     local j=w.scan
     if api and not j.done then advance(j,api) end
     local x,y,width,h=12,w.top,w.width-24,w.h
-    w:label(x,y-2*h,width,tr("Title"))
+    local pal=Theme.current().colors
+    w:label(x,y-2*h,width,tr("Title"),{nil,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b})
     w:btn(x,y+9*h,width*0.46,tr("Refresh"),"refresh")
     w:btn(x+width*0.54,y+9*h,width*0.46,getText("UI_CML_Manage_back"),"back")
-    if not j then w:label(x,y,width,tr(w.scanError),warn); return end
+    if not j then w:label(x,y,width,tr(w.scanError),{nil,pal.warning.r,pal.warning.g,pal.warning.b}); return end
     if not j.done then
         local msg=j.offset<j.n and (tr("Reading").."  "..j.offset.."/"..j.n)
             or (tr("Matching").."  "..(j.i-1).."/"..#j.notes)
@@ -205,7 +207,7 @@ function Overlap.render(w)
         return
     end
     local n=#j.rows
-    if j.missing>0 then w:label(x,y-h,width,tr("Skipped").." "..j.missing,warn)
+    if j.missing>0 then w:label(x,y-h,width,tr("Skipped").." "..j.missing,{nil,pal.warning.r,pal.warning.g,pal.warning.b})
     else w:label(x,y-h,width,tr("Hint")) end
     if n==0 then
         w:label(x,y,width,tr(j.missing>0 and "Partial" or (j.packCount==0 and "NoPacks" or "Empty")))

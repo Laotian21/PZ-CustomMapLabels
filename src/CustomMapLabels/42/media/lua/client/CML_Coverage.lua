@@ -168,20 +168,34 @@ local function windowClass()
 
     function Window:refresh()
         self.page=1
-        self.focus={x=self.wx,y=self.wy}
         if self.report then
+            -- Direct diagnostics bypasses the point inspector. Sync the
+            -- current world's optional coverage rules before scanning.
+            if CustomMapLabels.prepareCoverage then CustomMapLabels.prepareCoverage(false) end
             self.report=Diagnostics.inspect(self.ui.mapAPI)
             if self.group and #self.report[self.group]==0 then self.group=nil end
-            self.switch:setTitle(self.fit(UIFont.Small,tr("ReturnPoint"),self.switch.width-16))
+            local label=not self.focus and getText("UI_CML_Menu_PickInspectOnly")
+                or tr(self.focus.x==self.wx and self.focus.y==self.wy and "ReturnPoint" or "InspectPoint")
+            self.switch:setTitle(self.fit(UIFont.Small,label,self.switch.width-16))
         else
+            self.focus={x=self.wx,y=self.wy}
             self.rows=Coverage.rows(Coverage.inspect(self.wx,self.wy))
             self.switch:setTitle(self.fit(UIFont.Small,tr("Overview"),self.switch.width-16))
         end
+        self.pins:setEnable(self.focus~=nil)
+        self.repick:setVisible(self.focus~=nil)
         self:showRows()
+    end
+
+    function Window:pickPoint()
+        if not CustomMapLabels.DebugTool.pickCoverage(self.ui) then
+            self.title=getText("UI_CML_AStyle_Busy")
+        end
     end
 
     function Window:switchView()
         if self.report then
+            if not self.focus then return self:pickPoint() end
             self.wx,self.wy=self.focus.x,self.focus.y
             self.report,self.group=nil,nil
             self.title=tr("Title")
@@ -204,7 +218,21 @@ local function windowClass()
         local api = self.ui.mapAPI
         if not a or not api or not api.centerOn then return end
         self.focus=a
-        if self.report then self.switch:setTitle(tr("InspectPoint")) end
+        if self.report then
+            self.switch:setTitle(self.fit(UIFont.Small,tr("InspectPoint"),self.switch.width-16))
+            self.pins:setEnable(true)
+            self.repick:setVisible(true)
+        elseif self.areaButton then
+            -- A row locator can move the crosshair away from the inspected
+            -- point. Require an explicit inspection before changing targets.
+            if a.x~=self.wx or a.y~=self.wy then
+                self.areaButton:setTitle(self.fit(UIFont.Small,tr("InspectPoint"),self.areaButton.width-20))
+                self.areaButton:setTooltip(tr("InspectPoint"))
+                self.areaButton:setEnable(true)
+            else
+                self:refresh()
+            end
+        end
         -- Place the anchor in the larger unobstructed region on narrow
         -- screens. Use the current projection for both flat and iso maps.
         local dx,dy=0,0
@@ -250,6 +278,7 @@ local function windowClass()
         local toggleY=bottom-fh-20
         local half=math.floor((self.width-28)/2)
         self.pins=ISButton:new(18+half,toggleY,half,fh+14,self.fit(UIFont.Small,tr("Pins"),half-16),self,function(win)
+            if not win.focus then return end
             CustomMapLabels.DebugTool.openModLabelWorkbench(win.ui,win.focus.x,win.focus.y,true)
         end)
         self.pins:initialise()
@@ -261,6 +290,12 @@ local function windowClass()
         if CustomMapLabels.startCoverageAreas then
             listBottom=toggleY-fh-20
             self.areaButton=ISButton:new(10,listBottom,self.width-20,fh+14,tr("AreaEdit"),self,function(win)
+                if win.report or not win.focus then return end
+                if win.focus.x~=win.wx or win.focus.y~=win.wy then
+                    win.wx,win.wy=win.focus.x,win.focus.y
+                    win:refresh()
+                    return
+                end
                 if not Map.isAreaCurrent(win.areaTarget) then
                     win:refresh()
                     return
@@ -311,15 +346,11 @@ local function windowClass()
             return b
         end
         button(10,"Refresh",Window.refresh)
-        self.repick=button(w+18,"Repick",function(win)
-            if not CustomMapLabels.DebugTool.pickCoverage(win.ui) then
-                win.title=getText("UI_CML_AStyle_Busy")
-            end
-        end)
+        self.repick=button(w+18,"Repick",Window.pickPoint)
         self.copy=button(2*w+26,"Copy",Window.copyReport)
         Theme.paint(self.pins)
         Theme.paint(self.switch,"selected")
-        Theme.paint(self.areaButton)
+        Theme.paint(self.areaButton,"primary")
         Theme.paint(self.repick,"primary")
         Theme.paint(self.copy)
         self:refresh()
@@ -327,7 +358,7 @@ local function windowClass()
     return Window
 end
 
-function Coverage.open(ui,x,y,fit)
+function Coverage.open(ui,x,y,fit,overview)
     local cls=windowClass()
     if not cls then return nil end
     local tm = getTextManager and getTextManager()
@@ -341,7 +372,7 @@ function Coverage.open(ui,x,y,fit)
     setmetatable(o,cls)
     cls.__index=cls
     o.title,o.ui,o.wx,o.wy,o.fit,o.fh=tr("Title"),ui,x,y,fit,fh
-    o.focus={x=x,y=y}
+    if overview then o.title,o.report=tr("Overview"),{} end
     o.resizable=false
     o:initialise()
     o:addToUIManager()

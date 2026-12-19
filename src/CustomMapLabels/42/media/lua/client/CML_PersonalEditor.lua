@@ -10,6 +10,8 @@ local Mine=require("CML_MyLabels")
 local Map=require("CML_MapIndex")
 local Visibility=require("CML_Visibility")
 local Workbench=require("CML_WorkbenchUI")
+local Theme=require("CML_Theme")
+local ThemeControls=require("CML_ThemeControls")
 local Editor={}
 local function tr(k) return getText("UI_CML_Personal_"..k) end
 local fields={"cn","en","x","y","scale"}
@@ -61,6 +63,7 @@ local function disarm(w)
     local title=w.boundRow.scope=="mine" and tr("Delete") or tr("Restore")
     w.localResetBtn:setTitle(w.localFit(UIFont.Small,title,w.localResetBtn.width-16))
     w.localResetBtn:setTooltip(title)
+    Workbench.paint(w.localResetBtn,w.boundRow.scope=="mine" and "danger" or "light")
 end
 
 function Editor.escape(w)
@@ -118,8 +121,9 @@ local function edit(w,row)
     end
     if row.fresh then w.statusMsg=tr("NewHelp") end
     setupChoices(w,row)
+    w.localViewport:contentHeight(row.scope=="mine" and w.mineHeight or w.personalHeight)
+    if w.localViewport.setYScroll then w.localViewport:setYScroll(0) end
     disarm(w)
-    Workbench.paint(w.localResetBtn,row.scope=="mine" and "danger" or nil)
     w.localResetBtn:setEnable(row.custom or (row.scope=="mine" and not row.fresh))
     w.previousPick=nil
     w.undoPickBtn:setEnable(false)
@@ -191,7 +195,9 @@ local function collect(w)
     end
     if (patch.minZoom or patch.maxZoom) and not Templates.valid(kind,label.minZoom,label.maxZoom) then return end
     if not Personal.valid(patch) then return end
-    return patch,{label=label,scope=row.scope,id=row.id}
+    return patch,{label=label,scope=row.scope,id=row.id,
+        explicitInk=patch.r~=nil or patch.g~=nil or patch.b~=nil or patch.a~=nil
+            or (not mine and (row.rawLabel.r~=nil or row.rawLabel.g~=nil or row.rawLabel.b~=nil or row.rawLabel.a~=nil))}
 end
 
 local function style(w)
@@ -249,6 +255,8 @@ local function commit(w,reset)
     elseif not w.localResetPending then
         w.localResetPending=true
         w.localResetBtn:setTitle(w.localConfirmText)
+        w.localResetBtn:setTooltip(tr("Confirm"))
+        Workbench.paint(w.localResetBtn,"danger")
         w.statusMsg,w.statusIsError=tr(row.scope=="mine" and "ConfirmDelete" or "ConfirmHelp"),true
         return
     end
@@ -283,22 +291,32 @@ function Editor.create(w,pad,bh,fh,fit,measure)
     w.localResetBtn=button(2,"Restore",function(win) commit(win,true) end)
     w.localConfirmText=fit(UIFont.Small,tr("Confirm"),col-16)
     w.localSaveBtn=button(3,"Save",function(win) commit(win,false) end)
-    Workbench.paint(button(4,"Back",back))
+    Workbench.paint(button(4,"Back",back),"light")
     Workbench.paint(w.localSaveBtn,"primary")
-    Workbench.paint(w.localStyleBtn,"selected")
+    Workbench.paint(w.localStyleBtn,"flat")
     w.statusY=bottom-fh-12
-    local top=w:titleBarHeight()+pad
-    local step=math.floor((w.statusY-top-8)/(#fields+2))
-    local left=math.floor(width*0.31)
-    w.localFits=step>=bh+2
+    local viewTop=w.contentTop
+    local body=add(ThemeControls.viewport(w,0,viewTop,w.width,w.statusY-viewTop-6))
+    w.localViewport=body
+    body.beforeScroll=function() w:closeOwnedCombo() end
+    body.paintContent=function(panel) Editor.draw(w,pad,panel) end
+    width=width-18
+    local captionH=w.stacked and fh+4 or 0
+    local step=bh+captionH+8
+    local top=captionH+4
+    local left=w.stacked and 0 or math.floor(width*0.31)
+    local captionW=w.stacked and width or left-8
+    local captionOffset=w.stacked and -captionH or math.floor((bh-fh)/2)
+    w.personalHeight,w.mineHeight=#fields*step+4,(#fields+2)*step+4
     w.localLabelsExtra={}
     if ISComboBox and ISComboBox.new then
         local function combo(index,key,fn)
             local y=top+(#fields+index-1)*step
             local box=ISComboBox:new(pad+left,y,width-left,bh,w,fn)
             box:initialise()
-            w:addChild(box)
-            w.localLabelsExtra[index]={title=fit(UIFont.Small,tr(key),left-8),y=y+math.floor((bh-fh)/2)}
+            body:addChild(box)
+            Workbench.field(box)
+            w.localLabelsExtra[index]={title=fit(UIFont.Small,tr(key),captionW),y=y+captionOffset}
             return add(box)
         end
         w.myMap=combo(1,"Map",function(win) disarm(win);win:updateMyMap() end)
@@ -323,7 +341,7 @@ function Editor.create(w,pad,bh,fh,fit,measure)
         local b=ISButton:new(pad+width-bw,top+(i-1)*step,bw,bh,fit(UIFont.Small,title,bw-16),w,fn)
         b:initialise()
         b:setTooltip(title)
-        w:addChild(b)
+        body:addChild(b)
         return add(b)
     end
     w.pickBtn=side(3,pick,function(win)
@@ -340,12 +358,12 @@ function Editor.create(w,pad,bh,fh,fit,measure)
         win.undoPickBtn:setEnable(false)
         win.statusMsg,win.statusIsError=tr("Undone"),false
     end)
-    Workbench.paint(w.pickBtn,"selected")
-    Workbench.paint(w.undoPickBtn)
+    Workbench.paint(w.pickBtn,"flat")
+    Workbench.paint(w.undoPickBtn,"light")
     for i,k in ipairs(fields) do
         local y=top+(i-1)*step
         local reserve=(k=="x" or k=="y") and bw+8 or 0
-        local box=add(w:attachBox(w,pad+left,y,width-left-reserve,bh,""))
+        local box=add(w:attachBox(body,pad+left,y,width-left-reserve,bh,""))
         local onChange=box.onTextChange
         box.onTextChange=function(control,...)
             if w.localResetPending then
@@ -355,12 +373,13 @@ function Editor.create(w,pad,bh,fh,fit,measure)
             if onChange then return onChange(control,...) end
         end
         w.localBoxes[k]=box
-        w.localLabels[i]={title=fit(UIFont.Small,tr(k),left-8),y=y+math.floor((bh-fh)/2)}
+        w.localLabels[i]={title=fit(UIFont.Small,tr(k),captionW),y=y+captionOffset}
     end
     w.xBox,w.yBox,w.scaleBox=w.localBoxes.x,w.localBoxes.y,w.localBoxes.scale
 end
 
-function Editor.draw(w,pad)
+function Editor.draw(w,pad,panel)
+    local ink=Theme.current().colors.fgSecondary
     if w.boundRow and w.boundRow.scope=="mine" then
         local x,y=w:readBox(w.xBox),w:readBox(w.yBox)
         if x~=w.lastLocalX or y~=w.lastLocalY or Map.revision()~=w.lastMapRevision then
@@ -368,11 +387,11 @@ function Editor.draw(w,pad)
             w:updateMyMap()
         end
         for _,line in ipairs(w.localLabelsExtra) do
-            w:drawText(line.title,pad,line.y,0.82,0.91,0.95,1,UIFont.Small)
+            Workbench.text(panel,line.title,pad,line.y,ink)
         end
     end
     for _,line in ipairs(w.localLabels) do
-        w:drawText(line.title,pad,line.y,0.82,0.91,0.95,1,UIFont.Small)
+        Workbench.text(panel,line.title,pad,line.y,ink)
     end
 end
 

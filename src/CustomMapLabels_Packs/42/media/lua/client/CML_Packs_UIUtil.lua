@@ -7,6 +7,7 @@ local CML = CustomMapLabels
 local UIUtil = CML.PacksUIUtil or {}
 
 local Layout=require("CML_TextLayout")
+local ThemeControls=require("CML_ThemeControls")
 for k,v in pairs(Layout) do UIUtil[k]=v end
 
 -- Flow-wraps button specs ({ w = number, alignRight = bool? }) across rows without ever shrinking below
@@ -92,6 +93,6 @@ function UIUtil.drawLines(panel,layout,x,y,r,g,b)
     end
 end
 
-UIUtil.paint=require("CML_Theme").paint
+UIUtil.paint=ThemeControls.paint
 
 return UIUtil

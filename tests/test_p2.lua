@@ -53,6 +53,7 @@ function getActivatedMods()
 end
 function getTextOrNull() return nil end
 function getText(key, a1, a2, a3, a4)
+    if key=="UI_CML_MissingIcons_WorkshopId" then return "Workshop ID: "..a1 end
     local s = tostring(key)
     if a1 ~= nil then s = s .. "|" .. tostring(a1) end
     if a2 ~= nil then s = s .. "|" .. tostring(a2) end
@@ -1428,6 +1429,11 @@ runTest("7. UI polish gates: B1 no ModOptions:save, B2 overwrite banner visible,
 
         -- I1: PackManagerWindow at 800x600 with 28px font -> ZERO button overlaps across all 6 top buttons!
         local win = PackManagerUI.open(wm)
+        assertTrue(win.singleColumn and win.packList.visible and not win.regionList.visible,"pack page at 800px")
+        win:onSelectPack(win.packList.items[1].item)
+        assertTrue(win.regionList.visible and not win.packList.visible and win.togglePackBtn.visible,"details page")
+        win.listTab.onclick(win)
+        assertFalse(win.togglePackBtn.visible,"hidden actions on list")
         local util=require("CML_Packs_UIUtil")
         assertEq(util.truncateText(UIFont.Small,"x",0),"")
         assertEq(util.truncateText(UIFont.Small,"xx",5),"")
@@ -1634,7 +1640,10 @@ runTest("CML menu, outside click, ESC, settings and pagination",function()
         return m
     end
     local w=open()
-    assertTrue(w.controls.Packs and w.controls.Import and w.controls.Guide)
+    assertTrue(w.controls.Packs and w.controls.Area)
+    for _,id in ipairs({"Import","Guide","Organize","Full","Overlap","EditArea","Inspect"}) do
+        assertFalse(w.controls[id],id.." should not appear in the map menu")
+    end
     assertFalse(wm._cmlPackManagerWin)
     btn.isMouseOver=function() return true end
     w:onMouseDownOutside()
@@ -1687,18 +1696,236 @@ runTest("CML menu, outside click, ESC, settings and pagination",function()
     w=open()
     assertTrue(btn.y+btn.height<wm.buttonPanel.y,"do not overlap the native toolbar")
     assertTrue(w.x>=0 and w.y>=0 and w.x+w.width<=wm.width)
+    w.display.onclick(w)
     assertTrue(w.nextPage.visible)
     w.nextPage.onclick(w)
     assertEq(w.page,2)
     w:onMouseWheel(-1)
     assertEq(w.page,1)
-    w.controls.Organize.onclick(w)
+    w.tools.onclick(w)
+    w.controls.Packs.onclick(w)
+    local manager=assert(wm._cmlPackManagerWin)
+    assertTrue(manager.importBtn and manager.guideBtn and manager.exportFullMapBtn)
+    manager.manageBtn.onclick(manager)
     assertTrue(wm._cmlPackManagerWin and wm._cmlPackManagerWin.toolMode)
+    local desk=require("CML_PackDesk")
+    local overlap,called=desk.overlap,false
+    desk.overlap=function(win) called=win==manager;return true end
+    manager.toolButtons[11].onclick(manager)
+    desk.overlap=overlap
+    assertTrue(called,"drawing overlap stays accessible through the manager")
     assertFalse(wm._cmlMenu)
     getTextManager=tm
     wm:close()
     ISWorldMap_instance=old
 end)
+
+runTest("P3.15b onboarding, layer shortcuts, persistence, cancellation and retry",function()
+    local Theme=require("CML_Theme")
+    local Store=require("CML_ThemeStore")
+    local old=getModStorage
+    local files,fail={}
+    getModStorage=function()
+        return {
+            exists=function(_,key) return files[key]~=nil end,
+            reader=function(_,key)
+                local raw=files[key]
+                return {readLine=function() local line=raw;raw=nil;return line end,close=function() end}
+            end,
+            writer=function(_,key) if fail then return nil end
+                return {write=function(_,v) files[key]=v end,close=function() end} end
+        }
+    end
+    local ui=makeMockWorldMap()
+    ui:createChildren()
+    ui:render()
+    local guide=assert(ui._cmlThemeGuide)
+    guide:prerender()
+    assertTrue(guide.firstRun and guide.selected=="modern","modern preselection")
+    local classic=guide.cards[2]
+    guide:onMouseDown(classic.x+1,classic.y+1)
+    assertEq(guide.selected,"classic")
+    mapClosedByEsc=false
+    assertTrue(ui:onKeyPress(1))
+    assertEq(ui._cmlThemeGuide,guide,"press keeps card")
+    assertTrue(ui:onKeyRelease(1))
+    assertFalse(ui._cmlThemeGuide or mapClosedByEsc,"only guide dismissed")
+    assertTrue(Store.load().onboarded and not Theme.isClassic(),"ESC chooses modern")
+    assertTrue(files[Store.PREFS_PATH..".a"]~=nil,"first preferences snapshot")
+    local nextMap=makeMockWorldMap()
+    nextMap:createChildren()
+    nextMap:render()
+    assertFalse(nextMap._cmlThemeGuide,"once across saves")
+    nextMap._cmlPacksBtn.onclick(nextMap)
+    local menu=assert(nextMap._cmlMenu)
+    local toggle=menu.quick.PackLayer
+    toggle.onclick(menu,toggle)
+    assertTrue(nextMap._cmlHidePackLayer and not nextMap._cmlHideLargeLabels)
+    toggle.onclick(menu,toggle)
+    toggle=menu.quick.LargeLabels
+    toggle.onclick(menu,toggle)
+    assertTrue(nextMap._cmlHideLargeLabels and not nextMap._cmlHidePackLayer)
+    menu.themeBtn.onclick(menu)
+    guide=assert(nextMap._cmlThemeGuide)
+    assertFalse(nextMap._cmlMenu or guide.firstRun)
+    guide.themeButton.onclick(guide,guide.themeButton)
+    guide:choose("classic")
+    assertFalse(guide.themeButton.visible)
+    fail=true
+    assertFalse(guide:applyChoice())
+    assertTrue(guide.failed and not Theme.isClassic(),"write failure rolls back")
+    guide:prerender()
+    fail=false
+    assertTrue(guide:applyChoice())
+    assertTrue(Theme.isClassic() and Theme.getBigLabelStyle().id=="vanilla_print")
+    assertEq(Store.load().modernTheme,"atlas_dark","classic remembers last modern preset")
+    assertTrue(files[Store.PREFS_PATH..".b"]~=nil,"second preferences snapshot")
+    local opts=require("CML_Options")
+    assertTrue(opts.applyPreferences({uiMode="modern",bigLabelStyle="vanilla_print"}))
+    assertEq(Theme.current().id,"atlas_dark")
+    assertEq(Theme.getBigLabelStyle().id,"vanilla_print","explicit override")
+    getModStorage=old
+end)
+
+runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and share",function()
+    local Theme=require("CML_Theme")
+    local Store=require("CML_ThemeStore")
+    local Guide=require("CML_ThemeGuide")
+    local old,tm,files=getModStorage,getTextManager,{}
+    getModStorage=function() return {
+        exists=function(_,p) return files[p]~=nil end,
+        reader=function(_,p) local value=files[p]; return {readLine=function() local r=value;value=nil;return r end,close=function() end} end,
+        writer=function(_,p) return {write=function(_,s) files[p]=s end,close=function() end} end,
+    } end
+    local base=Theme.getPreferences()
+    assertTrue(Store.save(base))
+    function ISPanel:addScrollBars() self.vscroll=true end
+    function ISPanel:setScrollChildren(v) self.scrolling=v end
+    function ISPanel:setScrollHeight(v) self.total=v end
+    function ISPanel:getYScroll() return self.sy or 0 end
+    function ISPanel:setYScroll(v) self.sy=v end
+    local ui=makeMockWorldMap()
+    ui:createChildren()
+    local g=Guide.open(ui,false)
+    g.themeButton.onclick(g,g.themeButton)
+    assertTrue(Theme.current().id~=base.modernTheme)
+    assertEq(Store.load().modernTheme,base.modernTheme)
+    local preview=Theme.current().id
+    g.studioBtn.onclick(g)
+    local w=ui._cmlThemeGuide
+    assertTrue(w.wide and w.guide==g)
+    w:prerender();w:render();w.picker:prerender();w.pages[1]:prerender()
+    local b=w.presetButtons.stealth
+    b.onclick(w,b)
+    assertEq(Theme.current().id,"stealth")
+    local z=w.picker.zones[3]
+    w.picker:onMouseDown(z.x,z.y+1)
+    assertTrue(w.picker.gesture and w.draft.panelOpacity==0 and #w.warnings>0)
+    Guide.handleEscape(ui)
+    assertTrue(not w.picker.gesture and ui._cmlThemeGuide==w)
+    w:switch(2)
+    if w.draft.bigLabelStyle=="vanilla_print" then w.styleBtn.onclick(w) end
+    assertTrue(w.dirty and w.previewStyle.id=="modern_halo")
+    local original=Theme.getBigLabelStyle()
+    local calls=0
+    function w:drawTextZoomed(text,x,y,scale)
+        assertTrue(scale>0 and x>=0 and y>=0 and x<self.width and y<self.footer)
+        calls=calls+1
+    end
+    w.thicknessButtons.none.onclick(w);w:prerender()
+    local plain=calls
+    calls=0
+    w.thicknessButtons.bold.onclick(w);w:prerender()
+    assertTrue(plain>0 and calls>plain and w.previewStyle.haloThicknessPreset=="bold")
+    for _,key in ipairs({"vanillaText","vanillaHalo","modText","modHalo"}) do
+        local previous=Store.encodeTheme(w.draft)
+        w.colorButtons[key].onclick(w)
+        assertTrue(w.activeColor==key and w.labelPicker and Store.encodeTheme(w.draft)==previous)
+        w.labelPicker:prerender()
+        local zone=w.labelPicker.zones[1]
+        w.labelPicker:onMouseDown(zone.x+zone.w*.25,zone.y+zone.h*.45)
+        w.labelPicker:onMouseUp()
+        assertTrue(not w.labelPicker.gesture and Store.encodeTheme(w.draft)~=previous)
+    end
+    assertTrue(not w.draft.sourceProfiles.vanilla.followMapColor and not w.toggles.vanillaFollow.control:isSelected())
+    local edited=w.draft.sourceProfiles.mod.textColor
+    local split=w.toggles.splitModAndVanilla.control
+    split.onclick(w,split)
+    assertTrue(not w.colorButtons.modText and not w.labelPicker and not w.previewStyle.splitModAndVanilla)
+    split=w.toggles.splitModAndVanilla.control
+    split.onclick(w,split)
+    assertTrue(w.colorButtons.modText and w.draft.sourceProfiles.mod.textColor==edited)
+    assertTrue(Theme.getBigLabelStyle()==original and Store.load().haloThicknessPreset==base.haloThicknessPreset)
+    b=w.toggles.Forest.control
+    b.onclick(w,b)
+    assertTrue(w.draft.haloCategories.Forest and not Theme.getPreferences().haloCategories.Forest)
+    w:switch(3)
+    w:saveSlot()
+    assertEq(w.noticeKey,"Saved")
+    w:copyCode()
+    local code=clipboardVal
+    assertTrue(Store.decodeTheme(code))
+    w:saveSlot()
+    assertTrue(w.pending)
+    Guide.handleEscape(ui)
+    assertTrue(not w.pending and ui._cmlThemeGuide==w)
+    w:saveSlot()
+    assertTrue(Store.saveTheme("personal_1",{basePreset="atlas_light"}))
+    w:saveSlot()
+    assertTrue(w.noticeKey=="ChangedSlot" and w.pending and Store.loadTheme("personal_1").basePreset=="atlas_light","reconfirm changed slot")
+    w:saveSlot()
+    assertEq(w.noticeKey,"Saved")
+    w.resetBtn.onclick(w)
+    assertEq(w.draft.basePreset,"obsidian")
+    clipboardVal="{}";w:importCode()
+    assertEq(w.noticeKey,"Invalid")
+    assertEq(w.draft.basePreset,"obsidian")
+    clipboardVal=string.rep("x",8193);w:importCode()
+    assertTrue(w.noticeKey=="TooLong" and w.draft.basePreset=="obsidian")
+    clipboardVal=code;w:importCode()
+    assertEq(w.draft.basePreset,"stealth")
+    assertTrue(w.draft.haloCategories.Forest)
+    Guide.handleEscape(ui)
+    assertTrue(ui._cmlThemeGuide==g and Theme.current().id==preview)
+    Guide.handleEscape(ui)
+    assertTrue(not ui._cmlThemeGuide and Theme.current().id==base.modernTheme)
+    ui.width,ui.height=800,600
+    getTextManager=function() return {getFontHeight=function() return 28 end,
+        MeasureStringX=function(_,_,s) return #s*14 end} end
+    g=Guide.open(ui,false)
+    assertTrue(g.body.vscroll and g.body.scrolling)
+    g.body:onMouseWheel(1);g.body:prerender()
+    g.studioBtn.onclick(g)
+    w=ui._cmlThemeGuide
+    assertTrue(not w.wide and w.width<=800 and w.height<=600)
+    for i,p in ipairs(w.pages) do
+        w:switch(i);p:prerender();w:prerender();w:render()
+        assertTrue(p.y+p.height<=w.footer and (p.total<=p.height or p.vscroll))
+        for j,a in ipairs(p.children) do
+            assertTrue(a.x>=0 and a.x+a.width<=p.inner and a.y+a.height<=p.total)
+            for k=j+1,#p.children do local other=p.children[k]
+                assertTrue(a.x+a.width<=other.x or other.x+other.width<=a.x or a.y+a.height<=other.y or other.y+other.height<=a.y,"overlap")
+            end
+        end
+    end
+    w:loadSlot();assertEq(w.draft.basePreset,"stealth")
+    assertTrue(w:applyChoice())
+    local saved=Store.load()
+    assertTrue(saved.custom.panelOpacity==0 and saved.haloCategories.Forest and not ui._cmlThemeGuide)
+    assertTrue(saved.haloThicknessPreset=="bold" and saved.sourceProfiles.mod.textColor==edited)
+    g=Guide.open(ui,false);g.studioBtn.onclick(g)
+    w=ui._cmlThemeGuide
+    assertTrue(not w.dirty and not w.wide)
+    w.resetBtn.onclick(w);w.closeBtn.onclick(w)
+    assertTrue(not ui._cmlThemeGuide and Theme.current().id=="stealth" and Store.load().haloThicknessPreset=="bold")
+    g=Guide.open(ui,false);g.studioBtn.onclick(g)
+    w=ui._cmlThemeGuide;w.resetBtn.onclick(w)
+    ui:close()
+    assertTrue(not ui._cmlThemeGuide and Theme.current().id=="stealth")
+    ISPanel.addScrollBars,ISPanel.setScrollChildren,ISPanel.setScrollHeight,ISPanel.getYScroll,ISPanel.setYScroll=nil,nil,nil,nil,nil
+    getModStorage,getTextManager=old,tm
+end)
+
 
 Storage.resetBackend()
 PackManager.reset()

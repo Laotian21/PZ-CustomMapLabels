@@ -1,3 +1,4 @@
+local Visibility = require("CML_MapVisibility")
 -- CustomMapLabels v3.0 Core -- Zero-Flicker ISWorldMap Lifecycle Hooks
 -- Uses global sentinels on CustomMapLabels to prevent duplicate wrapping or event registration.
 -- Avoids unconditional invalidation on idempotent initDataAndStyle() calls, and uses anchor
@@ -6,7 +7,9 @@
 
 local Engine = require("CML_Engine")
 local MapIndex = require("CML_MapIndex")
+local Visibility=require("CML_MapVisibility")
 local Menu = require("CML_MapMenu")
+local LabelRenderer = require("CML_LabelRenderer")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -43,6 +46,7 @@ function Hooks.install()
     local close=ISWorldMap.close
     if close then
         function ISWorldMap:close(...)
+            if self._cmlThemeGuide then self._cmlThemeGuide:close() end
             Menu.close(self)
             return close(self,...)
         end
@@ -52,7 +56,14 @@ function Hooks.install()
         local original=ISWorldMap[name]
         if not original then return end
         ISWorldMap[name]=function(self,key,...)
-            if self._cmlMenu and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
+            if self._cmlThemeGuide
+                and not Visibility.paused(self) and not Visibility.hidden(self._cmlThemeGuide) then
+                if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1)
+                    and (name=="onKeyRelease" or (name=="onKeyPress" and not release)) then Menu.handleEscape(self) end
+                return true
+            end
+            if self._cmlMenu and not Visibility.paused(self) and not Visibility.hidden(self._cmlMenu)
+                and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
                 if name=="onKeyRelease" or (name=="onKeyPress" and not release) then Menu.close(self) end
                 return true
             end
@@ -62,6 +73,17 @@ function Hooks.install()
     hook("isKeyConsumed")
     hook("onKeyPress")
     hook("onKeyRelease")
+    for _,event in ipairs({"onMouseDown","onMouseUp","onRightMouseDown","onRightMouseUp","onMouseWheel"}) do
+        local original=ISWorldMap[event]
+        if original then
+            ISWorldMap[event]=function(self,...)
+                if self._cmlThemeGuide and not Visibility.paused(self) and not Visibility.hidden(self._cmlThemeGuide) then
+                    return true
+                end
+                return original(self,...)
+            end
+        end
+    end
 
     -- Native visibility depends on PlaceNames. Recheck once on toggle,
     -- without polling the option or scanning the map during ordinary frames.
@@ -132,6 +154,10 @@ function Hooks.install()
                     end
                 end
             end
+            if not self._cmlOverlayFailed and not pcall(LabelRenderer.render,self,Engine._activeLabelOverlay) then
+                self._cmlOverlayFailed=true
+                Engine.markDirty(false)
+            end
             return result
         end
     end
@@ -152,6 +178,9 @@ function Hooks.install()
 end
 
 local function onGameStart()
+    local opts=require("CML_Options")
+    opts.loadTheme()
+    opts.syncThemeControls(require("CML_Theme").getPreferences())
     MapIndex.invalidate(true)
     MapIndex.ensure()
     debugPrerenderCounter = 0

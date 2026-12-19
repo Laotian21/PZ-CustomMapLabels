@@ -1,5 +1,6 @@
 -- Read-only guide hosted by the existing desk. No map or pack reads.
 local Util=require("CML_Packs_UIUtil")
+local Theme=require("CML_Theme")
 local Guide={}
 local topics={"Keys","Coverage","Duplicates","Export","Update","Edit","Areas","Overlap"}
 local function tr(name) return getText("UI_CML_Guide_"..name) end
@@ -65,22 +66,23 @@ function Guide.render(w)
     local h,x=w.h,w.left
     local y=h+16
     local bottom=w.height-h-10
-    w:drawRect(1,1,w.width-2,h+5,1,0.10,0.16,0.20)
+    local pal=Theme.current().colors
+    w:drawRect(1,1,w.width-2,h+5,1,pal.content1.r,pal.content1.g,pal.content1.b)
     w:label(12,7,w.width-72,tr("Title"))
     for i=1,3 do
         w:drawRect(w.width-40,math.floor(h/2)+i*4-6,24,2,0.8,0.68,0.77,0.8)
     end
-    w:drawRect(12,y-7,w.width-24,1,0.7,0.36,0.52,0.58)
+    w:drawRect(12,y-7,w.width-24,1,.7,pal.accent.r,pal.accent.g,pal.accent.b)
     for i,key in ipairs(topics) do
         w:btn(12,y+(i-1)*h,x-28,tr(key),"topic",i,w.topic==i)
     end
     w:drawRect(x-8,y,1,bottom-y-6,0.6,0.3,0.46,0.52)
     for _,line in ipairs(w.guidePages[w.page]) do
         if line.title then
-            w:drawRect(x+1,y+2,3,w.lineH-6,1,0.31,0.8,0.69)
-            w:drawText(line.text,x+12,y,0.49,0.91,0.81,1,UIFont.Small)
+            w:drawRect(x+1,y+2,3,w.lineH-6,1,pal.accent.r,pal.accent.g,pal.accent.b)
+            w:drawText(line.text,x+12,y,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b,1,UIFont.Small)
         else
-            w:drawText(line.text,x+12,y,0.91,0.94,0.97,1,UIFont.Small)
+            w:drawText(line.text,x+12,y,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b,1,UIFont.Small)
         end
         y=y+w.lineH
     end

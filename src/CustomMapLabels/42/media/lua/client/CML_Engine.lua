@@ -18,6 +18,8 @@ local Visibility=require("CML_Visibility")
 local Personal=require("CML_PersonalLabels")
 local Mine=require("CML_MyLabels")
 local Templates=require("CML_AuthorTemplates")
+local Theme=require("CML_Theme")
+local Renderer=require("CML_LabelRenderer")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -43,6 +45,7 @@ Engine._hiddenTowns = {}
 Engine._missingIconsByPack = {}       -- Optional diagnostics map populated by expansion providers
 Engine._renderDiagnostics = {}
 Engine._draftTranslations = {}        -- [key] = { en = str, cn = str } for instant in-game author draft preview
+Engine._activeLabelOverlay = {}
 Engine._syncProviders = {}            -- [id] = { beforeSync?, render?, resetSession? }
 Engine._reloadHooks = {}              -- [id] = function(mapUI) -> ok, err
 Engine._lastSyncStats = {
@@ -275,6 +278,7 @@ function Engine.unregisterReloadHook(id)
 end
 
 function Engine.resetSession()
+    Engine._activeLabelOverlay = {}
     syncRevision=syncRevision+1
     Visibility.reset()
     Personal.reset()
@@ -1009,8 +1013,18 @@ end
 local function localProps(raw,scope,owner)
     local full=Registry.buildLabelProps(raw)
     if full and full.key then
+        -- Discovered folders have no registry scope or personal override ID.
+        full.source = (scope == "mod" or raw.autoDir) and "mod" or "vanilla"
         local p=Personal.get(scope,owner,full.key)
-        if p then Personal.apply(full,p,full.type or "POI",isChineseRuntimeLocale() and "cn" or "en") end
+        full.explicitInk=raw.r~=nil or raw.g~=nil or raw.b~=nil or raw.a~=nil
+        if p then
+            Personal.apply(full,p,full.type or "POI",isChineseRuntimeLocale() and "cn" or "en")
+            if p.r or p.g or p.b or p.a then full.explicitInk=true end
+            if p.cn or p.en then
+                local source=full.text or Engine.buildNames[full.key] or {}
+                full.text={cn=p.cn or source.cn,en=p.en or source.en}
+            end
+        end
     end
     return full
 end
@@ -1063,7 +1077,7 @@ function Engine.visitCoverageLabels(visit)
             pin and 0 or full.minZoom,pin and 24 or full.maxZoom)
     end)
     for _, rec in pairs(Engine._hiddenTowns) do
-        visit(rec.x,rec.y,nil,rec.name,nil,rec.reason,rec.owner)
+        if not rec.overlay then visit(rec.x,rec.y,nil,rec.name,nil,rec.reason,rec.owner) end
     end
     for _, id in ipairs(sortedKeys(Engine._syncProviders)) do
         local provider = Engine._syncProviders[id]
@@ -1106,12 +1120,28 @@ function Engine.sync(mapUI)
     end
 
     local masterOn = Options.get("masterSwitch") == true
-    local modLabelsOn = masterOn and (Options.get("enableModLabels") == true)
-    local vanillaRewriteOn = masterOn and (Options.get("enableVanillaRewrite") == true)
-    local vanillaExtraOn = masterOn and (Options.get("enableVanillaExtra") == true)
+    local labelsOn = masterOn and not (mapUI and mapUI._cmlHideLargeLabels)
+    local modLabelsOn = labelsOn and (Options.get("enableModLabels") == true)
+    local vanillaRewriteOn = labelsOn and (Options.get("enableVanillaRewrite") == true)
+    local vanillaExtraOn = labelsOn and (Options.get("enableVanillaExtra") == true)
     local scaleMultiplier = Options.getScaleMultiplier()
     local colorMode = Options.getColorMode()
-
+    local modernOverlay=Renderer.available(mapUI)
+    local display=Theme.getPreferences()
+    local labelContext={api=mapUI and mapUI.mapAPI,layers={},categories=display.haloCategories,style=Theme.getBigLabelStyle()}
+    local bilingual=modernOverlay and display.showBilingualSubtitle
+    local function prepare(props,key,title,names)
+        if not modernOverlay then return end
+        local sub
+        if bilingual and key then
+            local lang=isChineseRuntimeLocale() and "en" or "cn"
+            local pair=(type(names)=="table" and names) or Engine._draftTranslations[key] or Engine.buildNames[key]
+            sub=pair and pair[lang] or (getTextOrNull and getTextOrNull("UI_CML_Author_"..lang.."_"..key))
+        end
+        local ok,record=pcall(Renderer.prepare,props,title,sub,labelContext)
+        if ok then return record end
+    end
+    local overlays={}
     local activatedIndex = Engine.buildActivatedModsIndex()
     local usedLayers={}
 
@@ -1149,7 +1179,7 @@ function Engine.sync(mapUI)
     visitGroups(activatedIndex, modLabelsOn, vanillaExtraOn, enqueueBuiltInLabels)
 
     -- Private labels never supply aliases or replacements for town suppression.
-    if masterOn then
+    if labelsOn then
         local panel=mapUI and mapUI._cmlAuthorStyle
         local sample=panel and panel.rec
         Mine.visit(function(full,ids,id)
@@ -1157,6 +1187,7 @@ function Engine.sync(mapUI)
             if Visibility.hidden("mine",id,full.key) or not Options.isCategoryEnabled(full.category)
                 or MapIndex.hidden(full.x,full.y,ids) then return end
             full.personalText=Engine.localDraftName(full.text)
+            full.source=ids and "mod" or "vanilla"
             full.localPin=Visibility.get("mine",id,full.key)
             full.privateId=id
             labelsToInsert[#labelsToInsert+1]=full
@@ -1207,6 +1238,7 @@ function Engine.sync(mapUI)
         return false
     end
 
+    Engine._activeLabelOverlay=overlays
     -- Step 2b: Repair any pending leaked restored symbols from prior dual-faults before scanning (B3)
     local rollbackFailures = repairPendingLeakedRestores(symAPI)
 
@@ -1215,6 +1247,7 @@ function Engine.sync(mapUI)
     -- Tracks enumeration completeness so a transient getSymbolByIndex() throw NEVER prunes _rewritesBySymbol (B2).
     local managedExact, managedLower = Registry.getAllManagedKeys()
     local presentRewrites = {}
+    local nativeOverlaySites = {}
     local activeSites = {}
     local suppressCandidates = {}
     local spatialTowns = type(getLotDirectories) == "function"
@@ -1391,6 +1424,13 @@ function Engine.sync(mapUI)
                             end
                         end
                     end
+                    -- A verified site can already use the right key without a rewrite.
+                    if modernOverlay and vanillaRewriteOn and site and not hideSite and not Engine._rewritesBySymbol[sym] then
+                        local fp,valid=SymbolTracker.buildFingerprint(sym)
+                        if valid and fp then
+                            nativeOverlaySites[sym]={api=symAPI,fingerprint=fp,rewriteKey=site.sourceKey}
+                        end
+                    end
                     -- A local zoom override changes both layer ID and fingerprint.
                     -- Reconcile the original town role against the final symbol.
                     if hideSite then
@@ -1453,6 +1493,7 @@ function Engine.sync(mapUI)
         local pinned=data.localPin==true and Layers.resolve(mapUI,layer,usedLayers,addRenderDiag)
         local trackableText = draftDisplayText or data.key
         if SymbolTracker.isTrackableText(trackableText) then
+            local overlay
             local okTx, txErr, rbFailed = Engine._tracker:applyTransaction(symAPI, function(tx)
                 local meta = {
                     packId = data.privateId and "__personal__" or "__builtin__",
@@ -1472,7 +1513,7 @@ function Engine.sync(mapUI)
                 end
 
                 local r, g, b, a
-                if colorMode == 2 then
+                if colorMode == 2 and not data.explicitInk then
                     r, g, b, a = 0.0, 0.0, 0.0, 0.0
                 else
                     r = data.r or 0.0
@@ -1481,7 +1522,7 @@ function Engine.sync(mapUI)
                     a = data.a or 1.0
                 end
 
-                applySymbolProps(sym, {
+                local effective={
                     x = data.x,
                     y = data.y,
                     r = r,
@@ -1496,13 +1537,28 @@ function Engine.sync(mapUI)
                     applyZoom = data.applyZoom ~= false,
                     minZoom = pinned and 0 or data.minZoom or 0.0,
                     maxZoom = pinned and 24 or data.maxZoom or 24.0,
-                })
+                }
+                applySymbolProps(sym,effective)
+                if modernOverlay and not SymbolTracker.isProtectedSymbol(sym) then
+                    effective.layerID=pinned or layer
+                    effective.inherit=colorMode==2 and not data.explicitInk
+                    effective.source=data.source or "mod"
+                    effective.explicitInk=data.explicitInk==true
+                    local title=draftDisplayText or (getTextOrNull and getTextOrNull(data.key))
+                    local record=prepare(effective,data.key,title,data.text)
+                    local ok,visible=safeCall(sym,"isVisible")
+                    if record and ok and visible and sym.setVisible then
+                        if setTownVisible(sym,false) then overlay=record
+                        else pcall(sym.setVisible,sym,true) end
+                    end
+                end
                 tx.finalize(sym)
                 return true
             end)
             rollbackFailures = rollbackFailures + (rbFailed or 0)
             if okTx then
                 builtinRendered = builtinRendered + 1
+                if overlay then overlays[#overlays+1]=overlay end
                 if not data.privateId and townsComplete and spatialTowns then Town.rendered(towns,data) end
                 if data.autoDir then
                     facts.byDir[data.autoDir]={state="Auto",name=data.autoText,x=data.x,y=data.y}
@@ -1519,6 +1575,34 @@ function Engine.sync(mapUI)
 
     local hiddenTowns, hideFailures = 0, 0
     if townsComplete then hiddenTowns, hideFailures = Town.reconcile(towns,symAPI) end
+
+    -- Only take over confirmed current rewrites, after overlap suppression.
+    -- Reuse the identity-checked restoration path on the next sync.
+    if modernOverlay and vanillaRewriteOn and rewriteEnumComplete and rewriteEnumErrors==0 then
+        for sym in pairs(presentRewrites) do nativeOverlaySites[sym]=Engine._rewritesBySymbol[sym] end
+        for sym,rec in pairs(nativeOverlaySites) do
+            if not Engine._hiddenTowns[sym] and not SymbolTracker.isProtectedSymbol(sym)
+                and matchesTrackedRewrite(symAPI,sym,rec) then
+                local props=captureSymbolPropsSafe(sym)
+                local ok,title=safeCall(sym,"getTranslatedText")
+                if props and ok and title and title~="" then
+                    if title==rec.rewriteKey and getTextOrNull then title=getTextOrNull(title) end
+                    local read,custom=safeCall(sym,"hasCustomColor")
+                    props.inherit=not custom
+                    props.source="vanilla"
+                    props.explicitInk=read and custom==true
+                    local overlay=read and type(custom)=="boolean" and prepare(props,rec.rewriteKey,title)
+                    local wasVisible,visible=safeCall(sym,"isVisible")
+                    if overlay and wasVisible and visible and sym.setVisible then
+                        local binding={api=symAPI,fp=rec.fingerprint,overlay=true}
+                        Engine._hiddenTowns[sym]=binding
+                        if setTownVisible(sym,false) then overlays[#overlays+1]=overlay
+                        else Town.restore(symAPI,sym) end
+                    end
+                end
+            end
+        end
+    end
 
     -- Step 5a: Reconcile previously suppressed third-party originals against ACTUALLY rendered replacements (I1, B3, I3).
     -- If a replacement built-in label was deactivated OR failed to render this sync, restore the original!

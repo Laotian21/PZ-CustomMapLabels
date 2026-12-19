@@ -99,7 +99,7 @@ function PacksOptions.init()
         return nil
     end
 
-    local title = getText and getText("UI_CML_Packs_OptionsTitle") or "Custom Map Labels: Packs"
+    local title = getText and getText("UI_CML_Packs_OptionsTitle") or "UI_CML_Packs_OptionsTitle"
     local panel = PZAPI.ModOptions:create(PacksOptions.MOD_OPTIONS_ID, title)
     PacksOptions.panel = panel
 

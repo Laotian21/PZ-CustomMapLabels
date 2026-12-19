@@ -1,0 +1,232 @@
+-- Only Engine changes native visibility. No Java symbol handles survive prepare().
+local Theme=require("CML_Theme")
+local ThemeData=require("CML_ThemeData")
+local Text=require("CML_TextLayout")
+local Registry=require("CML_Registry")
+local Renderer={}
+local groups={['text-town']='Town',['text-place']='POI',['text-building']='Building',
+    ['text-forest']='Forest',['text-street']='Street',['text-water']='Water',
+    ['text-water-nofade']='Water',['text-water-medium']='Water',['text-water-small']='Water'}
+local offsets={{-.707,-.707},{-.707,.707},{.707,-.707},{.707,.707},{-1,0},{1,0},{0,-1},{0,1}}
+local subInk={r=.15,g=.13,b=.11}
+local modern=ThemeData.bigLabelStyles.modern_halo
+-- Each sync gets a fresh context. Decode at most two palettes, never per frame.
+local function sourceStyle(style,source)
+    local id=style.splitModAndVanilla~=false and source=="mod" and "mod" or "vanilla"
+    local profile=(style.sourceProfiles and style.sourceProfiles[id]) or ThemeData.defaultProfiles[id]
+    local scales=modern.haloThicknessScale
+    return {follow=profile.followMapColor,text=ThemeData.color(profile.textColor),
+        halo=ThemeData.color(profile.haloColor,id=="mod" and .94 or .92),
+        thickness=scales[style.haloThicknessPreset] or scales.standard}
+end
+function Renderer.resolveStyle(style,source,ink,explicitInk,cache)
+    local id=source=="mod" and "mod" or "vanilla"
+    local track=cache and cache[id]
+    if not track then
+        track=sourceStyle(style or modern,id)
+        if cache then cache[id]=track end
+    end
+    local follow=track.follow and not explicitInk
+    return (explicitInk or follow) and ink or track.text,track.halo,track.thickness,follow
+end
+function Renderer.available(ui)
+    local api=ui and ui.mapAPI
+    return api and not ui._cmlOverlayFailed and type(ui.prerender)=="function"
+        and type(ui.drawTextZoomed)=="function" and type(api.worldToUIX)=="function"
+        and type(api.worldToUIY)=="function" and type(api.getZoomF)=="function"
+        and UIFont and UIFont.Medium and Theme.getBigLabelStyle().id=="modern_halo"
+end
+
+-- Read each native layer once per sync, including skin replacements and the
+-- map-local no-fade copies. Unknown or unreadable layers stay native.
+local function stops(ctx,id)
+    if ctx.layers[id]~=nil then return ctx.layers[id] end
+    ctx.layers[id]=false
+    local layer=ctx.api:getStyleAPI():getLayerByName(id)
+    if not layer then return end
+    local list={}
+    for i=0,layer:getFillStops()-1 do
+        local z=layer:getFillZoom(i)
+        if i>0 and z<=list[i].z then return end
+        list[i+1]={z=z,r=layer:getFillRed(i)/255,g=layer:getFillGreen(i)/255,
+            b=layer:getFillBlue(i)/255,a=layer:getFillAlpha(i)/255}
+    end
+    if #list==0 then return end
+    ctx.layers[id]=list
+    return list
+end
+local function sample(list,z)
+    local a=list[1]
+    if z>a.z then
+        for i=2,#list do
+            local b=list[i]
+            if z<b.z then
+                local t=(z-a.z)/(b.z-a.z)
+                return a.r+(b.r-a.r)*t,a.g+(b.g-a.g)*t,a.b+(b.b-a.b)*t,a.a+(b.a-a.a)*t
+            end
+            a=b
+        end
+    end
+    return a.r,a.g,a.b,a.a
+end
+local function makeRow(value,font,scale,radius,sub)
+    return {text=value,font=font,scale=scale,sub=sub,x=0,y=0,
+        bold=not sub and font~=UIFont.SdfBold,radius=sub and radius*.55 or radius}
+end
+local function line(value,sub,h,radius)
+    local font=sub and UIFont.Small or (not value:find("[^ -~]") and UIFont.SdfBold or UIFont.Medium)
+    local fh=Text.getFontHeight(font)
+    local w=Text.measureTextWidth(font,value)
+    if w<=0 then return end
+    local scale=sub and math.min(1,h*.66/fh) or h/fh
+    local row=makeRow(value,font,scale,radius,sub)
+    row.width,row.height=w*scale,fh*scale
+    return row
+end
+local function multiline(s)
+    return s:gsub("<%s*[Bb][Rr]%s*/?%s*>","\n"):gsub("<[Ll][Ii][Nn][Ee]>","\n")
+        :gsub("\\r\\n","\n"):gsub("\\[rn]","\n"):gsub("\r\n","\n"):gsub("\r","\n")
+end
+function Renderer.prepare(props,title,subtitle,ctx)
+    if type(title)~="string" or title=="" or not props.x or not props.y then return end
+    local id=props.layerID or ""
+    local group=groups[id:gsub("^cml%-always%-","")]
+    local angle=(props.rotation or 0)%360
+    if not group or not ctx.categories[group] or angle~=0 then return end
+    local fills=stops(ctx,id)
+    if not fills then return end
+    local h=math.max(12,math.min(64,(props.scale or 1)*8))
+    local rows,width,height={},0,0
+    ctx.tracks=ctx.tracks or {}
+    ctx.style=ctx.style or Theme.getBigLabelStyle()
+    local textColor,haloColor,haloScale,follows=Renderer.resolveStyle(ctx.style,props.source,props,props.explicitInk,ctx.tracks)
+    local radius=math.min(modern.haloThicknessPx,h*haloScale)
+    local function add(row)
+        if not row then return false end
+        row.y=height
+        height=height+row.height+1
+        width=math.max(width,row.width)
+        rows[#rows+1]=row
+        return true
+    end
+    for part in multiline(title):gmatch("[^\n]+") do
+        local v=Registry.singleLine(part)
+        if v~="" and not add(line(v,false,h,radius)) then return end
+    end
+    if #rows==0 then return end
+    local sub=subtitle and Registry.singleLine(subtitle)
+    if sub and sub~="" and sub~=Registry.singleLine(title) then add(line(sub,true,h,radius)) end
+    height=height-1
+    local left,top=-width*(props.anchorX or .5),-height*(props.anchorY or .5)
+    for _,row in ipairs(rows) do row.x=left+(width-row.width)/2;row.y=row.y+top end
+    return {x=props.x,y=props.y,rows=rows,inherit=props.inherit and follows,
+        fills=fills,
+        r=textColor.r or 0,g=textColor.g or 0,b=textColor.b or 0,a=textColor.a or 1,
+        halo=haloColor,explicitInk=props.explicitInk,source=props.source,
+        minZoom=props.minZoom or 0,maxZoom=props.maxZoom or 24,
+        left=left-6,right=left+width+6,top=top-6,bottom=top+height+6}
+end
+local function draw(ui,row,x,y,r,g,b,alpha,n,haloColor)
+    local left,top=math.floor(x+row.x+.5),math.floor(y+row.y+.5)
+    if row.sub then r,g,b=subInk.r,subInk.g,subInk.b end
+    local halo=haloColor
+    -- Retain light custom ink; reverse its contour instead of replacing the ink.
+    if row.radius==0 then n=0
+    else halo=ThemeData.labelEdge(r,g,b,halo) end
+    for j=1,n do
+        local d=offsets[j]
+        ui:drawTextZoomed(row.text,left+d[1]*row.radius,top+d[2]*row.radius,row.scale,
+            halo.r,halo.g,halo.b,halo.a*alpha,row.font)
+    end
+    if row.bold then ui:drawTextZoomed(row.text,left+1,top,row.scale,r,g,b,alpha,row.font) end
+    ui:drawTextZoomed(row.text,left,top,row.scale,r,g,b,alpha,row.font)
+    return n+(row.bold and 2 or 1)
+end
+-- Workshop samples use the same strokes as a settled map, without a map API.
+function Renderer.drawSample(ui,text,font,left,top,scale,ink,halo,radius,sub)
+    local row=makeRow(text,font,scale,math.min(modern.haloThicknessPx,radius),sub)
+    return draw(ui,row,left,top,ink.r,ink.g,ink.b,ink.a or 1,8,halo)
+end
+-- B42 projects the ground plane affinely, including during isometric rotation.
+-- Check the opposite corner and determinant before using that approximation.
+-- Only the coarse filter uses this math. Exact placement stays with the map API.
+local function candidates(c,records,x,y,u,v,p,q)
+    local base=c.base
+    if base and base.records==records and base.width==c.width and base.height==c.height
+        and math.abs(base.x-x)<=32 and math.abs(base.y-y)<=32
+        and math.abs(base.u-u)<=32 and math.abs(base.v-v)<=32
+        and math.abs(base.p-p)<=32 and math.abs(base.q-q)<=32 then
+        return base.list
+    end
+    local list={}
+    c.base={records=records,width=c.width,height=c.height,x=x,y=y,u=u,v=v,p=p,q=q,list=list}
+    -- Weight the 32px camera budget by each affine coefficient. This also
+    -- covers modded locations far outside the triangle. Allow for float error.
+    for _,rec in ipairs(records) do
+        local a,b=rec.x/16384,rec.y/16384
+        local margin=36*(math.abs(1-a-b)+math.abs(a)+math.abs(b))+4
+        local sx,sy=x+a*(u-x)+b*(p-x),y+a*(v-y)+b*(q-y)
+        if sx+rec.right>=-margin and sx+rec.left<=c.width+margin and
+             sy+rec.bottom>=-margin and sy+rec.top<=c.height+margin then
+            list[#list+1]=rec
+        end
+    end
+    return list
+end
+local function project(ui,api,records,z,c)
+    local x,y=api:worldToUIX(0,0),api:worldToUIY(0,0)
+    local u,v=api:worldToUIX(16384,0),api:worldToUIY(16384,0)
+    local p,q=api:worldToUIX(0,16384),api:worldToUIY(0,16384)
+    local moved=c.x~=x or c.y~=y or c.u~=u or c.v~=v or c.p~=p or c.q~=q or c.zoom~=z
+    c.projections=3
+    if not moved and c.records==records and c.width==ui.width and c.height==ui.height then return end
+    if moved and c.x and getTimestampMs then c.untilMs=getTimestampMs()+150 end
+    c.x,c.y,c.u,c.v,c.p,c.q,c.zoom=x,y,u,v,p,q,z
+    c.records,c.width,c.height=records,ui.width,ui.height
+    local dx,dy=api:worldToUIX(16384,16384),api:worldToUIY(16384,16384)
+    c.projections=4
+    if math.abs((u-x)*(q-y)-(v-y)*(p-x))>.001 and
+        math.abs(dx-u-p+x)<2 and math.abs(dy-v-q+y)<2 and
+        math.max(math.abs(x),math.abs(y),math.abs(u),math.abs(v),math.abs(p),math.abs(q))<4000000 then
+        records=candidates(c,records,x,y,u,v,p,q)
+    else
+        c.base=nil
+    end
+    local count=0
+    for _,rec in ipairs(records) do
+        if z>=rec.minZoom and z<=rec.maxZoom then
+            local r,g,b,a=sample(rec.fills,z)
+            if not rec.inherit then r,g,b,a=rec.r,rec.g,rec.b,a*rec.a end
+            if a>0 then
+                local sx,sy=api:worldToUIX(rec.x,rec.y),api:worldToUIY(rec.x,rec.y)
+                c.projections=c.projections+1
+                if sx+rec.right>=0 and sx+rec.left<=ui.width and sy+rec.bottom>=0 and sy+rec.top<=ui.height then
+                    count=count+1
+                    rec.sx,rec.sy,rec.red,rec.green,rec.blue,rec.alpha=sx,sy,r,g,b,a
+                    c.visible[count]=rec
+                end
+            end
+        end
+    end
+    for i=#c.visible,count+1,-1 do c.visible[i]=nil end
+end
+function Renderer.render(ui,records)
+    local api=ui.mapAPI
+    if not records or #records==0 or (api.getBoolean and not api:getBoolean("PlaceNames")) then
+        ui._cmlLabelFrame=nil
+        return 0
+    end
+    local c=ui._cmlLabelFrame or {visible={}}
+    ui._cmlLabelFrame=c
+    project(ui,api,records,api:getZoomF(),c)
+    local n=c.untilMs and getTimestampMs and getTimestampMs()<c.untilMs and 4 or 8
+    c.directions,c.calls,c.rows=n,0,0
+    for _,rec in ipairs(c.visible) do
+        for _,row in ipairs(rec.rows) do
+            c.calls=c.calls+draw(ui,row,rec.sx,rec.sy,rec.red,rec.green,rec.blue,rec.alpha,n,rec.halo)
+            c.rows=c.rows+1
+        end
+    end
+    return #c.visible
+end
+return Renderer

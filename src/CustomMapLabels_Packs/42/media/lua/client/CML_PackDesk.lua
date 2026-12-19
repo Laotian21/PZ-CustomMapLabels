@@ -8,6 +8,7 @@ local Registry=require("CML_Registry")
 local Style=require("CML_Style")
 local Guide=require("CML_PackGuide")
 local Overlap=require("CML_NoteOverlap")
+local Theme=require("CML_Theme")
 local Desk={}
 local Panel
 local colors={added={"+",0.42,1,0.54},changed={"~",1,0.83,0.22},removed={"-",1,0.4,0.37},
@@ -295,7 +296,8 @@ local function build()
     end
 
     function Panel:label(x,y,w,text,color)
-        color=color or {nil,0.91,0.94,0.97}
+        local pal=Theme.current().colors
+        color=color or {nil,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b}
         self.slot=self.slot+1
         local c=self.labels[self.slot]
         if not c or c.text~=text or c.w~=w then
@@ -308,9 +310,12 @@ local function build()
 
     function Panel:btn(x,y,w,text,k,arg,active,color)
         local h=self.h-5
-        self:drawRect(x,y,w,h,1,0.12,active and 0.4 or 0.17,active and 0.38 or 0.21)
+        local pal=Theme.current().colors
+        local bg=active and pal.content4 or pal.content2
+        self:drawRect(x,y,w,h,1,bg.r,bg.g,bg.b)
         local hover=self.mx and self.mx>=x and self.mx<x+w and self.my>=y and self.my<y+h
-        self:drawRectBorder(x,y,w,h,hover and 1 or 0.44,0.62,0.86,0.83)
+        local edge=hover and pal.accent or pal.borderStrong
+        self:drawRectBorder(x,y,w,h,hover and 1 or 0.44,edge.r,edge.g,edge.b)
         self:label(x,y,w,text,color)
         self.zones[#self.zones+1]={x=x,y=y,w=w,h=h,k=k,arg=arg}
     end
@@ -422,10 +427,12 @@ local function open(manager,entry,modal,style,overlap)
     if not overlap and not modal and (not entry or entry.source~="file") then return false,"UI_CML_ToolsLocal" end
     local fh=Util.getFontHeight(UIFont.Small)
     local h=math.max(28,fh+12)
-    local width=math.min(ui.width-160,math.max(470,fh*(overlap and 24 or 19)))
-    if width<380 or h*12+40>ui.height then return false,"UI_CML_Style_Screen" end
+    local width=math.min(ui.width-24,math.max(380,fh*(overlap and 24 or 19)))
+    local height=math.min(ui.height-24,math.max(h*10+20,h*12+20))
+    if width<380 or height<h*8+28 then return false,"UI_CML_Style_Screen" end
     local cls=build()
-    local w=ISPanel.new(cls,10,10,width,h*12+20)
+    local w=ISPanel.new(cls,math.floor((ui.width-width)/2),math.floor((ui.height-height)/2),width,height)
+    w.height=height
     w.ui,w.manager,w.modal,w.style,w.entry=ui,manager,modal,style,entry
     w.h,w.left,w.top=h,math.floor(width*0.32),10+h*2
     if overlap then

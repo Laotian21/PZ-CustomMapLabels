@@ -45,3 +45,7 @@ jobs:
           lua5.1 tests/test_p1b.lua
           lua5.1 tests/test_p2.lua
           lua5.1 tests/test_p3.lua
+          lua5.1 tests/test_p315_controls.lua
+          lua5.1 tests/test_p315_store.lua
+          lua5.1 tests/test_p315_visibility.lua
+          lua5.1 tests/test_p315_halo.lua

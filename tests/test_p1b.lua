@@ -1628,6 +1628,144 @@ runTest("14. Maplewood case-insensitive exact name, failed restore and pooled no
     getLotDirectories,getMapFoldersForMod,listFilesInModDirectory,getMapInfo=nil,nil,nil,nil
 end)
 
+runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw failure",function()
+    local Theme=require("CML_Theme")
+    local ui=ISWorldMap_instance
+    Engine.resetSession()
+    mapSymbols,symbolPool={},{}
+    activeModsList={"Upper"}
+    Options.controls.masterSwitch={value=true}
+    Options.controls.enableModLabels={value=true}
+    Options.controls.enableVanillaRewrite={value=true}
+    Options.controls.discoverMaps={value=false}
+    Options.controls.categoryFilter=nil
+    local make=symAPI.addUntranslatedText
+    function symAPI:addUntranslatedText(...)
+        local sym=make(self,...)
+        sym._visible=true
+        sym.isVisible=function(v) return v._visible end
+        sym.setVisible=function(v,b) v._visible=b end
+        return sym
+    end
+    mapAPI.getStyleAPI=function() return {getLayerByName=function(_,id)
+        return {getFillStops=function() return 2 end,getFillZoom=function(_,i) return 13+i*.5 end,
+            getFillRed=function() return 0 end,getFillGreen=function() return 0 end,
+            getFillBlue=function() return 0 end,getFillAlpha=function(_,i) return i==0 and 255 or 0 end}
+    end} end
+    local native=seedTown("Louisville<br>Train Station",12500,1500,false,"text-building")
+    local stock=seedTown("MapLabel_Muldraugh",10754,9926)
+    stock.hasCustomColor=function() return false end
+    native.hasCustomColor=stock.hasCustomColor
+    translations.MapLabel_Muldraugh="Muldraugh"
+    local note=seedTown("Louisville<br>Train Station",12500,1500)
+    note:setUserDefined(true)
+    local shared=seedTown("Louisville<br>Train Station",12500,1500)
+    shared:setShared(true)
+    local function deny() error("protected symbol was mutated") end
+    shared.setVisible,note.setVisible=deny,deny
+    local zoom=11
+    mapAPI.getZoomF=function() return zoom end
+    mapAPI.worldToUIX=function() return 80 end
+    mapAPI.worldToUIY=function() return 90 end
+    mapAPI.getBoolean=function() return showNames end
+    showNames=true
+    UIFont={Small="small",Medium="medium",SdfBold="bold"}
+    ui.width,ui.height=800,600
+    translations.UI_CML_Author_cn_MapLabel_NewCity="second language"
+    local drawn={}
+    ui.drawTextZoomed=function(_,text,x,y,scale,r,g,b,a,font)
+        drawn[text]=true
+        if a==.92 then drawn.halo=r end
+        if text=="New City" then
+            drawn.modInk,drawn.modAlpha=r,a
+            drawn.modCalls=(drawn.modCalls or 0)+1
+        end
+        if text=="New City" and a==.94 then drawn.modHalo=g end
+    end
+    assertTrue(Theme.setPreferences({uiMode="classic",bigLabelStyle="modern_halo"}))
+    assertTrue(Engine.sync(ui))
+    assertTrue(native:isVisible(),"building uses native rendering by default")
+    local cats=Theme.getPreferences().haloCategories
+    cats.Building=true
+    assertTrue(Theme.setPreferences({haloCategories=cats}))
+    assertTrue(Engine.sync(ui))
+    assertFalse(native:isVisible(),"verified vanilla rewrite hidden when selected")
+    assertTrue(note:isVisible() and shared:isVisible(),"protected symbols remain")
+    ui:prerender()
+    assertTrue(drawn["New City"] and drawn["second language"],"bilingual overlay")
+    assertTrue(drawn["Muldraugh"] and not stock:isVisible(),"known vanilla site without rewrite")
+    assertNear(drawn.halo,245/255,.001,"ivory outline")
+    assertNear(drawn.modInk,22/255,.001,"mod map ink")
+    assertNear(drawn.modHalo,244/255,.001,"mod map halo")
+    local index=require("CML_MapIndex")
+    local discover,translated=index.discover,symAPI.addTranslatedText
+    Options.controls.discoverMaps.value=true
+    index.discover=function(add)
+        add({key="CML_Auto_Test",modIds={"Upper"},autoText="Auto Town",autoDir="Upper",
+            type="Town",x=10070,y=10050})
+    end
+    function symAPI:addTranslatedText(...)
+        local sym=translated(self,...)
+        sym._visible=true
+        sym.isVisible=function(v) return v._visible end
+        sym.setVisible=function(v,b) v._visible=b end
+        return sym
+    end
+    assertTrue(Engine.sync(ui))
+    local discovered
+    for _,record in ipairs(Engine._activeLabelOverlay) do
+        if record.rows[1].text=="Auto Town" then discovered=record end
+    end
+    assertTrue(discovered and discovered.source=="mod","uncatalogued map uses the mod track")
+    index.discover,symAPI.addTranslatedText=discover,translated
+    Options.controls.discoverMaps.value=false
+    local original=Theme.getPreferences()
+    local profiles=Theme.copy(original.sourceProfiles)
+    profiles.vanilla.followMapColor=false
+    profiles.vanilla.textColor="#334455"
+    assertTrue(Theme.setPreferences({splitModAndVanilla=false,sourceProfiles=profiles,haloThicknessPreset="none"}))
+    assertTrue(Theme.preview({splitModAndVanilla=true,haloThicknessPreset="bold"}))
+    drawn={}
+    assertTrue(Engine.sync(ui))
+    ui:prerender()
+    assertNear(drawn.modInk,51/255,.001,"committed shared ink despite preview")
+    assertEq(drawn.modCalls,1,"no outline during preview")
+    Theme.preview(nil)
+    local city
+    for _,entry in ipairs(require("CML_Registry").mods) do
+        if entry.id=="u_test" then city=entry.labels[1] end
+    end
+    city.r,city.g,city.b,city.a=.8,.3,.1,.65
+    drawn={}
+    assertTrue(Engine.sync(ui))
+    ui:prerender()
+    assertNear(drawn.modInk,.8,.001,"explicit author ink overrides shared ink")
+    assertNear(drawn.modAlpha,.65,.001,"explicit author alpha")
+    city.rotation=15
+    drawn={}
+    assertTrue(Engine.sync(ui))
+    ui:prerender()
+    assertFalse(drawn["New City"],"rotated label remains native")
+    city.r,city.g,city.b,city.a,city.rotation=nil,nil,nil,nil,nil
+    assertTrue(Theme.setPreferences(original))
+    assertTrue(Engine.sync(ui))
+    zoom,drawn=18,{}
+    ui:prerender()
+    assertFalse(drawn["New City"] or drawn["Muldraugh"],"outside town range")
+    assertTrue(Theme.setPreferences({bigLabelStyle="follow"}))
+    assertTrue(Engine.sync(ui))
+    assertTrue(stock:isVisible() and native:isVisible() and #Engine._activeLabelOverlay==0,"print restored")
+    assertTrue(Theme.setPreferences({uiMode="modern",showBilingualSubtitle=false}))
+    assertTrue(Engine.sync(ui))
+    zoom,drawn=11,{}
+    ui:prerender()
+    assertTrue(drawn["New City"] and not drawn["second language"])
+    ui.drawTextZoomed=function() error("draw failure") end
+    ui:prerender()
+    ui:prerender()
+    assertTrue(native:isVisible() and #Engine._activeLabelOverlay==0,"native fallback")
+end)
+
 Storage.resetBackend()
 PackManager.reset()
 print("ALL " .. tostring(passed) .. " P1b.5 RUNTIME TESTS PASSED!")

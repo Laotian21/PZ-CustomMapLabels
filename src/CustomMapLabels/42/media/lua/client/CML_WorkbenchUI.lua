@@ -3,13 +3,38 @@
 local UI={}
 local function tr(key) return getText("UI_CML_Draft_"..key) end
 local Theme=require("CML_Theme")
-local color=Theme.color
-UI.paint=Theme.paint
+local ThemeControls=require("CML_ThemeControls")
+-- Keep native edit and combo widgets, including their Java focus and popup handling.
+function UI.field(box)
+    if not box then return end
+    local function refresh(b)
+        local p=Theme.current().colors
+        b.backgroundColor=Theme.copy(p.content1)
+        b.backgroundColorMouseOver=Theme.copy(p.content4)
+        b.borderColor=Theme.copy(p.borderStrong)
+        b.textColor=Theme.copy(p.fgPrimary)
+        if b.setTextRGBA then b:setTextRGBA(p.fgPrimary.r,p.fgPrimary.g,p.fgPrimary.b,1) end
+        b._fieldRevision=Theme.revision()
+    end
+    refresh(box)
+    local old=box.prerender
+    function box:prerender()
+        if self._fieldRevision~=Theme.revision() then refresh(self) end
+        if old then old(self) end
+    end
+end
+function UI.text(panel,t,x,y,c)
+    panel:drawText(t,x,y,c.r,c.g,c.b,1,UIFont.Small)
+end
+function UI.rect(panel,x,y,w,h,c,a)
+    panel:drawRect(x,y,w,h,a or c.a,c.r,c.g,c.b)
+end
+UI.paint=ThemeControls.paint
 
 function UI.tabs(win,scope)
     for k,b in pairs(win.tabs) do
         b:setEnable(k~=scope or k=="unknown")
-        UI.paint(b,k==scope and "selected" or nil)
+        UI.paint(b,k==scope and "selected" or "light")
     end
 end
 
@@ -20,7 +45,7 @@ function UI.actions(win,pad,inner,h,top,fit,measure)
     local function btn(x,y,w,title,fn,role)
         local b=ISButton:new(x,y,w,h,fit(UIFont.Small,title,w-16),win,fn)
         b:initialise()
-        UI.paint(b,role)
+        UI.paint(b,role or "light")
         b:setTooltip(title)
         win:addChild(b)
         return b
@@ -29,7 +54,7 @@ function UI.actions(win,pad,inner,h,top,fit,measure)
     local lw=math.min(cap,math.max(100,width(list)))
     local nw=math.min(cap,math.max(100,width(new)))
     local cw=math.min(inner-lw-nw-16,math.max(112,width(copy)))
-    win.listBtn=btn(pad,top,lw,list,win.openList,"selected")
+    win.listBtn=btn(pad,top,lw,list,win.openList,"light")
     win.newBtn=btn(pad+lw+8,top,nw,new,win.onNewLabel)
     win.newBtn:setEnable(#win.candidates>0)
     win.copyBtn=btn(pad+inner-cw,top,cw,copy,win.onCopyEntry)
@@ -37,7 +62,7 @@ function UI.actions(win,pad,inner,h,top,fit,measure)
     local closeW=math.min(math.floor(inner*0.22),math.max(86,width(close)))
     local styleW=math.min(math.floor(inner*0.33),math.max(128,width(style)))
     local saveW=math.min(inner-closeW-styleW-20,math.max(180,width(save)))
-    win.styleBtn=btn(pad,bottom,styleW,style,win.onStyle,"selected")
+    win.styleBtn=btn(pad,bottom,styleW,style,win.onStyle,"flat")
     win.closeBtn=btn(pad+inner-saveW-closeW-8,bottom,closeW,close,win.close)
     win.saveBtn=btn(pad+inner-saveW,bottom,saveW,save,win.onSaveDraft,"primary")
 end
@@ -51,15 +76,14 @@ end
 function UI.drawForm(win,p)
     local font,pad=UIFont.Small,win.layoutPad
     local width=win.formLineWidth
+    local c=Theme.current().colors
     for _,sec in ipairs(win.sections) do
-        p:drawRect(pad,sec.y,width,sec.h,0.92,0.095,0.16,0.18)
-        p:drawRect(pad,sec.y,3,sec.h,1,0.36,0.78,0.66)
-        p:drawText(sec.title,pad+12,sec.y+6,0.69,0.94,0.86,1,font)
+        UI.rect(p,pad,sec.y,width,sec.h,c.content3)
+        UI.rect(p,pad,sec.y,3,sec.h,c.accent)
+        UI.text(p,sec.title,pad+12,sec.y+6,c.fgPrimary)
     end
     for _,f in ipairs(win.formCaptions) do
-        if not f.info or win.idsOpen then
-            p:drawText(f.title,pad+5,f.y,0.74,0.82,0.86,1,font)
-        end
+        if not f.info or win.idsOpen then UI.text(p,f.title,pad+5,f.y,c.fgSecondary) end
     end
 end
 
@@ -94,8 +118,8 @@ function UI.attach(win,parent,defs,pad,width,h,fh,fit)
         local y=win.rowY[d.key]
         if y then
             local label=getText(d.labelKey)
-            local title=fit(UIFont.Small,label,win.layoutLabelW-14)
-            win.formCaptions[#win.formCaptions+1]={title=title,y=y+math.floor((h-fh)/2),info=y>win.idsY}
+            local title=fit(UIFont.Small,label,win.stacked and width-12 or win.layoutLabelW-14)
+            win.formCaptions[#win.formCaptions+1]={title=title,y=y+(win.stacked and -fh-4 or math.floor((h-fh)/2)),info=y>win.idsY}
         end
     end
     win.showIds=fit(UIFont.Small,"+   "..tr("ShowIds"),width-20)
@@ -105,15 +129,16 @@ function UI.attach(win,parent,defs,pad,width,h,fh,fit)
         UI.details(w,not w.idsOpen,false)
     end)
     b:initialise()
-    UI.paint(b)
+    UI.paint(b,"light")
     parent:addChild(b)
     win.idToggle=b
-    for _,box in ipairs(win.textBoxes) do
-        box.backgroundColor=color(0.035,0.055,0.067,0.94)
-        box.borderColor=color(0.31,0.40,0.43,0.75)
-    end
-    UI.paint(win.pickBtn,"selected")
-    UI.paint(win.guideBtn)
+    UI.field(win.modCombo)
+    UI.field(win.labelCombo)
+    UI.field(win.tplCombo)
+    UI.paint(win.modCycleBtn,"flat")
+    UI.paint(win.tplBtn,"flat")
+    UI.paint(win.pickBtn,"flat")
+    UI.paint(win.guideBtn,"light")
     UI.details(win,true,true)
 end
 

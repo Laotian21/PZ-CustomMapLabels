@@ -1,3 +1,4 @@
+local Visibility = require("CML_MapVisibility")
 local Style=require("CML_Style")
 local Controls=require("CML_StyleControls")
 local Tools=require("CML_PackTools")
@@ -9,7 +10,19 @@ local Storage=require("CML_Storage")
 local Json=require("CML_Json")
 local Util=require("CML_Packs_UIUtil")
 local Registry=require("CML_Registry")
+local Theme=require("CML_Theme")
+local ThemeControls=require("CML_ThemeControls")
 local Editor={}
+local function dockArea(ui,fh)
+    local right,bottom=CustomMapLabels.PackEditor.hudArea(ui)
+    local left=10
+    local key=ui.keyUI
+    if key and key.width and not Visibility.hidden(key) then
+        local edge=(key.x or 0)+key.width+8
+        if right-edge>=330 then left=edge end
+    end
+    return left,math.min(right-left,ui.width-160,math.max(440,fh*20)),bottom
+end
 local Panel
 local tabs={"List","Color","Size","Range","Sample"}
 local fields={"Color","Alpha","Scale","Angle","Anchor","Range"}
@@ -74,7 +87,7 @@ local function build()
             box.onOtherKey=function(_,key)
                 if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and self:isVisible() then
                     self.manager.styleEsc=getTimestampMs and getTimestampMs()
-                    self:close()
+                    self:escape()
                 end
             end
             self.boxes[i]=box
@@ -103,6 +116,7 @@ local function build()
             box.initial=box:getText()
             box:setVisible(true)
         end
+        if self.collapsed then return end
         local x=self.width-12-self.boxW
         if self.tab=="Color" then
             input(1,"rgb",12,4,Style.hex(s))
@@ -179,6 +193,47 @@ local function build()
         self:jump()
     end
 
+    function Panel:dock()
+        local left,width,bottom=dockArea(self.map,self.fh)
+        local ox=self.map.getAbsoluteX and self.map:getAbsoluteX() or 0
+        local oy=self.map.getAbsoluteY and self.map:getAbsoluteY() or 0
+        if self.collapsed then width=math.min(width,self.foldW) end
+        local height=self.collapsed and self.rh+12 or self.rh*11+20
+        local x,y=ox+left,oy+math.max(8,math.floor((bottom-height)/2))
+        if self.x~=x then self:setX(x) end
+        if self.y~=y then self:setY(y) end
+        if self.height~=height then Util.fitHud(self,height) end
+        if self.width~=width then
+            if self.setWidth then self:setWidth(width) else self.width=width end
+            if not self.collapsed then
+                self.boxW=math.floor((width-24)*.34)
+                for i,box in ipairs(self.boxes) do
+                    if box.setWidth then box:setWidth(self.boxW) else box.width=self.boxW end
+                    if box.field and box.field~="rgb" and box.field~="x" then box:setX(width-12-self.boxW) end
+                end
+            end
+        end
+    end
+
+    function Panel:fold(value)
+        self:blur()
+        self.collapsed=value
+        self.zones={}
+        self:dock()
+        for _,box in ipairs(self.boxes) do box:setVisible(not value and box.field~=nil) end
+    end
+
+    function Panel:escape()
+        if self.gesture then
+            self.gesture,self.model.pending=nil,nil
+            if self.setCapture then self:setCapture(false) end
+            self:changed(true)
+        elseif self.drag or self.middlePan or self.arm or self.sampling then
+            self.drag,self.middlePan,self.arm,self.sampling=nil,nil,nil,false
+        elseif self.collapsed then self:fold(false)
+        else self:close() end
+    end
+
     function Panel:close()
         if self.map._cmlStyle~=self then return end
         if self.setCapture then self:setCapture(false) end
@@ -209,6 +264,9 @@ local function build()
     function Panel:action(action,k)
         local m=self.model
         if self.drag or self.gesture or self.manager.previewModal then return end
+        if action=="Expand" then self:fold(false); return end
+        if self.collapsed then return end
+        if action=="Collapse" then self:fold(true); return end
         if action=="Cancel" then self:close(); return end
         if action=="Undo" then self:blur(); m:undo(); self:changed(true); return end
         if not self:flush() then return end
@@ -274,20 +332,25 @@ local function build()
     end
 
     function Panel:label(x,y,width,text,r,g,b)
+        local fg=Theme.current().colors.fgPrimary
         local fitted=self:fit(text,width)
         Util.hint(self,x,y,width,self.rh-5,fitted,text)
         self:drawText(fitted,x,y+(self.rh-self.fh)/2-2,
-            r or 0.9,g or 0.94,b or 0.97,1,UIFont.Small)
+            r or fg.r,g or fg.g,b or fg.b,1,UIFont.Small)
     end
 
     function Panel:button(x,y,width,text,action,key,on)
         local h=self.rh-5
         local hot=self.mx and self.mx>=x and self.mx<x+width and self.my>=y and self.my<y+h
-        self:drawRect(x,y,width,h,1,on and 0.13 or 0.12,on and 0.42 or 0.18,on and 0.38 or 0.22)
-        self:drawRectBorder(x,y,width,h,hot and 1 or 0.32,0.66,0.89,0.86)
+        local colors=Theme.current().colors
+        local bg=on and colors.primaryBtnBg or (hot and colors.content4 or colors.content3)
+        local fg=on and colors.primaryBtnFg or colors.fgPrimary
+        local border=hot and colors.accent or colors.borderStrong
+        self:drawRect(x,y,width,h,1,bg.r,bg.g,bg.b)
+        if action~="Pick" then self:drawRectBorder(x,y,width,h,hot and 1 or .45,border.r,border.g,border.b) end
         local s,size=self:fit(text,width-8)
         Util.hint(self,x,y,width,h,s,text)
-        self:drawText(s,x+math.floor((width-size)/2),y+(self.rh-self.fh)/2-2,0.94,0.97,1,1,UIFont.Small)
+        self:drawText(s,x+math.floor((width-size)/2),y+(self.rh-self.fh)/2-2,fg.r,fg.g,fg.b,1,UIFont.Small)
         Controls.zone(self,x,y,width,h,action,key)
     end
 
@@ -390,13 +453,21 @@ local function build()
         if not self.boxes then return end
         self.zones={}
         self.fitIndex=0
+        self:dock()
+        if self.collapsed then
+            self:button(6,8,self.width-12,tr("Expand"),"Expand",nil,true)
+            Util.showHint(self)
+            return
+        end
         local m=self.model
         local s=m:current()
         local h,x,y,w=self.rh,12,self.body,self.width-24
         local bw=(w-16)/5
         self:drawRect(x,9,h-6,h-6,1,s.r,s.g,s.b)
-        self:label(x+h,9,w-h-80,"["..#m.selection.."]  "..title(s))
-        self:button(x+w-78,9,78,tr("Jump"),"Jump")
+        local jump,fold=math.min(self.jumpW,math.floor(w*.27)),math.min(self.collapseW,math.floor(w*.32))
+        self:label(x+h,9,w-h-jump-fold-12,"["..#m.selection.."]  "..title(s))
+        self:button(x+w-jump-fold-5,9,jump,tr("Jump"),"Jump")
+        self:button(x+w-fold,9,fold,tr("Collapse"),"Collapse")
         for i,key in ipairs(tabs) do
             self:button(x+(i-1)*(bw+4),9+h,bw,tr(key),"Tab",key,self.tab==key)
         end
@@ -412,7 +483,8 @@ local function build()
             else hint=tr("RGBHint") end
         elseif self.tab=="List" and #m.selection>1 then hint=tr("First") end
         if not self.live then hint=tr(self.missing and "Missing" or "NoPreview") end
-        self:label(x,y+7*h,w,self.status or hint,1,0.83,0.49)
+        local hintColor=Theme.current().colors.warning
+        self:label(x,y+7*h,w,self.status or hint,hintColor.r,hintColor.g,hintColor.b)
         bw=(w-12)/3
         for i,key in ipairs({"Undo","Save","Cancel"}) do
             self:button(x+(i-1)*(bw+6),y+8*h,bw,tr(key),key,nil,key=="Save")
@@ -438,7 +510,7 @@ local function build()
     end
     Panel.onMouseUpOutside=Panel.onMouseUp
     function Panel:onMouseWheel(delta)
-        if self.tab=="List" then self.page=math.max(1,math.min(math.ceil(#self.model.base/5),self.page+delta)) end
+        if not self.collapsed and self.tab=="List" then self.page=math.max(1,math.min(math.ceil(#self.model.base/5),self.page+delta)) end
         return true
     end
     return Panel
@@ -455,10 +527,14 @@ function Editor.open(manager,row)
     if not m then return false,err end
     local fh=Util.getFontHeight(UIFont.Small)
     local h=math.max(28,fh+12)
-    local width=math.min(ui.width-160,math.max(440,fh*20))
-    if width<380 or h*11+40>ui.height then return false,"UI_CML_Style_Screen" end
+    local left,width,bottom=dockArea(ui,fh)
+    if width<300 or h*11+28>bottom then return false,"UI_CML_Style_Screen" end
     local panel=build()
-    local w=ISPanel.new(panel,10,10,width,h*11+20)
+    local w=ISPanel.new(panel,left,10,width,h*11+20)
+    w.foldW=Util.calcButtonWidth(tr("Expand"),100,34)
+    w.collapseW=Util.calcButtonWidth(tr("Collapse"),64,16)
+    w.jumpW=Util.calcButtonWidth(tr("Jump"),56,16)
+    ThemeControls.window(w)
     w.rh,w.fh,w.body,w.boxW=h,fh,12+2*h,math.floor((width-24)*0.34)
     w.map,w.model,w.manager,w.page,w.tab=ui,m,manager,1,"List"
     w.mask={Color=true}
@@ -467,6 +543,7 @@ function Editor.open(manager,row)
     if w.backgroundColor then w.backgroundColor.a=0.96 end
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
     w:initialise()
+    w:dock()
     w:addToUIManager()
     if w.setAlwaysOnTop then w:setAlwaysOnTop(true) end
     w:bringToTop()
@@ -484,12 +561,13 @@ local Pan=require("CML_MapPan")
 function Editor.mouse(ui,phase,x,y)
     local w=ui._cmlDesk or ui._cmlStyle
     if not w then return false end
+    if Visibility.editorPaused(ui,w) then return w.manager and w.manager.previewModal~=nil or false end
     if w.guideDrag or (w.manager and w.manager.previewModal and not w.modal) or w.gesture or w.middlePan then return true end
     if phase=="down" and w.isMouseOver and w:isMouseOver() then return true end
     local api=ui.mapAPI
     if not x then x,y=ui:getMouseX(),ui:getMouseY() end
     if phase=="down" then
-        if not w:flush() then return true end
+        if not w.collapsed and not w:flush() then return true end
         w.drag={x=x,y=y,mode=w.arm or "pan",cx=api:getCenterWorldX(),cy=api:getCenterWorldY(),
             z=api:getZoomF(),wx=api:uiToWorldX(x,y),wy=api:uiToWorldY(x,y)}
         return true
@@ -522,6 +600,7 @@ end
 
 function Editor.overlay(ui)
     local w=ui._cmlDesk or ui._cmlStyle
+    if Visibility.editorPaused(ui,w) then return end
     if w then Pan.update(ui,w,w.guideDrag or w.drag or w.gesture or (w.manager and w.manager.previewModal),Pan.overPanel) end
     if ui._cmlDesk or not w or w.manager.previewModal then return end
     local d=w.drag

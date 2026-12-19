@@ -1,3 +1,7 @@
+local Theme=require("CML_Theme")
+local Controls=require("CML_ThemeControls")
+local Assets=require("CML_ThemeAssets")
+local Visibility = require("CML_MapVisibility")
 -- CustomMapLabels P2 -- In-Game Vector Label Pack Manager UI, Clipboard Import Preview & Map Quick-Toggle Pins
 -- Pure ASCII source code. All user-facing Chinese/English labels come from Translate/{CN,EN}/UI.json via getText().
 
@@ -148,7 +152,7 @@ local function missingModsMouseDown(self, x, y)
         for _, row in ipairs(self.missingArea.rows) do
             if inside(row, x, y) then
                 local info = row.info
-                local id = info.workshopId ~= "" and ("Workshop ID: " .. info.workshopId) or ("Mod ID: " .. info.modId)
+                local id = info.workshopId ~= "" and tr("UI_CML_MissingIcons_WorkshopId",info.workshopId) or tr("UI_CML_MissingIcons_ModId",info.modId)
                 local text = info.name .. " (" .. id .. ")"
                 local ok = safeCopyClipboard(text)
                 self.statusMsg = ok and tr("UI_CML_Status_CopiedMod", text) or tr("UI_CML_Export_ClipboardFail")
@@ -602,12 +606,30 @@ local function buildPackManagerClass()
             self.toolButtons[i] = btn
         end
         local bodyY = topY + topBtnBlockH + 10
+        self.singleColumn=self.width<=800
+        if self.singleColumn then
+            local function tab(x,w,title,details)
+                local button=ISButton:new(x,bodyY,w,btnH,title,self,function(win)
+                    if not win:isBlockedByModal() then win:showPage(details) end
+                end)
+                button:initialise()
+                self:addChild(button)
+                return button
+            end
+            local left,right=tr("UI_CML_Manager_List"),tr("UI_CML_Manager_Details")
+            local available=availTopW-gap
+            local tabW=math.max(calcButtonWidth(left),math.min(math.floor(available*.42),available-calcButtonWidth(right)))
+            self.listTab=tab(pad,tabW,left,false)
+            self.detailsTab=tab(pad+tabW+gap,available-tabW,right,true)
+            bodyY=bodyY+btnH+gap
+        end
         local footerH = fontH + 14
-        local bodyH = math.max(180, self.height - bodyY - footerH - pad)
+        local bodyH = math.max(1, self.height - bodyY - footerH - pad)
         local leftW = math.max(220, math.min(360, math.floor((self.width - pad * 2 - 14) * 0.36)))
         local rightX = pad + leftW + 14
         local rightW = math.max(240, self.width - rightX - pad)
 
+        if self.singleColumn then leftW,rightX,rightW=availTopW,pad,availTopW end
         self.badges={on=tr("UI_CML_StateOn"),off=tr("UI_CML_StateOff"),
             wait=tr("UI_CML_StateWait"),edit=tr("UI_CML_StateEdit")}
         local b=self.badges
@@ -687,7 +709,10 @@ local function buildPackManagerClass()
                 box:setVisible(false)
                 self.toolFields[i] = box
                 box.onOtherKey = function(field,key)
-                    if key == ((Keyboard and Keyboard.KEY_ESCAPE) or 1) and field.unfocus then field:unfocus() end
+                    if key == ((Keyboard and Keyboard.KEY_ESCAPE) or 1) and field.unfocus then
+                        field:unfocus()
+                        self.toolBlur=getTimestampMs and getTimestampMs()
+                    end
                 end
             end
             self.outputId, self.outputName = self.toolFields[1], self.toolFields[2]
@@ -718,11 +743,33 @@ local function buildPackManagerClass()
         self.regionList.doDrawItem = function(listSelf, y, item, alt)
             return self:drawRegionListItem(listSelf, y, item, alt)
         end
+        self.regionList.backgroundColor=Theme.copy(Theme.current().colors.content1)
+        self.packList.backgroundColor=Theme.copy(Theme.current().colors.content1)
         self.regionList:setOnMouseDownFunction(self, self.onClickRegionRow)
         self:addChild(self.regionList)
 
         self:syncQuickPinsButton()
         self:refreshData(nil)
+        self:showPage(false)
+    end
+
+    function PackManagerWindow:showPage(details)
+        if not self.singleColumn then return end
+        if self.detailsPage and not details then
+            self:blurTools()
+            self.confirmDeletePackId=nil
+            self:refreshSelectedPackDetails()
+        end
+        self.detailsPage=details
+        self.packList:setVisible(not details)
+        self.regionList:setVisible(details)
+        for _,box in ipairs(self.toolFields) do box:setVisible(details and self.toolMode==true) end
+        self.togglePackBtn:setVisible(details and not self.toolMode)
+        self.deletePackBtn:setVisible(details and not self.toolMode)
+        self.copyWorkshopBtn:setVisible(details and not self.toolMode and self.selectedWorkshopUrl~=nil)
+        UIUtil.paint(self.listTab,not details and "selected" or "flat")
+        UIUtil.paint(self.detailsTab,details and "selected" or "flat")
+        self.missingArea=nil
     end
 
     function PackManagerWindow:syncQuickPinsButton()
@@ -781,7 +828,7 @@ local function buildPackManagerClass()
 
         for idx, entry in ipairs(self.packsCache) do
             local label = PackManagerUI.resolveLocalizedName(entry.pack.name)
-            local meta=entry.packId.."  /  v"..tostring(entry.pack.version).."  /  "..tostring(entry.pack.author or "")
+            local meta=tr("UI_CML_Manager_Meta",entry.packId,tostring(entry.pack.version),entry.pack.author or "")
             self.packList:addItem(label,entry,UIUtil.itemHint(label,meta,self.hintWidth))
             if entry.packId == desiredId then
                 selectedIdx = idx
@@ -803,8 +850,8 @@ local function buildPackManagerClass()
 
     function PackManagerWindow:refreshSelectedPackDetails()
         self.regionList:clear()
-        self.togglePackBtn:setVisible(not self.toolMode)
-        self.deletePackBtn:setVisible(not self.toolMode)
+        self.togglePackBtn:setVisible(not self.toolMode and (not self.singleColumn or self.detailsPage==true))
+        self.deletePackBtn:setVisible(not self.toolMode and (not self.singleColumn or self.detailsPage==true))
         self.missingArea = nil
         self.missingOffset = 0
         self.selectedMissingIds = {}
@@ -869,7 +916,7 @@ local function buildPackManagerClass()
             end
         end
         if self.copyWorkshopBtn.setVisible then
-            self.copyWorkshopBtn:setVisible(not self.toolMode and self.selectedWorkshopUrl ~= nil)
+            self.copyWorkshopBtn:setVisible(not self.toolMode and self.selectedWorkshopUrl ~= nil and (not self.singleColumn or self.detailsPage==true))
         end
     end
 
@@ -879,26 +926,28 @@ local function buildPackManagerClass()
         local fontS = UIFont and UIFont.Small
         local fontH = self.layoutFontH or getFontHeight(fontS)
         local listW = listSelf:getWidth()
+        local pal=Theme.current().colors
+        local bg,edge=pal.content4,pal.accent
         if listSelf.selected == item.index then
-            listSelf:drawRect(0,y,listW,h,0.72,0.10,0.27,0.29)
-            listSelf:drawRect(0,y,3,h,1,0.35,0.87,0.69)
+            listSelf:drawRect(0,y,listW,h,1,bg.r,bg.g,bg.b)
+            listSelf:drawRect(0,y,3,h,1,edge.r,edge.g,edge.b)
         elseif alt then
             listSelf:drawRect(0, y, listW, h, 0.12, 1, 1, 1)
         end
-        listSelf:drawRectBorder(0, y, listW, h, 0.25, 0.5, 0.5, 0.5)
+
 
         local enabled = PackManager.isPackEnabled(entry.packId)
         local badge = enabled and self.badges.on or self.badges.off
-        local br, bg, bb = enabled and 0.35 or 0.6, enabled and 0.95 or 0.6, enabled and 0.45 or 0.6
+        local ink=enabled and pal.success or pal.fgSecondary
         local textX = self.packBadgeColW or 54
         local line1Y = y + 5
         local line2Y = y + 5 + fontH + 3
         local maxTextW = listW - textX - 20
 
-        listSelf:drawText(badge, 6, line1Y, br, bg, bb, 1, fontS)
+        listSelf:drawText(badge,6,line1Y,ink.r,ink.g,ink.b,1,fontS)
 
         local title = truncateText(fontS, PackManagerUI.resolveLocalizedName(entry.pack.name), maxTextW)
-        listSelf:drawText(title, textX, line1Y, 1, 1, 1, 1, fontS)
+        listSelf:drawText(title,textX,line1Y,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b,1,fontS)
 
         local srcTag = (entry.source == "file") and tr("UI_CML_Tag_File") or tr("UI_CML_Tag_API")
         local subLine = srcTag .. " | " .. tostring(entry.pack.symbolCount) .. " " .. tr("UI_CML_Unit_Symbols")
@@ -907,7 +956,8 @@ local function buildPackManagerClass()
             subLine = subLine .. " | [!]"
         end
         subLine = truncateText(fontS, subLine, listW-28)
-        listSelf:drawText(subLine, 8, line2Y, hasMiss and 1.0 or 0.72, hasMiss and 0.78 or 0.72, hasMiss and 0.3 or 0.72, 1, fontS)
+        local secondary=hasMiss and pal.warning or pal.fgSecondary
+        listSelf:drawText(subLine,8,line2Y,secondary.r,secondary.g,secondary.b,1,fontS)
         return y + h
     end
 
@@ -922,13 +972,15 @@ local function buildPackManagerClass()
         if alt then
             listSelf:drawRect(0, y, listW, h, 0.1, 1, 1, 1)
         end
-        listSelf:drawRectBorder(0, y, listW, h, 0.2, 0.45, 0.45, 0.45)
+        local pal=Theme.current().colors
+        local fg=pal.fgPrimary
 
         if self.toolMode then
             local picked = self:pickIndex(data.packId, reg.id)
             local txt = (picked and "[x] " or "[ ] ") .. PackManagerUI.resolveLocalizedName(reg.name)
                 .. " (" .. reg.id .. ", " .. reg.symbolCount .. ")"
-            listSelf:drawText(truncateText(fontS,txt,listW-30),8,textY,picked and 0.35 or 1,1,0.85,1,fontS)
+            local ink=picked and pal.success or fg
+            listSelf:drawText(truncateText(fontS,txt,listW-30),8,textY,ink.r,ink.g,ink.b,1,fontS)
             return y + h
         end
         local pOn = PackManager.isPackEnabled(data.packId)
@@ -936,12 +988,10 @@ local function buildPackManagerClass()
         local isEditing = PackManager.isRegionEditing(data.packId, reg.id)
         local active = pOn and rOn
         local badge = isEditing and self.badges.edit or (rOn and (pOn and self.badges.on or self.badges.wait) or self.badges.off)
-        local br = isEditing and 1.0 or (active and 0.35 or (rOn and 0.9 or 0.6))
-        local bg = isEditing and 0.80 or (active and 0.95 or (rOn and 0.8 or 0.6))
-        local bb = isEditing and 0.28 or (active and 0.45 or (rOn and 0.35 or 0.6))
+        local ink=isEditing and pal.warning or (active and pal.success or (rOn and pal.warning or pal.fgSecondary))
         local textX = self.regionBadgeColW or 58
         local badgeY=self.stackedRegions and y+fontH+5 or textY
-        listSelf:drawText(badge,8,badgeY,br,bg,bb,1,fontS)
+        listSelf:drawText(badge,8,badgeY,ink.r,ink.g,ink.b,1,fontS)
 
         local hasJump = (reg.scope and reg.scope.center ~= nil)
         local jumpW = self.regionJumpBtnW or 58
@@ -957,11 +1007,11 @@ local function buildPackManagerClass()
             or (kind=="mod" and tr("UI_CML_Tag_Mod") or tr("UI_CML_Tag_Vanilla"))
         local detail=tostring(reg.symbolCount)..", "..scopeTag
         if self.stackedRegions then
-            listSelf:drawText(truncateText(fontS,rName,listW-rightReserve-8),8,y+3,1,1,1,1,fontS)
-            listSelf:drawText(truncateText(fontS,detail,maxNameW),textX,badgeY,0.75,0.84,0.86,1,fontS)
+            listSelf:drawText(truncateText(fontS,rName,listW-rightReserve-8),8,y+3,fg.r,fg.g,fg.b,1,fontS)
+            listSelf:drawText(truncateText(fontS,detail,maxNameW),textX,badgeY,pal.fgSecondary.r,pal.fgSecondary.g,pal.fgSecondary.b,1,fontS)
         else
             local fullRowText=truncateText(fontS,rName.." ("..detail..")",maxNameW)
-            listSelf:drawText(fullRowText,textX,textY,1,1,1,1,fontS)
+            listSelf:drawText(fullRowText,textX,textY,fg.r,fg.g,fg.b,1,fontS)
         end
 
         local jx = listW - jumpW - rightPad
@@ -1003,6 +1053,7 @@ local function buildPackManagerClass()
         if self.confirmDeletePackId then self:setStatus("",false) end
         self.confirmDeletePackId = nil
         self:refreshSelectedPackDetails()
+        self:showPage(true)
     end
 
     function PackManagerWindow:onToggleSelectedPack()
@@ -1154,6 +1205,7 @@ local function buildPackManagerClass()
             if self.outputName then self.outputName:setText("") end
         end
         self:refreshSelectedPackDetails()
+        self:showPage(value==true)
         self:setStatus(value and tr("UI_CML_ToolsHint") or "", false)
     end
 
@@ -1350,43 +1402,48 @@ local function buildPackManagerClass()
         local rx, ry, rw = self.rightX, self.rightY, self.rightW
         local lh = fontH + 4
 
-        if self.toolMode then
-            self:drawText(truncateText(fontM,tr("UI_CML_ToolsPicked",#self.picks),rw),rx,ry,1,1,1,1,fontM)
-            self:drawText(tr("UI_CML_ToolsId"),rx,self.metaLineY,0.8,0.9,1,1,fontS)
-            self:drawText(tr("UI_CML_ToolsName"),rx+math.floor(rw/2)+4,self.metaLineY,0.8,0.9,1,1,fontS)
-        elseif entry then
-            local title = truncateText(fontM, PackManagerUI.resolveLocalizedName(entry.pack.name), rw)
-            self:drawText(title, rx, ry, 1, 1, 1, 1, fontM)
-            local authorStr = (entry.pack.author and entry.pack.author ~= "") and entry.pack.author or "-"
-            local meta = truncateText(fontS, "ID: " .. entry.packId .. " | v" .. tostring(entry.pack.version) .. " | " .. authorStr, rw)
-            self:drawText(meta, rx, self.metaLineY or (ry + 24), 0.8, 0.8, 0.8, 1, fontS)
-        else
-            local hintLines = wrapTextLines(fontS, tr("UI_CML_Packs_EmptyHint"), rw, 3)
-            local hy = ry + 6
-            for i = 1, #hintLines do
-                self:drawText(hintLines[i], rx, hy, 0.78, 0.78, 0.78, 1, fontS)
-                hy = hy + lh
+        if not self.singleColumn or self.detailsPage then
+            local pal=Theme.current().colors
+            local fg,muted=pal.fgPrimary,pal.fgSecondary
+            if self.toolMode then
+                self:drawText(truncateText(fontM,tr("UI_CML_ToolsPicked",#self.picks),rw),rx,ry,fg.r,fg.g,fg.b,1,fontM)
+                self:drawText(tr("UI_CML_ToolsId"),rx,self.metaLineY,muted.r,muted.g,muted.b,1,fontS)
+                self:drawText(tr("UI_CML_ToolsName"),rx+math.floor(rw/2)+4,self.metaLineY,muted.r,muted.g,muted.b,1,fontS)
+            elseif entry then
+                local title = truncateText(fontM, PackManagerUI.resolveLocalizedName(entry.pack.name), rw)
+                self:drawText(title, rx, ry, fg.r,fg.g,fg.b,1,fontM)
+                local authorStr = (entry.pack.author and entry.pack.author ~= "") and entry.pack.author or "-"
+                local meta = truncateText(fontS, tr("UI_CML_Manager_Meta",entry.packId,tostring(entry.pack.version),authorStr), rw)
+                self:drawText(meta, rx, self.metaLineY or (ry + 24), muted.r,muted.g,muted.b,1,fontS)
+            else
+                local hintLines = wrapTextLines(fontS, tr("UI_CML_Packs_EmptyHint"), rw, 3)
+                local hy = ry + 6
+                for i = 1, #hintLines do
+                    self:drawText(hintLines[i], rx,hy,muted.r,muted.g,muted.b,1,fontS)
+                    hy = hy + lh
+                end
             end
-        end
 
-        -- Missing icons panel
-        local my = self.missingBoxY
-        local mh = self.missingBoxH
-        self:drawRect(rx, my, rw, mh, 0.55, 0.06, 0.07, 0.09)
-        self:drawRectBorder(rx, my, rw, mh, 0.65, 0.45, 0.48, 0.54)
+            -- Missing icons panel
+            local my = self.missingBoxY
+            local mh = self.missingBoxH
+            self:drawRect(rx, my, rw, mh, 0.55, 0.06, 0.07, 0.09)
+            self:drawRectBorder(rx, my, rw, mh, 0.65, 0.45, 0.48, 0.54)
 
-        local boxInnerW = math.max(80, rw - 16)
-        if self.toolMode then
-            local lines = wrapTextLines(fontS,tr("UI_CML_ToolsHelp"),boxInnerW,3)
-            for i, line in ipairs(lines) do
-                if i*lh <= mh then self:drawText(line,rx+8,my+3+(i-1)*lh,0.86,0.9,1,1,fontS) end
+            local boxInnerW = math.max(80, rw - 16)
+            if self.toolMode then
+                local lines = wrapTextLines(fontS,tr("UI_CML_ToolsHelp"),boxInnerW,3)
+                for i, line in ipairs(lines) do
+                    if i*lh <= mh then self:drawText(line,rx+8,my+3+(i-1)*lh,0.86,0.9,1,1,fontS) end
+                end
+            elseif self.selectedMissingIds and #self.selectedMissingIds > 0 then
+                drawMissingMods(self, self.selectedMissingMods or {}, #self.selectedMissingIds,
+                    rx + 8, my + 6, boxInnerW, my + mh - 4, fontS, fontH, lh)
+            elseif entry then
+                local okMsg = truncateText(fontS, tr("UI_CML_MissingIcons_None"), boxInnerW)
+                self:drawText(okMsg, rx + 8, my + 8, 0.55, 0.88, 0.6, 1, fontS)
             end
-        elseif self.selectedMissingIds and #self.selectedMissingIds > 0 then
-            drawMissingMods(self, self.selectedMissingMods or {}, #self.selectedMissingIds,
-                rx + 8, my + 6, boxInnerW, my + mh - 4, fontS, fontH, lh)
-        elseif entry then
-            local okMsg = truncateText(fontS, tr("UI_CML_MissingIcons_None"), boxInnerW)
-            self:drawText(okMsg, rx + 8, my + 8, 0.55, 0.88, 0.6, 1, fontS)
+
         end
 
         -- Footer status & diagnostics
@@ -1397,9 +1454,8 @@ local function buildPackManagerClass()
             statusTxt = tr("UI_CML_Status_DiagCount", diagCount, tostring(self.diagnosticsCache[1].message))
         end
         if statusTxt ~= "" then
-            local sr = self.statusIsError and 1.0 or 0.75
-            local sg = self.statusIsError and 0.4 or 0.92
-            local sb = self.statusIsError and 0.4 or 0.75
+            local ink=self.statusIsError and Theme.current().colors.danger or Theme.current().colors.success
+            local sr,sg,sb=ink.r,ink.g,ink.b
             UIUtil.footer(self,statusTxt,pad,fy,self.width-pad*2,fontH+6,1,sr,sg,sb)
         end
     end
@@ -1424,6 +1480,7 @@ local function buildPackManagerClass()
 
     function PackManagerWindow:new(x, y, width, height, worldMap)
         local o = ISCollapsableWindow.new(self, x, y, width, height)
+        Controls.window(o)
         o.title = tr("UI_CML_Packs_Title")
         o.resizable = false
         o.worldMap = worldMap
@@ -1446,7 +1503,7 @@ end
 
 function PackManagerUI.open(worldMap)
     local targetMap = worldMap or ISWorldMap_instance
-    if targetMap and (targetMap._cmlAuthorStyle or targetMap._cmlStyle or targetMap._cmlDesk) then return nil end
+    if targetMap and (targetMap._cmlThemeGuide or targetMap._cmlAuthorStyle or targetMap._cmlStyle or targetMap._cmlDesk) then return nil end
     -- I2: Never allow opening PackManagerWindow while ExportPackWindow modal is open!
     if CML.SelectionTool and (CML.SelectionTool.isExportModalOpen(targetMap)
         or CML.SelectionTool.isEditingAreas(targetMap)) then
@@ -1484,7 +1541,7 @@ function PackManagerUI.open(worldMap)
         + calcButtonWidth(tr("UI_CML_ToolsGuide"), 60, 20)
         + calcButtonWidth(tr("UI_CML_Btn_Close"), 68, 20)
         + 88
-    local w = math.min(sw - 40, math.max(760, topNeedW))
+    local w = math.min(sw - 40, math.max(940, topNeedW))
     local h = math.min(sh - 40, math.max(500, fontH * 19 + 160))
     local x = math.max(12, math.floor((sw - w) / 2))
     local y = math.max(12, math.floor((sh - h) / 2))
@@ -1510,34 +1567,16 @@ PackManagerUI.syncButtonPosition=Menu.sync
 
 function Menu.blocked(ui)
     local selection=CML.SelectionTool
-    return ui._cmlStyle or ui._cmlDesk or ui._cmlPackManagerWin
+    return ui._cmlStyle or ui._cmlDesk or ui._cmlPackManagerWin or ui._cmlThemeGuide
         or (selection and (selection.isActive(ui) or selection.isExportModalOpen(ui)))
 end
 
-function Menu.extend(ui,action,check,center)
+function Menu.extend(ui,action,check)
     ui._cmlQuickPinRects={}
     local canExport=not (CML.PackEditor and CML.PackEditor.isEditing())
     action("Packs",function() return PackManagerUI.open(ui)~=nil end)
-    action("Organize",function()
-        local win=PackManagerUI.open(ui)
-        if win then win:setToolMode(true) end
-        return win and win.toolMode
-    end)
-    action("Guide",function() return Desk.openMapGuide(ui) end)
-    action("Import",function()
-        local win=PackManagerUI.open(ui)
-        if win then win:onImportClipboard() end
-        return win~=nil
-    end)
-    action("Overlap",function()
-        local win=PackManagerUI.open(ui)
-        if win then win:setToolMode(true);win:runTool("Overlap") end
-        return win~=nil
-    end,canExport)
     if CML.SelectionTool then
         action("Area",function() return CML.startAreaExport(ui) end,canExport)
-        action("Full",function() return CML.openFullMapExport(ui) end,canExport)
-        action("EditArea",function() return CML.SelectionTool.startAreas(ui,center(ui)) end,canExport)
     end
     check("Pins",PacksOptions.areQuickTogglePinsEnabled,PacksOptions.setQuickTogglePinsEnabled)
 end
@@ -1583,6 +1622,21 @@ function PackManagerUI.handleEscapeKey(mapUI)
         return true
     end
     if win:isVisible() then
+        for _,field in ipairs(win.toolFields or {}) do
+            if field.isFocused and field:isFocused() then field:unfocus();return true end
+        end
+        if win.toolBlur then
+            local at=win.toolBlur
+            win.toolBlur=nil
+            if getTimestampMs and getTimestampMs()-at<180 then return true end
+        end
+        if win.confirmDeletePackId then
+            win.confirmDeletePackId=nil
+            win:refreshSelectedPackDetails()
+            win:setStatus("",false)
+            return true
+        end
+        if win.singleColumn and win.detailsPage then win:showPage(false); return true end
         if win.toolMode then win:setToolMode(false); return true end
         win:close()
         return true
@@ -1674,6 +1728,18 @@ end
 local function drawPaperPinPill(mapUI, x1, y1, pillW, pillH, dotSize, label, active, hovered)
     local fontS = UIFont and UIFont.Small
     local fontH = getFontHeight(fontS)
+    if not Theme.isClassic() then
+        local pal=Theme.current().colors
+        local bg=hovered and pal.content4 or pal.content1
+        local fg=active and pal.fgPrimary or pal.fgSecondary
+        local dot=active and pal.success or pal.fgMuted
+        Assets.drawNinePatch(mapUI,"media/ui/cml/widgets/pill_track_b42_9patch.png",x1,y1,pillW,pillH,
+            {r=bg.r,g=bg.g,b=bg.b,a=hovered and .98 or .89})
+        local cy=y1+math.floor((pillH-dotSize)/2)
+        mapUI:drawRect(x1+7,cy,dotSize,dotSize,1,dot.r,dot.g,dot.b)
+        mapUI:drawText(label,x1+13+dotSize,y1+math.floor((pillH-fontH)/2),fg.r,fg.g,fg.b,1,fontS)
+        return
+    end
     if active then
         -- Soft sage parchment tint that blends cleanly with PZ paper map
         mapUI:drawRect(x1, y1, pillW, pillH, hovered and 0.94 or 0.82, 0.82, 0.90, 0.80)
@@ -1727,7 +1793,7 @@ function PackManagerUI.renderQuickPins(mapUI)
     mapUI._cmlQuickPinRects = {}
     mapUI._cmlMouseOverPin = nil
 
-    if mapUI._cmlMenu or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle or Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
+    if Visibility.paused(mapUI) or mapUI._cmlThemeGuide or mapUI._cmlHidePackLayer or mapUI._cmlMenu or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle or Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
         clearQuickPinHoverState(mapUI)
         return
     end
@@ -1963,6 +2029,11 @@ function PackManagerUI.onWorldMapMouseDown(mapUI, x, y)
             mapUI._cmlPackManagerWin.previewModal:bringToTop()
         end
         return true
+    end
+    if Visibility.paused(mapUI) then
+        mapUI._cmlQuickPinRects,mapUI._cmlMouseOverPin=nil,nil
+        clearQuickPinHoverState(mapUI)
+        return false
     end
     if not mapUI._cmlQuickPinRects or #mapUI._cmlQuickPinRects == 0 then
         return false

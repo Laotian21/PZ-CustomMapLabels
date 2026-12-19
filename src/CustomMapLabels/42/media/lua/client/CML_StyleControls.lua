@@ -1,8 +1,14 @@
 -- Reusable, DPI-independent drag controls for an ISPanel. The containing
 -- editor supplies model, start/end gesture and text callbacks.
 local Style=require("CML_Style")
+local ThemeControls=require("CML_ThemeControls")
 local Controls={}
 local function clamp(v) return math.min(1,math.max(0,v)) end
+
+-- Theme helpers are opt-in and leave the existing editor gestures untouched.
+Controls.paint=ThemeControls.paint
+Controls.newToggle=ThemeControls.newToggle
+Controls.newChip=ThemeControls.newChip
 
 function Controls.init(w)
     if not ISColorPickerHSB and ISPanelJoypad then pcall(require,"ISUI/ISColorPickerHSB") end

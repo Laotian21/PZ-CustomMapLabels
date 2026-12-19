@@ -1094,8 +1094,9 @@ do
     local ui={mapAPI={getCenterWorldX=function() return 10754 end,getCenterWorldY=function() return 9926 end}}
     local entries={}
     for _,row in ipairs(menu.entries(ui)) do entries[row.id]=row end
-    assertTrue(entries.Personal and entries.Inspect and entries.PickInspect and entries.Diagnostics and entries.Grid)
-    assertFalse(entries.Packs or entries.Pins or entries.Full or entries.Guide,"core menu has no add-on dependencies")
+    assertTrue(entries.Personal and entries.PickInspect and entries.Diagnostics and entries.Grid and entries.Reload)
+    assertFalse(entries.Inspect or entries.EditArea,"no implicit center inspection")
+    assertFalse(entries.Packs or entries.Area or entries.Pins or entries.Full or entries.Guide,"core menu has no add-on dependencies")
     local old=DebugTool.openModLabelWorkbench
     DebugTool.openModLabelWorkbench=function(map,x,y,personal)
         assertEq(map,ui)

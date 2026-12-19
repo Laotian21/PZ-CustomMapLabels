@@ -1268,8 +1268,8 @@
     "en": "CML menu and Shift + right-click"
   },
   "UI_CML_Guide_Keys1": {
-    "cn": "点击地图下方 CML，在「工具」中点选查询或打开全图诊断。选「个人大标签 → 编辑」可改名、定位和调样式，仅保存在本机。「显示」可切换地名、网格和图钉。退出绘图后，按住 Shift 右键单击地图空白处可查询指定位置。拖动本窗口顶栏可以移动说明。",
-    "en": "Choose CML below the map. Use Tools to inspect a point or choose Personal labels > Edit to rename, move and style a label on this device. Display toggles names, grid and pins. Leave drawing mode and Shift + right-click empty map space to inspect a point. Drag this title bar to move the guide."
+    "cn": "点击地图下方 CML，选「点选查询与编辑」后点击地图，可查看该点并编辑可用的覆盖范围。退出绘图后也可按住 Shift 右键单击地图空白处查询。「标签包管理器」提供导入、全图导出、整理、重影检查和说明。「个人大标签」仅保存到本机。「显示」可切换地名、网格和图钉。拖动顶栏可移动说明。",
+    "en": "Open CML, choose Inspect and edit a map point, then click the map to inspect coverage and edit it where available. Outside drawing mode, Shift + right-click empty map space to inspect it. Open the pack manager for import, full export, organization, overlap checks and help. Personal labels stay on this device. Display toggles names, grid and pins. Drag this title bar to move the guide."
   },
   "UI_CML_Guide_Keys2Title": {
     "cn": "框选与钢笔",
@@ -1603,14 +1603,6 @@
     "en": "Export full map",
     "cn": "全图导出"
   },
-  "UI_CML_Menu_EditArea": {
-    "en": "Edit coverage at center",
-    "cn": "编辑中心覆盖范围"
-  },
-  "UI_CML_Menu_NoArea": {
-    "en": "Center unavailable",
-    "cn": "中心无可编辑范围"
-  },
   "UI_CML_Menu_Pins": {
     "en": "Quick pins",
     "cn": "快捷图钉"
@@ -1650,5 +1642,89 @@
   "UI_CML_RefreshFailed": {
     "en": "Saved. Map refresh failed. Reload the map.",
     "cn": "已保存，地图刷新失败，请重新打开地图。"
+  },
+  "UI_CML_Manager_List": {
+    "en": "Packs",
+    "cn": "标签包"
+  },
+  "UI_CML_Manager_Details": {
+    "en": "Regions and details",
+    "cn": "地区与详情"
+  },
+  "UI_CML_Manager_Meta": {
+    "en": "ID %1   /   v%2   /   %3",
+    "cn": "编号 %1   /   版本 %2   /   %3"
+  },
+  "UI_CML_MissingIcons_WorkshopId": {
+    "en": "Workshop ID: %1",
+    "cn": "工坊 ID：%1"
+  },
+  "UI_CML_MissingIcons_ModId": {
+    "en": "Mod ID: %1",
+    "cn": "模组 ID：%1"
+  },
+  "UI_CML_Sel_HelpRect": {
+    "en": "Drag to draw a rectangle.",
+    "cn": "拖动绘制矩形。"
+  },
+  "UI_CML_Sel_HelpPen": {
+    "en": "Click to add vertices. Right-click to undo a point.",
+    "cn": "逐点绘制多边形，右键撤点。"
+  },
+  "UI_CML_Sel_HelpPan": {
+    "en": "Drag to pan, or hold the middle mouse button.",
+    "cn": "拖动地图，或随时按住中键平移。"
+  },
+  "UI_CML_Sel_HelpClose": {
+    "en": "Close a polygon with at least three points.",
+    "cn": "至少三个顶点后闭合多边形。"
+  },
+  "UI_CML_Sel_HelpUndo": {
+    "en": "Undo the last point or action.",
+    "cn": "撤销上一个顶点或操作。"
+  },
+  "UI_CML_Sel_HelpClear": {
+    "en": "Clear the current selection.",
+    "cn": "清空当前选区。"
+  },
+  "UI_CML_Sel_HelpExport": {
+    "en": "Preview and export selected marks.",
+    "cn": "预览并导出选区中的标记。"
+  },
+  "UI_CML_Sel_HelpExit": {
+    "en": "Leave selection mode.",
+    "cn": "退出框选。"
+  },
+  "UI_CML_Edit_Context": {
+    "en": "Editing %1 / %2",
+    "cn": "正在编辑 %1 / %2"
+  },
+  "UI_CML_Edit_Added": {
+    "en": "Added %1",
+    "cn": "新增 %1"
+  },
+  "UI_CML_Edit_Modified": {
+    "en": "Changed %1",
+    "cn": "修改 %1"
+  },
+  "UI_CML_Edit_Deleted": {
+    "en": "Deleted %1",
+    "cn": "删除 %1"
+  },
+  "UI_CML_Edit_ReviewSave": {
+    "en": "Review changes before saving and locking.",
+    "cn": "请核对变更，再确认保存并锁定。"
+  },
+  "UI_CML_Edit_Btn_ConfirmSave": {
+    "en": "Confirm save",
+    "cn": "确认保存"
+  },
+  "UI_CML_Style_Collapse": {
+    "en": "Collapse",
+    "cn": "收起"
+  },
+  "UI_CML_Style_Expand": {
+    "en": "Show style",
+    "cn": "展开样式"
   }
 }

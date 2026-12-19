@@ -75,6 +75,7 @@ local function makeLabel(id,rec)
     local props=Registry.buildLabelProps(label)
     local p=rec.props
     Personal.apply(props,p,rec.kind)
+    props.explicitInk=p.r~=nil or p.g~=nil or p.b~=nil or p.a~=nil
     props.text={cn=p.cn,en=p.en}
     return props
 end

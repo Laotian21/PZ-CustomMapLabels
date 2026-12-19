@@ -863,11 +863,15 @@ runTest("5. P3c export modal: textbox ESC debounce, full ESC stack, pure copy, f
     assertFalse(modal:onSaveLocal(), "I5 overwrite aborted when target file changed on disk")
     assertEq(memFiles["my_muldraugh_export.json"], externalJson, "I5 external disk file NOT clobbered!")
 
-    -- B2: Focused textbox ESC (onOtherKey(1)) + same-tap ISWorldMap:onKeyRelease(1) closes ONLY modal, NOT selection mode!
+    -- Focus -> modal -> selection. A single release must not consume two layers.
     mockClockMs = 5000
     modal.authorBox:focus()
     modal.authorBox:onOtherKey(Keyboard.KEY_ESCAPE)
-    assertFalse(SelectionTool.isExportModalOpen(wm), "B2 textbox ESC closed Export Modal")
+    wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(SelectionTool.isExportModalOpen(wm), "textbox ESC only blurs")
+    mockClockMs=5300
+    wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertFalse(SelectionTool.isExportModalOpen(wm), "second ESC closes export modal")
     assertTrue(modal.authorBox.unfocusCalls >= 1, "B2 textbox unfocused on close")
     wm:onKeyRelease(Keyboard.KEY_ESCAPE) -- same tap 0ms later -> debounced!
     assertTrue(SelectionTool.isActive(wm), "B2 same-tap onKeyRelease did NOT double-close Selection Mode!")
@@ -1279,7 +1283,12 @@ runTest("8. Adaptive large-font layout: 800x600 flow-wrap & scroll, truncated wa
     assertTrue(modal.formScrollPanel.y + modal.formScrollPanel.height <= modal.dividerY, "I2 form panel never overlaps footer divider/status")
 
     -- Verify zero label/field overlap and zero button overlap under vanilla ISButton min-width rule at 800x600!
-    assertTrue(modal.packIdBox.x >= modal.layoutPad + modal.layoutLabelW, "entry box clears label column")
+    assertEq(modal.packIdBox.x,modal.layoutPad,"full-width field")
+    assertEq(#modal.formLabels,11,"one heading per form row")
+    for _,heading in ipairs(modal.formLabels) do
+        local field=modal.rowY[heading.key] or modal[heading.key.."RowY"]
+        assertTrue(heading.y+#heading.lines*31<=field,"no label overlap: "..heading.key)
+    end
     local mBtns = { modal.copyJsonBtn, modal.saveLocalBtn, modal.cancelBtn }
     for i = 1, #mBtns do
         for j = i + 1, #mBtns do
@@ -1323,12 +1332,15 @@ runTest("8. Adaptive large-font layout: 800x600 flow-wrap & scroll, truncated wa
     assertFalse(modal:closeOwnedComboPopup(), "I4 refused to close foreign-owned SharedPopup")
     assertEq(modal.modCombo.hideCount, 0, "I4 foreign SharedPopup untouched")
 
-    -- Now combo genuinely owns SharedPopup -> textbox onOtherKey(ESC) collapses ONLY dropdown first!
+    -- Focus and the owned shared popup consume separate taps.
     modal.modCombo.expanded = true
     sharedPopup.parentCombo = modal.modCombo
     modal.authorBox:focus()
     modal.authorBox:onOtherKey(Keyboard.KEY_ESCAPE)
-    assertFalse(modal.modCombo.expanded, "I4 focused textbox ESC collapsed owned ISComboBox popup first")
+    wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(modal.modCombo.expanded,"first tap only releases focus")
+    wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertFalse(modal.modCombo.expanded, "next tap collapses owned popup")
     assertEq(modal.modCombo.hideCount, 1, "I4 hidePopup called exactly once when owned")
     assertTrue(SelectionTool.isExportModalOpen(wm), "I4 modal stayed open after collapsing dropdown")
 
@@ -1553,7 +1565,11 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         mapClosedByEsc = false
         modal.authorBox:focus()
         modal.authorBox:onOtherKey(Keyboard.KEY_ESCAPE)
-        assertFalse(SelectionTool.isExportModalOpen(wm), "standalone modal closed by textbox ESC")
+        wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+        assertTrue(SelectionTool.isExportModalOpen(wm),"standalone first ESC only blurs")
+        mockClockMs=9300
+        wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+        assertFalse(SelectionTool.isExportModalOpen(wm), "standalone modal closed by second ESC")
         wm:onKeyRelease(Keyboard.KEY_ESCAPE)
         assertFalse(mapClosedByEsc, "debounced same-tap ESC did NOT close ISWorldMap in standalone mode!")
 
@@ -4986,7 +5002,20 @@ runTest("26. Template guide, native combo and current map label limits",function
     win.guideUse.onclick(win)
     assertEq(win.templateId,"Forest")
     assertFalse(chart.visible)
+    assertTrue(win.stacked and win.formScrollPanel._hasScrollBars and win.safetyLines[1])
     win:close()
+    local localWin=DebugTool.openModLabelWorkbench(wm,11556,12987,true)
+    localWin.tabs.mine.onclick(localWin)
+    localWin.myAdd.onclick(localWin)
+    local body=localWin.localViewport
+    assertTrue(localWin.stacked and not localWin.browsing and body._hasScrollBars,"narrow personal form")
+    assertTrue(body.y+body.height<localWin.statusY and localWin.statusY+28<localWin.localSaveBtn.y)
+    assertTrue(body._scrollHeight>=localWin.myTemplate.y+localWin.myTemplate.height)
+    assertTrue(localWin.xBox.x+localWin.xBox.width<localWin.pickBtn.x)
+    body:prerender();body:render();localWin:render()
+    localWin:handleEscape()
+    assertTrue(localWin.browsing and not body.visible)
+    localWin:close()
     getCore,getTextManager,getText=oldCore,oldManager,oldText
     ISComboBox,ISWorldMap_instance,mockActiveMods=oldCombo,oldMap,oldMods
 end)
@@ -5968,7 +5997,7 @@ runTest("32. Private drawings vs verified live marks, bounded read-only scan and
     Engine.resetSession()
 end)
 
-runTest("33. Menu routes at the map center, standalone help drag and export locks",function()
+runTest("33. Compact menu, point-free diagnostics, manager help drag and export locks",function()
     installMemoryBackend()
     memFiles,memStates,mapSymbols={},{},{}
     PackManager.reset()
@@ -5993,8 +6022,33 @@ runTest("33. Menu routes at the map center, standalone help drag and export lock
         ctl.onclick(menu,ctl)
         assertFalse(ui._cmlMenu,id)
     end
-    open("Guide")
-    assertFalse(ui._cmlPackManagerWin)
+    local Menu=require("CML_MapMenu")
+    local function tools()
+        local ids={}
+        for _,row in ipairs(Menu.entries(ui)) do
+            if row.tab==1 and row.id~="Author" then ids[#ids+1]=row.id end
+        end
+        return table.concat(ids,",")
+    end
+    assertEq(tools(),"Packs,Area,Personal,PickInspect,Diagnostics,Reload")
+    local extend,areas=Menu.extend,CustomMapLabels.startCoverageAreas
+    Menu.extend,CustomMapLabels.startCoverageAreas=nil,nil
+    assertEq(tools(),"Personal,PickInspect,Diagnostics,Reload")
+    btn.onclick(ui)
+    assertEq(ui._cmlMenu.controls.PickInspect.title,getText("UI_CML_Menu_PickInspectOnly"))
+    assertFalse(ui._cmlMenu.quick.PackLayer or ui._cmlMenu.controls.Pins)
+    Menu.close(ui)
+    open("PickInspect")
+    ui:onMouseDown(12,55)
+    ui:onMouseUp(12,55)
+    local point=assert(ui._cmlCoverage)
+    assertFalse(point.areaButton)
+    assertEq(point.wx,mapAPI:uiToWorldX(12,55))
+    point:close()
+    Menu.extend,CustomMapLabels.startCoverageAreas=extend,areas
+    open("Packs")
+    local manager=assert(ui._cmlPackManagerWin)
+    manager.guideBtn.onclick(manager)
     local desk=assert(ui._cmlDesk)
     assertEq(desk.topic,1)
     desk:render()
@@ -6006,7 +6060,9 @@ runTest("33. Menu routes at the map center, standalone help drag and export lock
     assertTrue(desk.captured and desk.guideDrag and not desk.drag)
     ui:onKeyPress(Keyboard.KEY_ESCAPE)
     ui:onKeyRelease(Keyboard.KEY_ESCAPE)
-    assertFalse(desk.captured or ui._cmlDesk or ui._cmlPackManagerWin)
+    assertFalse(desk.captured or ui._cmlDesk)
+    assertTrue(manager:isVisible())
+    manager:close()
     open("Personal")
     assertTrue(ui._cmlDraftWindow.preferencesOnly)
     ui._cmlDraftWindow:close()
@@ -6061,18 +6117,52 @@ runTest("33. Menu routes at the map center, standalone help drag and export lock
     ui:onRightMouseDown(15,77)
     ui:onRightMouseUp(15,77)
     assertFalse(ui._cmlAuthorStyle or ui._cmlCoverage)
-    open("Inspect")
-    assertEq(ui._cmlCoverage.wx,mapAPI:uiToWorldX(ui.width/2,ui.height/2))
-    ui._cmlCoverage:close()
+    local Coverage=require("CML_Coverage")
+    local inspect=Coverage.inspect
+    local prepare,prepared=CustomMapLabels.prepareCoverage,0
+    CustomMapLabels.prepareCoverage=function(force)
+        assertEq(force,false)
+        prepared=prepared+1
+        return prepare(force)
+    end
+    Coverage.inspect=function() error("diagnostics must not inspect a point") end
     open("Diagnostics")
-    assertTrue(ui._cmlCoverage.report~=nil)
-    ui._cmlCoverage:close()
+    CustomMapLabels.prepareCoverage=prepare
+    assertTrue(prepared>0,"synchronize current save without inspecting map center")
+    local diag=assert(ui._cmlCoverage)
+    assertTrue(diag.report~=nil and not diag.focus and not diag.pins.enabled)
+    diag:drawLocator()
+    diag.switch.onclick(diag)
+    assertTrue(ui._cmlAuthorStyle.pickOnly and not diag:isVisible())
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(diag:isVisible() and diag.report and not diag.focus)
+    mapAPI.centerOn=function() end
+    diag:locate({anchor={x=10560.25,y=9870.5}})
+    mapAPI.centerOn=prevCenter
+    diag:refresh()
+    assertTrue(diag.pins.enabled and diag.repick.visible)
+    Coverage.inspect=inspect
+    diag.switch.onclick(diag)
+    assertEq(diag.wx,10560.25)
+    assertEq(diag.wy,9870.5)
+    assertFalse(diag.report)
+    mapAPI.centerOn=function() end
+    diag:locate({anchor={x=215.25,y=123.5}})
+    mapAPI.centerOn=prevCenter
+    diag.areaButton.onclick(diag)
+    assertFalse(SelectionTool.isActive(ui),"a moved locator must be inspected before editing")
+    assertEq(diag.wx,215.25)
+    assertFalse(diag.areaButton.enabled,"no editable map at this point")
+    diag:close()
     open("Area")
     assertTrue(SelectionTool.isActive(ui))
     btn.onclick(ui)
     assertFalse(ui._cmlMenu)
     SelectionTool.stop(ui)
-    open("Full")
+    open("Packs")
+    manager=assert(ui._cmlPackManagerWin)
+    manager.exportFullMapBtn.onclick(manager)
     assertTrue(SelectionTool.isExportModalOpen(ui))
     btn.onclick(ui)
     assertFalse(ui._cmlMenu)
@@ -6275,6 +6365,96 @@ runTest("34. Private creations: exact directory, duplicate names, offline recove
     getLotDirectories,getMapFoldersForMod,listFilesInModDirectory=dirs,folders,lots
     Engine.resetSession()
     mapSymbols={}
+end)
+
+runTest("35. Selection island: adaptive icons, fallback, visibility, registered commands",function()
+    local Theme=require("CML_Theme")
+    local prefs=Theme.getPreferences()
+    local oldTexture,oldDraw,oldTM=getTexture,ISButton.drawTextureScaled,getTextManager
+    local requests,icons,missing,measure=0,0,false,0
+    getTextManager=function() return {
+        getFontHeight=function() return 28 end,
+        MeasureStringX=function(_,_,text) measure=measure+1;return #text*15 end} end
+    getTexture=function(path)
+        requests=requests+1
+        if missing or path:find("pencil.png",1,true) then return nil end
+        return {isReady=function() return true end}
+    end
+    ISButton.drawTextureScaled=function(self,tex,x,y,w,h,a,r,g,b)
+        assertEq(w,32,"large icon")
+        assertEq(r,self.textColor.r,"tint follows role")
+        icons=icons+1
+    end
+    local ui=makeMockWorldMap()
+    ui.width,ui.height=800,600
+    ui:createChildren()
+    assertTrue(Theme.setPreferences({uiMode="modern"}))
+    assertTrue(SelectionTool.start(ui))
+    local s=ui._cmlSelectionSession
+    local tb=s.toolbar
+    local function bounds()
+        assertEq(tb.x,math.floor((ui.width-tb.width)/2),"centered island")
+        assertTrue(tb.x>=12 and tb.y==12 and tb.height<ui.height,"island fits map")
+        for i,a in ipairs(tb.buttons) do
+            assertTrue(a.x>=0 and a.x+a.width<=tb.width and a.y+a.height<=tb.metrics.statusY)
+            assertTrue(a.tooltip and a.tooltip~="","hover help")
+            for j=i+1,#tb.buttons do
+                local b=tb.buttons[j]
+                assertFalse(a.x<b.x+b.width and b.x<a.x+a.width and a.y<b.y+b.height and b.y<a.y+a.height,"overlap")
+            end
+        end
+    end
+    bounds()
+    assertEq(#tb.buttons,8,"no placeholders")
+    assertTrue(tb.rectBtn.activeTool and tb.rectBtn.title=="","rect icon selected")
+    assertEq(tb.penBtn.title,"Pen","missing icon uses text")
+    tb.rectBtn:render()
+    assertEq(icons,1)
+    local before=measure
+    for i=1,15 do tb:syncButtons() end
+    assertEq(measure,before,"stable layout keeps cached widths")
+    tb.penBtn.onclick(tb)
+    assertTrue(tb.penBtn.activeTool and not tb.rectBtn.activeTool)
+    s.penVertices={{x=1,y=2}}
+    tb:setVisible(false)
+    tb.exitBtn.onclick(tb)
+    assertTrue(s.active and #s.penVertices==1,"hidden click preserves draft")
+    ui.width=510
+    tb:setVisible(true)
+    SelectionTool.render(ui)
+    bounds()
+    assertTrue(tb.penBtn.activeTool and #s.penVertices==1,"resumed after resize")
+    missing=true
+    tb.rectBtn:render()
+    tb:syncButtons()
+    assertEq(tb.rectBtn.title,"Rect","vanished icon relayout")
+    local count=requests
+    assertTrue(Theme.setPreferences({uiMode="classic"}))
+    tb:syncButtons()
+    tb:prerender()
+    for _,b in ipairs(tb.buttons) do b:prerender();b:render() end
+    assertEq(requests,count,"classic never requests textures")
+    assertEq(tb.penBtn.title,"* Pen","classic active marker")
+    bounds()
+    SelectionTool.stop(ui)
+    local calls=0
+    local function action(owner,session) assertEq(owner,ui);calls=calls+1 end
+    assertFalse(SelectionTool.registerToolSlot("empty",{mode="selection",key="test"}))
+    assertTrue(SelectionTool.registerToolSlot("board",{mode="board",key="test",action=action}))
+    assertEq(#SelectionTool.toolSlotsFor("board",ui,{}),1,"independent owner")
+    assertTrue(SelectionTool.registerToolSlot("off",{mode="selection",key="test",action=action,available=function() return false end}))
+    assertTrue(SelectionTool.registerToolSlot("test",{mode="selection",key="test",action=action,selected=function() return calls>0 end}))
+    assertFalse(SelectionTool.registerToolSlot("test",{mode="selection",key="test",action=action}))
+    assertTrue(SelectionTool.start(ui))
+    tb=ui._cmlSelectionSession.toolbar
+    assertEq(#tb.buttons,9,"only registered available commands")
+    assertTrue(tb.toolSlots.test~=nil and not tb.toolSlots.off and not tb.toolSlots.board)
+    tb.toolSlots.test.onclick(tb)
+    tb:syncButtons()
+    assertTrue(tb.toolSlots.test.activeTool and calls==1,"slot feedback")
+    SelectionTool.stop(ui)
+    getTexture,ISButton.drawTextureScaled,getTextManager=oldTexture,oldDraw,oldTM
+    assertTrue(Theme.setPreferences(prefs))
 end)
 
 Storage.resetBackend()

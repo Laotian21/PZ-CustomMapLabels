@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = "CustomMapLabels"
 PACKS = CORE + "_Packs"
 MODULES = {
-    CORE: """AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates ConstantLayers
+    CORE: """AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates ConstantLayers ThemeGuide ThemeStudioUI
         Coverage DataReload DebugTool Diagnostics Engine Hooks IdAudit JsonCodec LiveSample
-        LocalSnapshots MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
-        PersonalEditor PersonalLabels Registry Style StyleControls SymbolTracker TextLayout Theme Visibility
+        LocalSnapshots LabelRenderer MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
+        PersonalEditor PersonalLabels Registry Style StyleControls SymbolTracker TextLayout Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
         WorkbenchUI generated/ModLabelsData generated/TemplatesData generated/VanillaData
         generated/VanillaRewritesData generated/VanillaSites""",
     PACKS: """CoverageAreas CoverageStore Json NoteOverlap PackChanges PackDesk PackEditor
@@ -36,6 +36,30 @@ def expected_files() -> set[str]:
             folder, _, name = item.rpartition("/")
             prefix = folder + "/" if folder else ""
             names.add(base + f"media/lua/client/{prefix}CML_{name}.lua")
+        # P3.15 theme assets live in the core mod and are validated as a
+        # complete local resource tree.  Their names are still exact paths
+        # under the mod media directory, so release inventory stays closed.
+        if mod == CORE:
+            root = base + "media/ui/cml/"
+            icons = "arrow check chevron_down chevron_right close copy edit eraser export eye eye_off filter help info layers lock more palette pencil pin plus rect redo refresh search select tag text trash undo unlock warning".split()
+            names.update(root + f"icons/{size}/{icon}.png" for icon in icons for size in (16, 24, 32))
+            names.update(root + path for path in """emblems/compass.png
+                emblems/obsidian_mark.png
+                emblems/stealth_reticle.png
+                emblems/wax_seal.png
+                frames/frame_atlas_dark_b42_9patch.png
+                frames/frame_atlas_light_b42_9patch.png
+                frames/frame_obsidian_b42_9patch.png
+                frames/frame_stealth_b42_9patch.png
+                frames/frame_tintable_fill_b42_9patch.png
+                frames/frame_tintable_border_b42_9patch.png
+                textures/tex_atlas_dark.png
+                textures/tex_obsidian.png
+                textures/tex_parchment.png
+                widgets/btn_round_b42_9patch.png
+                widgets/modal_shadow_b42_9patch.png
+                widgets/pill_track_b42_9patch.png
+                widgets/toggle_knob_24.png""".split())
         for lang in ("CN", "EN"):
             directory = base + f"media/lua/shared/Translate/{lang}/"
             names.add(directory + "UI.json")

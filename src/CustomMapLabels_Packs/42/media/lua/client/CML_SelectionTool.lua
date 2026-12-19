@@ -1,3 +1,6 @@
+local Theme=require("CML_Theme")
+local Controls=require("CML_ThemeControls")
+local Visibility = require("CML_MapVisibility")
 -- CustomMapLabels_Packs P3b + P3c -- Interactive Area Selection Overlay, Toolbar & Export Pack Modal
 -- Features:
 --   * Explicit gesture lifecycle (rect / pen / pan + Space temp-pan + locked Shift/Alt modifiers at MouseDown)
@@ -176,6 +179,18 @@ local function clearDragState(session)
     session.rightDownConsumed = false
 end
 
+-- Visibility is independent of ownership. Preserve the area transaction,
+-- committed geometry, pen draft and modal. Drop only an in-flight gesture.
+local function suspended(mapUI)
+    local s=getSession(mapUI)
+    if not s or not s.active or not (Visibility.paused(mapUI) or Visibility.hidden(s.toolbar)) then
+        return false
+    end
+    clearDragState(s)
+    s.middleHeld=isMouseButtonDown and isMouseButtonDown(2) or false
+    return not SelectionTool.isExportModalOpen(mapUI)
+end
+
 local function commitOp(session, modMode, op)
     if not op then
         return false
@@ -343,7 +358,7 @@ local function computeExportModalMetrics(sw, sh, fullMapMode)
     local optBlockH = useTickBox and (tickItemH * optCount + (optCount - 1) * 10 + 10) or (rowH * optCount + (optCount - 1) * 6 + 6)
 
     local estTitleH = math.max(24, fontH + 8)
-    local formContentH = 10 + 11 * rowGap + 4 + optBlockH + 10
+    local formContentH = 10 + #EXPORT_LABEL_KEYS * (rowGap + fontH + 5) + 4 + optBlockH + 10
     local summaryBlockH = lh * 3 + 8
     local statusBlockH = lh * 2 + 6
     local footerBlockH = 10 + summaryBlockH + statusBlockH + btnBlockH + pad
@@ -974,6 +989,14 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:handleEscape()
+        for _,box in ipairs(self.textBoxes or {}) do
+            if box.isFocused and box:isFocused() then box:unfocus(); return true end
+        end
+        if self.pendingOverwrite then
+            self:invalidateOverwriteConfirm()
+            self.statusMsg=""
+            return true
+        end
         if self:closeOwnedComboPopup() then
             return true
         end
@@ -998,7 +1021,8 @@ local function buildExportModalClass()
                 if entrySelf.unfocus then
                     pcall(function() entrySelf:unfocus() end)
                 end
-                modal:handleEscape()
+                -- The text field consumes this tap. A release may also reach the map.
+                modal.fieldEscapeAt=nowMs()
                 return
             end
         end
@@ -1012,6 +1036,7 @@ local function buildExportModalClass()
 
     function ExportPackWindow:createChildren()
         ISCollapsableWindow.createChildren(self)
+        Controls.window(self)
         ensureOptionalISUI()
 
         local m = self.metrics or computeExportModalMetrics(self.width + 40, self.height + 40)
@@ -1036,8 +1061,7 @@ local function buildExportModalClass()
         local footerTopY = btnTopY - statusBlockH - summaryBlockH - 12
         local formTopY = self:titleBarHeight() + 8
         local formViewH = math.max(96, footerTopY - formTopY - 4)
-        local needsScroll = (m.formContentH > formViewH)
-        local scrollReserveW = needsScroll and 16 or 0
+        local scrollReserveW = 18
 
         self.layoutPad = pad
         self.layoutRowH = m.rowH
@@ -1064,28 +1088,7 @@ local function buildExportModalClass()
                 if type(pSelf.setStencilRect) == "function" then
                     pSelf:setStencilRect(0, 0, pSelf.width, pSelf.height)
                 end
-                local font = UIFont and UIFont.Small
-                local fontH = getFontHeight(font)
-                local rowH = modal.layoutRowH or math.max(26, fontH + 10)
-                local labelOffsetY = math.max(0, math.floor((rowH - fontH) / 2))
-                local labelMaxW = math.max(60, (modal.layoutLabelW or 145) - 10)
-                for i = 1, #EXPORT_LABEL_KEYS do
-                    local item = EXPORT_LABEL_KEYS[i]
-                    local ry
-                    if item.key == "target" then
-                        ry = modal.targetRowY
-                    elseif item.key == "source" then
-                        ry = modal.sourceRowY
-                    elseif item.key == "scope" then
-                        ry = modal.scopeRowY
-                    else
-                        ry = modal.rowY and modal.rowY[item.key]
-                    end
-                    if ry then
-                        local txt = truncateText(font, tr(item.textKey), labelMaxW)
-                        pSelf:drawText(txt, pad, ry + labelOffsetY, 0.92, 0.93, 0.96, 1, font)
-                    end
-                end
+                modal:drawFormLabels(pSelf)
             end
             fp.render = function(pSelf)
                 ISPanel.render(pSelf)
@@ -1109,19 +1112,22 @@ local function buildExportModalClass()
         end
 
         local contentW = self.width - pad * 2 - scrollReserveW
-        local labelW = math.min(m.labelW, math.floor(contentW * 0.46))
-        local fieldX = pad + labelW
-        local fieldW = math.max(150, contentW - labelW)
-        local rowH = m.rowH
-        local gap = m.rowGap
-        local sug = self.suggestion
-
-        self.layoutLabelW = labelW
-        self.rowY = {}
+        local fieldX,fieldW=pad,contentW
+        local rowH,gap,sug=m.rowH,m.rowGap,self.suggestion
+        self.layoutLabelW=0
+        self.rowY,self.formLabels={},{}
+        local labelKeys={}
+        for _,item in ipairs(EXPORT_LABEL_KEYS) do labelKeys[item.key]=item.textKey end
+        local function addLabel(key)
+            local lines=wrapTextLines(UIFont.Small,tr(labelKeys[key]),fieldW,32)
+            self.formLabels[#self.formLabels+1]={y=y,lines=lines,key=key}
+            y=y+#lines*(m.fontH+3)+2
+        end
 
         -- P3.5a Row 1: Update Target (New Pack vs Update Existing Pack + pack selector)
+        addLabel("target")
         self.targetRowY = y
-        local targetW = m.targetBtnW or m.scopeBtnW
+        local targetW = math.min(fieldW,m.targetBtnW or m.scopeBtnW)
         local tpX = fieldX + targetW + 8
         local tpW = fieldW - targetW - 8
         local tpY = y
@@ -1166,6 +1172,7 @@ local function buildExportModalClass()
         y = tpY + gap
 
         -- P3.5a Row 2: Export Symbol Source + Region cycle (respects vanilla ISButton min-width, wraps if needed!)
+        addLabel("source")
         self.sourceRowY = y
         local srcMaxW = math.max(
             calcButtonWidth(tr("UI_CML_Export_SourcePlayerOnly"), 120, 18),
@@ -1179,7 +1186,7 @@ local function buildExportModalClass()
             regBtnX = fieldX + srcBtnW + 8
             regBtnY = y
         else
-            srcBtnW = math.max(fieldW, srcMaxW)
+            srcBtnW = fieldW
             regBtnX = fieldX
             regBtnW = fieldW
             regBtnY = y + rowH + 6
@@ -1194,6 +1201,7 @@ local function buildExportModalClass()
         y = regBtnY + gap
 
         local function addRow(keyName, initialVal)
+            addLabel(keyName)
             self.rowY[keyName] = y
             local box = self:attachEntryBox(formParent, fieldX, y, fieldW, rowH, initialVal)
             y = y + gap
@@ -1209,8 +1217,9 @@ local function buildExportModalClass()
         self.authorBox = addRow("author", "")
 
         -- Scope toggle + Native ISComboBox (wraps onto 2nd row if fieldW too tight for unshrunk scopeBtn!)
+        addLabel("scope")
         self.scopeRowY = y
-        local scopeW = m.scopeBtnW
+        local scopeW = math.min(fieldW,m.scopeBtnW)
         local modCtrlX = fieldX + scopeW + 8
         local modCtrlW = fieldW - scopeW - 8
         local modCtrlY = y
@@ -1254,6 +1263,7 @@ local function buildExportModalClass()
         y = modCtrlY + gap
 
         -- Optional manual Workshop ID fallback for unattributed custom icons
+        addLabel("extraIconWid")
         self.rowY["extraIconWid"] = y
         self.extraIconWidBox = self:attachEntryBox(formParent, fieldX, y, fieldW, rowH, "")
         y = y + gap + 4
@@ -1264,7 +1274,7 @@ local function buildExportModalClass()
             tb:initialise()
             tb.background = false
             tb.borderColor = { r = 0.72, g = 0.76, b = 0.82, a = 0.85 }
-            tb.choicesColor = { r = 0.92, g = 0.93, b = 0.95, a = 1.0 }
+            tb.choicesColor=Theme.copy(Theme.current().colors.fgPrimary)
             tb:addOption(tr("UI_CML_Export_OptShared"), "shared")
             tb:addOption(tr("UI_CML_Export_OptMinZoom"), "minZoom")
             tb:setSelected(1, self.includeShared == true)
@@ -1313,6 +1323,10 @@ local function buildExportModalClass()
             end
         end
 
+        for _,key in ipairs({"targetModeBtn","targetPackBtn","sourceModeBtn","targetRegionBtn","scopeBtn",
+            "modCycleBtn","sharedBtn","minZoomBtn","autoGroupBtn"}) do
+            if self[key] then UIUtil.paint(self[key],"flat") end
+        end
         -- Bottom action buttons placed by flow-wrap layout
         self.copyJsonBtn = ISButton:new(btnPos[1].x, btnPos[1].y, btnPos[1].w, btnPos[1].h, tr("UI_CML_Export_Btn_CopyJson"), self, self.onCopyJson)
         self.copyJsonBtn:initialise()
@@ -1914,6 +1928,16 @@ local function buildExportModalClass()
         return false
     end
 
+    function ExportPackWindow:drawFormLabels(panel)
+        local color=Theme.current().colors.fgSecondary
+        local step=getFontHeight(UIFont.Small)+3
+        for _,row in ipairs(self.formLabels) do
+            for n,label in ipairs(row.lines) do
+                panel:drawText(label,self.layoutPad,row.y+(n-1)*step,color.r,color.g,color.b,1,UIFont.Small)
+            end
+        end
+    end
+
     function ExportPackWindow:render()
         ISCollapsableWindow.render(self)
         local pad = self.layoutPad or 16
@@ -1922,29 +1946,7 @@ local function buildExportModalClass()
         local lh = fontH + 5
         local innerW = self.width - pad * 2
 
-        -- Fallback label rendering when formScrollPanel is unavailable (minimal mock)
-        if not self.formScrollPanel then
-            local rowH = self.layoutRowH or math.max(26, fontH + 10)
-            local labelOffsetY = math.max(0, math.floor((rowH - fontH) / 2))
-            local labelMaxW = math.max(60, (self.layoutLabelW or 145) - 10)
-            for i = 1, #EXPORT_LABEL_KEYS do
-                local item = EXPORT_LABEL_KEYS[i]
-                local ry
-                if item.key == "target" then
-                    ry = self.targetRowY
-                elseif item.key == "source" then
-                    ry = self.sourceRowY
-                elseif item.key == "scope" then
-                    ry = self.scopeRowY
-                else
-                    ry = self.rowY and self.rowY[item.key]
-                end
-                if ry then
-                    local txt = truncateText(font, tr(item.textKey), labelMaxW)
-                    self:drawText(txt, pad, ry + labelOffsetY, 0.92, 0.93, 0.96, 1, font)
-                end
-            end
-        end
+        if not self.formScrollPanel then self:drawFormLabels(self) end
 
         if self.dividerY and self.drawRect then
             self:drawRect(pad, self.dividerY, innerW, 1, 0.45, 0.55, 0.62, 0.72)
@@ -1953,6 +1955,11 @@ local function buildExportModalClass()
         local statusTopY = self.statusTopY or ((self.btnRowY or (self.height - 44)) - lh * 2 - 6)
         local y = self.summaryY or ((self.dividerY or 300) + 6)
         local function drawLine(text, r, g, b, maxLines)
+            if Theme.current().mode=="light" then
+                local c=Theme.current().colors
+                local ink=r==1 and (g<.6 and c.danger or c.warning) or c.fgPrimary
+                r,g,b=ink.r,ink.g,ink.b
+            end
             local lines = wrapTextLines(font, text, innerW, maxLines or 1)
             for li = 1, #lines do
                 if y + fontH > statusTopY then
@@ -2021,10 +2028,8 @@ local function buildExportModalClass()
         end
 
         if self.statusMsg and self.statusMsg ~= "" then
-            local r, g, b = 0.75, 0.95, 0.78
-            if self.statusIsError then
-                r, g, b = 1.0, 0.45, 0.45
-            end
+            local ink=self.statusIsError and Theme.current().colors.danger or Theme.current().colors.success
+            local r,g,b=ink.r,ink.g,ink.b
             UIUtil.footer(self,self.statusMsg,pad,statusTopY+2,innerW,lh*2,2,r,g,b)
         end
     end
@@ -2050,79 +2055,115 @@ end
 
 local SelectionToolbar = nil
 
-local TOOLBAR_BTN_DEFS = {
-    { field = "rectBtn", key = "UI_CML_Sel_ModeRect", activePrefix = true, minW = 62 },
-    { field = "penBtn", key = "UI_CML_Sel_ModePen", activePrefix = true, minW = 62 },
-    { field = "panBtn", key = "UI_CML_Sel_ModePan", activePrefix = true, minW = 62 },
-    { field = "closePolyBtn", key = "UI_CML_Sel_ClosePoly", activePrefix = false, minW = 64 },
-    { field = "undoBtn", key = "UI_CML_Sel_Undo", activePrefix = false, minW = 54 },
-    { field = "clearBtn", key = "UI_CML_Sel_Clear", activePrefix = false, minW = 54 },
-    { field = "exportBtn", key = "UI_CML_Sel_Export", activePrefix = false, minW = 74 },
-    { field = "exitBtn", key = "UI_CML_Sel_Exit", activePrefix = false, minW = 54 },
-}
-
-local function computeToolbarMetrics(mapWidth,area)
-    local font = UIFont and UIFont.Small
-    local fontH = getFontHeight(font)
-    local padX = 10
-    local padY = 8
-    local btnGapX = 6
-    local btnGapY = 6
-    local btnH = math.max(26, fontH + 10)
-    local specs = {}
-    local singleRowNeedW = 0
-    local defs=TOOLBAR_BTN_DEFS
-    if area then
-        defs={defs[1],defs[2],defs[3],defs[4],defs[5],
-            {key="UI_CML_Area_Reset",minW=64},
-            {key="UI_CML_Area_Keep",minW=66,activePrefix=true},
-            {key="UI_CML_Area_Hide",minW=66,activePrefix=true},
-            {key="UI_CML_Coverage_KeepWins",minW=80},
-            {key="UI_CML_Area_Apply",minW=66},
-            {key="UI_CML_Area_Save",minW=66},
-            {key="UI_CML_Area_Cancel",minW=60}}
+local Assets=require("CML_ThemeAssets")
+local slots={}
+-- Register before starting a session. Commands own their mode and gestures.
+-- Each slot is scoped to selection or coverage; unavailable commands take no space.
+function SelectionTool.registerToolSlot(id,def)
+    if type(id)~="string" or id=="" or type(def)~="table" or type(def.action)~="function"
+        or type(def.key)~="string" or def.key=="" or type(def.mode)~="string" or def.mode==""
+        or (def.available~=nil and type(def.available)~="function")
+        or (def.selected~=nil and type(def.selected)~="function") then return false end
+    for _,entry in ipairs(slots) do if entry.id==id then return false end end
+    slots[#slots+1]={id=id,def=def}
+    return true
+end
+-- Other owners (e.g. a future drawing board) can query their own tools without
+-- opening a selection, touching native symbols or starting a scan.
+function SelectionTool.toolSlotsFor(mode,mapUI,session)
+    local list={}
+    for _,entry in ipairs(slots) do
+        local d=entry.def
+        if d.mode==mode and (not d.available or d.available(mapUI,session)) then list[#list+1]=entry end
     end
-    for i = 1, #defs do
-        local def = defs[i]
-        local sample = (def.activePrefix and "* " or "") .. tr(def.key)
-        local w = calcButtonWidth(sample, def.minW, 18)
-        if def.key=="UI_CML_Coverage_KeepWins" then
-            w=math.max(w,calcButtonWidth(tr("UI_CML_Coverage_LastWins"),def.minW,18))
-        elseif def.key=="UI_CML_Area_Save" then
-            w=math.max(w,calcButtonWidth(tr("UI_CML_Area_ConfirmReset"),def.minW,18))
-        end
-        specs[i] = { w = w }
-        singleRowNeedW = singleRowNeedW + w + ((i > 1) and btnGapX or 0)
-    end
-
-    local maxAllowedW = math.max(360, (mapWidth or 1280) - 24)
-    local rawTotalW = padX * 2 + singleRowNeedW
-    local totalW = math.min(maxAllowedW, rawTotalW)
-    local availW = totalW - padX * 2
-
-    -- I1: Flow-wrap toolbar buttons onto multiple rows instead of shrinking below ISButton minimum width!
-    local placements, btnBlockH = layoutButtonRows(specs, padX, padY, availW, btnH, btnGapX, btnGapY)
-    -- Tighten totalW to actual max row right edge if wrapped
-    local maxRight = 0
-    for i = 1, #placements do
-        local r = placements[i].x + placements[i].w
-        if r > maxRight then
-            maxRight = r
-        end
-    end
-    totalW = math.min(maxAllowedW, math.max(math.min(maxAllowedW, 420), maxRight + padX))
-
-    local statusY = padY + btnBlockH + 7
-    local totalH = statusY + fontH + padY
-    return {
-        w = totalW,
-        h = totalH,
-        padX = padX,
-        padY = padY,
-        btnH = btnH,
-        statusY = statusY,
-        placements = placements,
+    return list
+end
+local function toolbarDefs(mapUI,s)
+    local defs={
+        {key="UI_CML_Sel_ModeRect",icon="rect",help="UI_CML_Sel_HelpRect",mode="rect"},
+        {key="UI_CML_Sel_ModePen",icon="pencil",help="UI_CML_Sel_HelpPen",mode="pen"},
+        {key="UI_CML_Sel_ModePan",help="UI_CML_Sel_HelpPan",mode="pan"},
+        {key="UI_CML_Sel_ClosePoly",icon="check",help="UI_CML_Sel_HelpClose"},
+        {key="UI_CML_Sel_Undo",icon="undo",help="UI_CML_Sel_HelpUndo"},
     }
+    if s.area then
+        defs[6]={key="UI_CML_Area_Reset",icon="refresh",role="danger"}
+        defs[7]={key="UI_CML_Area_Keep",brush="add"}
+        defs[8]={key="UI_CML_Area_Hide",brush="sub"}
+        defs[9]={key="UI_CML_Coverage_KeepWins",alt="UI_CML_Coverage_LastWins",help="UI_CML_Area_PriorityHelp"}
+        defs[10]={key="UI_CML_Area_Apply"}
+        defs[11]={key="UI_CML_Area_Save",alt="UI_CML_Area_ConfirmReset",role="primary"}
+        defs[12]={key="UI_CML_Area_Cancel",icon="close"}
+    else
+        defs[6]={key="UI_CML_Sel_Clear",icon="trash",help="UI_CML_Sel_HelpClear",role="danger"}
+        defs[7]={key="UI_CML_Sel_Export",help="UI_CML_Sel_HelpExport",role="primary"}
+        defs[8]={key="UI_CML_Sel_Exit",icon="close",help="UI_CML_Sel_HelpExit"}
+    end
+    local mode=s.area and "coverage" or "selection"
+    for _,entry in ipairs(SelectionTool.toolSlotsFor(mode,mapUI,s)) do
+        local d=entry.def
+        defs[#defs+1]={key=d.key,help=d.help,icon=d.icon,slot=entry}
+    end
+    return defs
+end
+local function readyIcon(key,size)
+    if not key or Theme.isClassic() or not getTexture then return false end
+    local ok,tex=pcall(getTexture,"media/ui/cml/icons/"..size.."/"..key..".png")
+    if not ok or not tex then return false end
+    if not tex.isReady then return true end
+    local read,ready=pcall(tex.isReady,tex)
+    return read and ready
+end
+local function computeToolbarMetrics(mapWidth,defs)
+    local fontH=getFontHeight(UIFont.Small)
+    local btnH=math.max(32,fontH+12,Theme.density().controlHeight)
+    local pad,gap=8,4
+    local maxW=math.max(40,mapWidth-24)
+    local inner=math.max(1,maxW-2*pad)
+    local specs,icons={},{}
+    local size=fontH>=26 and 32 or 24
+    for i,d in ipairs(defs) do
+        icons[i]=not d.failed and readyIcon(d.icon,size)
+        local prefix=(d.mode or d.brush or d.slot) and "* " or ""
+        local w=icons[i] and btnH or calcButtonWidth(prefix..tr(d.key),btnH,18)
+        if d.alt then w=math.max(w,calcButtonWidth(tr(d.alt),btnH,18)) end
+        specs[i]={w=math.min(w,inner)}
+    end
+    local positions,height=layoutButtonRows(specs,pad,pad,inner,btnH,gap,gap)
+    local edges,w={},math.min(420,maxW)
+    for _,pos in ipairs(positions) do
+        edges[pos.y]=pos.x+pos.w
+        w=math.max(w,edges[pos.y]+pad)
+    end
+    for _,pos in ipairs(positions) do pos.x=pos.x+math.floor((w-pad-edges[pos.y])/2) end
+    local y=pad+height+6
+    return {mapWidth=mapWidth,revision=Theme.revision(),fontH=fontH,w=w,h=y+fontH+3+pad,
+        padX=pad,statusY=y,placements=positions,icons=icons,size=size,defs=defs}
+end
+local function setBounds(widget,x,y,w,h)
+    widget:setX(x)
+    widget:setY(y)
+    if widget.setWidth then widget:setWidth(w) else widget.width=w end
+    if widget.setHeight then widget:setHeight(h) else widget.height=h end
+end
+local function drawToolButton(b)
+    local bar=b.target
+    local m=bar.metrics
+    if m.icons[b.slotIndex] then
+        local size=m.size
+        local c=b.textColor
+        if b.enable==false or b.enabled==false then c={r=c.r,g=c.g,b=c.b,a=.4} end
+        if not Assets.drawIcon(b,b.toolDef.icon,math.floor((b.width-size)/2),math.floor((b.height-size)/2),size,c) then
+            b.toolDef.failed=true
+            bar.needsLayout=true
+            b:setTitle(truncateText(UIFont.Small,tr(b.toolDef.key),b.width-10))
+        end
+    end
+    b.nativeRender(b)
+    if b.activeTool and not Theme.isClassic() then
+        local accent=Theme.current().colors.accent
+        b:drawRect(6,b.height-4,b.width-12,2,1,accent.r,accent.g,accent.b)
+    end
 end
 
 local function buildToolbarClass()
@@ -2141,55 +2182,71 @@ local function buildToolbarClass()
         self.__index = self
         o.mapUI = mapUI
         o.session = session
-        o.metrics = metrics or computeToolbarMetrics(mapUI and mapUI.width or 1280)
-        o.backgroundColor = { r = 0.08, g = 0.1, b = 0.13, a = 0.94 }
-        o.borderColor = { r = 0.38, g = 0.75, b = 0.86, a = 0.92 }
+        o.metrics = metrics
+        o.buttons={}
+        o.toolSlots={}
+        Controls.window(o)
+        o.backgroundColor=Theme.copy(Theme.data.presets.classic_vanilla.colors.content2)
+        o.borderColor=Theme.copy(Theme.data.presets.classic_vanilla.colors.borderStrong)
         return o
     end
 
     function SelectionToolbar:createChildren()
         ISPanel.createChildren(self)
-        local m = self.metrics or computeToolbarMetrics(self.mapUI and self.mapUI.width or 1280)
-        local function addBtn(idx, title, fn)
-            local p = m.placements[idx] or { x = 10, y = 8, w = 68, h = m.btnH }
-            local b = ISButton:new(p.x, p.y, p.w, p.h, title, self, fn)
+        local m = self.metrics
+        local function addBtn(idx,fn)
+            local p,d=m.placements[idx],m.defs[idx]
+            local title=tr(d.key)
+            local function run(t)
+                if not t.session.active or t.session.toolbar~=t or suspended(t.mapUI)
+                    or SelectionTool.isExportModalOpen(t.mapUI) then return end
+                fn(t)
+            end
+            local b = ISButton:new(p.x, p.y, p.w, p.h, "", self, run)
+            b.slotIndex,b.toolDef=idx,d
+            self.buttons[idx]=b
+            b.nativeRender,b.render=b.render,drawToolButton
+            if b.setTooltip then b:setTooltip(d.help and (title.." - "..tr(d.help)) or title) end
             b:initialise()
-            UIUtil.paint(b)
             self:addChild(b)
             return b
         end
 
-        self.rectBtn = addBtn(1, tr("UI_CML_Sel_ModeRect"), function(t) SelectionTool.setMode(t.mapUI, "rect") end)
-        self.penBtn = addBtn(2, tr("UI_CML_Sel_ModePen"), function(t) SelectionTool.setMode(t.mapUI, "pen") end)
-        self.panBtn = addBtn(3, tr("UI_CML_Sel_ModePan"), function(t) SelectionTool.setMode(t.mapUI, "pan") end)
-        self.closePolyBtn = addBtn(4, tr("UI_CML_Sel_ClosePoly"), function(t) SelectionTool.finalizePenPolygon(t.mapUI) end)
-        self.undoBtn = addBtn(5, tr("UI_CML_Sel_Undo"), function(t) SelectionTool.undo(t.mapUI) end)
+        self.rectBtn = addBtn(1,function(t) SelectionTool.setMode(t.mapUI, "rect") end)
+        self.penBtn = addBtn(2,function(t) SelectionTool.setMode(t.mapUI, "pen") end)
+        self.panBtn = addBtn(3,function(t) SelectionTool.setMode(t.mapUI, "pan") end)
+        self.closePolyBtn = addBtn(4,function(t) SelectionTool.finalizePenPolygon(t.mapUI) end)
+        self.undoBtn = addBtn(5,function(t) SelectionTool.undo(t.mapUI) end)
         if self.session.area then
-            self.clearBtn = addBtn(6,tr("UI_CML_Area_Reset"),function(t) SelectionTool.clear(t.mapUI) end)
-            self.keepBtn = addBtn(7,tr("UI_CML_Area_Keep"),function(t) t:setBrush("add") end)
-            self.hideBtn = addBtn(8,tr("UI_CML_Area_Hide"),function(t) t:setBrush("sub") end)
-            self.priorityBtn=addBtn(9,tr("UI_CML_Coverage_KeepWins"),function(t)
+            self.clearBtn = addBtn(6,function(t) SelectionTool.clear(t.mapUI) end)
+            self.keepBtn = addBtn(7,function(t) t:setBrush("add") end)
+            self.hideBtn = addBtn(8,function(t) t:setBrush("sub") end)
+            self.priorityBtn=addBtn(9,function(t)
                 if Areas.togglePriority(t.session) then
                     setSessionStatus(t.session,"",false)
                     t:syncButtons()
                 end
             end)
-            if self.priorityBtn.setTooltip then self.priorityBtn:setTooltip(tr("UI_CML_Area_PriorityHelp")) end
-            self.applyBtn = addBtn(10,tr("UI_CML_Area_Apply"),function(t) SelectionTool.applyAreas(t.mapUI) end)
-            self.saveBtn = addBtn(11,tr("UI_CML_Area_Save"),function(t) SelectionTool.applyAreas(t.mapUI,true) end)
+            self.applyBtn = addBtn(10,function(t) SelectionTool.applyAreas(t.mapUI) end)
+            self.saveBtn = addBtn(11,function(t) SelectionTool.applyAreas(t.mapUI,true) end)
             if not self.session.area.canSave and self.saveBtn.setTooltip then
                 self.saveBtn:setTooltip(tr("UI_CML_Coverage_" .. (self.session.area.snapshot.error or "AreaReview")))
             end
-            self.exitBtn = addBtn(12,tr("UI_CML_Area_Cancel"),function(t) SelectionTool.stop(t.mapUI) end)
+            self.exitBtn = addBtn(12,function(t) SelectionTool.stop(t.mapUI) end)
         else
-            self.clearBtn = addBtn(6, tr("UI_CML_Sel_Clear"), function(t) SelectionTool.clear(t.mapUI) end)
-            self.exportBtn = addBtn(7, tr("UI_CML_Sel_Export"), function(t) SelectionTool.openExportModal(t.mapUI) end)
-            self.exitBtn = addBtn(8, tr("UI_CML_Sel_Exit"), function(t) SelectionTool.stop(t.mapUI) end)
+            self.clearBtn = addBtn(6,function(t) SelectionTool.clear(t.mapUI) end)
+            self.exportBtn = addBtn(7,function(t) SelectionTool.openExportModal(t.mapUI) end)
+            self.exitBtn = addBtn(8,function(t) SelectionTool.stop(t.mapUI) end)
         end
 
-        UIUtil.paint(self.clearBtn,"danger")
-        UIUtil.paint(self.exportBtn,"primary")
-        UIUtil.paint(self.saveBtn,"primary")
+        for i,d in ipairs(m.defs) do
+            local slot=d.slot
+            if slot then
+                self.toolSlots[slot.id]=addBtn(i,function(t)
+                    if not t.session.dragOwner and not t.session.middlePan then slot.def.action(t.mapUI,t.session) end
+                end)
+            end
+        end
         self:syncButtons()
     end
 
@@ -2204,31 +2261,43 @@ local function buildToolbarClass()
     function SelectionToolbar:syncButtons()
         local s = self.session
         if not s then return end
-        local function mark(active, key)
-            return (active and "* " or "") .. tr(key)
+        local m=self.metrics
+        local width=self.mapUI.width or 1280
+        if self.needsLayout or m.mapWidth~=width or m.fontH~=getFontHeight(UIFont.Small) or m.revision~=Theme.revision() then
+            m=computeToolbarMetrics(width,m.defs)
+            self.metrics,self.needsLayout=m,nil
+            setBounds(self,math.floor((width-m.w)/2),12,m.w,m.h)
+            for i,b in ipairs(self.buttons) do
+                local pos=m.placements[i]
+                setBounds(b,pos.x,pos.y,pos.w,pos.h)
+                b.toolKey=nil
+            end
         end
-        if self.paintedMode~=s.mode then
-            self.paintedMode=s.mode
-            UIUtil.paint(self.rectBtn,s.mode=="rect" and "selected" or nil)
-            UIUtil.paint(self.penBtn,s.mode=="pen" and "selected" or nil)
-            UIUtil.paint(self.panBtn,s.mode=="pan" and "selected" or nil)
+        for i,b in ipairs(self.buttons) do
+            local d=b.toolDef
+            local active=(d.mode and s.mode==d.mode) or (d.brush and s.area.brush==d.brush)
+                or (d.slot and d.slot.def.selected and d.slot.def.selected(self.mapUI,s)) or false
+            local key=d.key
+            if b==self.priorityBtn and s.area.priority=="last" then key=d.alt end
+            if b==self.saveBtn and s.area.confirmReset then key=d.alt end
+            if b.activeTool~=active or b.toolKey~=key then
+                b.activeTool,b.toolKey=active,key
+                UIUtil.paint(b,active and "selected" or d.role or "light")
+                local title=(active and Theme.isClassic() and "* " or "")..tr(key)
+                b:setTitle(m.icons[i] and "" or truncateText(UIFont.Small,title,b.width-10))
+                if b==self.saveBtn and s.area.canSave and b.setTooltip then b:setTooltip(tr(key)) end
+                if b==self.priorityBtn and b.setTooltip then b:setTooltip(tr(key).." - "..tr(d.help)) end
+            end
         end
-        if self.rectBtn then self.rectBtn:setTitle(mark(s.mode == "rect", "UI_CML_Sel_ModeRect")) end
-        if self.penBtn then self.penBtn:setTitle(mark(s.mode == "pen", "UI_CML_Sel_ModePen")) end
-        if self.panBtn then self.panBtn:setTitle(mark(s.mode == "pan", "UI_CML_Sel_ModePan")) end
         if self.closePolyBtn then self.closePolyBtn:setEnable(#(s.penVertices or {}) >= 3) end
         if s.area then
             local free=#s.penVertices==0 and not s.dragOwner
-            self.keepBtn:setTitle(mark(s.area.brush=="add","UI_CML_Area_Keep"))
-            self.hideBtn:setTitle(mark(s.area.brush=="sub","UI_CML_Area_Hide"))
             self.keepBtn:setEnable(free)
             self.hideBtn:setEnable(free)
             self.priorityBtn:setEnable(free)
-            self.priorityBtn:setTitle(tr(s.area.priority=="last" and "UI_CML_Coverage_LastWins" or "UI_CML_Coverage_KeepWins"))
             local ready=free and s.area.preview~=nil and (#s.ops>0 or s.area.initialCount>0 or s.area.target.saved)
             self.applyBtn:setEnable(ready)
             self.saveBtn:setEnable(ready and s.area.canSave)
-            self.saveBtn:setTitle(tr(s.area.confirmReset and "UI_CML_Area_ConfirmReset" or "UI_CML_Area_Save"))
         end
         if self.undoBtn then self.undoBtn:setEnable(#s.penVertices>0 or #s.ops>0 or (s.area~=nil and #s.area.history>0)) end
         if self.clearBtn then self.clearBtn:setEnable(#(s.penVertices or {})>0 or #(s.ops or {})>0
@@ -2267,11 +2336,9 @@ local function buildToolbarClass()
                 hint=tr("UI_CML_Sel_Dense",tCnt,iCnt,cCnt)
             end
         end
-        local r, g, b = 0.88, 0.93, 0.97
-        if s.statusIsError or (s.area and s.area.error) then
-            r, g, b = 1.0, 0.45, 0.45
-        end
-        local font = UIFont and UIFont.Small
+        local colors=Theme.current().colors
+        local c=(s.statusIsError or (s.area and s.area.error)) and colors.danger or colors.fgPrimary
+        local r,g,b=c.r,c.g,c.b
         local padX = (self.metrics and self.metrics.padX) or 10
         local statusY = (self.metrics and self.metrics.statusY) or 36
         local lines = UIUtil.hudLines(self,"hintLayout",hint,self.width-padX*2)
@@ -2385,7 +2452,7 @@ function SelectionTool.start(mapUI,area)
 
     local TbCls = buildToolbarClass()
     if TbCls and not s.toolbar then
-        local metrics = computeToolbarMetrics(mapUI.width or 1280,area)
+        local metrics = computeToolbarMetrics(mapUI.width or 1280,toolbarDefs(mapUI,s))
         local x = math.max(12, math.floor(((mapUI.width or 1280) - metrics.w) / 2))
         local y = 12
         local tb = TbCls:new(x, y, metrics.w, metrics.h, mapUI, s, metrics)
@@ -2634,6 +2701,7 @@ local function isPointOverToolbar(session, x, y)
 end
 
 function SelectionTool.render(mapUI)
+    if suspended(mapUI) then return false end
     local s = getSession(mapUI)
     if not s or not s.active then
         return
@@ -2644,14 +2712,6 @@ function SelectionTool.render(mapUI)
     end
 
     Pan.update(mapUI,s,s.dragOwner or SelectionTool.isExportModalOpen(mapUI),isPointOverToolbar)
-    -- Keep toolbar horizontally centered if map resized
-    if s.toolbar and s.toolbar.setX then
-        local desiredX = math.max(12, math.floor(((mapUI.width or 1280) - s.toolbar.width) / 2))
-        if s.toolbar.x ~= desiredX then
-            s.toolbar:setX(desiredX)
-        end
-    end
-
     -- 1. Render committed selection shapes
     for i = 1, #s.ops do
         local op = s.ops[i]
@@ -2770,6 +2830,7 @@ end
 -- =========================================================================
 
 function SelectionTool.onWorldMapMouseDown(mapUI, x, y)
+    if suspended(mapUI) then return false end
     local s = getSession(mapUI)
     -- Modal lock while ExportPackWindow is open (works in BOTH area-selection and standalone full-map export!)
     if SelectionTool.isExportModalOpen(mapUI) then
@@ -2836,6 +2897,7 @@ function SelectionTool.onWorldMapMouseDown(mapUI, x, y)
 end
 
 function SelectionTool.onWorldMapMouseMove(mapUI)
+    if suspended(mapUI) then return false end
     if SelectionTool.isExportModalOpen(mapUI) then
         return true
     end
@@ -2860,6 +2922,7 @@ function SelectionTool.onWorldMapMouseMove(mapUI)
 end
 
 function SelectionTool.onWorldMapMouseUp(mapUI, x, y, isOutside)
+    if suspended(mapUI) then return false end
     local s = getSession(mapUI)
     if SelectionTool.isExportModalOpen(mapUI) then
         if s then clearDragState(s) end
@@ -2908,11 +2971,13 @@ function SelectionTool.onWorldMapMouseUp(mapUI, x, y, isOutside)
 end
 
 function SelectionTool.onWorldMapMouseWheel(mapUI)
+    if suspended(mapUI) then return false end
     local s = getSession(mapUI)
     return SelectionTool.isExportModalOpen(mapUI) or (s ~= nil and s.middlePan ~= nil)
 end
 
 function SelectionTool.onWorldMapRightMouseDown(mapUI)
+    if suspended(mapUI) then return false end
     local s = getSession(mapUI)
     if SelectionTool.isExportModalOpen(mapUI) then
         if s then s.rightDownConsumed = true end
@@ -2927,6 +2992,7 @@ function SelectionTool.onWorldMapRightMouseDown(mapUI)
 end
 
 function SelectionTool.onWorldMapRightMouseUp(mapUI)
+    if suspended(mapUI) then return false end
     local s = getSession(mapUI)
     if SelectionTool.isExportModalOpen(mapUI) then
         if s then s.rightDownConsumed = false end
@@ -2969,6 +3035,7 @@ local function isBoundMapToggleKey(key)
 end
 
 function SelectionTool.isKeyConsumed(mapUI, key)
+    if suspended(mapUI) then return false end
     local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
     local spaceCode = (Keyboard and Keyboard.KEY_SPACE) or 57
     local retCode = (Keyboard and Keyboard.KEY_RETURN) or 28
@@ -2996,6 +3063,7 @@ end
 
 -- Returns true if keyPress should be blocked from reaching ISWorldMap (does NOT close on press!)
 function SelectionTool.onKeyPress(mapUI, key)
+    if suspended(mapUI) then return false end
     if SelectionTool.isExportModalOpen(mapUI) then
         return true
     end
@@ -3015,6 +3083,7 @@ end
 
 -- Handles one-layer ESC & Pen shortcuts cleanly on onKeyRelease (B2: debounced against textbox onOtherKey ESC!)
 function SelectionTool.onKeyRelease(mapUI, key)
+    if suspended(mapUI) then return false end
     local s = getSession(mapUI)
     if not s then
         return false
@@ -3025,7 +3094,10 @@ function SelectionTool.onKeyRelease(mapUI, key)
 
     if SelectionTool.isExportModalOpen(mapUI) then
         if key == escCode then
-            s.exportModal:handleEscape()
+            local modal=s.exportModal
+            local at=modal.fieldEscapeAt
+            modal.fieldEscapeAt=nil
+            if not at or nowMs()-at>SelectionTool.ESC_DEBOUNCE_MS then modal:handleEscape() end
         end
         return true -- Block ALL map hotkeys (C/S/ESC) while ExportPackWindow is open!
     end

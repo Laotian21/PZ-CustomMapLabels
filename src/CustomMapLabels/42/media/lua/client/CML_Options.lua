@@ -5,10 +5,13 @@ CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
 
 local Options = {}
+local ThemeStore = require("CML_ThemeStore")
 
 Options.MOD_OPTIONS_ID = "CustomMapLabels"
 
 Options.DEFAULTS = {
+    haloCategories = ThemeStore.defaults().haloCategories,
+    custom = false,
     masterSwitch = true,
     enableModLabels = true,
     enableVanillaRewrite = true,
@@ -18,6 +21,12 @@ Options.DEFAULTS = {
     debugCoordPicker = false,
     hideCovered = true,
     discoverMaps = false,
+    uiMode = "modern",
+    modernTheme = "obsidian",
+    density = "standard",
+    bigLabelStyle = "follow",
+    onboarded = false,
+    showBilingualSubtitle = true,
 }
 
 Options.CATEGORY_ORDER = {
@@ -54,6 +63,7 @@ local function readControlValue(control, fallback)
 end
 
 function Options.get(id)
+    if id == "haloCategories" then return Options.getPreferences().haloCategories end
     return readControlValue(Options.controls[id], Options.DEFAULTS[id])
 end
 
@@ -96,9 +106,76 @@ function Options.isDebugPickerEnabled()
 end
 
 local function onApplyOptions()
-    if CML.markDirty then
-        CML.markDirty(true)
+    local saved, err = Options.applyPreferences(Options.getPreferences())
+    if not saved then
+        print("[CustomMapLabels] theme preferences: " .. tostring(err))
+        Options.syncThemeControls(require("CML_Theme").getPreferences())
+        -- Non-theme settings still take effect if ModStorage is unavailable.
+        if CML.markDirty then CML.markDirty(true) end
     end
+    return saved, err
+end
+
+local function comboChoice(control, values, fallback)
+    local index = readControlValue(control, nil)
+    return values[index] or fallback
+end
+
+function Options.getPreferences()
+    local prefs = require("CML_Theme").getPreferences()
+    local controls = Options.controls
+    local theme = comboChoice(controls.modernTheme, { "obsidian", "atlas_dark", "atlas_light", "stealth" }, prefs.modernTheme)
+    if theme ~= prefs.modernTheme then prefs.custom = false end
+    prefs.modernTheme = theme
+    prefs.uiMode = comboChoice(controls.uiMode, { "modern", "classic" }, prefs.uiMode)
+    prefs.density = comboChoice(controls.density, { "compact", "standard", "comfortable" }, prefs.density)
+    prefs.bigLabelStyle = comboChoice(controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print" }, prefs.bigLabelStyle)
+    prefs.showBilingualSubtitle = readControlValue(controls.showBilingualSubtitle, prefs.showBilingualSubtitle)
+    if controls.haloCategories then
+        for i, meta in ipairs(Options.CATEGORY_ORDER) do
+            local value = controls.haloCategories:getValue(i)
+            if type(value) == "boolean" then prefs.haloCategories[meta.key] = value end
+        end
+    end
+    return prefs
+end
+
+local function setCombo(control, values, value)
+    if not control then return end
+    for i, v in ipairs(values) do if v == value then control:setValue(i) return end end
+end
+
+function Options.syncThemeControls(prefs)
+    if type(prefs) ~= "table" then return end
+    local halo = Options.controls.haloCategories
+    if halo and halo.setValue and prefs.haloCategories then
+        for i, meta in ipairs(Options.CATEGORY_ORDER) do halo:setValue(i, prefs.haloCategories[meta.key]) end
+    end
+    setCombo(Options.controls.uiMode, { "modern", "classic" }, prefs.uiMode)
+    setCombo(Options.controls.modernTheme, { "obsidian", "atlas_dark", "atlas_light", "stealth" }, prefs.modernTheme)
+    setCombo(Options.controls.density, { "compact", "standard", "comfortable" }, prefs.density)
+    setCombo(Options.controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print" }, prefs.bigLabelStyle)
+    if Options.controls.showBilingualSubtitle and Options.controls.showBilingualSubtitle.setValue then Options.controls.showBilingualSubtitle:setValue(prefs.showBilingualSubtitle ~= false) end
+end
+
+-- Apply a theme from an in-game picker without requiring the ModOptions screen.
+-- The complete normalized preference object is persisted so a partial picker
+-- action never resets unrelated display choices.
+function Options.applyPreferences(partial)
+    if type(partial) ~= "table" then return false, "invalid preferences" end
+    local Theme = require("CML_Theme")
+    local old = Theme.getPreferences()
+    local next = Theme.getPreferences()
+    for k, v in pairs(partial) do next[k] = v end
+    local ok, err = Theme.setPreferences(next)
+    if not ok then return false, err end
+    local normalized = Theme.getPreferences()
+    local saved, saveErr = ThemeStore.save(normalized)
+    if not saved then Theme.setPreferences(old); return false, saveErr end
+    for k, v in pairs(normalized) do Options.DEFAULTS[k] = v end
+    Options.syncThemeControls(normalized)
+    if CML.markDirty then CML.markDirty(true) end
+    return true
 end
 
 local function onForceRefreshClicked()
@@ -109,7 +186,16 @@ local function onForceRefreshClicked()
     end
 end
 
+function Options.loadTheme()
+    if Options.themeLoaded then return end
+    local stored = ThemeStore.load()
+    for k,v in pairs(stored) do Options.DEFAULTS[k]=v end
+    require("CML_Theme").setPreferences(stored)
+    Options.themeLoaded=true
+end
+
 function Options.init()
+    Options.loadTheme()
     if Options._initialized then
         return Options.panel
     end
@@ -117,7 +203,7 @@ function Options.init()
         return nil
     end
 
-    local title = getText and getText("UI_CML_PanelTitle") or "Custom Map Labels"
+    local title = getText and getText("UI_CML_PanelTitle") or "UI_CML_PanelTitle"
     local panel = PZAPI.ModOptions:create(Options.MOD_OPTIONS_ID, title)
     Options.panel = panel
 
@@ -153,6 +239,28 @@ function Options.init()
     )
 
     panel:addSeparator()
+
+    panel:addTitle("UI_CML_SectionTheme")
+    local mode = panel:addComboBox("uiMode", "UI_CML_UIMode_Text", "UI_CML_UIMode_Tooltip")
+    mode:addItem("UI_CML_UIMode_Modern", Options.DEFAULTS.uiMode == "modern")
+    mode:addItem("UI_CML_UIMode_Classic", Options.DEFAULTS.uiMode == "classic")
+    Options.controls.uiMode = mode
+    local theme = panel:addComboBox("modernTheme", "UI_CML_ModernTheme_Text", "UI_CML_ModernTheme_Tooltip")
+    for _, id in ipairs({ "obsidian", "atlas_dark", "atlas_light", "stealth" }) do theme:addItem("UI_CML_Theme_" .. id, id == Options.DEFAULTS.modernTheme) end
+    Options.controls.modernTheme = theme
+    local density = panel:addComboBox("density", "UI_CML_Density_Text", "UI_CML_Density_Tooltip")
+    for _, id in ipairs({ "compact", "standard", "comfortable" }) do density:addItem("UI_CML_Density_" .. id, id == Options.DEFAULTS.density) end
+    Options.controls.density = density
+    local label = panel:addComboBox("bigLabelStyle", "UI_CML_BigLabelStyle_Text", "UI_CML_BigLabelStyle_Tooltip")
+    for _, id in ipairs({ "follow", "modern_halo", "vanilla_print" }) do label:addItem("UI_CML_BigLabel_" .. id, id == Options.DEFAULTS.bigLabelStyle) end
+    Options.controls.bigLabelStyle = label
+    local halo = panel:addMultipleTickBox("haloCategories", "UI_CML_HaloCategories_Text", "UI_CML_HaloCategories_Tooltip")
+    for _, meta in ipairs(Options.CATEGORY_ORDER) do
+        halo:addTickBox(meta.uiKey, Options.DEFAULTS.haloCategories[meta.key])
+    end
+    Options.controls.haloCategories = halo
+
+    Options.controls.showBilingualSubtitle = panel:addTickBox("showBilingualSubtitle", "UI_CML_BilingualSubtitle_Text", Options.DEFAULTS.showBilingualSubtitle, "UI_CML_BilingualSubtitle_Tooltip")
 
     -- Categories & Appearance
     for _, id in ipairs({ "hideCovered", "discoverMaps" }) do
@@ -210,7 +318,7 @@ function Options.init()
     )
 
     panel.apply = function(self)
-        onApplyOptions()
+        return onApplyOptions()
     end
 
     Options._initialized = true
@@ -221,6 +329,13 @@ CML.Options = Options
 
 if Events and Events.OnGameBoot and not CML._optionsEventsRegistered then
     Events.OnGameBoot.Add(Options.init)
+    -- MainOptions loads its own cached values after creating our controls.
+    -- Restore the in-game picker's committed choices before the next apply.
+    if Events.OnMainMenuEnter then
+        Events.OnMainMenuEnter.Add(function()
+            if Options.themeLoaded then Options.syncThemeControls(require("CML_Theme").getPreferences()) end
+        end)
+    end
     CML._optionsEventsRegistered = true
 end
 

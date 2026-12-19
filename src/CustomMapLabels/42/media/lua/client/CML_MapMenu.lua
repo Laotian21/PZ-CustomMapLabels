@@ -1,8 +1,12 @@
+local Visibility = require("CML_MapVisibility")
 local Theme=require("CML_Theme")
 -- Map child anchored above CML. Packs contributes its own actions when loaded.
 local Options=require("CML_Options")
 local Engine=require("CML_Engine")
 local Map=require("CML_MapIndex")
+local ThemeGuide=require("CML_ThemeGuide")
+local Assets=require("CML_ThemeAssets")
+local Controls=require("CML_ThemeControls")
 local Menu={}
 local function tr(id) return getText("UI_CML_Menu_"..id) end
 local function measure(s)
@@ -12,6 +16,7 @@ end
 
 local function blocked(ui)
     return ui._cmlDraftWindow or ui._cmlCoverage or ui._cmlAuthorStyle
+        or ui._cmlThemeGuide
         or (Menu.blocked and Menu.blocked(ui))
 end
 
@@ -22,6 +27,10 @@ function Menu.close(ui)
     w:setVisible(false)
     if ui.removeChild then ui:removeChild(w) end
     return true
+end
+
+function Menu.handleEscape(ui)
+    return ThemeGuide.handleEscape(ui)
 end
 
 local function center(ui)
@@ -38,20 +47,15 @@ function Menu.entries(ui)
     local function check(id,read,write)
         items[#items+1]={id=id,read=read,write=write,tab=2}
     end
-    if Menu.extend then Menu.extend(ui,action,check,center) end
+    if Menu.extend then Menu.extend(ui,action,check) end
     local tool=CustomMapLabels.DebugTool
     if tool then
         action("Personal",function()
             local x,y=center(ui)
             return tool.openModLabelWorkbench(ui,x,y,true)~=nil
         end)
-        action("Diagnostics",function()
-            local w=tool.openCoverage(ui,center(ui))
-            if w then w:switchView() end
-            return w~=nil
-        end)
+        action("Diagnostics",function() return tool.openDiagnostics(ui)~=nil end)
         action("PickInspect",function() return tool.pickCoverage(ui) end)
-        action("Inspect",function() return tool.openCoverage(ui,center(ui))~=nil end)
         if Options.isDebugPickerEnabled() or (getDebug and getDebug()) then
             action("Author",function() return tool.openModLabelWorkbench(ui,center(ui))~=nil end)
         end
@@ -73,8 +77,8 @@ function Menu.entries(ui)
     end
     check("Grid",Map.isGridVisible,Map.setGridVisible)
     -- Display the most common destinations first, also on short screens.
-    local priority={Packs=1,Personal=2,Diagnostics=3,PickInspect=4,Inspect=5,Organize=6,Guide=7,Area=8,Full=9,
-        Import=10,Overlap=11,EditArea=12,Author=13,Reload=14,masterSwitch=15,enableModLabels=16,
+    local priority={Packs=1,Area=2,Personal=3,PickInspect=4,Diagnostics=5,Reload=6,Author=7,
+        masterSwitch=15,enableModLabels=16,
         enableVanillaRewrite=17,enableVanillaExtra=18,hideCovered=19,discoverMaps=20,Grid=21,Pins=22}
     table.sort(items,function(a,b) return (priority[a.id] or 100)<(priority[b.id] or 100) end)
     return items
@@ -92,40 +96,54 @@ local function open(ui)
     local btn=ui._cmlPacksBtn
     if not btn or blocked(ui) then return end
     Menu.sync(ui)
+    if blocked(ui) then return end
     if not ISPanel then require("ISUI/ISPanel") end
     if not ISTickBox then require("ISUI/ISTickBox") end
     local tm=getTextManager and getTextManager()
     local fh=tm and tm:getFontHeight(UIFont.Small) or 18
-    local step=math.max(30,fh+12)
+    local step=math.max(Theme.density().controlHeight,fh+12)
     local data=Menu.entries(ui)
+    local quick={{id="LargeLabels",flag="_cmlHideLargeLabels"}}
+    if Menu.extend then table.insert(quick,1,{id="PackLayer",flag="_cmlHidePackLayer"}) end
     local width=math.max(212,2*math.max(measure(tr("Tools")),measure(tr("Display")),measure(tr("Failed")))+48)
+    width=math.max(width,measure(tr("Theme"))+42,2*math.max(measure(tr("Previous")),measure(tr("Next")))+48)
+    for _,q in ipairs(quick) do width=math.max(width,measure(tr(q.id))+92) end
     local counts={0,0}
     for _,row in ipairs(data) do
-        row.text=tr(row.id)
-        if row.id=="EditArea" then width=math.max(width,measure(tr("NoArea"))+36) end
+        row.text=tr(row.id=="PickInspect" and not CustomMapLabels.startCoverageAreas and "PickInspectOnly" or row.id)
         width=math.max(width,measure(row.text)+(row.read and step+38 or 36))
         counts[row.tab]=counts[row.tab]+1
         row.index=counts[row.tab]
     end
     local longest=math.max(counts[1],counts[2])
-    local room=math.floor((btn.y-32)/step)-1
+    local fixed=2+#quick
+    local room=math.floor((btn.y-32)/step)-fixed
     local paged=longest>room
     local capacity=math.max(1,math.min(longest,room-(paged and 1 or 0)))
-    local height=(capacity+1+(paged and 1 or 0))*step+22
+    local height=(capacity+fixed+(paged and 1 or 0))*step+22
     local w=ISPanel:new(0,0,width,height)
     w.backgroundColor={r=0.02,g=0.02,b=0.02,a=0.94}
     w.borderColor={r=0.6,g=0.6,b=0.6,a=0.75}
     w.rows,w.controls,w.tab,w.page=data,{},1,1
     w:initialise()
+    function w:prerender()
+        Assets.drawPanel(self,0,0,self.width,self.height,{shadow=true,border=true})
+        local c=Theme.current().colors.fgPrimary
+        if self.tickRevision~=Theme.revision() then
+            self.tickRevision=Theme.revision()
+            for _,ctl in pairs(self.controls) do if ctl.choicesColor then ctl.choicesColor=Theme.copy(c) end end
+        end
+        for i,q in ipairs(quick) do self:drawText(tr(q.id),14,8+(i-1)*step+4,c.r,c.g,c.b,1,UIFont.Small) end
+    end
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
     function w:onMouseDown() return true end
     function w:onMouseUp() return true end
     function w:onRightMouseDown() return true end
     function w:onRightMouseUp() return true end
     function w:onMouseDownOutside()
-        if ui._cmlMenu==self and not self:isMouseOver() and not btn:isMouseOver() then Menu.close(ui) end
+        if ui._cmlMenu==self and not Visibility.hidden(self) and not self:isMouseOver() and not btn:isMouseOver() then Menu.close(ui) end
     end
-    function w:onRightMouseDownOutside() if ui._cmlMenu==self then Menu.close(ui) end end
+    function w:onRightMouseDownOutside() if ui._cmlMenu==self and not Visibility.hidden(self) then Menu.close(ui) end end
     function w:showTab(tab,page)
         self.tab=tab
         local pages=math.ceil(counts[tab]/capacity)
@@ -137,15 +155,16 @@ local function open(ui)
             ctl:setVisible(visible)
             if visible and row.read then ctl:setSelected(1,row.read()) end
         end
-        Theme.paint(self.tools,tab==1 and "selected" or nil)
-        Theme.paint(self.display,tab==2 and "selected" or nil)
+        Controls.paint(self.tools,tab==1 and "selected" or nil)
+        Controls.paint(self.display,tab==2 and "selected" or nil)
         local shown=math.min(capacity,counts[tab])
-        local h=(shown+1+(pages>1 and 1 or 0))*step+22
+        local h=(shown+fixed+(pages>1 and 1 or 0))*step+22
         if self.setHeight then self:setHeight(h) else self.height=h end
         position(ui,self)
+        self.themeBtn:setY(h-step-6)
         if paged then
-            self.prev:setY(h-step-5)
-            self.nextPage:setY(h-step-5)
+            self.prev:setY(h-2*step-5)
+            self.nextPage:setY(h-2*step-5)
             self.prev:setVisible(pages>1)
             self.nextPage:setVisible(pages>1)
             self.prev:setEnable(self.page>1)
@@ -159,40 +178,60 @@ local function open(ui)
     local function button(x,y,size,title,fn)
         local b=ISButton:new(x,y,size,step-4,title,w,fn)
         b:initialise()
-        Theme.paint(b)
+        Controls.paint(b)
         w:addChild(b)
         return b
     end
     local half=math.floor((width-20)/2)
-    w.tools=button(8,8,half,tr("Tools"),function() w:showTab(1) end)
-    w.display=button(12+half,8,half,tr("Display"),function() w:showTab(2) end)
+    w.quick={}
+    for i,q in ipairs(quick) do
+        local flag=q.flag
+        local toggle=Controls.newToggle(width-62,8+(i-1)*step,50,step-4,not ui[flag],w,function(_,b,on)
+            if Visibility.paused(ui) or Visibility.hidden(w) or blocked(ui) then b:setSelected(not ui[flag]);return end
+            ui[flag]=not on
+            Engine.markDirty(false)
+        end)
+        w:addChild(toggle)
+        w.quick[q.id]=toggle
+    end
+    w.themeBtn=button(8,height-step-6,width-16,tr("Theme"),function()
+        if Visibility.paused(ui) or Visibility.hidden(w) or blocked(ui) then return end
+        Menu.close(ui)
+        ThemeGuide.open(ui,false)
+    end)
+    Controls.paint(w.themeBtn,"selected")
+    w.controls.Theme=w.themeBtn
+    local tabsY=8+#quick*step
+    w.tools=button(8,tabsY,half,tr("Tools"),function() w:showTab(1) end)
+    w.display=button(12+half,tabsY,half,tr("Display"),function() w:showTab(2) end)
     if paged then
-        w.prev=button(8,height-step-5,half,"<",function() w:onMouseWheel(-1) end)
-        w.nextPage=button(12+half,height-step-5,half,">",function() w:onMouseWheel(1) end)
+        w.prev=button(8,height-step-5,half,tr("Previous"),function() w:onMouseWheel(-1) end)
+        w.nextPage=button(12+half,height-step-5,half,tr("Next"),function() w:onMouseWheel(1) end)
     end
     for _,item in ipairs(data) do
         local row=item
-        local y=13+step*(1+(row.index-1)%capacity)
+        local y=13+step*(1+#quick+(row.index-1)%capacity)
         local ctl
         local function activate(_,_,value)
-            if ui._cmlMenu~=w or (not row.enabled and not row.read) then return end
+            if Visibility.paused(ui) or Visibility.hidden(w) or ui._cmlMenu~=w or (not row.enabled and not row.read) then return end
             if blocked(ui) then Menu.close(ui);return end
             local ok,result=pcall(row.run or row.write,value)
             if not ok then print("[CML] Menu "..row.id.." "..tostring(result)) end
             if row.read then ctl:setSelected(1,row.read()) end
             if not ok or not result then
                 w.tools:setTitle(tr("Failed"))
-                if row.id=="EditArea" then ctl:setTitle(tr("NoArea")) end
             elseif row.run then Menu.close(ui)
             else w.tools:setTitle(tr("Tools")) end
         end
         if row.read then
             ctl=ISTickBox:new(10,y,width-20,step-6,"",w,activate)
             ctl:initialise()
+            ctl.choicesColor=Theme.copy(Theme.current().colors.fgPrimary)
             ctl:addOption(row.text)
             w:addChild(ctl)
         else
             ctl=button(8,y,width-16,row.text,activate)
+            Controls.paint(ctl,"light")
             ctl:setEnable(row.enabled)
         end
         w.controls[row.id]=ctl
@@ -205,32 +244,63 @@ local function open(ui)
     w:bringToTop()
 end
 
-local function buttonPosition(panel,width,height)
-    if panel.x>=width+12 then return panel.x-10-width,panel.y end
-    return math.max(6,panel.x),math.max(0,panel.y-height-6)
+-- Use map-local rectangles. UWLC and other mods can add or move siblings
+-- after createChildren, including in prerender. Ignore our own floating menu.
+local function buttonPosition(ui,width,height)
+    local panel=ui.buttonPanel
+    local right=math.max(6,(ui.width or panel.x+panel.width)-width-6)
+    local x,y=math.min(right,panel.x-width-10),panel.y
+    local above=math.min(right,math.max(6,panel.x))
+    while y>=0 do
+        while x>=6 do
+            local nextX=x
+            for _,c in pairs(ui.children or {}) do
+                if c~=ui._cmlPacksBtn and c~=ui._cmlMenu and c~=panel
+                    and c.x and c.y and c.width and c.height
+                    and c.width>0 and c.height>0
+                    and c.y<y+height+6 and c.y+c.height+6>y
+                    and c.x<x+width+6 and c.x+c.width+6>x
+                    and not Visibility.hidden(c) then
+                    nextX=math.min(nextX,c.x-width-10)
+                end
+            end
+            if nextX==x then return x,y end
+            x=nextX
+        end
+        x,y=above,y-height-6
+    end
+    -- Keep an entry on-screen even when a full-map sibling fills every row.
+    return above,math.max(0,panel.y-height-6)
 end
 
 function Menu.attach(ui)
     if not ui or ui._cmlPacksBtn or not ISButton or not ui.buttonPanel then return false end
     local panel=ui.buttonPanel
-    local height=panel.height or 48
-    local width=math.max(54,height,measure("CML")+22)
-    local x,y=buttonPosition(panel,width,height)
-    local btn=ISButton:new(x,y,width,height,"CML",ui,function(target)
-        if not Menu.close(target) then open(target) end
+    local height=math.max(panel.height or 48,require("CML_TextLayout").getFontHeight(UIFont.Small)+10)
+    local width=math.max(54,height,measure(tr("Brand"))+22)
+    local x,y=buttonPosition(ui,width,height)
+    local btn=ISButton:new(x,y,width,height,tr("Brand"),ui,function(target)
+        if not Visibility.paused(target) and not Menu.close(target) then open(target) end
     end)
     btn.anchorLeft,btn.anchorRight,btn.anchorTop,btn.anchorBottom=false,true,false,true
     btn:setTooltip(tr("Title"))
     btn:initialise()
+    Controls.paint(btn,"primary")
     ui:addChild(btn)
     ui._cmlPacksBtn=btn
+    Options.loadTheme()
+    ui._cmlGuidePending=not Theme.getPreferences().onboarded
     return true
 end
 
 function Menu.sync(ui)
     local btn=ui and ui._cmlPacksBtn
-    if not btn or not ui.buttonPanel then return end
-    local x,y=buttonPosition(ui.buttonPanel,btn.width,btn.height)
+    if not btn or not ui.buttonPanel or Visibility.paused(ui) then return end
+    if ui._cmlGuidePending and not blocked(ui) and not ui._cmlMenu and type(getModStorage)=="function" then
+        ui._cmlGuidePending=false
+        if not Theme.getPreferences().onboarded then ThemeGuide.open(ui,true) end
+    end
+    local x,y=buttonPosition(ui,btn.width,btn.height)
     if btn.x~=x then btn:setX(x) end
     if btn.y~=y then btn:setY(y) end
     local locked=blocked(ui)
@@ -239,7 +309,7 @@ function Menu.sync(ui)
         btn:setEnable(not locked)
     end
     local w=ui._cmlMenu
-    if not w then return end
+    if not w or Visibility.hidden(w) then return end
     if locked or y<w.height+2 or (ui.optionsUI and ui.optionsUI:isVisible()) then Menu.close(ui)
     else position(ui,w) end
 end

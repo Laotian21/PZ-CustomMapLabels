@@ -1,3 +1,4 @@
+local Theme=require("CML_Theme")
 -- Shared text layout for B42 UTF-16 strings and Lua 5.1 UTF-8 fixtures.
 local UIUtil={}
 
@@ -186,9 +187,10 @@ function UIUtil.footer(panel,text,x,y,w,h,rows,r,g,b)
     local mx,my=panel:getMouseX(),panel:getMouseY()
     if not mx or not my or mx<x or mx>x+w or my<y-3 or my>=y+h then return end
     local top=y-#last.full*step-12
-    panel:drawRect(x,top,w,y-top-3,0.99,0.04,0.08,0.10)
+    local bg,fg=Theme.current().colors.content1,Theme.current().colors.fgPrimary
+    panel:drawRect(x,top,w,y-top-3,0.99,bg.r,bg.g,bg.b)
     panel:drawRectBorder(x,top,w,y-top-3,0.9,0.35,0.65,0.6)
-    for i,line in ipairs(last.full) do panel:drawText(line,x+8,top+5+(i-1)*step,r,g,b,1,font) end
+    for i,line in ipairs(last.full) do panel:drawText(line,x+8,top+5+(i-1)*step,fg.r,fg.g,fg.b,1,font) end
 end
 
 
@@ -218,10 +220,11 @@ function UIUtil.showHint(panel)
     end
     local height=#prev.lines*step+10
     local top=above and y-height-3 or y+h+3
-    panel:drawRect(12,top,w,height,0.99,0.04,0.08,0.10)
+    local bg,fg=Theme.current().colors.content1,Theme.current().colors.fgPrimary
+    panel:drawRect(12,top,w,height,0.99,bg.r,bg.g,bg.b)
     panel:drawRectBorder(12,top,w,height,0.95,0.36,0.68,0.64)
     for i,line in ipairs(prev.lines) do
-        panel:drawText(line,20,top+5+(i-1)*step,0.96,0.98,0.98,1,UIFont.Small)
+        panel:drawText(line,20,top+5+(i-1)*step,fg.r,fg.g,fg.b,1,UIFont.Small)
     end
 end
 

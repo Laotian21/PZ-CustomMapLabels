@@ -1,0 +1,214 @@
+-- One choice per player installation, independent of saves and servers.
+local Theme=require("CML_Theme")
+local Assets=require("CML_ThemeAssets")
+local Controls=require("CML_ThemeControls")
+local Text=require("CML_TextLayout")
+local Options=require("CML_Options")
+local Guide={}
+local function tr(key) return getText("UI_CML_ThemeGuide_"..key) end
+
+local function caption(b,value)
+    local shown=Text.truncateText(UIFont.Small,value,b.width-16)
+    b:setTitle(shown)
+    b:setTooltip(shown~=value and value or nil)
+end
+local function makePanel()
+    if not ISPanel then require("ISUI/ISPanel") end
+    local Panel=ISPanel:derive("CMLThemeGuidePanel")
+    function Panel:choose(id)
+        self.selected=id
+        self.failed=false
+        Theme.preview({uiMode=id,modernTheme=self.modernTheme,custom=self.custom})
+        if self.studioBtn then self.studioBtn:setVisible(id=="modern") end
+        if self.themeButton then
+            self.themeButton:setVisible(id=="modern")
+            caption(self.themeButton,getText("UI_CML_Theme_"..self.modernTheme))
+        end
+        if self.applyBtn and self.firstRun then
+            caption(self.applyBtn,tr(id=="modern" and "ModernButton" or "ClassicButton"))
+        end
+        for _,card in ipairs(self.cards) do
+            Controls.paint(card.button,id==card.id and "primary" or "flat")
+        end
+    end
+    function Panel:close()
+        local ui=self.mapUI
+        if ui._cmlThemeGuide~=self then return end
+        Theme.preview(nil)
+        ui._cmlThemeGuide=nil
+        self:setVisible(false)
+        ui:removeChild(self)
+    end
+    function Panel:applyChoice()
+        Theme.preview(nil)
+        if not Options.applyPreferences({uiMode=self.selected,onboarded=true,modernTheme=self.modernTheme,custom=self.custom,
+            bigLabelStyle=self.labelStyle,showBilingualSubtitle=self.bilingual}) then
+            self.failed=true
+            return false
+        end
+        self:close()
+        return true
+    end
+    function Panel:onMouseDown(x,y)
+        if y<0 or y>=self.body.height then return true end
+        if self.body.getYScroll then y=y-self.body:getYScroll() end
+        for _,card in ipairs(self.cards) do
+            if x>=card.x and x<card.x+card.w and y>=card.y and y<card.y+card.h then
+                self:choose(card.id)
+            end
+        end
+        return true
+    end
+    function Panel:onMouseUp() return true end
+    function Panel:onMouseWheel(d) return self.body:onMouseWheel(d) end
+    function Panel:onRightMouseDown() return true end
+    function Panel:onRightMouseUp() return true end
+    function Panel:prerender()
+        Assets.drawPanel(self,0,0,self.width,self.height,{shadow=true,border=true})
+        if self.failed then
+            local c=Theme.current().colors.danger
+            for i,v in ipairs(self.failure) do self:drawText(v,18,self.errY+(i-1)*self.fh,c.r,c.g,c.b,1,UIFont.Small) end
+        end
+    end
+    function Panel:drawCards(body)
+        local c=Theme.current().colors
+        local function lines(block,x,y,color,font,step)
+            for i,s in ipairs(block) do
+                body:drawText(s,x,y+(i-1)*step,color.r,color.g,color.b,1,font)
+            end
+        end
+        lines(self.heading,18,14,c.fgPrimary,UIFont.Medium,self.mh)
+        lines(self.subtitle,18,self.subY,c.fgSecondary,UIFont.Small,self.fh)
+        for _,card in ipairs(self.cards) do
+            local fill=c.content1
+            local edge=card.id==self.selected and c.accent or c.borderStrong
+            body:drawRect(card.x,card.y,card.w,card.h,.9,fill.r,fill.g,fill.b)
+            body:drawRectBorder(card.x,card.y,card.w,card.h,edge.a,edge.r,edge.g,edge.b)
+            lines(card.lines,card.x+12,card.y+self.bh+16,c.fgSecondary,UIFont.Small,self.fh)
+        end
+    end
+    function Panel:render() end
+    return Panel
+end
+
+function Guide.open(ui,first)
+    if not ui or not ISButton then return end
+    if ui._cmlThemeGuide then ui._cmlThemeGuide:bringToTop(); return ui._cmlThemeGuide end
+    Options.loadTheme()
+    local sw,sh=ui.width,ui.height
+    local fh=Text.getFontHeight(UIFont.Small)+3
+    local mh=Text.getFontHeight(UIFont.Medium)+3
+    local bh=math.max(32,fh+9)
+    local width=math.min(sw-24,math.max(620,fh*28))
+    local inner=width-54
+    local function wrap(text,w,font) return Text.wrapTextLines(font or UIFont.Small,text,w,64) end
+    local heading=wrap(tr("Title"),inner,UIFont.Medium)
+    local subY=18+#heading*mh
+    local subtitle=wrap(tr(first and "FirstRunSubtitle" or "Subtitle"),inner)
+    local cards={{id="modern",title=tr("ModernTitle"),detail=tr("ModernDetail")},
+                 {id="classic",title=tr("ClassicTitle"),detail=tr("ClassicDetail")}}
+    local colW=math.floor((inner-12)/2)
+    local stack=Text.calcButtonWidth(cards[1].title)>colW-20 or Text.calcButtonWidth(cards[2].title)>colW-20
+    if stack then colW=inner end
+    local top=subY+#subtitle*fh+10
+    local tall=0
+    for i,a in ipairs(cards) do
+        a.lines=wrap(a.detail,colW-24)
+        a.w,a.h=colW,bh+26+#a.lines*fh
+        a.x,a.y=18+(stack and 0 or (i-1)*(colW+12)),top
+        if stack then top=top+a.h+8 else tall=math.max(tall,a.h) end
+    end
+    if not stack then for _,a in ipairs(cards) do a.h=tall end end
+    local preferences=Theme.getPreferences()
+    local settingsY=top+tall+6
+    local errY=settingsY+(first and 0 or (bh+6)*4)
+    local failure=wrap(tr("SaveFailed"),inner)
+    local height=math.min(sh-12,errY+#failure*fh+bh+20)
+    local Class=makePanel()
+    local panel=Class:new(math.floor((sw-width)/2),math.max(0,math.floor((sh-height)/2)),width,math.min(sh,height))
+    panel.mapUI,panel.firstRun,panel.cards=ui,first==true,cards
+    panel.heading,panel.subtitle,panel.subY=heading,subtitle,subY
+    panel.fh,panel.mh,panel.bh,panel.failure,panel.errY=fh,mh,bh,failure,height-bh-16-#failure*fh
+    panel.modernTheme,panel.labelStyle,panel.bilingual=preferences.modernTheme,preferences.bigLabelStyle,preferences.showBilingualSubtitle
+    panel.custom=preferences.custom
+    panel.wantMouseEvents=true
+    panel:initialise()
+    panel.body=Controls.viewport(panel,0,0,width,panel.errY-2)
+    panel.body.paintContent=function(body) panel:drawCards(body) end
+    panel.body.onMouseDown=function(body,x,y)
+        -- B42 passes content coordinates to scrolled children. Normalize to
+        -- viewport coordinates exactly once before testing the cards.
+        if body.getMouseY and body.getYScroll then y=body:getMouseY()+body:getYScroll() end
+        return panel:onMouseDown(x,y)
+    end
+    local function button(x,y,w,label,fn,fixed)
+        local b=ISButton:new(x,y,w,bh,Text.truncateText(UIFont.Small,label,w-16),panel,fn)
+        b:initialise()
+        caption(b,label)
+        local parent=fixed and panel or panel.body
+        parent:addChild(b)
+        return b
+    end
+    for _,item in ipairs(cards) do
+        local a=item
+        a.button=button(a.x+10,a.y+8,a.w-20,a.title,function() panel:choose(a.id) end)
+    end
+    if not first then
+        local function cycle(options,value)
+            for i,v in ipairs(options) do if value==v then return options[i%#options+1] end end
+            return options[1]
+        end
+        panel.themeButton=button(18,settingsY,inner,"",function(w,b)
+            w.modernTheme=cycle({"obsidian","atlas_dark","atlas_light","stealth"},w.modernTheme)
+            w.custom=false
+            w:choose("modern")
+        end)
+        Controls.paint(panel.themeButton,"flat")
+        local function labelText()
+            return getText("UI_CML_ThemeGuide_LabelChoice",getText("UI_CML_BigLabel_"..panel.labelStyle))
+        end
+        panel.labelButton=button(18,settingsY+bh+6,inner,labelText(),function(w,b)
+            w.labelStyle=cycle({"follow","modern_halo","vanilla_print"},w.labelStyle)
+            caption(b,labelText())
+        end)
+        Controls.paint(panel.labelButton,"flat")
+        local function subtitleText()
+            return getText(panel.bilingual and "UI_CML_ThemeGuide_SubOn" or "UI_CML_ThemeGuide_SubOff")
+        end
+        local subtitles=button(18,settingsY+(bh+6)*2,inner,subtitleText(),function(w,b)
+            w.bilingual=not w.bilingual
+            caption(b,subtitleText())
+        end)
+        Controls.paint(subtitles,"flat")
+        panel.studioBtn=button(18,settingsY+(bh+6)*3,inner,getText("UI_CML_Studio_Title"),function(w)
+            require("CML_ThemeStudioUI").open(w)
+        end)
+        Controls.paint(panel.studioBtn,"selected")
+    end
+    local applyW=Text.calcButtonWidth(tr("Apply"),100,28)
+    if first then applyW=math.max(applyW,Text.calcButtonWidth(tr("ModernButton")),Text.calcButtonWidth(tr("ClassicButton"))) end
+    applyW=math.min(applyW,math.floor(inner*.65))
+    local bottom=height-bh-12
+    panel.applyBtn=button(width-18-applyW,bottom,applyW,tr("Apply"),panel.applyChoice,true)
+    Controls.paint(panel.applyBtn,"primary")
+    panel:choose(first and "modern" or preferences.uiMode)
+    local close=button(18,bottom,math.min(inner-applyW-6,Text.calcButtonWidth(tr("Close"))),tr("Close"),function()
+        if panel.failed then panel:close() else Guide.handleEscape(ui) end
+    end,true)
+    Controls.paint(close,"light")
+    panel.body:contentHeight(errY+4)
+    ui:addChild(panel)
+    ui._cmlThemeGuide=panel
+    panel:bringToTop()
+    return panel
+end
+
+function Guide.handleEscape(ui)
+    local panel=ui and ui._cmlThemeGuide
+    if not panel then return false end
+    if panel.escapeStudio then panel:escapeStudio();return true end
+    if panel.firstRun and not panel.failed then panel:choose("modern"); panel:applyChoice()
+    else panel:close() end
+    return true
+end
+return Guide

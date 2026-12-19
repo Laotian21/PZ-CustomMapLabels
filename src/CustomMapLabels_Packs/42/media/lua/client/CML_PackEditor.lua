@@ -1,3 +1,4 @@
+local Visibility = require("CML_MapVisibility")
 -- CustomMapLabels_Packs P3.5b -- Per-Region Lock / Unlock In-Place Editing Workflow
 -- Features:
 --   * Strict disk-fresh session ownership (requireOwnedEditingLock) - never falls back to stale cache on I/O error (B1)
@@ -1772,6 +1773,34 @@ end
 -- =========================================================================
 
 local EditDraftBanner = nil
+local Theme = require("CML_Theme")
+local ThemeControls = require("CML_ThemeControls")
+
+-- Map-local bounds. B42 anchors the symbols palette on the right and the
+-- zoom/close row at the bottom. Inspect only these fixed controls, never rows.
+function PackEditor.hudArea(map)
+    local right, bottom = (map.width or 1280)-10, (map.height or 720)-10
+    local symbols, buttons = map.symbolsUI, map.buttonPanel
+    if symbols and symbols.x and symbols.x>0 and not Visibility.hidden(symbols) then
+        right=math.min(right,symbols.x-8)
+    end
+    if buttons and buttons.y and buttons.y>0 and not Visibility.hidden(buttons) then
+        bottom=math.min(bottom,buttons.y-8)
+    end
+    return right,bottom
+end
+
+local function bannerWidth(map)
+    local right,bottom=PackEditor.hudArea(map)
+    local left=10
+    local key=map.keyUI
+    if key and key.width and not Visibility.hidden(key) then
+        local edge=(key.x or 0)+key.width+8
+        if right-edge>=300 then left=edge end
+    end
+    local width=math.min(960,right-left)
+    return width,left+math.floor((right-left-width)/2),bottom
+end
 
 local function buildEditBannerClass()
     if EditDraftBanner then
@@ -1812,90 +1841,81 @@ local function buildEditBannerClass()
 
     function EditDraftBanner:createChildren()
         ISPanel.createChildren(self)
-        local fontS = UIFont and UIFont.Small
-        local fontH = UIUtil.getFontHeight(fontS)
-        local btnH = math.max(26, fontH + 8)
-        local pad = 10
-        local gap = 8
-
-        local saveW = UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_SaveLock"), 106, 20)
-        local copyW = UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_CopyJson"), 92, 20)
-        local discW = math.max(
-            UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_Discard"), 88, 20),
-            UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_ConfirmDiscard"), 100, 20)
-        )
-        local jumpW = UIUtil.calcButtonWidth(tr("UI_CML_Btn_Jump"), 60, 18)
-
-        local keepW = math.max(
-            UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_Keep"), 100, 20),
-            UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_KeepConfirm"), 100, 20)
-        )
-        local innerW = self.width - pad * 2
-        local btnStartY = pad + fontH + 8
-        local pos, btnBlockH = UIUtil.layoutButtonRows(
-            {
-                { w = saveW },
-                { w = copyW },
-                { w = discW },
-                { w = keepW },
-                { w = jumpW, alignRight = true },
-            },
-            pad, btnStartY, innerW, btnH, gap, 6
-        )
-
-        self.saveBtn = ISButton:new(pos[1].x, pos[1].y, pos[1].w, pos[1].h, tr("UI_CML_Edit_Btn_SaveLock"), self, self.onSaveAndRelock)
-        self.saveBtn:initialise()
-        self:addChild(self.saveBtn)
-
-        self.copyBtn = ISButton:new(pos[2].x, pos[2].y, pos[2].w, pos[2].h, tr("UI_CML_Edit_Btn_CopyJson"), self, self.onCopyJson)
-        self.copyBtn:initialise()
-        self:addChild(self.copyBtn)
-
-        self.discardBtn = ISButton:new(pos[3].x, pos[3].y, pos[3].w, pos[3].h, tr("UI_CML_Edit_Btn_Discard"), self, self.onDiscard)
-        self.discardBtn:initialise()
-        self:addChild(self.discardBtn)
-
-        self.keepBtn = ISButton:new(pos[4].x, pos[4].y, pos[4].w, pos[4].h, tr("UI_CML_Edit_Btn_Keep"), self, self.onKeepNotes)
-        self.keepBtn:initialise()
-        self:addChild(self.keepBtn)
-
-        self.jumpBtn = ISButton:new(pos[5].x, pos[5].y, pos[5].w, pos[5].h, tr("UI_CML_Btn_Jump"), self, self.onJump)
-        self.jumpBtn:initialise()
-        self:addChild(self.jumpBtn)
-        UIUtil.paint(self.saveBtn,"primary")
-        UIUtil.paint(self.copyBtn)
-        UIUtil.paint(self.keepBtn,"selected")
-        UIUtil.paint(self.discardBtn,"danger")
-        UIUtil.paint(self.jumpBtn)
-
-        self.layoutPad = pad
-        self.buttonY,self.buttonBlockH=btnStartY,btnBlockH
-        self.statusLineY = btnStartY + btnBlockH + 6
-        local desiredH = self.statusLineY + fontH + pad
-        if self.setHeight then
-            self:setHeight(desiredH)
-        else
-            self.height = desiredH
+        self.actions={}
+        for _,spec in ipairs({
+            {"saveBtn","UI_CML_Edit_Btn_SaveLock",self.onSaveAndRelock,"primary","UI_CML_Edit_Btn_ConfirmSave"},
+            {"copyBtn","UI_CML_Edit_Btn_CopyJson",self.onCopyJson,"light"},
+            {"discardBtn","UI_CML_Edit_Btn_Discard",self.onDiscard,"danger","UI_CML_Edit_Btn_ConfirmDiscard"},
+            {"keepBtn","UI_CML_Edit_Btn_Keep",self.onKeepNotes,"selected","UI_CML_Edit_Btn_KeepConfirm"},
+            {"jumpBtn","UI_CML_Btn_Jump",self.onJump,"light"},
+        }) do
+            local b=ISButton:new(0,0,1,1,"",self,spec[3])
+            b:initialise()
+            self:addChild(b)
+            UIUtil.paint(b,spec[4])
+            self[spec[1]]=b
+            self.actions[#self.actions+1]={button=b,key=spec[2],confirm=spec[5]}
         end
+        self:layoutActions()
+    end
+
+    function EditDraftBanner:caption(b,key)
+        local text=tr(key)
+        local shown=UIUtil.truncateText(UIFont.Small,text,b.width-18)
+        b:setTitle(shown)
+        b.tooltip=shown~=text and text or nil
+    end
+
+    function EditDraftBanner:layoutActions()
+        local width,x,bottom=bannerWidth(self.mapUI)
+        local fh=UIUtil.getFontHeight(UIFont.Small)
+        self.bottom=bottom
+        if self.x~=x then self:setX(x) end
+        if self.layoutWidth==width and self.fh==fh then return end
+        self.layoutWidth,self.fh=width,fh
+        if self.setWidth then self:setWidth(width) else self.width=width end
+        local inner=width-20
+        local specs={}
+        for i,a in ipairs(self.actions) do
+            local w=UIUtil.calcButtonWidth(tr(a.key),56,20)
+            if a.confirm then w=math.max(w,UIUtil.calcButtonWidth(tr(a.confirm),56,20)) end
+            specs[i]={w=math.min(inner,w)}
+        end
+        local pos,block=UIUtil.layoutButtonRows(specs,10,0,inner,math.max(26,fh+8),6,5)
+        self.buttonY,self.buttonBlockH=0,block
+        for i,a in ipairs(self.actions) do
+            local b,r=a.button,pos[i]
+            b:setX(r.x); b:setY(r.y)
+            if b.setWidth then b:setWidth(r.w) else b.width=r.w end
+            if b.setHeight then b:setHeight(r.h) else b.height=r.h end
+            local confirm=(b==self.saveBtn and self.saveReview) or (b==self.keepBtn and self.keepPhase)
+                or (b==self.discardBtn and self.confirmDiscardSig)
+            self:caption(b,confirm and a.confirm or a.key)
+        end
+    end
+
+    function EditDraftBanner:resetSaveConfirm()
+        self.saveReview,self.confirmCrossSaveSig=nil,nil
+        self:caption(self.saveBtn,"UI_CML_Edit_Btn_SaveLock")
     end
 
     function EditDraftBanner:resetDiscardConfirm()
         self.confirmDiscardSig = nil
         if self.discardBtn and self.discardBtn.setTitle then
-            self.discardBtn:setTitle(tr("UI_CML_Edit_Btn_Discard"))
+            self:caption(self.discardBtn,"UI_CML_Edit_Btn_Discard")
         end
     end
 
     function EditDraftBanner:resetKeepConfirm()
         self.keepPhase = nil
-        if self.keepBtn then self.keepBtn:setTitle(tr("UI_CML_Edit_Btn_Keep")) end
+        if self.keepBtn then self:caption(self.keepBtn,"UI_CML_Edit_Btn_Keep") end
     end
 
     -- Recovery for interrupted cleanup, old locks with no WAL, or uncertain
     -- ownership. This path never imports, deletes or reclassifies any note.
     function EditDraftBanner:onKeepNotes()
         self:resetDiscardConfirm()
-        self.confirmCrossSaveSig = nil
+        self:resetSaveConfirm()
         local lock, err = requireOwnedEditingLock(self.boundSessionId)
         if not lock then
             self:resetKeepConfirm()
@@ -1904,7 +1924,7 @@ local function buildEditBannerClass()
         end
         if self.keepPhase ~= lock.phase then
             self.keepPhase = lock.phase
-            self.keepBtn:setTitle(tr("UI_CML_Edit_Btn_KeepConfirm"))
+            self:caption(self.keepBtn,"UI_CML_Edit_Btn_KeepConfirm")
             self.statusMsg, self.statusIsError = tr("UI_CML_Edit_KeepHint"), true
             return false
         end
@@ -1925,7 +1945,7 @@ local function buildEditBannerClass()
         self.previewJob = nil
         self.previewDirty = true
         self.previewAfter = nowMs() + PackEditor.PREVIEW_DELAY_MS
-        self.confirmCrossSaveSig = nil
+        self:resetSaveConfirm()
         self:resetDiscardConfirm()
         self:resetKeepConfirm()
         self.statusMsg = ""
@@ -1963,8 +1983,8 @@ local function buildEditBannerClass()
         if self.confirmDiscardSig ~= nil and (not self.cachedDiff or not self.cachedDiff.ok or self.cachedDiff.sig ~= self.confirmDiscardSig) then
             self:resetDiscardConfirm()
         end
-        if self.confirmCrossSaveSig ~= nil and (not self.cachedDiff or not self.cachedDiff.ok or self.cachedDiff.sig ~= self.confirmCrossSaveSig) then
-            self.confirmCrossSaveSig = nil
+        if self.saveReview and (not self.cachedDiff or not self.cachedDiff.ok or self.cachedDiff.sig ~= self.saveReview) then
+            self:resetSaveConfirm()
         end
         return self.cachedDiff
     end
@@ -1972,6 +1992,27 @@ local function buildEditBannerClass()
     function EditDraftBanner:onSaveAndRelock()
         self:resetKeepConfirm()
         self:resetDiscardConfirm()
+        -- Only the editing phase creates a new save. A pending transaction
+        -- must still be resumable through its original recovery path.
+        local summary=PackManager.getCurrentEditingLockSummary()
+        if summary and summary.phase=="EDITING" then
+            local diff=self:refreshDiffIfNeeded(true)
+            local blocked=checkDiffSaveBlockers(diff,{confirmCrossSessionDeletions=true})
+            if blocked or not diff.sig then
+                self:resetSaveConfirm()
+                self.statusMsg,self.statusIsError=blocked or tr("UI_CML_Edit_ErrAmbiguous"),true
+                return false
+            end
+            if self.saveReview~=diff.sig then
+                self.saveReview=diff.sig
+                self.confirmCrossSaveSig=diff.crossSessionDeletions and diff.sig or nil
+                self:caption(self.saveBtn,"UI_CML_Edit_Btn_ConfirmSave")
+                self.statusMsg=diff.crossSessionDeletions and tr("UI_CML_Edit_ErrCrossSessionDeleteConfirm",tostring(diff.deleted))
+                    or tr("UI_CML_Edit_ReviewSave")
+                self.statusIsError=diff.crossSessionDeletions==true
+                return false
+            end
+        end
         -- Validate the stored confirmation against the fresh save scan itself.
         local ok, errOrWarn, resOrDiff = PackEditor.saveAndRelock(self.mapUI, {
             expectedSessionId = self.boundSessionId,
@@ -1990,11 +2031,12 @@ local function buildEditBannerClass()
             end
             return false
         end
-        self.confirmCrossSaveSig = nil
+        self:resetSaveConfirm()
         return true
     end
 
     function EditDraftBanner:onCopyJson()
+        self:resetSaveConfirm()
         self:resetKeepConfirm()
         self:resetDiscardConfirm()
         local ok, err, jsonStr, diff = PackEditor.exportEditingJson(self.mapUI, {
@@ -2011,7 +2053,7 @@ local function buildEditBannerClass()
 
     function EditDraftBanner:onDiscard()
         self:resetKeepConfirm()
-        self.confirmCrossSaveSig = nil
+        self:resetSaveConfirm()
         local diff = self:refreshDiffIfNeeded(true)
         if not diff or not diff.ok or not diff.complete then
             self:resetDiscardConfirm()
@@ -2023,7 +2065,7 @@ local function buildEditBannerClass()
         if hasChanges and self.confirmDiscardSig ~= diff.sig then
             self.confirmDiscardSig = diff.sig
             if self.discardBtn and self.discardBtn.setTitle then
-                self.discardBtn:setTitle(tr("UI_CML_Edit_Btn_ConfirmDiscard"))
+                self:caption(self.discardBtn,"UI_CML_Edit_Btn_ConfirmDiscard")
             end
             self.statusMsg = tr("UI_CML_Edit_DiscardConfirmHint")
             self.statusIsError = true
@@ -2060,28 +2102,50 @@ local function buildEditBannerClass()
         if not summary then
             return
         end
-        local pad = self.layoutPad or 10
+        self:layoutActions()
+        local pad = 10
         local fontS = UIFont and UIFont.Small
         local innerW = self.width - pad * 2
         local diff = self:refreshDiffIfNeeded(false)
 
         local pName = resolveLocName(summary.packName, summary.packId)
         local rName = resolveLocName(summary.regionName, summary.regionId)
-        local header
-        if diff and diff.ok then
-            header = tr(
-                "UI_CML_Edit_BannerHeader",
-                pName,
-                rName,
-                tostring(diff.added or 0),
-                tostring(diff.modified or 0),
-                tostring(diff.deleted or 0)
-            )
-        else
-            header = "[EDIT] " .. pName .. " / " .. rName
+        local colors=Theme.current().colors
+        local header=tr("UI_CML_Edit_Context",pName,rName)
+        local title=UIUtil.hudLines(self,"headerLayout",header,innerW-8)
+        local top=pad+math.min(2,#title.lines)*title.step+4
+        local review=self.saveReview or self.confirmDiscardSig or self.keepPhase
+        local stripe=review and colors.danger or colors.warning
+        self:drawRect(0,0,4,self.height,1,stripe.r,stripe.g,stripe.b)
+        local fg=colors.fgPrimary
+        for i=1,math.min(2,#title.lines) do
+            self:drawText(title.lines[i],pad+4,pad+(i-1)*title.step,fg.r,fg.g,fg.b,1,fontS)
         end
-        local title=UIUtil.hudLines(self,"headerLayout",header,innerW)
-        local buttonY=pad+title.height+5
+        local buttonY=top
+        if diff and diff.ok then
+            local cell=math.floor((innerW-12)/3)
+            local h=title.step+8
+            if self.countDiff~=diff or self.countWidth~=cell or self.countStep~=title.step then
+                self.countDiff,self.countWidth,self.countStep=diff,cell,title.step
+                self.counts={}
+                for i,field in ipairs({"Added","Modified","Deleted"}) do
+                    local n=tostring(diff[field:lower()] or 0)
+                    local label=tr("UI_CML_Edit_"..field,n)
+                    if UIUtil.measureTextWidth(fontS,label)>cell-10 then
+                        label=({"+","~","-"})[i]..n
+                    end
+                    self.counts[i]={text=label,offset=math.floor((cell-UIUtil.measureTextWidth(fontS,label))/2)}
+                end
+            end
+            for i,v in ipairs(self.counts) do
+                local x=pad+(i-1)*(cell+6)
+                local c=(i==1 and colors.success) or (i==2 and colors.info) or colors.danger
+                self:drawRect(x,top,cell,h,review and .21 or .11,c.r,c.g,c.b)
+                self:drawRect(x,top,cell,2,1,c.r,c.g,c.b)
+                self:drawText(v.text,x+v.offset,top+5,fg.r,fg.g,fg.b,1,fontS)
+            end
+            buttonY=top+h+6
+        end
         if buttonY~=self.buttonY then
             for _,b in ipairs({self.saveBtn,self.copyBtn,self.discardBtn,self.keepBtn,self.jumpBtn}) do
                 local top=b.y+buttonY-self.buttonY
@@ -2090,7 +2154,6 @@ local function buildEditBannerClass()
             self.buttonY=buttonY
             self.statusLineY=buttonY+self.buttonBlockH+6
         end
-        UIUtil.drawLines(self,title,pad,pad,1.0,0.90,0.50)
 
         local statusTxt = self.statusMsg or ""
         local isErr = self.statusIsError == true
@@ -2123,16 +2186,44 @@ local function buildEditBannerClass()
             end
         end
         if statusTxt ~= "" then
-            local sr = isErr and 1.0 or 0.85
-            local sg = isErr and 0.45 or 0.92
-            local sb = isErr and 0.40 or 0.78
+            local c=isErr and colors.danger or colors.fgSecondary
             local lines=UIUtil.hudLines(self,"statusLayout",statusTxt,innerW)
-            UIUtil.fitHud(self,self.statusLineY+lines.height+pad)
-            UIUtil.drawLines(self,lines,pad,self.statusLineY,sr,sg,sb)
+            if self.lastStatus~=lines then self.statusOffset,self.lastStatus=0,lines end
+            local available=math.max(1,math.floor((self.bottom-self.y-self.statusLineY-pad)/lines.step))
+            self.maxOffset=math.max(0,#lines.lines-available)
+            self.statusOffset=math.min(self.statusOffset,self.maxOffset)
+            local showing=math.min(available,#lines.lines)
+            UIUtil.fitHud(self,self.statusLineY+showing*lines.step+pad)
+            for i=1,showing do
+                self:drawText(lines.lines[i+self.statusOffset],pad,self.statusLineY+(i-1)*lines.step,c.r,c.g,c.b,1,fontS)
+            end
+            if self.maxOffset>0 then
+                local track=showing*lines.step
+                local size=math.max(5,track*showing/#lines.lines)
+                self:drawRect(self.width-6,self.statusLineY+(track-size)*self.statusOffset/self.maxOffset,3,size,1,c.r,c.g,c.b)
+            end
         end
     end
 
+    function EditDraftBanner:onMouseWheel(delta)
+        self.statusOffset=math.max(0,math.min(self.maxOffset or 0,(self.statusOffset or 0)+delta))
+        return true
+    end
+
     return EditDraftBanner
+end
+
+function PackEditor.handleEscape(mapUI,release)
+    local b=mapUI and mapUI._cmlEditBanner
+    if not b or Visibility.paused(mapUI) or Visibility.hidden(b) then return false end
+    if not (b.saveReview or b.confirmDiscardSig or b.keepPhase or b.confirmCrossSaveSig) then return false end
+    if release then
+        b:resetKeepConfirm()
+        b:resetSaveConfirm()
+        b:resetDiscardConfirm()
+        b.statusMsg,b.statusIsError="",false
+    end
+    return true
 end
 
 function PackEditor.closeBanner(mapUI)
@@ -2157,29 +2248,19 @@ function PackEditor.syncBanner(mapUI)
         return nil
     end
     if targetMap._cmlEditBanner then
-        if targetMap._cmlEditBanner:isVisible() and targetMap._cmlEditBanner.boundSessionId == summary.sessionId then
+        if targetMap._cmlEditBanner.boundSessionId == summary.sessionId then
             return targetMap._cmlEditBanner
         end
         PackEditor.closeBanner(targetMap)
     end
+    if Visibility.paused(targetMap) then return nil end
     local Cls = buildEditBannerClass()
     if not Cls then
         return nil
     end
-    local sw = targetMap.width or (getCore and getCore():getScreenWidth()) or 1280
-    local fontH = UIUtil.getFontHeight(UIFont and UIFont.Small)
-    local needW = UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_SaveLock"), 106, 20)
-        + UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_CopyJson"), 92, 20)
-        + UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_ConfirmDiscard"), 100, 20)
-        + math.max(UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_Keep"), 100, 20),
-            UIUtil.calcButtonWidth(tr("UI_CML_Edit_Btn_KeepConfirm"), 100, 20))
-        + UIUtil.calcButtonWidth(tr("UI_CML_Btn_Jump"), 60, 18)
-        + 70
-    local w = math.min(sw - 32, math.max(520, needW))
-    local h = math.max(84, fontH * 3 + 48)
-    local x = math.max(16, math.floor((sw - w) / 2))
-    local y = 12
-    local banner = Cls:new(x, y, w, h, targetMap, summary.sessionId)
+    local w,x=bannerWidth(targetMap)
+    local banner = Cls:new(x, 10, w, 84, targetMap, summary.sessionId)
+    ThemeControls.window(banner)
     banner:initialise()
     -- Map focus raises its entire top-level window. Keep the HUD inside it.
     targetMap:addChild(banner)
@@ -2201,7 +2282,8 @@ function PackEditor.renderOverlay(mapUI)
         end
         return
     end
-    PackEditor.syncBanner(mapUI)
+    local banner=PackEditor.syncBanner(mapUI)
+    if Visibility.paused(mapUI) or Visibility.hidden(banner) then return end
 
     local mapAPI = mapUI.mapAPI
     local eb = summary.editBounds

@@ -1,3 +1,5 @@
+local Theme=require("CML_Theme")
+local Controls=require("CML_ThemeControls")
 -- Author UI only. IDs on disk and in the registry stay language independent.
 local Registry=require("CML_Registry")
 local Templates={order={"Town","POI","Building","Lake","River","Forest","Street","Pond"}}
@@ -61,6 +63,7 @@ function Templates.attach(win,pad,top,width,h)
     local function button(x,y,w,text,fn)
         local b=ISButton:new(x,y,w,h,text,win,fn)
         b:initialise()
+        Controls.paint(b, text==tr("Apply") and "primary" or "light")
         win:addChild(b)
         b:setVisible(false)
         win.guideButtons[#win.guideButtons+1]=b
@@ -98,13 +101,15 @@ end
 function Templates.draw(win,font,fh,fit,measure)
     local pad,top=win.layoutPad,win.guideTop
     local width=win.width-2*pad
+    local palette=Theme.current().colors
+    local function rgb(c) return {c.r,c.g,c.b} end
     local function size(text) return math.ceil(measure(font,text)) end
     local function label(text,x,y,w,color)
-        local rgb=color or {0.88,0.92,0.96}
+        local rgb=color or rgb(palette.fgPrimary)
         win:drawText(fit(font,text,w),x,y,rgb[1],rgb[2],rgb[3],1,font)
     end
-    local muted={0.67,0.77,0.83}
-    local gold={1,0.86,0.42}
+    local muted=rgb(palette.fgSecondary)
+    local gold=rgb(palette.warning)
     local names={}
     local left=size(tr("Axis"))
     for i,c in ipairs(chart) do
@@ -152,11 +157,11 @@ function Templates.draw(win,font,fh,fit,measure)
         if c[1]~=0 then lo,hi=Templates.bounds(Templates.order[c[1]]) end
         local active=c[1]==win.templatePage
         if active then
-            selected={c[2],c[3],c[4]}
-            win:drawRect(pad,y,width,row,0.88,0.16,0.25,0.32)
+            selected=Theme.current().mode=="light" and rgb(palette.fgPrimary) or {c[2],c[3],c[4]}
+            win:drawRect(pad,y,width,row,0.88,palette.content4.r,palette.content4.g,palette.content4.b)
             win:drawRect(pad,y,4,row,1,c[2],c[3],c[4])
         elseif hover==i then
-            win:drawRect(pad,y,width,row,0.48,0.22,0.32,0.4)
+            win:drawRect(pad,y,width,row,0.48,palette.content3.r,palette.content3.g,palette.content3.b)
         end
         label(names[i],pad+10,ty,left-14,active and selected or nil)
         label(lo.." - "..hi,x1+18,ty,right-4,active and selected or muted)

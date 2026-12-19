@@ -1,0 +1,313 @@
+-- World-space canvas sharing. Selection snapshots use the same ordered ops as symbols.
+local Json=require("CML_Json")
+local Model=require("CML_CanvasModel")
+local Geometry=require("CML_CanvasGeometry")
+local Pack=require("CML_PackExporter")
+local Export={FORMAT="CML_CANVAS_SHARE_V1"}
+local EPS=1e-9
+local function corners(r)
+    return {{x=r.x1,y=r.y1},{x=r.x2,y=r.y1},{x=r.x2,y=r.y2},{x=r.x1,y=r.y2}}
+end
+local function selection(region,opts)
+    if opts.fullMap==true then return {fullMap=true} end
+    if type(region)~="table" then return nil,"invalid region" end
+    if region.fullMap==true or region.kind=="full" then return {fullMap=true} end
+    local raw=region.ops or (region.kind and {region} or region)
+    if type(raw)~="table" or #raw==0 or #raw>Pack.MAX_OPS then return nil,"invalid op count" end
+    for k in pairs(raw) do
+        if type(k)~="number" or k<1 or k>#raw or k~=math.floor(k) then return nil,"invalid selection list" end
+    end
+    local s={ops={},edges={},rings={}}
+    for i=1,#raw do
+        local v=raw[i]
+        if type(v)~="table" then return nil,"invalid selection op" end
+        local mode=v.mode or (v==region and "add" or nil)
+        local op,err
+        if v.kind=="rect" then
+            local r=v.rect or v
+            if type(r)~="table" or r.x1==r.x2 or r.y1==r.y2 then return nil,"invalid selection rectangle" end
+            op,err=Pack.makeRectOp(mode,r.x1,r.y1,r.x2,r.y2)
+        elseif v.kind=="poly" or v.kind=="polygon" then
+            op,err=Pack.makePolyOp(mode,v.points)
+        end
+        if not op then return nil,err or "invalid selection op" end
+        s.ops[i]=op
+        local ring={area=0}
+        local p=op.points or corners(op.rect)
+        for j=1,#p do
+            local a,b=p[j],p[j%#p+1]
+            local e={a=a,b=b,owner=i}
+            ring.area=ring.area+(a.x-p[1].x)*(b.y-p[1].y)-(b.x-p[1].x)*(a.y-p[1].y)
+            ring[j]=e
+            s.edges[#s.edges+1]=e
+        end
+        s.rings[i]=ring
+    end
+    return s
+end
+local function cut(ts,t)
+    if t>=-EPS and t<=1+EPS then ts[#ts+1]=math.max(0,math.min(1,t)) end
+end
+-- Split at proper intersections, shared endpoints and both ends of collinear overlaps.
+local function split(ts,a,b,c,d)
+    local dx,dy=b.x-a.x,b.y-a.y
+    local ex,ey=d.x-c.x,d.y-c.y
+    local ux,uy=c.x-a.x,c.y-a.y
+    local det=dx*ey-dy*ex
+    if det~=0 then
+        local u=(ux*dy-uy*dx)/det
+        if u>=-EPS and u<=1+EPS then cut(ts,(ux*ey-uy*ex)/det) end
+    elseif math.abs(ux*dy-uy*dx)<=EPS then
+        local len=dx*dx+dy*dy
+        if len>0 then
+            cut(ts,(ux*dx+uy*dy)/len)
+            cut(ts,((d.x-a.x)*dx+(d.y-a.y)*dy)/len)
+        end
+    end
+end
+local function visit(ts,a,b,probe)
+    table.sort(ts)
+    local dx,dy=b.x-a.x,b.y-a.y
+    local prev
+    for _,t in ipairs(ts) do
+        if not prev or t>prev then
+            if prev then
+                local mid=(prev+t)/2
+                if probe(a.x+mid*dx,a.y+mid*dy,true) then return true end
+            end
+            if probe(a.x+t*dx,a.y+t*dy,false) then return true end
+            prev=t
+        end
+    end
+end
+-- An open boundary interval has no vertices or transverse intersections. Use
+-- winding to evaluate both adjacent faces, including coincident add/sub edges.
+local function sides(s,x,y,dx,dy)
+    local left,right=false,false
+    for i,op in ipairs(s.ops) do
+        if Pack.opContainsPoint(op,x,y) then
+            local ring=s.rings[i]
+            local side
+            for _,e in ipairs(ring) do
+                local a,b=e.a,e.b
+                if Geometry.distanceToSegment2(x,y,a.x,a.y,b.x,b.y)<=EPS*EPS then
+                    side=((b.x-a.x)*dx+(b.y-a.y)*dy)*ring.area>0
+                    break
+                end
+            end
+            if side~=false then left=op.mode=="add" end
+            if side~=true then right=op.mode=="add" end
+        end
+    end
+    return left,right
+end
+local function ellipseCuts(ts,a,b,cx,cy,rx,ry)
+    local x,y=(a.x-cx)/rx,(a.y-cy)/ry
+    local dx,dy=(b.x-a.x)/rx,(b.y-a.y)/ry
+    local len=dx*dx+dy*dy
+    local t=-(x*dx+y*dy)/len
+    local h=1-(x+t*dx)^2-(y+t*dy)^2
+    if h>=-EPS then
+        local dt=math.sqrt(math.max(0,h)/len)
+        cut(ts,t-dt);cut(ts,t+dt)
+    end
+end
+local function classify(item,s)
+    if s.fullMap then return "included" end
+    if item.kind=="text" or item.kind=="note" then
+        return Pack.containsPoint(s.ops,item.x,item.y) and "included" or "excluded"
+    end
+    local x1,y1,x2,y2=Geometry.bounds(item)
+    local edges={}
+    for _,e in ipairs(s.edges) do
+        local a,b=e.a,e.b
+        if math.max(a.x,b.x)>=x1-Pack.BOUNDARY_EPS and math.min(a.x,b.x)<=x2+Pack.BOUNDARY_EPS
+            and math.max(a.y,b.y)>=y1-Pack.BOUNDARY_EPS and math.min(a.y,b.y)<=y2+Pack.BOUNDARY_EPS then
+            edges[#edges+1]=e
+        end
+    end
+    if #edges==0 then
+        local anchor=item.points and item.points[1]
+        local x,y=item.cx or item.x1 or anchor.x,item.cy or item.y1 or anchor.y
+        return Pack.containsPoint(s.ops,x,y) and "included" or "excluded"
+    end
+    local first
+    local function probe(x,y)
+        local hit=Pack.containsPoint(s.ops,x,y)
+        if first==nil then first=hit end
+        return first~=hit
+    end
+    local oval=item.kind=="ellipse" or item.kind=="circle"
+    local closed=item.kind=="rect" or item.kind=="polygon"
+    local p=item.kind=="rect" and corners(item) or item.points
+    local faceShape=item.kind=="polygon" and {kind="polygon",points=p} or item
+    local rx,ry=item.r or item.rx,item.r or item.ry
+    if oval then
+        probe(item.cx,item.cy)
+    else
+        probe(p[1].x,p[1].y)
+        for i=1,closed and #p or #p-1 do
+            local a,b=p[i],p[i%#p+1]
+            local ts={0,1}
+            for _,e in ipairs(edges) do split(ts,a,b,e.a,e.b) end
+            if visit(ts,a,b,probe) then return "crossed" end
+        end
+    end
+    -- A selection island or hole can lie entirely inside a face. Every change
+    -- there borders a selection edge. Ellipse contacts are solved analytically.
+    if closed or oval then
+        for _,e in ipairs(edges) do
+            local a,b=e.a,e.b
+            local ts={0,1}
+            for _,f in ipairs(edges) do
+                if e.owner~=f.owner then split(ts,a,b,f.a,f.b) end
+            end
+            if oval then ellipseCuts(ts,a,b,item.cx,item.cy,rx,ry)
+            else
+                for i=1,#p do split(ts,a,b,p[i],p[i%#p+1]) end
+            end
+            local function face(x,y,interval)
+                if oval then
+                    local q=((x-item.cx)/rx)^2+((y-item.cy)/ry)^2
+                    if q>1+EPS then return false end
+                    if q>=1 then return probe(x,y) end
+                else
+                    -- Object boundary points have already been visited above.
+                    if not Geometry.contains(faceShape,x,y,0) then return false end
+                    for i=1,#p do
+                        local u,v=p[i],p[i%#p+1]
+                        if Geometry.distanceToSegment2(x,y,u.x,u.y,v.x,v.y)<=EPS*EPS then return false end
+                    end
+                end
+                if probe(x,y) then return true end
+                if interval then
+                    local l,r=sides(s,x,y,b.x-a.x,b.y-a.y)
+                    return l~=first or r~=first
+                end
+            end
+            if visit(ts,a,b,face) then return "crossed" end
+        end
+    end
+    return first and "included" or "excluded"
+end
+local function member(ids,id)
+    if type(ids)~="table" then return false end
+    if ids[id]==true then return true end
+    for _,value in ipairs(ids) do if value==id then return true end end
+    return false
+end
+-- The three geometric groups are disjoint. selected is the ordered write list.
+function Export.inspect(doc,region,opts)
+    opts=opts or {}
+    local valid,err=Model.validate(doc)
+    if not valid then return nil,err end
+    local s,e=selection(region,opts)
+    if not s then return nil,e end
+    local report={included={},crossed={},excluded={},selected={},sourceRevision=doc.revision or 0,
+        region={fullMap=s.fullMap,ops=s.ops},layers={}}
+    local hidden={}
+    for _,layer in ipairs(doc.layers or {}) do hidden[layer.id]=layer.visible==false end
+    for _,item in ipairs(doc.items) do
+        local id=item.layerId or "default"
+        local visible=not hidden[id] and item.visible~=false and item.hidden~=true and not (item.style and item.style.visible==false)
+        local allowed=(visible or opts.includeHidden==true) and (not opts.layerId or opts.layerId==id)
+            and (opts.layerIds==nil or member(opts.layerIds,id)) and (opts.itemIds==nil or member(opts.itemIds,item.id))
+        local group=allowed and classify(item,s) or "excluded"
+        local list=report[group]
+        list[#list+1]=item
+        local counts=report.layers[id] or {included=0,crossed=0,excluded=0,selected=0}
+        report.layers[id]=counts
+        counts[group]=counts[group]+1
+        if group=="included" or (group=="crossed" and (opts.includeCrossing==true or member(opts.includeCrossing,item.id))) then
+            report.selected[#report.selected+1]=item
+            counts.selected=counts.selected+1
+        end
+    end
+    return report
+end
+local function remapId(id,seed,used)
+    local base=seed.."_"..id
+    if #base>96 then
+        local hash=0
+        for i=1,#base do hash=(hash*131+string.byte(base,i))%2147483647 end
+        base=base:sub(1,80).."_"..tostring(hash)
+    end
+    local candidate,n=base,1
+    while used[candidate] do
+        n=n+1
+        local suffix="_"..tostring(n)
+        candidate=base:sub(1,96-#suffix)..suffix
+    end
+    used[candidate]=true
+    return candidate
+end
+-- Returns a standalone editable board and its preview. Pass report.source to
+-- encode to keep incremental identity in the envelope, outside the board.
+function Export.makeDocument(doc,region,opts)
+    opts=opts or {}
+    local report,err=Export.inspect(doc,region,opts)
+    if not report then return nil,err end
+    local seed=opts.idSeed or "copy"
+    if type(seed)~="string" or #seed>96 or not seed:match("^[A-Za-z0-9_.:%-]+$") then return nil,"invalid id seed" end
+    local out,e=Model.new(opts.boardId or remapId(doc.boardId,"export",{}))
+    if not out then return nil,e end
+    local source={boardId=doc.boardId,revision=report.sourceRevision,items=Json.array()}
+    local used,needed={},{}
+    for i,item in ipairs(report.selected) do
+        local copy=Model.clone(item)
+        copy.id=remapId(item.id,seed,used);copy.revision=i
+        needed[item.layerId or "default"]=true
+        out.items[i]=copy
+        source.items[i]={id=copy.id,sourceId=item.id,revision=item.revision or source.revision}
+    end
+    local layers=Json.array()
+    for _,layer in ipairs(doc.layers or {}) do
+        if needed[layer.id] then layers[#layers+1]=Model.clone(layer);needed[layer.id]=nil end
+    end
+    if needed.default or #layers==0 then table.insert(layers,1,out.layers[1]) end
+    out.layers=layers
+    out.revision=#out.items
+    report.source=source
+    local valid,why=Model.validate(out)
+    if not valid then return nil,why end
+    return out,report
+end
+local function revision(n) return type(n)=="number" and n>=0 and n<=9007199254740990 and n==math.floor(n) end
+local function validId(id) return type(id)=="string" and #id<=96 and id:match("^[A-Za-z0-9_.:%-]+$") end
+local function provenance(source,doc)
+    if source==nil then return nil end
+    if type(source)~="table" or not validId(source.boardId) or not revision(source.revision)
+        or type(source.items)~="table" or #source.items~=#doc.items then return nil,"invalid canvas source" end
+    local out={boardId=source.boardId,revision=source.revision,items=Json.array()}
+    local seen={}
+    for i,item in ipairs(doc.items) do
+        local v=source.items[i]
+        if type(v)~="table" or v.id~=item.id or not validId(v.sourceId) or seen[v.sourceId] or not revision(v.revision)
+            or v.revision>source.revision then
+            return nil,"invalid canvas source mapping"
+        end
+        seen[v.sourceId]=true
+        out.items[i]={id=v.id,sourceId=v.sourceId,revision=v.revision}
+    end
+    return out
+end
+local LIMIT=2*1024*1024
+function Export.encode(doc,source)
+    local valid,err=Model.encode(doc);if not valid then return nil,err end
+    local info,why=provenance(source,doc);if why then return nil,why end
+    local canvas=doc
+    if #doc.items==0 then canvas=Model.serializationDocument(doc) end
+    local ok,raw=pcall(Json.encode,{format=Export.FORMAT,version=1,canvas=canvas,source=info})
+    if not ok or type(raw)~="string" or #raw>LIMIT then return nil,"cannot encode canvas share" end
+    return raw
+end
+-- Returns canvas, source on success and nil, reason on failure.
+function Export.decode(raw)
+    if type(raw)~="string" or #raw>LIMIT then return nil,"invalid canvas share" end
+    local ok,doc=pcall(Json.decode,raw,{maxDepth=14,maxLength=LIMIT})
+    if not ok or type(doc)~="table" or doc.format~=Export.FORMAT or doc.version~=1 then return nil,"invalid canvas share" end
+    local valid,err=Model.encode(doc.canvas);if not valid then return nil,err end
+    local info,why=provenance(doc.source,doc.canvas);if why then return nil,why end
+    return doc.canvas,info
+end
+return Export

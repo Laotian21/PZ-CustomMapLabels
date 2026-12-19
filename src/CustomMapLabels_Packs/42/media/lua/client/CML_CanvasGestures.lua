@@ -1,0 +1,370 @@
+-- Coordinates at the input boundary and all handle hit radii are map-local pixels.
+local R=require("CML_CanvasRenderer")
+local M=require("CML_CanvasModel")
+local Geo=require("CML_CanvasGeometry")
+local Shapes=require("CML_CanvasShapes")
+local G={}
+local function pt(x,y) return {x=x,y=y} end
+local function finite(x) return type(x)=="number" and math.abs(x)<math.huge end
+local function timestamp()
+    if not getTimestampMs then return nil end
+    local ok,t=pcall(getTimestampMs)
+    if ok and finite(t) then return t end
+end
+local function sameCamera(a,b)
+    if not a or not b then return false end
+    for i,v in ipairs(a) do if v~=b[i] then return false end end
+    return true
+end
+local function inside(s,x,y,blocked)
+    local u,b=s.ui,s.editBounds
+    return not blocked and finite(x) and finite(y) and x>=0 and y>=0 and x<u.width and y<u.height
+        and (not b or (x>=b.x and y>=b.y and x<b.x+b.w and y<b.y+b.h))
+end
+local function inverse(a,x,y) return a:uiToWorldX(x,y),a:uiToWorldY(x,y) end
+local function world(s,x,y)
+    local ok,a,b=pcall(inverse,s.ui.mapAPI,x,y)
+    if ok and finite(a) and finite(b) and math.abs(a)<=10000000 and math.abs(b)<=10000000 then return pt(a,b) end
+end
+local function camera(u)
+    local a=u.mapAPI
+    local x,y=R.project(u,0,0)
+    local p,q=R.project(u,16384,0)
+    local r,t=R.project(u,0,16384)
+    local z=a.getZoomF and a:getZoomF() or 0
+    if x and p and r and finite(z) and (p-x)*(t-y)~=(q-y)*(r-x) then return {z,x,y,p,q,r,t,u.width,u.height} end
+end
+local function frame(s)
+    local ok,f=pcall(camera,s.ui)
+    if ok then return f end
+end
+function G.active(s) return s.drag~=nil end
+function G.pending(s) return s.drag~=nil or s.pen~=nil end
+function G.cancel(s)
+    local had=G.pending(s)
+    if s.drag and s.controller.gesture then s.controller:cancel();R.invalidate(s.ui) end
+    s.drag,s.pen,s.cursor,s.vertex,s.textClick=nil,nil,nil,nil,nil
+    return had
+end
+local function abort(s,reason)
+    G.cancel(s);s:fail(reason);return false
+end
+function G.validate(s)
+    local d,c=s.drag or s.pen,s.controller
+    if not d then return true end
+    local f=frame(s)
+    if not f or d.doc~=c.doc or d.revision~=c.doc.revision or d.tool~=s.tool or d.layer~=c.activeLayerId
+        or (not d.empty and not c:editable(d.layer)) or d.gesture~=c.gesture or d.selected~=c.selectedId then
+        return abort(s,"stale gesture")
+    end
+    if not sameCamera(f,d.frame) then return abort(s,"projection changed") end
+    return true
+end
+local function result(s,ok,err)
+    if ok then R.invalidate(s.ui);s:changed()
+    elseif err~="unchanged" and err~="eraser missed" then s:fail(err or "invalid gesture") end
+    return ok
+end
+local function shape(d,b)
+    local a,k=d.a,d.tool
+    local dx,dy=b.x-a.x,b.y-a.y
+    local r=math.sqrt(dx*dx+dy*dy)
+    if r==0 then return nil end
+    local v
+    if k=="line" or k=="arrow" then v={kind=k,points={a,b}}
+    elseif k=="rect" or k=="square" then
+        if k=="square" then
+            local l=math.max(math.abs(dx),math.abs(dy))
+            b=pt(a.x+(dx<0 and -l or l),a.y+(dy<0 and -l or l))
+        end
+        if a.x==b.x or a.y==b.y then return nil end
+        v={kind="rect",x1=math.min(a.x,b.x),y1=math.min(a.y,b.y),x2=math.max(a.x,b.x),y2=math.max(a.y,b.y)}
+    elseif k=="circle" then v={kind=k,cx=a.x,cy=a.y,r=r}
+    elseif k=="ellipse" and dx~=0 and dy~=0 then v={kind=k,cx=a.x,cy=a.y,rx=math.abs(dx),ry=math.abs(dy)}
+    elseif k=="triangle" or k=="regular" then
+        local ring=Shapes.regular(a.x,a.y,r,k=="triangle" and 3 or d.sides)
+        if ring then v={kind="polygon",points=ring.points} end
+    end
+    if v then v.layerId=d.layer;v.style=d.style end
+    return v
+end
+local function handles(s)
+    local c,u=s.controller,s.ui
+    local v=c:selected();local out={}
+    if not v or not c:editable(v.layerId) then return out end
+    local style=v.style or {};local z=u.mapAPI.getZoomF and u.mapAPI:getZoomF() or 0
+    if style.visible==false or z<(style.minZoom or 0) or z>(style.maxZoom or 24) then return out end
+    local function add(p,anchor,index,insert)
+        local x,y=R.project(u,p.x,p.y)
+        if x and inside(s,x,y) then out[#out+1]={x=x,y=y,p=p,anchor=anchor,index=index,insert=insert} end
+    end
+    if v.points and v.kind~="freehand" then
+        for i,p in ipairs(v.points) do add(p,nil,i) end
+        if v.kind=="polyline" or v.kind=="polygon" then
+            for i,p in ipairs(v.points) do
+                local b=v.points[i+1] or (v.kind=="polygon" and v.points[1])
+                if b then add(pt((p.x+b.x)*.5,(p.y+b.y)*.5),nil,i,true) end
+            end
+        end
+    elseif v.cx then
+        local a=pt(v.cx,v.cy)
+        add(pt(v.cx+(v.r or v.rx),v.cy),a);add(pt(v.cx,v.cy+(v.r or v.ry)),a)
+    elseif v.kind=="rect" or v.kind=="freehand" then
+        local x,y,p,q=v.x1,v.y1,v.x2,v.y2
+        if v.points then x,y,p,q=Geo.bounds({points=v.points}) end
+        if x~=p or y~=q then
+            add(pt(x,y),pt(p,q));add(pt(p,q),pt(x,y));add(pt(x,q),pt(p,y));add(pt(p,y),pt(x,q))
+        end
+    end
+    return out
+end
+local function selectDown(s,d,x,y)
+    local c=s.controller;local best=37
+    for _,h in ipairs(handles(s)) do
+        local dist=Geo.distance2(x,y,h.x,h.y)
+        if dist<best then d.handle=h;best=dist end
+    end
+    local h=d.handle
+    if h then
+        if h.insert then return true end
+        if h.index then return c:beginVertex(h.index) end
+        return c:beginTransform(d.a.x,d.a.y,h.anchor)
+    end
+    local v=R.hitTest(s.ui,c.doc,x,y,4)
+    c.selectedId=v and v.id or nil
+    if not v then d.empty=true;return true end
+    c.activeLayerId=v.layerId or "default"
+    return c:beginMove(d.a.x,d.a.y)
+end
+local function updateSelection(s,d,p)
+    local c,h=s.controller,d.handle
+    if d.empty then return true end
+    local dx,dy=p.x-d.a.x,p.y-d.a.y
+    if h and h.insert then d.newPoint=pt(h.p.x+dx,h.p.y+dy);return true end
+    R.invalidate(s.ui)
+    if not h then return c:moveTo(p.x,p.y) end
+    if h.index then return c:vertexTo(h.p.x+dx,h.p.y+dy) end
+    local x,y=h.p.x-h.anchor.x,h.p.y-h.anchor.y
+    if c.gesture.original.kind=="circle" then
+        return c:transformTo(math.sqrt(((x+dx)^2+(y+dy)^2)/(x*x+y*y)))
+    end
+    return c:transformTo(x~=0 and 1+dx/x or 1,y~=0 and 1+dy/y or 1)
+end
+function G.down(s,x,y,blocked)
+    if s.drag then return false end
+    if not inside(s,x,y,blocked) then
+        if s.pen then s.pen.paused=true end
+        s.textClick,s.cursor=nil,nil
+        return false
+    end
+    if not G.validate(s) then return false end
+    local c,k=s.controller,s.tool
+    local f,a=frame(s),world(s,x,y)
+    if not f or not a then return abort(s,"projection unavailable") end
+    if k~="select" and not c:editable(c.activeLayerId) then return abort(s,"layer unavailable") end
+    local d={tool=k,a=a,b=a,frame=f,doc=c.doc,revision=c.doc.revision,style=M.clone(s.style or {width=2}),sides=s.sides or 6}
+    d.x,d.y,d.previous,d.priorClick=x,y,pt(x,y),s.textClick
+    s.textClick=nil
+    if s.pen then s.pen.paused=false end
+    local ok,err=true,nil
+    s.drag=d;s.cursor=pt(x,y);s.vertex=nil
+    if k=="select" then ok,err=selectDown(s,d,x,y)
+    elseif k=="freehand" then
+        ok,err=c:beginFreehand({layerId=c.activeLayerId,minDistance=0,style=d.style})
+        if ok then ok=c:addFreehandPoint(a.x,a.y);d.last=pt(x,y) end
+    elseif k=="eraser" then
+        ok,err=c:beginEraser(x,y,{radius=s.radius or 8,whole=s.whole,selectedOnly=s.selectedOnly,layerId=c.activeLayerId,
+            zoom=f[1],project=function(wx,wy) return R.project(s.ui,wx,wy) end})
+    end
+    if not ok then return abort(s,err or "invalid gesture") end
+    d.layer,d.gesture,d.selected=c.activeLayerId,c.gesture,c.selectedId
+    return true
+end
+local function sample(s,x,y,blocked,force)
+    local valid=inside(s,x,y,blocked)
+    local previous=s.cursor
+    s.cursor=valid and pt(x,y) or nil
+    local d,c=s.drag,s.controller
+    if not G.validate(s) then return false end
+    if not valid then
+        s.textClick=nil
+        if s.pen then s.pen.paused=true end
+    end
+    if not d then
+        if s.pen and valid and previous and s.segmentBlocked and s:segmentBlocked(previous.x,previous.y,x,y) then
+            s.pen.paused=true
+        end
+        return false
+    end
+    local k=d.tool
+    -- A single low-FPS event can jump completely over a floating panel.
+    local prev=d.previous
+    if k=="freehand" then prev=d.last elseif k=="eraser" then prev=c.gesture.last end
+    local crossed=valid and prev and s.segmentBlocked and s:segmentBlocked(prev.x,prev.y,x,y)
+    if not valid or crossed then
+        if k=="freehand" then if d.last then c:breakFreehand();d.last=nil end
+        elseif k=="eraser" then c:breakEraser()
+        else
+            if c.gesture then c:cancel();R.invalidate(s.ui) end
+            if s.pen then s.pen.paused=true end
+            s.drag=nil
+        end
+        if not valid or not s.drag then return true end
+    end
+    d.previous=pt(x,y)
+    -- Click jitter is measured in pixels, independent of zoom or perspective.
+    -- Pencil and eraser keep their own sampling thresholds and final sample.
+    if not d.moved and Geo.distance2(d.x,d.y,x,y)>=9 then d.moved=true end
+    if not d.moved and k~="freehand" and k~="eraser" then return true end
+    local p=world(s,x,y)
+    if not p then return abort(s,"projection unavailable") end
+    d.b=p
+    if k=="freehand" then
+        local dist=d.last and Geo.distance2(x,y,d.last.x,d.last.y)
+        if not dist or dist>=2.25 or (force and dist>0) then
+            if not c:addFreehandPoint(p.x,p.y) then return abort(s,"point budget") end
+            d.last=pt(x,y)
+        end
+    elseif k=="eraser" then
+        local last=c.gesture.last
+        if not last or last.x~=x or last.y~=y then c:addEraserPoint(x,y,force) end
+        if c.gesture.overflow then return abort(s,"point budget") end
+    elseif k=="select" and not updateSelection(s,d,p) then return abort(s,"stale gesture") end
+    return true
+end
+function G.move(s,x,y,blocked) return sample(s,x,y,blocked,false) end
+local function textClick(s,d,v)
+    if not s.editSelectedText or d.moved or not v or (v.kind~="text" and v.kind~="note") then return end
+    local now=timestamp()
+    if not now then return end
+    local last=d.priorClick
+    if last and last.item==v and last.doc==d.doc and last.revision==d.revision
+        and now>=last.time and now-last.time<=350 and Geo.distance2(last.x,last.y,d.x,d.y)<=25
+        and sameCamera(last.frame,d.frame) then
+        s:editSelectedText()
+    else
+        s.textClick={item=v,doc=d.doc,revision=d.revision,time=now,x=d.x,y=d.y,frame=d.frame}
+    end
+end
+function G.up(s,x,y,blocked)
+    if not s.drag then return false end
+    sample(s,x,y,blocked,true)
+    local d,c=s.drag,s.controller
+    if not d then return true end
+    s.drag=nil
+    local k=d.tool
+    if k=="freehand" then result(s,c:finishFreehand())
+    elseif k=="eraser" then result(s,c:finishEraser())
+    elseif k=="select" then
+        if d.newPoint then result(s,c:vertex(d.handle.index,d.newPoint,"insert"))
+        elseif not d.empty and d.gesture then
+            local ok,err=c:commit()
+            result(s,ok,err)
+            local v=c:selected()
+            if err=="unchanged" then textClick(s,d,v) end
+            if d.handle and d.handle.index and v and (v.kind=="polygon" or v.kind=="polyline") then
+                s.vertex={item=v,index=d.handle.index}
+            end
+        end
+    elseif k=="text" or k=="note" then
+        s:openText({kind=k,x=d.a.x,y=d.a.y,text="",layerId=d.layer,style=d.style})
+    elseif k=="polyline" or k=="polygon" then
+        if not s.pen then s.pen=d;d.points={} end
+        local ps=s.pen.points;local last=ps[#ps]
+        if #ps>=(k=="polygon" and 256 or M.MAX_POINTS) then s:fail("point budget")
+        elseif not last or last.x~=d.b.x or last.y~=d.b.y then ps[#ps+1]=d.b end
+    else
+        local v=shape(d,d.b)
+        if v then result(s,c:create(v)) end
+    end
+    return true
+end
+function G.finish(s)
+    if s.drag or not s.pen or not G.validate(s) then return false end
+    local d=s.pen
+    local ok,err=s.controller:create({kind=d.tool,points=d.points,layerId=d.layer,style=d.style})
+    if ok then s.pen=nil end
+    return result(s,ok,err)
+end
+function G.back(s)
+    if s.drag or not G.validate(s) then return false end
+    if not s.pen then
+        local h,c=s.vertex,s.controller
+        if s.tool~="select" or not h or h.item~=c:selected() then return false end
+        s.vertex=nil
+        return result(s,c:vertex(h.index,nil,"remove"))
+    end
+    table.remove(s.pen.points)
+    if #s.pen.points==0 then s.pen=nil end
+    return true
+end
+local function marker(u,x,y,small)
+    local r=small and 2 or 3
+    if u.drawRect and x and x>=r and y>=r and x+r<=u.width and y+r<=u.height then
+        u:drawRect(x-r,y-r,2*r,2*r,1,small and 1 or .15,.85,small and .25 or 1)
+    end
+end
+local function ring(u,p,r,whole)
+    if not p or not u.drawLine then return end
+    local a,b=p.x+r,p.y
+    for i=1,48 do
+        local t=i*math.pi/24
+        local x,y=p.x+r*math.cos(t),p.y+r*math.sin(t)
+        if math.min(x,a)>=0 and math.min(y,b)>=0 and math.max(x,a)<=u.width and math.max(y,b)<=u.height then
+            u:drawLine(nil,a,b,x,y,whole and 2 or 1,1,1,whole and .25 or 1,whole and .15 or 1)
+        end
+        a,b=x,y
+    end
+end
+function G.draw(s)
+    G.validate(s)
+    local c,u,d=s.controller,s.ui,s.drag
+    if not frame(s) then return 0 end
+    local g,doc=c.gesture,c.doc
+    if g and g.kind=="eraser" and not g.whole then doc=c:erasePreview() end
+    local count=R.draw(u,doc,{selectedId=c.selectedId})
+    local preview={}
+    if g and g.kind=="freehand" then
+        local function run(ps)
+            if #ps>0 then preview[#preview+1]={kind="freehand",points=ps,layerId=g.layerId,style=g.style} end
+        end
+        for _,ps in ipairs(g.runs) do run(ps) end
+        run(g.stroke.points)
+    elseif g and g.kind=="eraser" and g.whole then
+        for i in pairs(g.fragments) do
+            local v=g.before.items[i];local style=M.clone(v.style or {})
+            style.color="#FF4020";style.alpha=1;style.width=(style.width or 2)+2
+            preview[#preview+1]={kind="freehand",points=v.points,layerId=v.layerId,style=style}
+        end
+    elseif s.pen then
+        local ps={}
+        for i,p in ipairs(s.pen.points) do ps[i]=p end
+        if s.cursor and not s.pen.paused then ps[#ps+1]=world(s,s.cursor.x,s.cursor.y) end
+        preview[1]={kind=(#ps>=3 and s.tool=="polygon") and "polygon" or "polyline",points=ps,style=s.pen.style}
+    elseif d and d.newPoint then
+        local v=c:selected();local ps={}
+        for i,p in ipairs(v.points) do ps[i]=p end
+        table.insert(ps,d.handle.index+1,d.newPoint)
+        preview[1]={kind=v.kind,points=ps,style={color="#20DDFF",width=2}}
+    elseif d then preview[1]=shape(d,d.b) end
+    if #preview>0 then
+        local cache=u._cmlCanvasCache
+        R.draw(u,{items=preview,layers=doc.layers},{noCache=true,outlineOnly=s.pen~=nil})
+        u._cmlCanvasCache=cache
+    end
+    if s.tool=="select" then
+        local chosen=s.vertex and s.vertex.item==c:selected() and s.vertex.index
+        for _,h in ipairs(handles(s)) do
+            marker(u,h.x,h.y,h.insert)
+            if chosen and h.index==chosen and not h.insert then ring(u,h,6,false) end
+        end
+    elseif s.pen then
+        for _,p in ipairs(s.pen.points) do marker(u,R.project(u,p.x,p.y)) end
+    elseif s.tool=="eraser" then
+        local whole=s.whole
+        if g then whole=g.whole end
+        ring(u,s.cursor,g and g.radius or s.radius or 8,whole)
+    end
+    return count
+end
+return G

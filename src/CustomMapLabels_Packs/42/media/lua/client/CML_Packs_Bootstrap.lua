@@ -16,6 +16,7 @@ local PackExporter = require("CML_PackExporter")
 local SelectionTool = require("CML_SelectionTool")
 local Areas = require("CML_CoverageAreas")
 local PackEditor = require("CML_PackEditor")
+local CanvasRuntime = require("CML_CanvasRuntime")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -23,10 +24,35 @@ local CML = CustomMapLabels
 local Bootstrap = CML.PacksBootstrap or {}
 
 local PROVIDER_ID = "vector_packs"
+function CML.isCanvasEditing(ui) return ui~=nil and CanvasRuntime.isEditing(ui) end
+local function enterCanvas(ui,open,arg)
+    if not ui or Visibility.paused(ui) or ui._cmlThemeGuide or ui._cmlDraftWindow or ui._cmlCoverage
+        or ui._cmlAuthorStyle or ui._cmlStyle or ui._cmlDesk or ui._cmlPackManagerWin or PackEditor.isEditing() then
+        return false,"UI_CML_Canvas_Unavailable"
+    end
+    local ok,err=open(ui,arg)
+    if ok then
+        ui.dragging=false
+        local symbols=ui.symbolsUI
+        if symbols and symbols.currentTool then
+            if symbols.setCurrentTool then symbols:setCurrentTool(nil) else symbols.currentTool=nil end
+        end
+    end
+    return ok,err
+end
+function CML.openCanvas(ui)
+    if SelectionTool.isActive(ui) or SelectionTool.isExportModalOpen(ui) then return false,"UI_CML_Canvas_Unavailable" end
+    return enterCanvas(ui,CanvasRuntime.open)
+end
+function CML.openCanvasShare(ui,opts) return enterCanvas(ui,CanvasRuntime.openShare,opts) end
+function CML.copySelectionToCanvas(ui,region) return enterCanvas(ui,CanvasRuntime.copySelection,region) end
+function CML.shouldBlockMapRightClick(ui)
+    return CML.isCanvasEditing(ui) or SelectionTool.shouldBlockMapRightClick(ui)
+end
 
 function CML.authorStyleBusy(ui)
     return ui._cmlPackManagerWin or ui._cmlStyle or ui._cmlDesk or PackEditor.isEditing()
-        or SelectionTool.isActive(ui) or SelectionTool.isExportModalOpen(ui)
+        or CML.isCanvasEditing(ui) or SelectionTool.isActive(ui) or SelectionTool.isExportModalOpen(ui)
 end
 local packsLoadedOnce = false
 local loggedMissingByPack = {}
@@ -243,11 +269,33 @@ end
 
 function Bootstrap.installHooks()
     installSymbolChangeHook()
+    if ISWorldMapSymbols and ISWorldMapSymbols.setCurrentTool and not CML._canvasSymbolHookInstalled then
+        local setTool=ISWorldMapSymbols.setCurrentTool
+        function ISWorldMapSymbols:setCurrentTool(tool,...)
+            if tool and CML.isCanvasEditing(self.mapUI) then return end
+            return setTool(self,tool,...)
+        end
+        CML._canvasSymbolHookInstalled=true
+    end
     if CML._packsHooksInstalled then
         return true
     end
     if not ISWorldMap then
         return false
+    end
+
+    -- B42 draws the map before Lua prerender, then children, then Lua render.
+    -- Keep canvas marks under native panels and the canvas dialogs.
+    local origPrerender = ISWorldMap.prerender
+    local function drawCanvas(self, ...)
+        if isInGameSession() then CanvasRuntime.render(self) end
+        return ...
+    end
+    function ISWorldMap:prerender(...)
+        if type(origPrerender) == "function" then
+            return drawCanvas(self, origPrerender(self, ...))
+        end
+        return drawCanvas(self)
     end
 
     if type(ISWorldMap.render) == "function" then
@@ -269,6 +317,7 @@ function Bootstrap.installHooks()
         local origOnMouseDown = ISWorldMap.onMouseDown
         function ISWorldMap:onMouseDown(x, y, ...)
             if isInGameSession() then
+                if CanvasRuntime.down(self,x,y,false) then return true end
                 if StyleEditor.mouse(self,"down",x,y) then return true end
                 if SelectionTool.onWorldMapMouseDown(self, x, y) then
                     return true
@@ -281,20 +330,40 @@ function Bootstrap.installHooks()
         end
     end
 
+    if type(ISWorldMap.onMouseDownOutside)=="function" then
+        local outside=ISWorldMap.onMouseDownOutside
+        function ISWorldMap:onMouseDownOutside(x,y,...)
+            if isInGameSession() and CanvasRuntime.down(self,x,y,true) then return true end
+            return outside(self,x,y,...)
+        end
+    end
+
     if type(ISWorldMap.onMouseMove) == "function" then
         local origOnMouseMove = ISWorldMap.onMouseMove
         function ISWorldMap:onMouseMove(dx, dy, ...)
-            if isInGameSession() and (StyleEditor.mouse(self,"move") or SelectionTool.onWorldMapMouseMove(self)) then
+            if isInGameSession() and ((not self._cmlOutsideMove and CanvasRuntime.move(self,self:getMouseX(),self:getMouseY(),false)) or StyleEditor.mouse(self,"move") or SelectionTool.onWorldMapMouseMove(self)) then
                 return true
             end
             return origOnMouseMove(self, dx, dy, ...)
         end
     end
 
+    -- B42 delegates the outside callback back to onMouseMove.
+    if type(ISWorldMap.onMouseMoveOutside)=="function" then
+        local outside=ISWorldMap.onMouseMoveOutside
+        function ISWorldMap:onMouseMoveOutside(dx,dy,...)
+            if isInGameSession() and CanvasRuntime.move(self,self:getMouseX(),self:getMouseY(),true) then return true end
+            self._cmlOutsideMove=true
+            local result=outside(self,dx,dy,...)
+            self._cmlOutsideMove=nil
+            return result
+        end
+    end
+
     if type(ISWorldMap.onMouseUp) == "function" then
         local origOnMouseUp = ISWorldMap.onMouseUp
         function ISWorldMap:onMouseUp(x, y, ...)
-            if isInGameSession() and (StyleEditor.mouse(self,"up",x,y) or SelectionTool.onWorldMapMouseUp(self, x, y, false)) then
+            if isInGameSession() and (CanvasRuntime.up(self,x,y,false) or StyleEditor.mouse(self,"up",x,y) or SelectionTool.onWorldMapMouseUp(self, x, y, false)) then
                 return true
             end
             return origOnMouseUp(self, x, y, ...)
@@ -304,7 +373,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseUpOutside) == "function" then
         local origOnMouseUpOutside = ISWorldMap.onMouseUpOutside
         function ISWorldMap:onMouseUpOutside(x, y, ...)
-            if isInGameSession() and (StyleEditor.mouse(self,"outside",x,y) or SelectionTool.onWorldMapMouseUp(self, x, y, true)) then
+            if isInGameSession() and (CanvasRuntime.up(self,x,y,true) or StyleEditor.mouse(self,"outside",x,y) or SelectionTool.onWorldMapMouseUp(self, x, y, true)) then
                 return true
             end
             return origOnMouseUpOutside(self, x, y, ...)
@@ -314,6 +383,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseWheel) == "function" then
         local origOnMouseWheel = ISWorldMap.onMouseWheel
         function ISWorldMap:onMouseWheel(del, ...)
+            if isInGameSession() and CanvasRuntime.wheel(self) then return true end
             local desk=self._cmlDesk
             if desk and not Visibility.editorPaused(self,desk) then
                 if desk.guideDrag or desk.drag or desk.middlePan or (desk.isMouseOver and desk:isMouseOver()) then return true end
@@ -332,6 +402,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onRightMouseDown) == "function" then
         local origOnRightMouseDown = ISWorldMap.onRightMouseDown
         function ISWorldMap:onRightMouseDown(x, y, ...)
+            if isInGameSession() and CanvasRuntime.right(self) then return true end
             local w=self._cmlDesk or self._cmlStyle
             if isInGameSession() and ((w and not Visibility.editorPaused(self,w)) or SelectionTool.onWorldMapRightMouseDown(self)) then
                 return true
@@ -343,6 +414,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onRightMouseUp) == "function" then
         local origOnRightMouseUp = ISWorldMap.onRightMouseUp
         function ISWorldMap:onRightMouseUp(x, y, ...)
+            if isInGameSession() and CanvasRuntime.right(self) then return true end
             local w=self._cmlDesk or self._cmlStyle
             if isInGameSession() and ((w and not Visibility.editorPaused(self,w)) or SelectionTool.onWorldMapRightMouseUp(self)) then
                 return true
@@ -351,15 +423,30 @@ function Bootstrap.installHooks()
         end
     end
 
+    local function closeTools(ui)
+        ui._cmlCanvasEsc=nil
+        CanvasRuntime.close(ui,true)
+        SelectionTool.closeForWorldMap(ui)
+    end
+    if type(ISWorldMap.setVisible)=="function" then
+        local visible=ISWorldMap.setVisible
+        function ISWorldMap:setVisible(show,...)
+            if show==false and not self._cmlClosingMap then closeTools(self) end
+            return visible(self,show,...)
+        end
+    end
     if type(ISWorldMap.close) == "function" then
         local origClose = ISWorldMap.close
         function ISWorldMap:close(...)
-            SelectionTool.closeForWorldMap(self)
+            closeTools(self)
             PackEditor.closeForWorldMap(self)
             local hadStyle=self._cmlStyle~=nil
             PackManagerUI.closeForWorldMap(self)
             if hadStyle and isInGameSession() then Engine.sync(self) end
-            return origClose(self, ...)
+            self._cmlClosingMap=true
+            local result=origClose(self,...)
+            self._cmlClosingMap=nil
+            return result
         end
     end
 
@@ -367,6 +454,7 @@ function Bootstrap.installHooks()
         local origIsKeyConsumed = ISWorldMap.isKeyConsumed
         function ISWorldMap:isKeyConsumed(key, ...)
             if isInGameSession() then
+                if self._cmlCanvasEsc==key or CanvasRuntime.consumesKey(self,key) then return true end
                 local manager = self._cmlPackManagerWin
                 if ((self._cmlDesk and not Visibility.editorPaused(self,self._cmlDesk)) or (manager and manager.toolMode)) and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
                 if SelectionTool.isKeyConsumed(self, key) then
@@ -391,6 +479,11 @@ function Bootstrap.installHooks()
             if isInGameSession() then
                 local manager = self._cmlPackManagerWin
                 if ((self._cmlDesk and not Visibility.editorPaused(self,self._cmlDesk)) or (manager and manager.toolMode)) and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
+                if self._cmlCanvasEsc==key then return true end
+                if CanvasRuntime.key(self,key,false) then
+                    if hasOnKeyRelease and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then self._cmlCanvasEsc=key end
+                    return true
+                end
                 if SelectionTool.onKeyPress(self, key) then
                     return true
                 end
@@ -413,8 +506,14 @@ function Bootstrap.installHooks()
         local origOnKeyRelease = ISWorldMap.onKeyRelease
         function ISWorldMap:onKeyRelease(key, ...)
             if isInGameSession() then
+                if self._cmlCanvasEsc==key then
+                    self._cmlCanvasEsc=nil
+                    CanvasRuntime.key(self,key,true)
+                    return true
+                end
                 local manager = self._cmlPackManagerWin
                 if ((self._cmlDesk and not Visibility.editorPaused(self,self._cmlDesk)) or (manager and manager.toolMode)) and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
+                if CanvasRuntime.key(self,key,true) then return true end
                 if SelectionTool.onKeyRelease(self, key) then
                     return true
                 end
@@ -438,6 +537,7 @@ function Bootstrap.install()
 end
 
 local function onSessionReset()
+    CanvasRuntime.reset()
     Bootstrap.install()
     PackManagerUI.invalidateQuickPinCache()
 end

@@ -1,0 +1,192 @@
+-- The persisted model contains only editable world data, never UI references.
+local Json=require("CML_Json")
+local Shapes=require("CML_CanvasShapes")
+local Model={FORMAT="CML_CANVAS_V1",MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
+local function range(v,a,b) return type(v)=="number" and v>=a and v<=b end
+local function integer(v) return range(v,0,Model.MAX_REVISION) and v==math.floor(v) end
+local function coord(v) return range(v,-10000000,10000000) end
+local function idOk(v) return type(v)=="string" and #v>0 and #v<=96 and v:match("^[A-Za-z0-9_.:%-]+$")~=nil end
+local function clone(v,seen)
+    if type(v)~="table" or v==Json.null then return v end
+    seen=seen or {};if seen[v] then return seen[v] end
+    local out={};seen[v]=out
+    if Json.getContainerType(v)=="array" then Json.array(out) end
+    for k,x in pairs(v) do out[k]=clone(x,seen) end
+    return out
+end
+function Model.clone(v) return clone(v) end
+local function keys(s)
+    local set={};for k in s:gmatch("%S+") do set[k]=true end;return set
+end
+local function object(v,set)
+    if type(v)~="table" or v==Json.null or Json.getContainerType(v)=="array" then return false end
+    for k in pairs(v) do if not set[k] then return false end end
+    return true
+end
+local function list(v,limit,allowEmptyObject)
+    if type(v)~="table" or v==Json.null or #v>limit then return false end
+    if Json.getContainerType(v)=="object" and not (allowEmptyObject and #v==0) then return false end
+    local n=0
+    for k in pairs(v) do if not integer(k) or k==0 or k>#v then return false end;n=n+1 end
+    return n==#v
+end
+local channels=keys("r g b a")
+local function color(v)
+    if type(v)=="string" then return v:match("^#%x%x%x%x%x%x$")~=nil end
+    if not object(v,channels) or v.r==nil or v.g==nil or v.b==nil then return false end
+    for _,n in pairs(v) do if not range(n,0,1) then return false end end
+    return true
+end
+local limits={width={.1,128},alpha={0,1},scale={.05,16},fontSize={4,256},minZoom={0,24},maxZoom={0,24},
+    rotation={-360,360},padding={0,64},wrapWidth={1,4096},lineHeight={1,512},smoothing={0,1},fillAlpha={0,1},dashPhase={-4096,4096}}
+local colors=keys("ink halo background backgroundBorder fill color")
+local function validStyle(s,isText)
+    if s==nil then return true end
+    if type(s)~="table" or s==Json.null or Json.getContainerType(s)=="array" then return false end
+    for k,v in pairs(s) do
+        local lim=limits[k]
+        if lim then if not range(v,lim[1],lim[2]) then return false end
+        elseif channels[k] then if not range(v,0,1) then return false end
+        elseif colors[k] then if not color(v) then return false end
+        elseif k=="stroke" then
+            if isText then if not range(v,0,12) then return false end
+            elseif not color(v) then return false end
+        elseif k=="dash" then
+            if v~="solid" and v~="dashed" and v~="dotted" and not (list(v,2) and range(v[1],.5,1024) and range(v[2],.5,1024)) then return false end
+        elseif k=="arrow" then if v~="both" and v~="start" and v~="end" then return false end
+        elseif k=="visible" then if type(v)~="boolean" then return false end
+        elseif k=="align" then if v~="left" and v~="center" and v~="right" then return false end
+        elseif k=="lineColors" then
+            if not list(v,256,true) then return false end
+            for _,c in ipairs(v) do if not color(c) then return false end end
+        else return false end
+    end
+    return (s.minZoom or 0)<=(s.maxZoom or 24)
+end
+local fields={}
+for kind,extra in pairs({text="x y text",note="x y text",circle="cx cy r",ellipse="cx cy rx ry",rect="x1 y1 x2 y2",
+    polyline="points",polygon="points",freehand="points",line="points",arrow="points"}) do
+    fields[kind]=keys("id kind layerId style revision "..extra)
+end
+local pointKeys=keys("x y")
+function Model.validateItem(v)
+    if type(v)~="table" or not fields[v.kind] or not object(v,fields[v.kind]) or not idOk(v.id)
+        or (v.layerId~=nil and not idOk(v.layerId)) or (v.revision~=nil and not integer(v.revision)) then return false,"invalid canvas item" end
+    local text=v.kind=="note" or v.kind=="text"
+    if not validStyle(v.style,text) then return false,"invalid style" end
+    if text then
+        if not coord(v.x) or not coord(v.y) or type(v.text)~="string" or #v.text>4096 or not v.text:find("%S") then return false,"invalid text" end
+    elseif v.kind=="rect" then
+        if not (coord(v.x1) and coord(v.x2) and coord(v.y1) and coord(v.y2) and v.x1<v.x2 and v.y1<v.y2) then return false,"invalid rectangle" end
+    elseif v.kind=="circle" or v.kind=="ellipse" then
+        local rx,ry=v.r or v.rx,v.r or v.ry
+        if not coord(v.cx) or not coord(v.cy) or not range(rx,1e-7,10000000) or not range(ry,1e-7,10000000)
+            or math.abs(v.cx)+rx>10000000 or math.abs(v.cy)+ry>10000000 then return false,"invalid oval" end
+    else
+        local pts=v.points
+        if not list(pts,Model.MAX_POINTS) or #pts<(v.kind=="freehand" and 1 or 2)
+            or ((v.kind=="line" or v.kind=="arrow") and #pts~=2) then return false,"invalid path" end
+        for i,p in ipairs(pts) do
+            if not object(p,pointKeys) or not coord(p.x) or not coord(p.y) then return false,"invalid point" end
+            if i>1 and v.kind~="freehand" and p.x==pts[i-1].x and p.y==pts[i-1].y then return false,"duplicate point" end
+        end
+        if v.kind=="polygon" and not Shapes.polygon(pts) then return false,"invalid polygon" end
+    end
+    return true
+end
+local docKeys=keys("format version boardId revision layers items")
+local layerKeys=keys("id name nameKey visible locked")
+function Model.validate(doc)
+    if not object(doc,docKeys) or doc.format~=Model.FORMAT or doc.version~=1 or not idOk(doc.boardId)
+        or not integer(doc.revision) or not list(doc.items,Model.MAX_ITEMS) then return false,"invalid canvas document" end
+    local layerIds={}
+    if doc.layers==nil then layerIds.default=true
+    else
+        if not list(doc.layers,256) or #doc.layers<1 then return false,"invalid layers" end
+        for _,l in ipairs(doc.layers) do
+            if not object(l,layerKeys) or not idOk(l.id) or #l.id>64 or layerIds[l.id]
+                or (l.name~=nil and (type(l.name)~="string" or #l.name>128 or not l.name:find("%S")))
+                or (l.nameKey~=nil and (type(l.nameKey)~="string" or #l.nameKey>128))
+                or (l.visible~=nil and type(l.visible)~="boolean") or (l.locked~=nil and type(l.locked)~="boolean") then return false,"invalid layer" end
+            layerIds[l.id]=true
+        end
+    end
+    local ids,count={},0
+    for _,v in ipairs(doc.items) do
+        local ok,err=Model.validateItem(v);if not ok then return false,err end
+        count=count+(v.points and #v.points or 1)
+        if count>Model.MAX_POINTS then return false,"point budget" end
+        if not layerIds[v.layerId or "default"] or ids[v.id] then return false,"unknown layer or duplicate item" end
+        ids[v.id]=true
+    end
+    return true
+end
+function Model.new(boardId)
+    if not idOk(boardId) then return nil,"invalid board id" end
+    return {format=Model.FORMAT,version=1,boardId=boardId,revision=0,layers={{id="default",nameKey="UI_CML_Canvas_LayerDefault",visible=true,locked=false}},items=Json.array({})}
+end
+-- Allocate within a bounded range even when the revision is near 2^53.
+-- The counter wraps independently of the monotonic document revision.
+function Model.idAllocator(doc,prefix)
+    local used={};for _,v in ipairs(doc.items) do used[v.id]=true end
+    local n=doc.revision+1
+    return function()
+        for i=1,2*Model.MAX_ITEMS+1 do
+            if n>Model.MAX_REVISION then n=1 end
+            local id=(prefix or "item").."_"..string.format("%.0f",n)
+            n=n+1
+            if not used[id] then used[id]=true;return id end
+        end
+    end
+end
+function Model.nextId(doc,prefix) return Model.idAllocator(doc,prefix)() end
+function Model.add(doc,item)
+    if type(item)~="table" or type(item.kind)~="string" then return false,"invalid item" end
+    local copy=clone(item);copy.id=copy.id or Model.nextId(doc,copy.kind);copy.revision=doc.revision+1
+    local i,old=#doc.items+1,doc.revision;doc.items[i]=copy;doc.revision=copy.revision
+    local ok,err=Model.encode(doc);if not ok then doc.items[i]=nil;doc.revision=old;return false,err end
+    return true,copy.id
+end
+function Model.update(doc,id,patch)
+    if not idOk(id) or type(patch)~="table" or patch.id~=nil or patch.layerId~=nil or patch.kind~=nil or patch.revision~=nil then return false,"invalid update" end
+    for i,item in ipairs(doc.items) do
+        if item.id==id then
+            local nextItem=clone(item)
+            for k,v in pairs(patch) do nextItem[k]=clone(v) end
+            local old=doc.revision
+            nextItem.revision=old+1;doc.items[i]=nextItem;doc.revision=nextItem.revision
+            local ok,err=Model.encode(doc);if not ok then doc.items[i]=item;doc.revision=old;return false,err end
+            return true
+        end
+    end
+    return false,"canvas item not found"
+end
+function Model.remove(doc,id)
+    if doc.revision>=Model.MAX_REVISION then return false,"revision limit" end
+    for i,v in ipairs(doc.items) do if v.id==id then table.remove(doc.items,i);doc.revision=doc.revision+1;return true end end
+    return false,"canvas item not found"
+end
+function Model.serializationDocument(doc)
+    local ok,err=Model.validate(doc);if not ok then return nil,err end
+    local dto=doc
+    if #doc.items==0 then
+        dto={};for k,v in pairs(doc) do dto[k]=v end
+        dto.items=Json.array({})
+    end
+    return dto
+end
+function Model.encode(doc)
+    local dto,err=Model.serializationDocument(doc);if not dto then return nil,err end
+    local raw,e=Json.encode(dto)
+    if not raw then return nil,e end
+    if #raw>Model.MAX_CHARS then return nil,"canvas too large" end
+    return raw
+end
+function Model.decode(raw)
+    if type(raw)~="string" then return nil,"canvas data must be text" end
+    local doc,err=Json.decode(raw,{maxDepth=12,maxLength=Model.MAX_CHARS})
+    if not doc then return nil,err end
+    local valid,e=Model.encode(doc);if not valid then return nil,e end
+    return doc
+end
+return Model

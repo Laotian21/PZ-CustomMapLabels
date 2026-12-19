@@ -344,7 +344,9 @@ ISWorldMap = {
     prerender = function() end,
     render = function() end,
     onMouseDown = function(self) self.dragging = true; mapPanDragged = true; return true end,
+    onMouseDownOutside = function() return false end,
     onMouseMove = function(self) return true end,
+    onMouseMoveOutside = function(self,dx,dy) return self:onMouseMove(dx,dy) end,
     onMouseUp = function(self) self.dragging = false; return true end,
     onMouseUpOutside = function(self) self.dragging = false; return true end,
     onMouseWheel = function() mapWheelZoomed = true; return true end,
@@ -357,7 +359,8 @@ ISWorldMap = {
         if key == Keyboard.KEY_C or key == Keyboard.KEY_S then mapHotkeyHit = true; return true end
         return false
     end,
-    close = function() end,
+    setVisible = function(self,v) self.visible=v end,
+    close = function(self) self:setVisible(false) end,
 }
 
 -- Keep an unhooked template for tests that install hooks in a different order.
@@ -6030,7 +6033,7 @@ runTest("33. Compact menu, point-free diagnostics, manager help drag and export 
         end
         return table.concat(ids,",")
     end
-    assertEq(tools(),"Packs,Area,Personal,PickInspect,Diagnostics,Reload")
+    assertEq(tools(),"Packs,Canvas,Area,Personal,PickInspect,Diagnostics,Reload")
     local extend,areas=Menu.extend,CustomMapLabels.startCoverageAreas
     Menu.extend,CustomMapLabels.startCoverageAreas=nil,nil
     assertEq(tools(),"Personal,PickInspect,Diagnostics,Reload")
@@ -6405,7 +6408,7 @@ runTest("35. Selection island: adaptive icons, fallback, visibility, registered 
         end
     end
     bounds()
-    assertEq(#tb.buttons,8,"no placeholders")
+    assertEq(#tb.buttons,9,"includes canvas outline")
     assertTrue(tb.rectBtn.activeTool and tb.rectBtn.title=="","rect icon selected")
     assertEq(tb.penBtn.title,"Pen","missing icon uses text")
     tb.rectBtn:render()
@@ -6447,7 +6450,7 @@ runTest("35. Selection island: adaptive icons, fallback, visibility, registered 
     assertFalse(SelectionTool.registerToolSlot("test",{mode="selection",key="test",action=action}))
     assertTrue(SelectionTool.start(ui))
     tb=ui._cmlSelectionSession.toolbar
-    assertEq(#tb.buttons,9,"only registered available commands")
+    assertEq(#tb.buttons,10,"only registered available commands")
     assertTrue(tb.toolSlots.test~=nil and not tb.toolSlots.off and not tb.toolSlots.board)
     tb.toolSlots.test.onclick(tb)
     tb:syncButtons()
@@ -6455,6 +6458,158 @@ runTest("35. Selection island: adaptive icons, fallback, visibility, registered 
     SelectionTool.stop(ui)
     getTexture,ISButton.drawTextureScaled,getTextManager=oldTexture,oldDraw,oldTM
     assertTrue(Theme.setPreferences(prefs))
+end)
+
+runTest("36. Canvas menu, native tools, event ownership and teardown order",function()
+    local oldTick=ISTickBox
+    ISTickBox=ISPanel:derive("CanvasMenuTick")
+    function ISTickBox:addOption(text) self.text=text end
+    function ISTickBox:setSelected(_,value) self.value=value end
+    local Runtime=require("CML_CanvasRuntime")
+    local old={}
+    for k,v in pairs(Runtime) do old[k]=v end
+    local ui=makeMockWorldMap()
+    local editing,fail=false,true
+    local calls,order={},{}
+    local function hit(name)
+        calls[name]=(calls[name] or 0)+1
+        return editing
+    end
+    Runtime.isEditing=function() return editing end
+    Runtime.open=function(owner)
+        assertEq(owner,ui)
+        if fail then return false,"UI_CML_Canvas_Unavailable" end
+        editing=true
+        return true
+    end
+    Runtime.render=function() hit("render") end
+    Runtime.consumesKey=function() return editing end
+    Runtime.key=function(_,key,release)
+        if not editing then return false end
+        if key==Keyboard.KEY_ESCAPE and not release then editing=false end
+        return true
+    end
+    Runtime.down=function(_,x,y,outside) return hit(outside and "downOut" or "down") end
+    Runtime.move=function(_,x,y,outside)
+        assertEq(x,ui._mx) assertEq(y,ui._my)
+        return hit(outside and "moveOut" or "move")
+    end
+    Runtime.up=function(_,x,y,outside) return hit(outside and "upOut" or "up") end
+    Runtime.wheel=function() return hit("wheel") end
+    Runtime.right=function() return hit("right") end
+    local restore
+    Runtime.openShare=function(owner,opts)
+        assertEq(owner,ui)
+        editing,restore=true,opts.onClose
+        return true
+    end
+    Runtime.copySelection=function(owner,region) assertEq(owner,ui) return region.ok end
+    Runtime.close=function(owner,force)
+        assertEq(owner,ui) assertTrue(force)
+        order[#order+1]="canvas"
+        editing=false
+        if restore then local fn=restore restore=nil fn() end
+    end
+    local closeSelection=SelectionTool.closeForWorldMap
+    SelectionTool.closeForWorldMap=function(owner)
+        order[#order+1]="selection"
+        closeSelection(owner)
+    end
+    local native=ISWorldMapSymbols
+    ISWorldMapSymbols={setCurrentTool=function(self,tool) self.currentTool=tool end}
+    PacksBootstrap.installHooks()
+    PacksBootstrap.installHooks()
+    ui.symbolsUI.mapUI=ui
+    ui.symbolsUI.setCurrentTool=ISWorldMapSymbols.setCurrentTool
+    ui:createChildren()
+    ui:prerender()
+    assertEq(calls.render,1,"canvas precedes child panels")
+    ui:render()
+    assertEq(calls.render,1,"browse draws once")
+    ui:onMouseMoveOutside(7,9)
+    assertEq(calls.moveOut,1) assertFalse(calls.move,"outside is delegated once")
+    ui._cmlPacksBtn.onclick(ui)
+    local menu=assert(ui._cmlMenu)
+    local ctl=assert(menu.controls.Canvas)
+    ctl.onclick(menu,ctl)
+    assertEq(ctl.tooltip,getText("UI_CML_Canvas_Unavailable"))
+    assertTrue(ui.symbolsUI.currentTool and ui._cmlMenu)
+    fail=false
+    ctl.onclick(menu,ctl)
+    assertTrue(CustomMapLabels.isCanvasEditing(ui))
+    assertFalse(ui._cmlMenu or ui.symbolsUI.currentTool)
+    ui.symbolsUI:setCurrentTool("AddSymbol")
+    assertFalse(ui.symbolsUI.currentTool)
+    assertFalse(PackManagerUI.open(ui) or SelectionTool.start(ui))
+    assertTrue(CustomMapLabels.authorStyleBusy(ui))
+    ui:prerender()
+    ui:render()
+    assertEq(calls.render,2,"editing draws once per frame")
+    assertFalse(ui._cmlPacksBtn.enabled or #ui._cmlQuickPinRects>0)
+    mapPanDragged,mapWheelZoomed,mapClosedByEsc=false,false,false
+    ui._mx,ui._my=40,60
+    ui:onMouseDown(40,60) ui:onMouseMove(1,3) ui:onMouseUp(40,60)
+    ui:onMouseDownOutside(-2,4) ui:onMouseMoveOutside(-2,4) ui:onMouseUpOutside(-2,4)
+    ui:onRightMouseDown(0,0) ui:onRightMouseUp(0,0) ui:onMouseWheel(-1)
+    assertFalse(mapPanDragged or mapWheelZoomed)
+    for _,k in ipairs({"down","move","up","downOut","upOut","wheel"}) do assertEq(calls[k],1,k) end
+    assertEq(calls.moveOut,2) assertEq(calls.right,2)
+    assertTrue(ui:isKeyConsumed(Keyboard.KEY_ESCAPE))
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    assertTrue(ui:isKeyConsumed(Keyboard.KEY_ESCAPE))
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertFalse(editing or mapClosedByEsc)
+    ui.symbolsUI:setCurrentTool("AddSymbol")
+    assertEq(ui.symbolsUI.currentTool,"AddSymbol")
+    assertTrue(CustomMapLabels.copySelectionToCanvas(ui,{ok=true}))
+    local function restored() order[#order+1]="restore" end
+    assertTrue(CustomMapLabels.openCanvasShare(ui,{onClose=restored}))
+    ui:setVisible(false)
+    assertEq(table.concat(order,","),"canvas,restore,selection")
+    ui:setVisible(true)
+    order={}
+    assertTrue(CustomMapLabels.openCanvasShare(ui,{onClose=restored}))
+    ui:close()
+    assertEq(table.concat(order,","),"canvas,restore,selection")
+    SelectionTool.closeForWorldMap=closeSelection
+    ISTickBox=oldTick
+    ISWorldMapSymbols=native
+    for k,v in pairs(old) do Runtime[k]=v end
+end)
+
+runTest("37. Canvas between world map prerender and children, with optional original",function()
+    local Runtime=require("CML_CanvasRuntime")
+    local saved,installed,draw,pins=ISWorldMap,CustomMapLabels._packsHooksInstalled,Runtime.render,PackManagerUI.renderQuickPins
+    for _,withOriginal in ipairs({true,false}) do
+        local order={}
+        local function mark(k) order[#order+1]=k end
+        ISWorldMap={render=function() mark("render") return "post" end}
+        if withOriginal then
+            function ISWorldMap:prerender(a,b)
+                assertEq(a,"arg") assertEq(b,2)
+                mark("pre")
+                return false,nil,"tail"
+            end
+        end
+        local ui=makeMockWorldMap()
+        Runtime.render=function(owner) assertEq(owner,ui) mark("canvas") end
+        PackManagerUI.renderQuickPins=function() mark("pins") end
+        CustomMapLabels._packsHooksInstalled=false
+        assertTrue(PacksBootstrap.installHooks())
+        local hook=ISWorldMap.prerender
+        assertTrue(PacksBootstrap.installHooks())
+        assertEq(ISWorldMap.prerender,hook)
+        for frame=1,2 do
+            order={}
+            local a,b,c=ui:prerender("arg",2)
+            if withOriginal then assertEq(a,false) assertEq(b,nil) assertEq(c,"tail")
+            else assertEq(a,nil) end
+            mark("children")
+            assertEq(ui:render(),"post")
+            assertEq(table.concat(order,","),(withOriginal and "pre," or "").."canvas,children,render,pins")
+        end
+    end
+    ISWorldMap,CustomMapLabels._packsHooksInstalled,Runtime.render,PackManagerUI.renderQuickPins=saved,installed,draw,pins
 end)
 
 Storage.resetBackend()

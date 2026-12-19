@@ -1,0 +1,287 @@
+-- Modal property editor. All widgets edit a private draft, committed once.
+local Model=require("CML_CanvasModel")
+local Geometry=require("CML_CanvasGeometry")
+local Theme=require("CML_Theme")
+local Controls=require("CML_ThemeControls")
+local Layout=require("CML_TextLayout")
+local Style=require("CML_Style")
+local Props={}
+local function tr(k) return getText("UI_CML_CanvasProps_"..k) end
+local function hex(c,alpha)
+    if not c then return "" end
+    local rgb=type(c)=="string" and c or Style.hex(c)
+    local a=type(c)=="table" and c.a or alpha
+    if a and a<1 then return rgb..string.format("%02X",math.floor(a*255+.5)) end
+    return rgb
+end
+local function parseColor(value)
+    local rgb,a=value:match("^%s*(#?%x%x%x%x%x%x)(%x%x)%s*$")
+    local c=Style.parseRGB(rgb or value)
+    if c and a then c.a=tonumber(a,16)/255 end
+    return c
+end
+local function raw(box)
+    if box.getInternalText then return box:getInternalText() end
+    return box:getText()
+end
+local function finish(w,changed)
+    local ui=w.map
+    if ui._cmlCanvasProps~=w then return end
+    ui._cmlCanvasProps=nil
+    for _,box in pairs(w.boxes) do box:unfocus() end
+    w:setVisible(false)
+    ui:removeChild(w)
+    if w.onClose then w.onClose(changed) end
+end
+function Props.close(ui)
+    if ui and ui._cmlCanvasProps then finish(ui._cmlCanvasProps,false) end
+end
+function Props.isOpen(ui) return ui~=nil and ui._cmlCanvasProps~=nil end
+function Props.key(ui,key,release)
+    if not Props.isOpen(ui) then return false end
+    if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and not release then Props.close(ui) end
+    return true
+end
+local function button(w,parent,key,label,x,y,width,role,action)
+    local full=tr(label)
+    local b=ISButton:new(x,y,width,w.rh-4,Layout.truncateText(UIFont.Small,full,width-14),w,action)
+    if b.setTooltip then b:setTooltip(full) end
+    b:initialise()
+    Controls.paint(b,role or "flat")
+    parent:addChild(b)
+    w.buttons[key]=b
+    return b
+end
+local function label(w,value,y,maxWidth)
+    w.labels[#w.labels+1]={text=Layout.truncateText(UIFont.Small,value,maxWidth),y=y}
+end
+local function entry(w,key,title,value,rows)
+    local y,x=w.nextY,w.split
+    if rows then
+        label(w,title,y,w.inner)
+        x,y=0,y+w.fh+5
+    else label(w,title,y+4,x-6) end
+    local h=(rows or 1)*w.rh-5
+    local box=ISTextEntryBox:new(tostring(value or ""),x,y,w.inner-x,h)
+    box:initialise()
+    box:instantiate()
+    if rows then
+        box:setMultipleLine(true)
+        box:setMaxLines(key=="points" and 256 or 4096)
+        box:setMaxTextLength(key=="points" and 32768 or 4096)
+        box:setText(value or "")
+    end
+    box.onOtherKey=function(_,keyCode)
+        if w.map._cmlCanvasProps~=w then return end
+        if keyCode==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and w.map.onKeyRelease then w.map._cmlCanvasEsc=keyCode end
+        Props.key(w.map,keyCode,false)
+    end
+    w.body:addChild(box)
+    w.nextY=y+h+6
+    w.boxes[key]=box
+    box.initial=raw(box)
+    return box
+end
+local function cycle(w,key,title,initial,values)
+    label(w,tr(title),w.nextY+4,w.split-6)
+    local i=1
+    for j,v in ipairs(values) do if v==initial then i=j end end
+    w.choices[key]=initial
+    w.initial[key]=initial
+    button(w,w.body,key,initial,w.split,w.nextY,w.inner-w.split,"flat",function(_,b)
+        i=i%#values+1
+        w.choices[key]=values[i]
+        b:setTitle(tr(values[i]))
+    end)
+    w.nextY=w.nextY+w.rh+1
+end
+local function readPoints(input)
+    local ps={}
+    for line in input:gmatch("[^\r\n]+") do
+        local x,y=line:match("^%s*([^,]+),([^,]+)%s*$")
+        if not tonumber(x) or not tonumber(y) then return nil end
+        ps[#ps+1]={x=tonumber(x),y=tonumber(y)}
+    end
+    return ps
+end
+local function readChanges(w)
+    local item=Model.clone(w.original)
+    local style=item.style or {}
+    local changed=false
+    local coord={x=true,y=true,x1=true,y1=true,x2=true,y2=true,cx=true,cy=true,r=true,rx=true,ry=true}
+    local anchor={}
+    for k,box in pairs(w.boxes) do
+        local v=raw(box)
+        if v~=box.initial then
+            changed=true
+            if k=="text" then item.text=v
+            elseif k=="points" then
+                item.points=readPoints(v)
+                if not item.points then return nil end
+            elseif k=="lineColors" then
+                local list={}
+                for token in v:gmatch("%S+") do
+                    local c=parseColor(token)
+                    if not c then return nil end
+                    list[#list+1]=c
+                end
+                style.lineColors=#list>0 and list or nil
+            elseif k=="color" or k=="fill" or k=="halo" or k=="background" then
+                local c=parseColor(v)
+                if not c and (k=="color" or v:find("%S")) then return nil end
+                if k=="color" then
+                    style.r,style.g,style.b,style.a,style.alpha,style.color=nil,nil,nil,nil,nil,nil
+                    if w.isText then style.ink=c else style.stroke=c end
+                elseif not c and ((k=="background" and item.kind=="note") or k=="halo") then
+                    style[k]={r=0,g=0,b=0,a=0}
+                else style[k]=c end
+            elseif k=="wrapWidth" and not v:find("%S") then style[k]=nil
+            else
+                local n=tonumber(v)
+                if not n or n~=n or math.abs(n)==math.huge then return nil end
+                if k=="anchorX" or k=="anchorY" then anchor[k]=n
+                elseif coord[k] then item[k]=n
+                else style[k]=n end
+            end
+        end
+    end
+    if anchor.anchorX or anchor.anchorY then
+        local p=item.points[1]
+        Geometry.translate(item,(anchor.anchorX or p.x)-p.x,(anchor.anchorY or p.y)-p.y)
+    end
+    for k,v in pairs(w.choices) do
+        if v~=w.initial[k] then changed=true style[k]=v end
+    end
+    if changed then item.style=style end
+    return item,changed
+end
+local function submit(w,action)
+    local c=w.controller
+    if not w.draft and (c.selectedId~=w.original.id or c.doc.revision~=w.revision) then
+        w.status=tr("Unavailable")
+        return
+    end
+    local item,changed=readChanges(w)
+    if not item then w.status=tr("Invalid") return end
+    local ok
+    if action=="Apply" then
+        if w.draft then ok=c:create(item)
+        elseif changed then
+            item.id,item.kind,item.layerId,item.revision=nil,nil,nil,nil
+            ok=c:updateSelected(item)
+        else finish(w,false) return end
+    elseif changed then w.status=tr("Pending") return
+    elseif action=="Duplicate" then ok=c:duplicate(2,2)
+    elseif action=="Delete" then ok=c:deleteSelected()
+    elseif action=="Front" or action=="Back" then ok=c:reorder(action=="Front") end
+    if ok then finish(w,true) else w.status=tr("Invalid") end
+end
+local function buildForm(w)
+    local item=w.original
+    local s=item.style or {}
+    local function field(key,title,v,rows) entry(w,key,tr(title),v,rows) end
+    if w.isText then field("text","Text",item.text,3) end
+    local ink=(w.isText and s.ink) or s.color or (not w.isText and s.stroke) or {r=s.r or 1,g=s.g or 1,b=s.b or 1}
+    field("color","Color",hex(ink,s.a or s.alpha))
+    if w.isText then
+        local list={}
+        for i,c in ipairs(s.lineColors or {}) do list[i]=hex(c) end
+        field("lineColors","LineColors",table.concat(list," "),2)
+        field("fontSize","FontSize",s.fontSize or w.fh)
+        field("scale","Scale",s.scale or 1)
+        cycle(w,"align","Align",s.align or "left",{"left","center","right"})
+        field("wrapWidth","Wrap",s.wrapWidth)
+        field("stroke","Stroke",s.stroke or 0)
+        field("halo","Halo",hex(s.halo or "#000000",.9))
+        field("background","Background",hex(s.background or (item.kind=="note" and "#1A1A1A"),.8))
+        field("padding","Padding",s.padding or 4)
+    else
+        field("width","Width",s.width or 2)
+        local d=type(s.dash)=="table" and "custom" or s.dash or "solid"
+        local options={"solid","dashed","dotted"}
+        if d=="custom" then options[4]=d end
+        cycle(w,"dash","Dash",d,options)
+        field("dashPhase","Phase",s.dashPhase or 0)
+        if item.kind=="arrow" then cycle(w,"arrow","Arrow",s.arrow or "end",{"end","both","start"}) end
+        if item.kind=="freehand" then field("smoothing","Smoothing",s.smoothing or 0) end
+        if item.kind=="rect" or item.kind=="polygon" or item.kind=="circle" or item.kind=="ellipse" then
+            field("fill","Fill",hex(s.fill,s.fillAlpha or .25))
+        end
+    end
+    field("minZoom","MinZoom",s.minZoom or 0)
+    field("maxZoom","MaxZoom",s.maxZoom or 24)
+    if item.points then
+        if item.kind=="freehand" or #item.points>256 then
+            entry(w,"anchorX",tr("X"),item.points[1].x)
+            entry(w,"anchorY",tr("Y"),item.points[1].y)
+        else
+            local list={}
+            for i,p in ipairs(item.points) do list[i]=tostring(p.x)..","..tostring(p.y) end
+            field("points","Points",table.concat(list,"\n"),4)
+        end
+    elseif item.cx then
+        field("cx","CenterX",item.cx)
+        field("cy","CenterY",item.cy)
+        if item.r then field("r","Radius",item.r)
+        else field("rx","RadiusX",item.rx) field("ry","RadiusY",item.ry) end
+    else
+        for _,k in ipairs({"x","y","x1","y1","x2","y2"}) do
+            if item[k] then field(k,string.upper(k),item[k]) end
+        end
+    end
+    if not w.draft then
+        local half=math.floor((w.inner-6)/2)
+        for i,action in ipairs({"Duplicate","Delete","Front","Back"}) do
+            local name=action
+            button(w,w.body,name,name,(i-1)%2*(half+6),w.nextY,half,name=="Delete" and "danger" or "flat",function() submit(w,name) end)
+            if i%2==0 then w.nextY=w.nextY+w.rh end
+        end
+    end
+    w.body:contentHeight(w.nextY+4)
+end
+function Props.open(ui,c,onClose,draft)
+    if not ui or not c or Props.isOpen(ui) or c.gesture then return false,"UI_CML_CanvasProps_Unavailable" end
+    local item=draft or c:selected()
+    if not item or not c:editable(item.layerId or c.activeLayerId) then return false,"UI_CML_CanvasProps_Unavailable" end
+    if not ISPanel then require("ISUI/ISPanel") end
+    if not ISButton then require("ISUI/ISButton") end
+    if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
+    local fh=Layout.getFontHeight(UIFont.Small)
+    local rh=math.max(fh+13,Theme.density().controlHeight+4)
+    local width,height=math.min(ui.width-16,math.max(440,fh*25)),math.min(ui.height-16,rh*16)
+    if width<300 or height<rh*6 then return false,"UI_CML_CanvasProps_Unavailable" end
+    local w=ISPanel:new(math.floor((ui.width-width)*.5),math.floor((ui.height-height)*.5),width,height)
+    w.map,w.controller,w.onClose=ui,c,onClose
+    w.original,w.draft,w.revision=Model.clone(item),draft~=nil,c.doc.revision
+    w.isText=item.kind=="text" or item.kind=="note"
+    w.rh,w.fh,w.inner,w.split,w.nextY=rh,fh,width-46,math.floor((width-46)*.4),2
+    w.boxes,w.labels,w.buttons,w.choices,w.initial={},{},{},{},{}
+    w:initialise()
+    if w.setWantMouseEvents then w:setWantMouseEvents(true) end
+    Controls.window(w)
+    ui:addChild(w)
+    ui._cmlCanvasProps=w
+    local body=Controls.viewport(w,14,rh+4,width-28,height-rh*3-14)
+    w.body=body
+    function body:paintContent()
+        local fg=Theme.current().colors.fgSecondary
+        for _,l in ipairs(w.labels) do self:drawText(l.text,0,l.y,fg.r,fg.g,fg.b,1,UIFont.Small) end
+    end
+    function w:render()
+        local palette=Theme.current().colors
+        local fg=palette.fgPrimary
+        self:drawText(tr("Title"),14,math.floor((rh-fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
+        local col=self.status and palette.danger or palette.fgSecondary
+        local line=Layout.truncateText(UIFont.Small,self.status or tr("Hint"),width-28)
+        self:drawText(line,14,height-rh*2,col.r,col.g,col.b,1,UIFont.Small)
+    end
+    function w:onMouseWheel(d) return self.body:onMouseWheel(d) end
+    buildForm(w)
+    local half=math.floor((width-34)/2)
+    button(w,w,"Cancel","Cancel",14,height-rh-5,half,"flat",function() finish(w,false) end)
+    button(w,w,"Apply","Apply",20+half,height-rh-5,half,"primary",function() submit(w,"Apply") end)
+    if w.bringToTop then w:bringToTop() end
+    if w.boxes.text then w.boxes.text:focus() end
+    return true,w
+end
+return Props

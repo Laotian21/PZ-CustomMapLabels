@@ -17,9 +17,9 @@ MODULES = {
         Coverage DataReload DebugTool Diagnostics Engine Hooks IdAudit JsonCodec LiveSample
         LocalSnapshots LabelRenderer MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
         PersonalEditor PersonalLabels Registry Style StyleControls SymbolTracker TextLayout Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
-        WorkbenchUI generated/ModLabelsData generated/TemplatesData generated/VanillaData
+        WorkbenchUI CanvasText generated/ModLabelsData generated/TemplatesData generated/VanillaData
         generated/VanillaRewritesData generated/VanillaSites""",
-    PACKS: """CoverageAreas CoverageStore Json NoteOverlap PackChanges PackDesk PackEditor
+    PACKS: """CoverageAreas CoverageStore CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasRenderer CanvasProperties CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasToolbar Json NoteOverlap PackChanges PackDesk PackEditor
         PackExporter PackGuide PackManager PackManagerUI PackSchema PackTools Packs_Bootstrap
         Packs_Options Packs_UIUtil SelectionTool Storage StyleEditor StylePreview""",
 }

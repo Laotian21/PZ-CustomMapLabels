@@ -11,6 +11,7 @@ local Visibility = require("CML_MapVisibility")
 -- Pure ASCII source code. All user-facing Chinese/English labels come from Translate/{CN,EN}/UI.json via getText().
 
 local Exporter = require("CML_PackExporter")
+local Json = require("CML_Json")
 local PackManager = require("CML_PackManager")
 local Storage = require("CML_Storage")
 local Schema = require("CML_PackSchema")
@@ -149,7 +150,32 @@ end
 
 function SelectionTool.isExportModalOpen(mapUI)
     local s = getSession(mapUI)
-    return s ~= nil and s.exportModal ~= nil and s.exportModal:isVisible() == true
+    return s ~= nil and (s.sharing==true or (s.exportModal ~= nil and s.exportModal:isVisible() == true))
+end
+
+local function canvasBusy(ui)
+    return CML.isCanvasEditing and CML.isCanvasEditing(ui)
+end
+
+-- Rebuild bounds as well as vertices. The live selection, v1 snapshot and
+-- canvas dialog must never share mutable geometry.
+local function snapshotOps(ops,addOnly)
+    if type(ops)~="table" or #ops==0 or #ops>Exporter.MAX_OPS then return nil end
+    for k in pairs(ops) do
+        if type(k)~="number" or k<1 or k>#ops or k~=math.floor(k) then return nil end
+    end
+    local copy={}
+    for i=1,#ops do
+        local op=ops[i]
+        if type(op)~="table" or (addOnly and op.mode~="add") then return nil end
+        if op.kind=="rect" and type(op.rect)=="table" then
+            local r=op.rect
+            if r.x1==r.x2 or r.y1==r.y2 then return nil end
+            copy[i]=Exporter.makeRectOp(op.mode,r.x1,r.y1,r.x2,r.y2)
+        elseif op.kind=="poly" then copy[i]=Exporter.makePolyOp(op.mode,op.points) end
+        if not copy[i] then return nil end
+    end
+    return copy
 end
 
 function SelectionTool.hasActivePenDraft(mapUI)
@@ -426,6 +452,40 @@ local function unusedPackId(root,entries)
     return id
 end
 
+local function shareCanvas(ui,s,modal,ops,packJson,validatePack)
+    if s.sharing or not CML.openCanvasShare or canvasBusy(ui) then return false end
+    local region
+    if ops then
+        local frozen=snapshotOps(ops)
+        if not frozen then return false,"UI_CML_CanvasShareUI_InvalidRegion" end
+        region={ops=frozen}
+    end
+    if modal then
+        modal:unfocusAllTextBoxes()
+        modal:closeOwnedComboPopup()
+        modal:invalidateOverwriteConfirm()
+        modal:setVisible(false)
+    end
+    local finished=false
+    local function restore()
+        if finished then return end
+        finished=true
+        s.sharing=nil
+        if getSession(ui)~=s then return end
+        s.lastEscCloseMs=nowMs()
+        if modal and s.exportModal==modal then
+            modal.fieldEscapeAt=s.lastEscCloseMs
+            modal:setVisible(true)
+            if modal.bringToTop then modal:bringToTop() end
+        end
+    end
+    local called,ok,err=pcall(CML.openCanvasShare,ui,{region=region,packJson=packJson,includePack=packJson~=nil,validatePack=validatePack,onClose=restore})
+    if not called then restore() return false,"UI_CML_CanvasShareUI_Unavailable" end
+    if not ok then restore() return false,err end
+    if not finished then s.sharing=true end
+    return true
+end
+
 local function buildExportModalClass()
     if ExportPackWindow then
         return ExportPackWindow
@@ -445,6 +505,7 @@ local function buildExportModalClass()
         o.mapUI = mapUI
         o.session = session
         o.fullMapMode = opts.fullMap == true
+        if not o.fullMapMode then o.frozenOps=snapshotOps(session.ops) end
         o.playerScan = initialScan
         o.scan = initialScan
         o.metrics = metrics or computeExportModalMetrics(width + 40, height + 40, o.fullMapMode)
@@ -782,7 +843,7 @@ local function buildExportModalClass()
         if srcMode == "pack_only" and baseReg then
             local merged = Exporter.mergeSymbols(baseReg.symbols or {}, {}, {
                 clipBase = clip,
-                ops = clip and self.session and self.session.ops or nil,
+                ops = clip and (self.frozenOps or self.session.ops) or nil,
                 maxSymbols = regionBudget,
                 allowTruncate = false,
             })
@@ -810,8 +871,8 @@ local function buildExportModalClass()
                 maxSymbols = regionBudget,
                 allowTruncate = false, -- B2: NEVER silently drop existing base symbols when incremental merge exceeds 2000!
             }
-            if not self.fullMapMode and self.session and #(self.session.ops or {}) > 0 then
-                mergeOpts.ops = self.session.ops
+            if not self.fullMapMode and self.session and #(self.frozenOps or self.session.ops or {}) > 0 then
+                mergeOpts.ops = self.frozenOps or self.session.ops
             end
             local merged = Exporter.mergeSymbols(baseReg.symbols or {}, ps.items, mergeOpts)
             -- B2: Preserve upstream playerScan.truncated & block incremental overwrite whenever truncated or over pack cap!
@@ -1114,6 +1175,21 @@ local function buildExportModalClass()
         local contentW = self.width - pad * 2 - scrollReserveW
         local fieldX,fieldW=pad,contentW
         local rowH,gap,sug=m.rowH,m.rowGap,self.suggestion
+        if CML.openCanvasShare then
+            local half=math.floor((fieldW-8)/2)
+            local function action(x,key,fn)
+                local title=tr(key)
+                local b=ISButton:new(x,y,half,rowH,truncateText(UIFont.Small,title,half-14),self,fn)
+                b:initialise()
+                if b.setTooltip then b:setTooltip(title) end
+                UIUtil.paint(b,"selected")
+                formParent:addChild(b)
+                return b
+            end
+            self.canvasBtn=action(pad,"UI_CML_Sel_Canvas",self.onShareCanvas)
+            self.combinedBtn=action(pad+half+8,"UI_CML_Sel_Combined",self.onShareCombined)
+            y=y+gap
+        end
         self.layoutLabelW=0
         self.rowY,self.formLabels={},{}
         local labelKeys={}
@@ -1503,6 +1579,7 @@ local function buildExportModalClass()
             pcall(function() self.extraIconWidBox:setEditable(hasUnattr == true) end)
         end
         if self.copyJsonBtn then self.copyJsonBtn:setEnable(canExport) end
+        if self.combinedBtn then self.combinedBtn:setEnable(canExport) end
         if self.saveLocalBtn then self.saveLocalBtn:setEnable(canExport) end
     end
 
@@ -1691,7 +1768,7 @@ local function buildExportModalClass()
                 return nil
             end
             local scanOps
-            if not self.fullMapMode and self.session then scanOps=self.session.ops end
+            if not self.fullMapMode and self.session then scanOps=self.frozenOps or self.session.ops end
             if not self.fullMapMode and not scanOps then
                 return nil
             end
@@ -1765,7 +1842,7 @@ local function buildExportModalClass()
         return true
     end
 
-    function ExportPackWindow:onCopyJson()
+    function ExportPackWindow:buildJsonForCopy()
         self:unfocusAllTextBoxes()
         if not self:checkNewSource() then return false end
         if not self.scan or not self.scan.ok or not self.scan.complete then
@@ -1790,6 +1867,12 @@ local function buildExportModalClass()
             self.statusIsError = true
             return false
         end
+        return jsonStr
+    end
+
+    function ExportPackWindow:onCopyJson()
+        local jsonStr=self:buildJsonForCopy()
+        if not jsonStr then return false end
         if safeCopyClipboard(jsonStr) then
             self.statusMsg = tr("UI_CML_Export_CopiedOk", self.scan.exportedCount, #jsonStr)
             self.statusIsError = false
@@ -1798,6 +1881,80 @@ local function buildExportModalClass()
         self.statusMsg = tr("UI_CML_Export_ClipboardFail")
         self.statusIsError = true
         return false
+    end
+
+    function ExportPackWindow:shareSnapshot(packJson,validatePack)
+        if self.session.exportModal~=self or not self:isVisible() then return false end
+        if not self.fullMapMode and not self.frozenOps then
+            self.statusMsg=tr("UI_CML_CanvasShareUI_InvalidRegion")
+            self.statusIsError=true
+            return false
+        end
+        local ok,err=shareCanvas(self.mapUI,self.session,self,self.frozenOps,packJson,validatePack)
+        if not ok then
+            self.statusMsg=tr(err or "UI_CML_CanvasShareUI_Unavailable")
+            self.statusIsError=true
+        end
+        return ok
+    end
+
+    function ExportPackWindow:onShareCanvas()
+        return self:shareSnapshot(nil)
+    end
+
+    function ExportPackWindow:onShareCombined()
+        if self.session.exportModal~=self or not self:isVisible() then return false end
+        if not self.scan or (self.scan.exportedCount or 0)==0 then
+            self.statusMsg=tr("UI_CML_Export_ErrEmpty")
+            self.statusIsError=true
+            return false
+        end
+        if self.targetMode=="update" and not PackManager.sourceIsCurrent(self:getSelectedBasePackEntry()) then
+            self:invalidateOverwriteConfirm()
+            self.statusMsg=tr("UI_CML_Export_ErrBasePackStale")
+            self.statusIsError=true
+            return false
+        end
+        local raw=self:buildJsonForCopy()
+        if not raw then return false end
+        local base=self:getSelectedBasePackEntry()
+        local origin
+        if base then
+            origin={packId=base.packId,source=base.source,sourceId=base.sourceId,
+                generation=base.generation,rawSnapshot=base.rawSnapshot}
+        end
+        local full,shared=self.fullMapMode,self.includeShared
+        local ops=self.frozenOps and snapshotOps(self.frozenOps)
+        local scope=Json.encode(ops and {ops=ops} or {})
+        local form=self:computeFormSignature()
+        local native
+        if self.sourceMode~="pack_only" then
+            -- Frozen scans contain scalar export fields only. Ignore transient
+            -- Java indices, which can move when unrelated map marks change.
+            native={}
+            for i,item in ipairs(self.playerScan.items) do
+                local copy={}
+                for k,v in pairs(item) do if k~="index" then copy[k]=v end end
+                native[i]=copy
+            end
+        end
+        local function validatePack(text,region)
+            if self.session.exportModal~=self or not self.session.sharing or text~=raw
+                or not scope or Json.encode(region or {})~=scope or self:computeFormSignature()~=form
+                or self:getSelectedBasePackEntry()~=base then return false end
+            if origin and not PackManager.sourceIsCurrent(origin) then return false end
+            if not native then return true end
+            local api=Engine._resolveMapSymbolsAPI(self.mapUI)
+            if not api then return false end
+            local live=Exporter.scanSymbols(api,ops,{fullMap=full,includeShared=shared,skipFingerprint=true})
+            if not live or not live.ok or not live.complete or live.truncated or #live.items~=#native then return false end
+            for i,item in ipairs(live.items) do
+                for k,v in pairs(native[i]) do if item[k]~=v then return false end end
+                for k,v in pairs(item) do if k~="index" and native[i][k]~=v then return false end end
+            end
+            return true
+        end
+        return self:shareSnapshot(raw,validatePack)
     end
 
     -- Local Save -> Pure JSON -> previewJsonImport -> Frozen Overwrite Confirm + B1/B2 base-pack freshness & overlimit guards
@@ -2078,6 +2235,20 @@ function SelectionTool.toolSlotsFor(mode,mapUI,session)
     end
     return list
 end
+SelectionTool.registerToolSlot("canvasOutline",{
+    mode="selection",key="UI_CML_Sel_CopyOutline",
+    available=function() return type(CML.copySelectionToCanvas)=="function" end,
+    action=function(ui,s)
+        if #s.penVertices>0 or s.dragOwner or s.middlePan or SelectionTool.isExportModalOpen(ui) then return end
+        local ops=snapshotOps(s.ops)
+        if not ops then setSessionStatus(s,tr("UI_CML_CanvasShareUI_InvalidRegion"),true) return end
+        SelectionTool.stop(ui)
+        local ok,err=CML.copySelectionToCanvas(ui,{ops=ops})
+        if not ok and SelectionTool.start(ui) then
+            setSessionStatus(s,tr(err or "UI_CML_CanvasShareUI_Unavailable"),true)
+        end
+    end,
+})
 local function toolbarDefs(mapUI,s)
     local defs={
         {key="UI_CML_Sel_ModeRect",icon="rect",help="UI_CML_Sel_HelpRect",mode="rect"},
@@ -2305,6 +2476,9 @@ local function buildToolbarClass()
         -- I2: Allow opening Export Modal whenever a valid selection area exists (#ops > 0),
         -- even if default non-shared scan matched 0 symbols (e.g. player only drew shared notes!).
         if self.exportBtn then self.exportBtn:setEnable(#(s.ops or {}) > 0) end
+        if self.toolSlots.canvasOutline then
+            self.toolSlots.canvasOutline:setEnable(#s.ops>0 and #s.penVertices==0 and not s.dragOwner and not s.middlePan)
+        end
     end
 
     function SelectionToolbar:render()
@@ -2355,7 +2529,7 @@ end
 
 function SelectionTool.setMode(mapUI, mode)
     local s = getSession(mapUI)
-    if not s or not s.active then
+    if not s or not s.active or SelectionTool.isExportModalOpen(mapUI) then
         return false
     end
     if mode ~= "rect" and mode ~= "pen" and mode ~= "pan" then
@@ -2372,7 +2546,7 @@ function SelectionTool.setMode(mapUI, mode)
 end
 
 function SelectionTool.startAreas(mapUI,x,y)
-    if not mapUI or SelectionTool.isActive(mapUI) or SelectionTool.isExportModalOpen(mapUI)
+    if not mapUI or canvasBusy(mapUI) or SelectionTool.isActive(mapUI) or SelectionTool.isExportModalOpen(mapUI)
         or not buildToolbarClass() then return false end
     local area=Areas.begin(x,y)
     if not area then return false end
@@ -2404,9 +2578,9 @@ function SelectionTool.applyAreas(mapUI,persist)
     return true
 end
 
-function SelectionTool.start(mapUI,area)
+function SelectionTool.start(mapUI,area,initialOps)
     mapUI = mapUI or ISWorldMap_instance
-    if not mapUI or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle then
+    if not mapUI or canvasBusy(mapUI) or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle then
         return false
     end
     if CML.PackEditor and CML.PackEditor.isEditing() then
@@ -2443,6 +2617,9 @@ function SelectionTool.start(mapUI,area)
         area.initialCount=#area.initial
         s.ops=area.initial
         area.initial=nil
+    elseif initialOps then
+        s.ops=initialOps
+        invalidateScanCache(s)
     end
     s.active = true
     s.mode = "rect"
@@ -2465,6 +2642,13 @@ function SelectionTool.start(mapUI,area)
 
     refreshScanIfNeeded(mapUI, s, true)
     syncToolbarState(mapUI)
+    return true
+end
+
+function SelectionTool.startWithRegion(mapUI,region)
+    local ops=snapshotOps(type(region)=="table" and region.ops,true)
+    if not ops then return false,"UI_CML_CanvasShareUI_InvalidRegion" end
+    if not SelectionTool.start(mapUI,nil,ops) then return false,"UI_CML_CanvasShareUI_Unavailable" end
     return true
 end
 
@@ -2493,7 +2677,7 @@ end
 
 function SelectionTool.undo(mapUI)
     local s = getSession(mapUI)
-    if not s or not s.active then
+    if not s or not s.active or SelectionTool.isExportModalOpen(mapUI) then
         return false
     end
     if #s.penVertices > 0 then
@@ -2518,7 +2702,7 @@ end
 
 function SelectionTool.clear(mapUI)
     local s = getSession(mapUI)
-    if not s or not s.active then
+    if not s or not s.active or SelectionTool.isExportModalOpen(mapUI) then
         return false
     end
     clearDragState(s)
@@ -2533,7 +2717,7 @@ end
 
 function SelectionTool.finalizePenPolygon(mapUI, overrideMod)
     local s = getSession(mapUI)
-    if not s or not s.active then
+    if not s or not s.active or SelectionTool.isExportModalOpen(mapUI) then
         return false, "selection mode not active"
     end
     if #s.penVertices < 3 then
@@ -2556,7 +2740,7 @@ end
 
 function SelectionTool.openExportModal(mapUI)
     local s = getSession(mapUI)
-    if not s or not s.active or s.area then
+    if not s or not s.active or s.area or SelectionTool.isExportModalOpen(mapUI) or canvasBusy(mapUI) then
         return nil
     end
     if #(s.ops or {}) == 0 then
@@ -2567,6 +2751,12 @@ function SelectionTool.openExportModal(mapUI)
     -- so users who only drew shared notes can toggle "Include My Shared Notes" inside the modal!).
     local freshScan = refreshScanIfNeeded(mapUI, s, true,true)
     if not freshScan then
+        if CML.openCanvasShare and not s.exportModal then
+            local ok,err=shareCanvas(mapUI,s,nil,s.ops)
+            if ok then return true end
+            setSessionStatus(s,tr(err or "UI_CML_CanvasShareUI_Unavailable"),true)
+            return nil
+        end
         setSessionStatus(s, tr("UI_CML_Export_ErrScanFailed", "symbols API unavailable"), true)
         return nil
     end
@@ -2597,7 +2787,8 @@ end
 -- P3.5a: Opens Export Pack Modal directly for ALL player-drawn symbols on the whole map (no area selection needed!)
 function SelectionTool.openFullMapExportModal(mapUI)
     mapUI = mapUI or ISWorldMap_instance
-    if not mapUI or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle or SelectionTool.isActive(mapUI) then
+    if not mapUI or canvasBusy(mapUI) or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle
+        or SelectionTool.isActive(mapUI) or SelectionTool.isExportModalOpen(mapUI) then
         return nil
     end
     if CML.PackEditor and CML.PackEditor.isEditing() then
@@ -2623,6 +2814,7 @@ function SelectionTool.openFullMapExportModal(mapUI)
 
     local symAPI = Engine._resolveMapSymbolsAPI(mapUI)
     if not symAPI then
+        if CML.openCanvasShare and shareCanvas(mapUI,ensureSession(mapUI),nil,nil) then return true end
         return nil
     end
     local freshScan = Exporter.scanSymbols(symAPI, nil, { fullMap = true, includeShared = false, skipFingerprint = true })
@@ -2834,7 +3026,7 @@ function SelectionTool.onWorldMapMouseDown(mapUI, x, y)
     local s = getSession(mapUI)
     -- Modal lock while ExportPackWindow is open (works in BOTH area-selection and standalone full-map export!)
     if SelectionTool.isExportModalOpen(mapUI) then
-        if s and s.exportModal and s.exportModal.bringToTop then
+        if s and not s.sharing and s.exportModal and s.exportModal.bringToTop then
             s.exportModal:bringToTop()
         end
         return true
@@ -3088,6 +3280,7 @@ function SelectionTool.onKeyRelease(mapUI, key)
     if not s then
         return false
     end
+    if s.sharing then return true end
     local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
     local retCode = (Keyboard and Keyboard.KEY_RETURN) or 28
     local backCode = (Keyboard and Keyboard.KEY_BACK) or 14

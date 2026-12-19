@@ -49,3 +49,4 @@ jobs:
           lua5.1 tests/test_p315_store.lua
           lua5.1 tests/test_p315_visibility.lua
           lua5.1 tests/test_p315_halo.lua
+          for suite in tests/test_p4_*.lua; do lua5.1 "$suite"; done

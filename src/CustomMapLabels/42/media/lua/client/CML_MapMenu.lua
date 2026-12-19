@@ -77,7 +77,7 @@ function Menu.entries(ui)
     end
     check("Grid",Map.isGridVisible,Map.setGridVisible)
     -- Display the most common destinations first, also on short screens.
-    local priority={Packs=1,Area=2,Personal=3,PickInspect=4,Diagnostics=5,Reload=6,Author=7,
+    local priority={Packs=1,Canvas=2,Area=3,Personal=4,PickInspect=5,Diagnostics=6,Reload=7,Author=8,
         masterSwitch=15,enableModLabels=16,
         enableVanillaRewrite=17,enableVanillaExtra=18,hideCovered=19,discoverMaps=20,Grid=21,Pins=22}
     table.sort(items,function(a,b) return (priority[a.id] or 100)<(priority[b.id] or 100) end)
@@ -215,11 +215,17 @@ local function open(ui)
         local function activate(_,_,value)
             if Visibility.paused(ui) or Visibility.hidden(w) or ui._cmlMenu~=w or (not row.enabled and not row.read) then return end
             if blocked(ui) then Menu.close(ui);return end
-            local ok,result=pcall(row.run or row.write,value)
+            local ok,result,reason=pcall(row.run or row.write,value)
             if not ok then print("[CML] Menu "..row.id.." "..tostring(result)) end
             if row.read then ctl:setSelected(1,row.read()) end
             if not ok or not result then
                 w.tools:setTitle(tr("Failed"))
+                if ok and type(reason)=="string" and reason:find("^UI_CML_") then
+                    local message=getText(reason)
+                    w.tools.tooltip=message
+                    ctl.tooltip=message
+                    ctl:setTitle(require("CML_TextLayout").truncateText(UIFont.Small,message,ctl.width-14))
+                end
             elseif row.run then Menu.close(ui)
             else w.tools:setTitle(tr("Tools")) end
         end

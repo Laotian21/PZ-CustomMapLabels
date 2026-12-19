@@ -1,0 +1,245 @@
+-- Offline integration: only the game UI, input, clock and storage are doubles.
+if package and package.path then package.path="src/CustomMapLabels/42/media/lua/client/?.lua;src/CustomMapLabels_Packs/42/media/lua/client/?.lua;"..package.path end
+local function noop() end
+local world,now,held,fault="alpha",1700000000000,false,nil
+local files,writes,reads={},0,0
+local clip
+Clipboard={setClipboard=function(v) clip=v end,getClipboard=function() return clip end}
+function getCurrentSaveName() return "Sandbox/"..world end
+function isClient() return false end
+function getTimestampMs() return now end
+function isMouseButtonDown(button) return button==0 and held end
+function getModStorage()
+    return {
+        exists=function(_,path) return files[path]~=nil end,
+        reader=function(_,path)
+            reads=reads+1
+            if fault=="read" then return nil end
+            local raw=files[path]
+            return {readLine=function() local v=raw;raw=nil;return v end,close=noop}
+        end,
+        writer=function(_,path)
+            assert(path:sub(1,7)=="canvas/","foreign write")
+            writes=writes+1
+            if fault=="write" then return nil end
+            return {write=function(_,raw) files[path]=raw end,close=noop}
+        end,
+        delete=function(_,path) files[path]=nil;return true end,
+    }
+end
+UIFont={Small="Small"}
+local tm={getFontHeight=function() return 16 end,MeasureStringX=function(_,font,t) return #t*8 end}
+function getTextManager() return tm end
+function getText(k) return k end
+local function widget(x,y,w,h)
+    local a={x=x,y=y,width=w,height=h,children={},visible=true,initialise=noop,instantiate=noop,
+        drawText=noop,setMultipleLine=noop,setMaxLines=noop,setMaxTextLength=noop}
+    function a:setX(v) self.x=v end
+    function a:setY(v) self.y=v end
+    function a:setWidth(v) self.width=v end
+    function a:setHeight(v) self.height=v end
+    function a:setVisible(v) self.visible=v end
+    function a:isVisible() return self.visible end
+    function a:setEnable(v) self.enable=v end
+    function a:setScrollHeight(v) self.total=v end
+    function a:addChild(b) self.children[b]=true end
+    function a:removeChild(b) assert(self.children[b]);self.children[b]=nil end
+    return a
+end
+ISPanel={new=function(_,x,y,w,h) return widget(x,y,w,h) end}
+ISButton={new=function(_,x,y,w,h,title,target,fn)
+    local b=widget(x,y,w,h)
+    b.title,b.target,b.onclick=title,target,fn
+    function b:setTitle(t) self.title=t end
+    function b:click() fn(target,self) end
+    return b
+end}
+ISTextEntryBox={new=function(_,s,x,y,w,h)
+    local b=widget(x,y,w,h);b.text=s
+    function b:setText(t) self.text=t end
+    function b:getText() return self.text end
+    b.getInternalText=b.getText
+    function b:focus() self.focused=true end
+    function b:unfocus() self.focused=false end
+    return b
+end}
+local function map()
+    local u=widget(80,40,1600,900)
+    local a={zoom=8}
+    function a:getZoomF() return self.zoom end
+    function a:worldToUIX(x,y) return x end
+    function a:worldToUIY(x,y) return y end
+    a.uiToWorldX,a.uiToWorldY=a.worldToUIX,a.worldToUIY
+    u.mapAPI,u.lines,u.labels=a,0,0
+    function u:getMouseX() return self.mx or 300 end
+    function u:getMouseY() return self.my or 350 end
+    function u:setCapture(v) self.capture=v end
+    function u:drawLine() self.lines=self.lines+1 end
+    function u:drawTextZoomed(t) self.labels=self.labels+1;self.lastLabel=t end
+    u.drawRect,u.drawRectBorder=noop,noop
+    return u
+end
+local R=require("CML_CanvasRuntime")
+local Store=require("CML_CanvasStore")
+local ui=map()
+local function open()
+    assert(R.open(ui))
+    assert(R.isEditing(ui) and ui._cmlCanvasToolbar)
+    local s=assert(ui._cmlCanvasRuntime)
+    return s,s.controller
+end
+local function down(x,y)
+    held=true;assert(R.down(ui,x,y),"down")
+end
+local function up(x,y)
+    held=false;assert(R.up(ui,x,y,false),"up")
+end
+local function click(x,y) down(x,y);up(x,y) end
+local function esc()
+    assert(R.key(ui,1,false),"escape down")
+    R.key(ui,1,true)
+end
+local function persisted() return assert(Store.openCurrent()).doc end
+local function detached()
+    assert(not R.isEditing(ui) and not ui._cmlCanvasToolbar and not ui._cmlCanvasProps)
+    for _ in pairs(ui.children) do error("orphan canvas panel") end
+end
+local s,c=open()
+assert(#c.doc.items==0 and writes==0)
+local bar=ui._cmlCanvasToolbar
+assert(s:action("regular") and s:action("sides",-1000) and s.sides==3)
+assert(s:action("sides",1000) and s.sides==128)
+assert(s:action("polygon"));click(300,400);click(340,450)
+assert(s.pen and #s.pen.points==2)
+for _,key in ipairs({"close","share","save","import","select","region"}) do
+    assert(not s:action(key) and s.pen and #s.pen.points==2 and s.statusKey=="UI_CML_Canvas_Unfinished")
+end
+bar:dispatch("layers");assert(not bar.popup and s.pen)
+assert(s:action("back") and #s.pen.points==1);esc();assert(not s.pen and R.isEditing(ui))
+ui.onKeyRelease=noop;s:action("note");click(300,400)
+ui._cmlCanvasProps.boxes.text:onOtherKey(1)
+assert(ui._cmlCanvasEsc==1 and not ui._cmlCanvasProps and R.isEditing(ui));ui._cmlCanvasEsc=nil
+local y=bar.y+math.floor(bar.height/2)
+local left,right=bar.x-30,bar.x+bar.width+30
+assert(left>0 and right<ui.width)
+assert(R.right(ui) and not R.wheel(ui))
+ui.mx,ui.my=bar.x+1,y;assert(R.wheel(ui))
+ui.mx,ui.my=nil,nil
+s:action("freehand")
+-- Both samples are clear. The unseen segment between them crosses the toolbar.
+down(left,y);up(right,y)
+assert(#c.doc.items==2 and #c.undo==1 and s.dirty,"one undo for two runs")
+assert(#c.doc.items[1].points==1 and #c.doc.items[2].points==1,"no toolbar bridge")
+s:action("undo");assert(#c.doc.items==0)
+s:action("redo");assert(#c.doc.items==2)
+down(300,300);assert(ui.capture and R.wheel(ui) and R.move(ui,400,300));held=false;R.render(ui)
+assert(not c.gesture and not s.drag and not ui.capture and #c.doc.items==2,"lost mouse-up")
+down(300,300);bar:setVisible(false);R.render(ui)
+assert(not ui.capture and not c.gesture and not s.drag and #c.doc.items==2,"hidden toolbar cancels capture")
+held=false;bar:setVisible(true)
+down(300,300);esc();held=false
+assert(R.isEditing(ui) and not c.gesture and not s.drag and #c.doc.items==2,"escape cancels drag")
+ui.buttonPanel=widget(365,280,70,50)
+down(375,300);assert(not ui.capture and not c.gesture);up(375,300)
+down(300,300);up(500,300)
+assert(#c.doc.items==4 and #c.doc.items[4].points==1,"native panel interrupts sparse event")
+s:action("undo")
+ui.buttonPanel:setVisible(false)
+s:action("line");down(300,300);up(500,300)
+assert(#c.doc.items==3 and c.doc.items[3].kind=="line")
+s:action("text");click(400,450)
+local props=assert(ui._cmlCanvasProps)
+assert(props.draft and props.boxes.text.focused and R.wheel(ui) and not s:action("undo"))
+click(310,390);assert(not c.gesture and not s.drag and ui._cmlCanvasProps==props)
+props.boxes.text:setText("Alpha")
+props.buttons.Apply:click()
+assert(#c.doc.items==4 and not ui._cmlCanvasProps and c:selected().text=="Alpha")
+s:action("select")
+local rev=c.doc.revision
+click(402,452);assert(not ui._cmlCanvasProps)
+now=now+200;click(403,453)
+props=assert(ui._cmlCanvasProps)
+assert(not props.draft and props.boxes.text:getText()=="Alpha" and not c.gesture)
+props.boxes.text:setText("discard")
+esc()
+assert(R.isEditing(ui) and not ui._cmlCanvasProps and c.doc.revision==rev and c:selected().text=="Alpha")
+s:action("share");assert(ui.cmlCanvasShareUI)
+esc();assert(R.isEditing(ui) and not ui.cmlCanvasShareUI)
+assert(s:action("save") and not s.dirty and writes>0)
+assert(#persisted().items==4)
+assert(R.close(ui));detached()
+-- A fresh UI in browse mode must draw saved data without acquiring input.
+R.reset();ui=map()
+local before=writes
+R.render(ui)
+assert(ui.lines>0 and ui.labels>0 and not R.isEditing(ui) and not ui._cmlCanvasToolbar)
+assert(not R.down(ui,300,300) and not R.key(ui,1,false) and writes==before)
+assert(not R.right(ui) and not R.wheel(ui))
+local loaded=reads;R.render(ui);assert(reads==loaded,"no per-frame reread")
+local closed=0
+assert(R.openShare(ui,{onClose=function() closed=closed+1 end}))
+assert(R.isEditing(ui) and ui.cmlCanvasShareUI and not ui._cmlCanvasToolbar)
+ui.cmlCanvasShareUI.buttons["layer:default"]:click()
+ui.cmlCanvasShareUI.buttons.Apply:click()
+assert(clip and #clip>0 and writes==before)
+esc();detached();assert(closed==1 and writes==before)
+s,c=open()
+assert(#c.doc.items==4 and c.doc.items[4].text=="Alpha")
+s:action("rect");down(600,400);up(650,460)
+assert(#c.doc.items==5 and s.dirty)
+fault="write"
+assert(R.close(ui)==false and R.isEditing(ui) and ui._cmlCanvasToolbar and s.dirty)
+assert(#persisted().items==4 and #c.doc.items==5,"ordinary close preserves editor")
+R.close(ui,true);detached()
+assert(#persisted().items==4)
+fault=nil;ui=map()
+world="unrelated";now=now+1000
+s,c=open();assert(#c.doc.items==0 and not s.dirty,"draft belongs to original save")
+assert(R.close(ui))
+world="alpha";now=now+1000
+s,c=open()
+assert(#c.doc.items==5 and s.dirty,"forced close retains unsaved draft")
+assert(R.close(ui));detached()
+assert(#persisted().items==5)
+-- Switching saves must not transfer either the document or its undo stack.
+world="beta";now=now+1000
+s,c=open()
+assert(#c.doc.items==0 and #c.undo==0)
+s:action("circle");down(200,350);up(250,350)
+assert(R.close(ui) and #persisted().items==1)
+world="alpha";now=now+1000
+s,c=open()
+assert(#c.doc.items==5 and c.doc.items[4].text=="Alpha")
+s:action("freehand");down(300,500)
+assert(c.gesture);held=false;R.reset();detached()
+assert(not c.gesture and not s.drag and not ui._cmlCanvasRuntime)
+fault="read";before=writes
+local ok,err=R.open(ui)
+assert(ok==false and err and writes==before and not R.isEditing(ui),"failed read must not initialize a blank board")
+fault=nil;R.reset();s,c=open()
+assert(#c.doc.items==5 and writes==before)
+esc();detached()
+assert(R.copySelection(ui,{kind="rect",x1=700,y1=300,x2=750,y2=350}))
+assert(R.isEditing(ui) and ui._cmlCanvasRuntime.controller:selected().x1==700)
+assert(not R.copySelection(ui,{kind="rect",x1=10,y1=10,x2=20,y2=20}))
+before=writes;world="beta"
+s,c=open()
+assert(#c.doc.items==1 and c.doc.items[1].kind=="circle" and writes==before,"no stale write on save switch")
+world="alpha";s,c=open()
+assert(#c.doc.items==6 and s.dirty,"recover dirty state only in its original save")
+assert(R.close(ui) and #persisted().items==6)
+R.reset();detached()
+-- Real ShareUI -> Import -> Store, including retry and history receipt rollback.
+world="recipient";now=now+1000
+s,c=open();before=writes
+assert(s:action("import"))
+local preview=assert(ui.cmlCanvasShareUI)
+assert(preview.report.added==4 and #c.doc.items==0 and writes==before)
+fault="write";preview.buttons.Apply:click()
+assert(ui.cmlCanvasShareUI==preview and preview.error and #c.doc.items==0 and #c.undo==0)
+fault=nil;preview.buttons.Apply:click()
+assert(not ui.cmlCanvasShareUI and not s.dirty and #c.doc.items==4 and #persisted().items==4)
+assert(s:action("undo") and s.dirty and #c.doc.items==0)
+assert(R.close(ui) and #persisted().items==0)
+R.reset();detached()
+print("P4 runtime offline integration passed")

@@ -1,0 +1,295 @@
+-- Map-local controls. The controller owns all document and history changes.
+local Theme=require("CML_Theme")
+local Controls=require("CML_ThemeControls")
+local Util=require("CML_Packs_UIUtil")
+local Layers=require("CML_CanvasLayers")
+local Toolbar={}
+local tools={"select","text","note","line","arrow","polyline","polygon","rect","square","circle","ellipse","triangle","regular","freehand","eraser"}
+local actions={"undo","redo","properties","finish","back","region","share","import"}
+local function tr(k) return getText("UI_CML_BoardBar_"..k) end
+local function layerName(l) return l.name or (l.nameKey and getText(l.nameKey)) or l.id end
+local function bounds(w,x,y,width,height)
+    w:setX(x);w:setY(y);w:setWidth(width);w:setHeight(height)
+end
+local function line(panel,text,y)
+    local c=Theme.current().colors.fgPrimary
+    local shown=Util.truncateText(UIFont.Small,text,panel.width-16)
+    panel:drawText(shown,8,y,c.r,c.g,c.b,1,UIFont.Small)
+end
+local function swallow() return true end
+local function panel(map)
+    local p=ISPanel:new(0,0,1,1)
+    p:initialise()
+    p.buttons={}
+    p.onMouseDown,p.onMouseUp,p.onRightMouseDown,p.onRightMouseUp,p.onMouseWheel=swallow,swallow,swallow,swallow,swallow
+    Controls.window(p)
+    map:addChild(p)
+    return p
+end
+local function clear(p)
+    for _,b in ipairs(p.buttons) do p:removeChild(b) end
+    p.buttons={}
+end
+local function click(owner,b)
+    local bar=owner.bar or owner
+    if bar.map._cmlCanvasProps or bar.state.modal or bar.map._cmlCanvasToolbar~=bar or (bar.popup or bar)~=owner or bar.state.controller.gesture then return end
+    if b.enable==false or b.enabled==false then return end
+    owner:dispatch(b.key,b.arg)
+end
+local function button(p,key,title,x,y,w,h,role,arg,enabled)
+    local shown=Util.truncateText(UIFont.Small,title,w-14)
+    local b=ISButton:new(x,y,w,h,shown,p,click)
+    b.key,b.arg=key,arg
+    b:initialise();p:addChild(b)
+    if b.setTooltip then b:setTooltip(title) end
+    if enabled==false then b:setEnable(false) end
+    Controls.paint(b,role or "flat")
+    p.buttons[#p.buttons+1]=b
+    return b
+end
+local function dispose(map,p)
+    if p.entry then p.entry:unfocus() end
+    p:setVisible(false);map:removeChild(p)
+end
+local function dismiss(bar)
+    if bar.popup then dispose(bar.map,bar.popup);bar.popup=nil end
+end
+local function wrap(i,n) return ((i-1)%n)+1 end
+local function findObjects(p)
+    local c=p.bar.state.controller
+    p.objects={}
+    for _,item in ipairs(c.doc.items) do
+        if (item.layerId or "default")==p.layerId then
+            p.objects[#p.objects+1]=item
+            if c.selectedId==item.id then p.objectIndex=#p.objects end
+        end
+    end
+    p.objectIndex=math.max(1,math.min(p.objectIndex or 1,#p.objects))
+end
+local function browse(p,layer)
+    p.layerId=layer.id;p.objectIndex=1;p.message=nil
+    p.entry:unfocus();p.entry:setText(layerName(layer))
+    findObjects(p)
+end
+local function popupAction(p,key,arg)
+    local bar=p.bar
+    local c=bar.state.controller
+    local doc=c.doc
+    local l,index=Layers.find(doc,p.layerId)
+    if key=="dismiss" then dismiss(bar);return end
+    if not l then dismiss(bar);return end
+    p.message=nil
+    local ok
+    local revision=doc.revision
+    if key=="browse" then browse(p,doc.layers[wrap(index+arg,#doc.layers)])
+    elseif key=="object" then p.objectIndex=wrap(p.objectIndex+arg,#p.objects)
+    elseif key=="locate" then
+        local item=p.objects[p.objectIndex]
+        if item then dismiss(bar);bar.state:action("locate",item.id) end
+        return
+    elseif key=="use" then ok=c:setActiveLayer(l.id)
+    elseif key=="assign" then ok=c:assignSelectedToLayer(l.id)
+    elseif key=="visible" then ok=c:updateLayer(l.id,{visible=l.visible==false})
+    elseif key=="locked" then ok=c:updateLayer(l.id,{locked=not l.locked})
+    elseif key=="move" then ok=c:moveLayer(l.id,index+arg)
+    elseif key=="remove" then ok=c:removeLayer(l.id)
+    elseif key=="rename" or key=="add" then
+        local name=p.entry:getText()
+        if not name or #name>128 or not name:find("%S") or name:find("%c") then p.message=tr("invalidName");return end
+        if key=="rename" then
+            if name==layerName(l) then return end
+            ok=c:updateLayer(l.id,{name=name})
+        else
+            -- Reusing a removed layer ID would redirect later source merges.
+            local n,id=doc.revision
+            repeat n=n+1;id="layer_r"..string.format("%.0f",n) until not Layers.find(doc,id)
+            if name==layerName(l) then name=tr("layer").." "..(#doc.layers+1) end
+            ok=c:addLayer(id,name)
+        end
+    end
+    if ok==false then p.message=tr("unavailable")
+    elseif ok then
+        if key=="add" or key=="remove" then browse(p,Layers.find(doc,c.activeLayerId)) end
+        findObjects(p)
+        if revision~=doc.revision then bar.state:action("changed") end
+    end
+    if bar.popup==p then p:layout() end
+end
+local function popupLayout(p)
+    clear(p)
+    local bar=p.bar
+    local map,c=bar.map,bar.state.controller
+    local l,index=Layers.find(c.doc,p.layerId)
+    if not l then dismiss(bar);return end
+    local h=bar.row
+    local w=math.min(680,map.width-16)
+    local step=h+4
+    local height=7*step+bar.fontH+16
+    bounds(p,math.floor((map.width-w)/2),math.max(0,math.floor((map.height-height)/2)),w,height)
+    local inner=w-16
+    local function cell(row,col,cols,key,title,role,arg,enabled)
+        local size=(inner+4)/cols
+        local x=math.floor((col-1)*size)
+        local width=math.floor(col*size)-x-4
+        button(p,key,title,8+x,8+row*step,width,h,role,arg,enabled)
+    end
+    local active=c.activeLayerId==l.id
+    cell(0,1,4,"browse","<",nil,-1,#c.doc.layers>1)
+    cell(0,2,4,"use",index.."/"..#c.doc.layers,active and "selected" or "flat",nil,false)
+    cell(0,3,4,"browse",">",nil,1,#c.doc.layers>1)
+    cell(0,4,4,"dismiss",tr("done"),"primary")
+    bounds(p.entry,8,8+step,inner,h)
+    cell(2,1,3,"add",tr("add"),nil,nil,#c.doc.layers<256)
+    cell(2,2,3,"rename",tr("rename"))
+    cell(2,3,3,"use",tr(active and "active" or "use"),active and "selected" or "primary",nil,not active)
+    cell(3,1,3,"visible",tr(l.visible==false and "show" or "hide"),l.visible==false and "selected" or "flat")
+    cell(3,2,3,"locked",tr(l.locked and "unlock" or "lock"),l.locked and "selected" or "flat")
+    cell(3,3,3,"remove",tr("remove"),"danger",nil,l.id~="default" and not l.locked and #p.objects==0)
+    cell(4,1,3,"move",tr("raise"),nil,1,index<#c.doc.layers)
+    cell(4,2,3,"move",tr("lower"),nil,-1,index>1)
+    local selected=c:selected()
+    cell(4,3,3,"assign",tr("assign"),nil,nil,selected~=nil and (selected.layerId or "default")~=l.id and c:editable(l.id))
+    local count=#p.objects
+    cell(5,1,3,"object","<",nil,-1,count>1)
+    cell(5,2,3,"locate",tr("locate"),"primary",nil,count>0 and l.visible~=false)
+    cell(5,3,3,"object",">",nil,1,count>1)
+    p.objectY=8+6*step+math.floor((h-bar.fontH)/2)
+    p.statusY=8+7*step
+end
+local function showLayers(bar)
+    if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
+    local p=panel(bar.map)
+    bar.popup=p;p.bar=bar;p.layout=popupLayout;p.dispatch=popupAction
+    local entry=ISTextEntryBox:new("",8,8,100,bar.row)
+    entry:initialise();entry:instantiate();p:addChild(entry);p.entry=entry
+    entry.onOtherKey=function(_,key)
+        if bar.popup~=p or key~=((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return end
+        if bar.map.onKeyRelease then bar.map._cmlCanvasEsc=key end
+        Toolbar.key(bar.map,key,false)
+    end
+    if entry.setMaxTextLength then entry:setMaxTextLength(128) end
+    local c=bar.state.controller
+    browse(p,Layers.find(c.doc,c.activeLayerId) or c.doc.layers[1])
+    p:layout()
+    function p:render()
+        local item=self.objects[self.objectIndex]
+        local label=tr("empty")
+        if item then label=self.objectIndex.."/"..#self.objects.."  "..tr(item.kind).."  "..(item.text or item.id):gsub("%c"," ") end
+        line(self,label,self.objectY)
+        local l=Layers.find(c.doc,self.layerId)
+        line(self,self.message or (l and (tr("layer").."  "..layerName(l)) or ""),self.statusY)
+    end
+end
+local function commands(state)
+    local list={}
+    local function add(key,title,arg,selected)
+        list[#list+1]={key=key,title=title or tr(key),arg=arg,role=selected and "selected" or "flat"}
+    end
+    if state.tool=="eraser" then
+        add("whole",tr(state.whole and "whole" or "partial"),nil,state.whole)
+        add("selectedOnly",tr(state.selectedOnly and "selectedOnly" or "all"),nil,state.selectedOnly)
+        add("radius","-",-1);add("radius","+",1)
+    elseif state.tool=="regular" then
+        add("sides",tr("sides").." -",-1);add("sides",tr("sides").." +",1)
+    end
+    for _,key in ipairs(tools) do add(key,nil,nil,key==state.tool) end
+    for _,key in ipairs(actions) do add(key) end
+    return list
+end
+local function layout(bar)
+    clear(bar)
+    local map,state=bar.map,bar.state
+    local fontH=Util.getFontHeight(UIFont.Small)
+    local h=math.max(32,fontH+12,Theme.density().controlHeight)
+    local w=math.min(1200,map.width-16)
+    local inner=w-16
+    local rows=map.height<350 and 1 or 2
+    local step=h+4
+    bar.row,bar.fontH,bar.mapW,bar.mapH,bar.theme=h,fontH,map.width,map.height,Theme.revision()
+    bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
+    local pages={{}}
+    local x,row=0,1
+    for _,def in ipairs(commands(state)) do
+        local size=math.min(inner,Util.calcButtonWidth(def.title,h,20))
+        if x>0 and x+size>inner then row=row+1;x=0 end
+        if row>rows then pages[#pages+1]={};row=1 end
+        def.x,def.row,def.w=x,row,size
+        local page=pages[#pages];page[#page+1]=def
+        x=x+size+4
+    end
+    bar.pages=#pages;bar.page=math.min(bar.page,#pages)
+    local page=pages[bar.page]
+    local visibleRows=page[#page].row
+    bar.statusY=8+(visibleRows+1)*step
+    bounds(bar,math.floor((map.width-w)/2),8,w,bar.statusY+fontH+8)
+    local arrow=math.min(h,math.floor(inner/6))
+    button(bar,"page","<",8,8,arrow,h,nil,-1,#pages>1)
+    button(bar,"page",">",12+arrow,8,arrow,h,nil,1,#pages>1)
+    local left=2*(arrow+4)
+    local size=(inner-left+4)/3
+    for i,key in ipairs({"layers","save","close"}) do
+        local a,b=math.floor((i-1)*size),math.floor(i*size)
+        button(bar,key,tr(key),8+left+a,8,b-a-4,h,key=="save" and "primary" or "flat")
+    end
+    for _,d in ipairs(page) do button(bar,d.key,d.title,8+d.x,8+d.row*step,d.w,h,d.role,d.arg) end
+    if bar.popup then bar.popup:layout() end
+end
+local function dispatch(bar,key,arg)
+    if key=="layers" then
+        if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
+        showLayers(bar);return
+    end
+    if key=="page" then bar.page=wrap(bar.page+arg,bar.pages)
+    else
+        local old=bar.state.tool
+        bar.state:action(key,arg)
+        if bar.map._cmlCanvasToolbar~=bar then return end
+        if old~=bar.state.tool and (old=="eraser" or bar.state.tool=="eraser" or old=="regular" or bar.state.tool=="regular") then bar.page=1 end
+    end
+    layout(bar)
+end
+function Toolbar.open(map,state)
+    Toolbar.close(map)
+    if not ISPanel then require("ISUI/ISPanel") end
+    if not ISButton then require("ISUI/ISButton") end
+    local bar=panel(map)
+    map._cmlCanvasToolbar=bar
+    bar.map,bar.state,bar.page,bar.dispatch=map,state,1,dispatch
+    layout(bar)
+    function bar:render()
+        local s=self.state
+        if self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
+            or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly then layout(self) end
+        local layer=Layers.find(s.controller.doc,s.controller.activeLayerId)
+        local status=self.page.."/"..self.pages.."  "..(s.dirty and "* " or "")..tr(s.tool or "select")
+        if s.tool=="eraser" then status=status.."  "..tostring(s.radius).." "..tr("pixels") end
+        if s.tool=="regular" then status=status.."  "..tr("sides").." "..tostring(s.sides) end
+        if s.statusKey and s.statusKey~="" then status=status.."  "..getText(s.statusKey) end
+        if layer then status=status.."  /  "..layerName(layer) end
+        line(self,status,self.statusY)
+    end
+    return bar
+end
+function Toolbar.close(map)
+    local bar=map._cmlCanvasToolbar
+    if not bar then return end
+    dismiss(bar);dispose(map,bar);map._cmlCanvasToolbar=nil
+end
+function Toolbar.contains(map,x,y)
+    local bar=map._cmlCanvasToolbar
+    if not bar then return false end
+    if bar.popup then return true end
+    return x>=bar.x and y>=bar.y and x<bar.x+bar.width and y<bar.y+bar.height
+end
+function Toolbar.key(map,key,release)
+    local bar=map._cmlCanvasToolbar
+    if not bar then return false end
+    if release and bar.consume==key then bar.consume=nil;return true end
+    if not bar.popup then return false end
+    if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
+        if not release then bar.consume=key end
+        dismiss(bar)
+    end
+    return true
+end
+return Toolbar

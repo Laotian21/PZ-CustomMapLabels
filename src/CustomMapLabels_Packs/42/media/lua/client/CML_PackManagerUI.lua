@@ -1503,6 +1503,7 @@ end
 
 function PackManagerUI.open(worldMap)
     local targetMap = worldMap or ISWorldMap_instance
+    if CML.isCanvasEditing and CML.isCanvasEditing(targetMap) then return nil end
     if targetMap and (targetMap._cmlThemeGuide or targetMap._cmlAuthorStyle or targetMap._cmlStyle or targetMap._cmlDesk) then return nil end
     -- I2: Never allow opening PackManagerWindow while ExportPackWindow modal is open!
     if CML.SelectionTool and (CML.SelectionTool.isExportModalOpen(targetMap)
@@ -1568,6 +1569,7 @@ PackManagerUI.syncButtonPosition=Menu.sync
 function Menu.blocked(ui)
     local selection=CML.SelectionTool
     return ui._cmlStyle or ui._cmlDesk or ui._cmlPackManagerWin or ui._cmlThemeGuide
+        or (CML.isCanvasEditing and CML.isCanvasEditing(ui))
         or (selection and (selection.isActive(ui) or selection.isExportModalOpen(ui)))
 end
 
@@ -1575,6 +1577,7 @@ function Menu.extend(ui,action,check)
     ui._cmlQuickPinRects={}
     local canExport=not (CML.PackEditor and CML.PackEditor.isEditing())
     action("Packs",function() return PackManagerUI.open(ui)~=nil end)
+    if CML.openCanvas then action("Canvas",function() return CML.openCanvas(ui) end,canExport) end
     if CML.SelectionTool then
         action("Area",function() return CML.startAreaExport(ui) end,canExport)
     end
@@ -1645,6 +1648,7 @@ function PackManagerUI.handleEscapeKey(mapUI)
 end
 
 local function isUiOverlayBlockingMap(mapUI)
+    if CML.isCanvasEditing and CML.isCanvasEditing(mapUI) then return true end
     if CML.SelectionTool and (CML.SelectionTool.isActive(mapUI) or CML.SelectionTool.isExportModalOpen(mapUI)) then
         return true
     end
@@ -1793,7 +1797,7 @@ function PackManagerUI.renderQuickPins(mapUI)
     mapUI._cmlQuickPinRects = {}
     mapUI._cmlMouseOverPin = nil
 
-    if Visibility.paused(mapUI) or mapUI._cmlThemeGuide or mapUI._cmlHidePackLayer or mapUI._cmlMenu or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle or Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
+    if (CML.isCanvasEditing and CML.isCanvasEditing(mapUI)) or Visibility.paused(mapUI) or mapUI._cmlThemeGuide or mapUI._cmlHidePackLayer or mapUI._cmlMenu or mapUI._cmlAuthorStyle or mapUI._cmlDesk or mapUI._cmlStyle or Options.get("masterSwitch") ~= true or not PacksOptions.areQuickTogglePinsEnabled() then
         clearQuickPinHoverState(mapUI)
         return
     end

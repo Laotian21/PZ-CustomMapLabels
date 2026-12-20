@@ -286,4 +286,126 @@ do
     assert(G.draw(st)==1001 and G.active(st));G.cancel(st)
     R.draw,R.isOverview=draw,overview
 end
+do
+    local st,ctrl=state("rect")
+    api.iso,api.scale,api.zoom,api.offset=false,1,8,0
+    drag(st,30,40,50,60);drag(st,90,40,110,60);drag(st,160,40,180,60)
+    local first,second,third=ctrl.doc.items[1].id,ctrl.doc.items[2].id,ctrl.doc.items[3].id
+    local rev,n=ctrl.doc.revision,#ctrl.undo
+    st.tool="marquee"
+    assert(G.down(st,135,80));G.move(st,15,25);G.draw(st)
+    assert(ctrl:selectionCount()==1 and ctrl:isSelected(third))
+    G.up(st,15,25)
+    assert(st.tool=="select" and ctrl:selectionCount()==2 and ctrl:isSelected(first) and ctrl:isSelected(second))
+    assert(ctrl.doc.revision==rev and #ctrl.undo==n and st.n==3)
+    drag(st,30,40,35,49)
+    assert(ctrl.doc.items[1].x1==35 and ctrl.doc.items[2].x1==95 and ctrl.doc.items[3].x1==160)
+    assert(st.n==4 and #ctrl.undo==n+1 and ctrl:undoOnce() and ctrl:selectionCount()==2)
+    assert(ctrl.doc.items[1].x1==30 and ctrl.doc.items[2].x1==90)
+    assert(G.down(st,40,50));G.move(st,58,70);G.cancel(st)
+    assert(ctrl.doc.items[1].x1==30 and ctrl.doc.items[2].x1==90 and ctrl:selectionCount()==2)
+    st.multi=true;click(st,170,50);assert(ctrl:selectionCount()==3)
+    click(st,40,50);assert(ctrl:selectionCount()==2 and not ctrl:isSelected(first))
+    drag(st,170,50,200,55);assert(ctrl:selectionCount()==2 and not ctrl.gesture and st.n==4)
+    st.tool="marquee";drag(st,20,30,115,65)
+    assert(ctrl:selectionCount()==3 and st.tool=="select")
+    st.multi=false;st.tool="marquee"
+    G.down(st,20,30);G.move(st,60,70,true);G.up(st,60,70)
+    assert(ctrl:selectionCount()==3 and not G.pending(st))
+    G.down(st,20,30);api.offset=1;G.up(st,60,70);api.offset=0
+    assert(ctrl:selectionCount()==3 and st.error=="projection changed")
+    G.down(st,20,30);G.cancel(st);assert(ctrl:selectionCount()==3)
+    drag(st,30,40,50,60);assert(ctrl:selectionCount()==0,"stroke must fit entirely")
+    st.tool="marquee";api.iso=true;api.offset=100
+    drag(st,60,25,115,60);assert(ctrl:selectionCount()==1 and ctrl:isSelected(first),"iso screen bounds")
+    api.iso=false;api.offset=0;st.tool="select"
+    function isShiftKeyDown() return true end
+    click(st,100,50);isShiftKeyDown=nil
+    assert(ctrl:selectionCount()==2 and st.n==4)
+    click(st,250,250);assert(ctrl:selectionCount()==0)
+    assert(ctrl:addLayer("hidden","Hidden") and ctrl:updateLayer("hidden",{locked=true}))
+    st.tool="marquee";drag(st,20,30,65,80)
+    assert(ctrl:isSelected(first) and ctrl.activeLayerId=="default","locked active layer must not block other layers")
+end
+do
+    local st,ctrl=state("rect")
+    api.iso,api.scale,api.zoom,api.offset=false,1,8,0
+    drag(st,20,30,60,70);drag(st,100,30,140,70)
+    local a,b=ctrl.doc.items[1].id,ctrl.doc.items[2].id
+    assert(ctrl:setSelection({a,b}) and ctrl:groupSelected() and ctrl:clearSelection())
+    st.tool="select";click(st,40,50)
+    assert(ctrl:selectionCount()==2 and ctrl:isSelected(b))
+    st.tool="marquee";drag(st,10,20,80,90)
+    assert(ctrl:selectionCount()==0,"marquee cannot select a partial group")
+    st.tool="marquee";drag(st,10,20,160,90)
+    assert(ctrl:selectionCount()==2)
+    assert(ctrl:setItemsLocked({b},true));st.tool="select"
+    assert(not G.down(st,40,50) and not ctrl.gesture and not G.pending(st))
+    assert(ctrl:setItemsLocked({b},false));assert(ctrl:setSelection({b}) and ctrl:updateSelected({style={maxZoom=5}}))
+    assert(ctrl:clearSelection() and not G.down(st,40,50) and not ctrl.gesture and not G.pending(st))
+    assert(st.error=="hidden group member")
+    st,ctrl=state("rect")
+    drag(st,20,30,70,80);drag(st,30,40,80,90);drag(st,10,20,60,70)
+    local front,mid,back=ctrl.doc.items[3].id,ctrl.doc.items[2].id,ctrl.doc.items[1].id
+    st.tool="select";click(st,45,54);assert(ctrl.selectedId==front)
+    assert(G.cycle(st) and ctrl.selectedId==mid and G.cycle(st) and ctrl.selectedId==back)
+    assert(G.cycle(st) and ctrl.selectedId==front and st.n==3 and #ctrl.undo==3)
+    api.offset=4;assert(not G.cycle(st) and ctrl.selectedId==front)
+    api.offset=0;assert(ctrl:setItemsLocked({mid},true) and not G.cycle(st))
+    click(st,45,54);assert(G.cycle(st) and ctrl.selectedId==back)
+end
+do
+    local st,ctrl=state("line")
+    api.iso,api.scale,api.zoom,api.offset=false,1,8,0
+    st.grid,st.snap,st.gridStep=true,true,10
+    drag(st,23,34,57,86)
+    local ps=ctrl:selected().points
+    assert(ps[1].x==20 and ps[1].y==30 and ps[2].x==60 and ps[2].y==90)
+    st.tool="select";drag(st,58,91,73,107)
+    ps=ctrl:selected().points
+    assert(ps[2].x==80 and ps[2].y==110,"snap endpoint, not the pointer")
+    st.tool="note";click(st,77,32);assert(st.draft.x==80 and st.draft.y==30)
+    st.tool="polyline";click(st,71,91);click(st,73,88);click(st,96,127)
+    assert(G.finish(st) and #ctrl:selected().points==2 and ctrl:selected().points[2].y==130)
+    st.tool="select";drag(st,85,110,76,112)
+    assert(ctrl:selected().points[2].x==80 and ctrl:selected().points[2].y==110)
+    st.tool="freehand";drag(st,12,13,117,13)
+    assert(ctrl:selected().points[1].x==12 and ctrl:selected().points[2].y==13)
+    st.tool="eraser";drag(st,44,2,44,25)
+    assert(#ctrl.doc.items==4 and ctrl.doc.items[3].points[2].x==39)
+    st,ctrl=state("rect")
+    drag(st,21,23,64,65);drag(st,83,46,123,86)
+    local a,b=ctrl.doc.items[1].id,ctrl.doc.items[2].id
+    assert(ctrl:setSelection({a,b}))
+    st.tool="select";st.snap=true;st.gridStep=10
+    click(st,46,39);assert(ctrl.doc.items[1].x1==21 and st.n==2)
+    drag(st,46,39,53,44)
+    assert(ctrl.doc.items[1].x1==30 and ctrl.doc.items[1].y1==30 and ctrl.doc.items[2].x1==92)
+    assert(ctrl:undoOnce() and ctrl.doc.items[1].x1==21)
+    assert(ctrl:groupSelected() and ctrl:setSelection({a}))
+    drag(st,46,39,53,44);assert(ctrl:selectionCount()==2 and ctrl.doc.items[2].x1==92)
+    api.iso,api.offset=true,200
+    st.tool="line";drag(st,211,56,257,102)
+    ps=ctrl:selected().points
+    assert(ps[1].x==60 and ps[1].y==50 and ps[2].x==130 and ps[2].y==70)
+    api.iso,api.offset=false,0
+end
+do
+    local st,ctrl=state("rect")
+    api.iso,api.scale,api.zoom,api.offset=false,1,8,0
+    drag(st,20,40,80,100);drag(st,30,50,95,110);drag(st,150,50,230,110)
+    local lower,top,far=ctrl.doc.items[1].id,ctrl.doc.items[2].id,ctrl.doc.items[3].id
+    assert(ctrl:setSelection({top,far}) and ctrl:groupSelected() and ctrl:setItemsLocked({far},true))
+    st.tool="select";click(st,54,69)
+    assert(ctrl.selectedId==lower and not G.cycle(st),"locked group cannot obscure editable item")
+    st.multi=true;click(st,54,69);assert(ctrl:selectionCount()==0);st.multi=false
+    assert(ctrl:setItemsLocked({far},false) and ctrl:setSelection({far}))
+    assert(ctrl:updateSelected({style={minZoom=7}}) and ctrl:clearSelection())
+    click(st,54,69);assert(ctrl:selectionCount()==2)
+    api.zoom=5
+    assert(not G.down(st,55,70) and not ctrl.gesture and st.error=="hidden selection")
+    assert(ctrl:clearSelection());click(st,54,69)
+    assert(ctrl.selectedId==lower and not G.cycle(st) and ctrl.doc.items[3].x1==150)
+    api.zoom=8
+end
 print("p4_gestures OK")

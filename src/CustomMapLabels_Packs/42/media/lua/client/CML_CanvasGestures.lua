@@ -4,6 +4,7 @@ local M=require("CML_CanvasModel")
 local Geo=require("CML_CanvasGeometry")
 local Shapes=require("CML_CanvasShapes")
 local Layout=require("CML_TextLayout")
+local Arrange=require("CML_CanvasArrange")
 local G={}
 local function pt(x,y) return {x=x,y=y} end
 local function finite(x) return type(x)=="number" and math.abs(x)<math.huge end
@@ -26,6 +27,14 @@ local function inverse(a,x,y) return a:uiToWorldX(x,y),a:uiToWorldY(x,y) end
 local function world(s,x,y)
     local ok,a,b=pcall(inverse,s.ui.mapAPI,x,y)
     if ok and finite(a) and finite(b) and math.abs(a)<=10000000 and math.abs(b)<=10000000 then return pt(a,b) end
+end
+local function snapPoint(s,p)
+    if p and s.snap then p.x,p.y=Arrange.snap(p.x,p.y,s.gridStep) end
+    return p
+end
+local function snapCreation(s,p,k)
+    if k=="freehand" or k=="eraser" or k=="marquee" or k=="select" then return p end
+    return snapPoint(s,p)
 end
 local function camera(u)
     local a=u.mapAPI
@@ -69,7 +78,7 @@ function G.validate(s)
     if not d then return true end
     local f=frame(s)
     if d.doc~=c.doc or d.revision~=c.doc.revision or d.tool~=s.tool or d.layer~=c.activeLayerId
-        or (not d.empty and not c:editable(d.layer)) or d.gesture~=c.gesture or d.selected~=c.selectedId then
+        or (not d.empty and not c:editable(d.layer)) or d.gesture~=c.gesture or d.selected~=c.selectedId or d.lookup~=c:selectionSet() then
         return abort(s,"stale gesture")
     end
     if not f then return abort(s,"projection unavailable") end
@@ -111,7 +120,7 @@ end
 local function handles(s)
     local c,u=s.controller,s.ui
     local v=c:selected();local out={}
-    if not v or not c:editable(v.layerId) then return out end
+    if s.multi or c:selectionCount()>1 or not v or v.locked or not c:editable(v.layerId) then return out end
     local style=v.style or {};local z=u.mapAPI.getZoomF and u.mapAPI:getZoomF() or 0
     if not Geo.isMapVisible(v,z) then return out end
     local function add(p,anchor,index,insert)
@@ -149,10 +158,46 @@ local function handles(s)
     end
     return out
 end
+-- Only enumerate the stack when the front hit belongs to an unavailable
+-- group. A locked or hidden member may be far away from the pointer.
+local function blockedGroups(c,z)
+    local blocked,allowed={},{}
+    for _,l in ipairs(c.doc.layers) do allowed[l.id]=not l.locked and l.visible~=false end
+    for _,v in ipairs(c.doc.items) do
+        if v.groupId and (v.locked or not allowed[v.layerId or "default"] or not Geo.isMapVisible(v,z)) then
+            blocked[v.groupId]=true
+        end
+    end
+    return blocked
+end
+local function canDragSelection(c,z)
+    local selected=c:selectionSet()
+    for _,item in ipairs(c.doc.items) do
+        if selected[item.id] and not Geo.isMapVisible(item,z) then return false end
+    end
+    return true
+end
 local function selectDown(s,d,x,y)
     local c=s.controller;local best=37
     -- Refresh projected text bounds even if input arrives before the next draw.
     local v=R.hitTest(s.ui,c.doc,x,y,4)
+    s.pick=nil
+    if v and v.groupId and not c:isSelected(v.id) then
+        local skip=blockedGroups(c,d.frame[1])
+        if skip[v.groupId] then
+            local stack={}
+            R.hitTest(s.ui,c.doc,x,y,4,stack)
+            for _,item in ipairs(stack) do
+                if not skip[item.groupId] then v=item;break end
+            end
+        end
+    end
+    if v then d.pick={doc=c.doc,revision=c.doc.revision,frame=d.frame,x=x,y=y,id=v.id} end
+    if d.additive then
+        -- Toggle on release only, so a lost or interrupted click is harmless.
+        d.toggleId,d.empty=v and v.id or nil,true
+        return true
+    end
     for _,h in ipairs(handles(s)) do
         local dist=Geo.distance2(x,y,h.x,h.y)
         if dist<best then d.handle=h;best=dist end
@@ -163,18 +208,37 @@ local function selectDown(s,d,x,y)
         if h.index then return c:beginVertex(h.index) end
         return c:beginTransform(d.a.x,d.a.y,h.anchor)
     end
-    c.selectedId=v and v.id or nil
-    if not v then d.empty=true;return true end
+    if not v then c:clearSelection();d.empty=true;return true end
+    if not c:isSelected(v.id) then
+        local ok,err=c:selectObjects({v.id},v.id,d.frame[1])
+        if not ok then return false,err end
+    elseif not canDragSelection(c,d.frame[1]) then
+        return false,"hidden selection"
+    elseif v.groupId then
+        -- Listing a member can isolate it for property edits. A map body
+        -- drag must still move complete groups, never just that one member.
+        local ok,err=c:selectObjects(c:selectionIds(),v.id,d.frame[1])
+        if not ok then return false,err end
+    end
     c.activeLayerId=v.layerId or "default"
+    if s.snap then
+        local p=v.points and v.points[1]
+        d.origin=pt(v.x or v.cx or v.x1 or p.x,v.y or v.cy or v.y1 or p.y)
+    end
     return c:beginMove(d.a.x,d.a.y)
 end
 local function updateSelection(s,d,p)
     local c,h=s.controller,d.handle
     if d.empty then return true end
     local dx,dy=p.x-d.a.x,p.y-d.a.y
+    local anchor=h and h.p or d.origin
+    if s.snap and anchor then
+        local x,y=Arrange.snap(anchor.x+dx,anchor.y+dy,s.gridStep)
+        dx,dy=x-anchor.x,y-anchor.y
+    end
     if h and h.insert then d.newPoint=pt(h.p.x+dx,h.p.y+dy);return true end
     R.invalidate(s.ui)
-    if not h then return c:moveTo(p.x,p.y) end
+    if not h then return c:moveTo(d.a.x+dx,d.a.y+dy) end
     if h.index then return c:vertexTo(h.p.x+dx,h.p.y+dy) end
     if h.fontSize then
         -- Text stays screen-aligned even on an isometric map. Project the
@@ -205,14 +269,17 @@ function G.down(s,x,y,blocked)
     local c,k=s.controller,s.tool
     local f,a=frame(s),world(s,x,y)
     if not f or not a then return abort(s,"projection unavailable") end
-    if k~="select" and not c:editable(c.activeLayerId) then return abort(s,"layer unavailable") end
+    if k~="select" and k~="marquee" and not c:editable(c.activeLayerId) then return abort(s,"layer unavailable") end
+    a=snapCreation(s,a,k)
     local d={tool=k,a=a,b=a,frame=f,doc=c.doc,revision=c.doc.revision,style=M.clone(s.style or {width=2}),sides=s.sides or 6}
     d.x,d.y,d.previous,d.priorClick=x,y,pt(x,y),s.textClick
     s.textClick=nil
     if s.pen then s.pen.paused=false end
     local ok,err=true,nil
     s.drag=d;s.cursor=pt(x,y);s.vertex=nil
-    if k=="select" then ok,err=selectDown(s,d,x,y)
+    d.additive=s.multi or (isShiftKeyDown and isShiftKeyDown()) or false
+    if k=="marquee" then d.empty=true
+    elseif k=="select" then ok,err=selectDown(s,d,x,y)
     elseif k=="freehand" then
         ok,err=c:beginFreehand({layerId=c.activeLayerId,minDistance=0,style=d.style})
         if ok then ok=c:addFreehandPoint(a.x,a.y);d.last=pt(x,y) end
@@ -221,7 +288,7 @@ function G.down(s,x,y,blocked)
             zoom=f[1],project=function(wx,wy) return R.project(s.ui,wx,wy) end})
     end
     if not ok then return abort(s,err or "invalid gesture") end
-    d.layer,d.gesture,d.selected=c.activeLayerId,c.gesture,c.selectedId
+    d.layer,d.gesture,d.selected,d.lookup=c.activeLayerId,c.gesture,c.selectedId,c:selectionSet()
     return true
 end
 local function sample(s,x,y,blocked,force)
@@ -262,7 +329,7 @@ local function sample(s,x,y,blocked,force)
     if not d.moved and k~="freehand" and k~="eraser" then return true end
     local p=world(s,x,y)
     if not p then return abort(s,"projection unavailable") end
-    d.b=p
+    d.b=snapCreation(s,p,k)
     if k=="freehand" then
         local dist=d.last and Geo.distance2(x,y,d.last.x,d.last.y)
         if not dist or dist>=2.25 or (force and dist>0) then
@@ -297,15 +364,35 @@ function G.up(s,x,y,blocked)
     if not d then return true end
     s.drag=nil
     local k=d.tool
-    if k=="freehand" then result(s,c:finishFreehand())
+    if k=="marquee" then
+        if not d.moved then return true end
+        local ids=R.containedIds(s.ui,c.doc,d.x,d.y,x,y)
+        if not ids then return abort(s,"projection unavailable") end
+        if d.additive then
+            local prior=c:selectionIds()
+            for _,id in ipairs(ids) do
+                if not c:isSelected(id) then prior[#prior+1]=id end
+            end
+            ids=prior
+        end
+        local ok,err=c:selectObjects(ids,ids[#ids],d.frame[1])
+        if not ok then return abort(s,err or "layer unavailable") end
+        s.tool="select"
+    elseif k=="freehand" then result(s,c:finishFreehand())
     elseif k=="eraser" then result(s,c:finishEraser())
     elseif k=="select" then
-        if d.newPoint then result(s,c:vertex(d.handle.index,d.newPoint,"insert"))
+        if d.pick and not d.moved then s.pick=d.pick end
+        if d.additive then
+            if d.toggleId and not d.moved then
+                local ok,err=c:toggleSelection(d.toggleId,d.frame[1])
+                if not ok then return abort(s,err or "layer unavailable") end
+            end
+        elseif d.newPoint then result(s,c:vertex(d.handle.index,d.newPoint,"insert"))
         elseif not d.empty and d.gesture then
             local ok,err=c:commit()
             result(s,ok,err)
             local v=c:selected()
-            if err=="unchanged" and not d.handle then textClick(s,d,v) end
+            if err=="unchanged" and not d.handle and c:selectionCount()==1 then textClick(s,d,v) end
             if d.handle and d.handle.index and v and (v.kind=="polygon" or v.kind=="polyline") then
                 s.vertex={item=v,index=d.handle.index}
             end
@@ -322,6 +409,26 @@ function G.up(s,x,y,blocked)
         if v then result(s,c:create(v)) end
     end
     return true
+end
+function G.cycle(s)
+    local p,c=s.pick,s.controller
+    if not p or G.pending(s) or p.doc~=c.doc or p.revision~=c.doc.revision or not sameCamera(p.frame,frame(s))
+        or R.isOverview(s.ui,c.doc) then return s:fail("no overlap") end
+    local stack={}
+    R.hitTest(s.ui,c.doc,p.x,p.y,4,stack)
+    local start
+    for i,v in ipairs(stack) do if v.id==p.id then start=i;break end end
+    if start then
+        local group,skip=stack[start].groupId,blockedGroups(c,p.frame[1])
+        for offset=1,#stack-1 do
+            local v=stack[(start+offset-1)%#stack+1]
+            if not skip[v.groupId] and (not group or group~=v.groupId) and c:selectObjects({v.id},v.id,p.frame[1]) then
+                p.id=v.id;s.tool="select";s.multi=false;s.vertex=nil;s.textClick=nil
+                return true
+            end
+        end
+    end
+    return s:fail("no overlap")
 end
 function G.finish(s,closePath)
     if s.drag or not s.pen or not G.validate(s) or not allowEdit(s) then return false end
@@ -399,7 +506,9 @@ function G.draw(s)
     local g,doc=c.gesture,c.doc
     if g and g.kind=="eraser" and not g.whole then doc=c:erasePreview() end
     -- A live drag must keep its projection. Between clicks the pen can wait for a sliced rebuild.
-    local count=R.draw(u,doc,{selectedId=c.selectedId,synchronous=G.active(s)})
+    local set=c:selectionCount()>1 and c:selectionSet() or nil
+    if s.grid then pcall(Arrange.drawGrid,u,s.gridStep) end
+    local count=R.draw(u,doc,{selectedId=c.selectedId,selectedIds=set,synchronous=G.active(s)})
     if R.isOverview and R.isOverview(u,doc) then
         if s.drag or (s.pen and not s.pen.paused) then abort(s,"dense overview")
         else s.cursor,s.vertex,s.textClick=nil,nil,nil end
@@ -421,8 +530,13 @@ function G.draw(s)
     elseif s.pen then
         local ps={}
         for i,p in ipairs(s.pen.points) do ps[i]=p end
-        if s.cursor and not s.pen.paused then ps[#ps+1]=world(s,s.cursor.x,s.cursor.y) end
+        if s.cursor and not s.pen.paused then ps[#ps+1]=snapPoint(s,world(s,s.cursor.x,s.cursor.y)) end
         preview[1]={kind=(#ps>=3 and s.tool=="polygon") and "polygon" or "polyline",points=ps,style=s.pen.style}
+    elseif d and d.tool=="marquee" and d.moved and s.cursor then
+        local x,y=math.min(d.x,s.cursor.x),math.min(d.y,s.cursor.y)
+        local w,h=math.abs(d.x-s.cursor.x),math.abs(d.y-s.cursor.y)
+        if u.drawRect then u:drawRect(x,y,w,h,.14,.2,.85,1) end
+        if u.drawRectBorder then u:drawRectBorder(x,y,w,h,1,.2,.85,1) end
     elseif d and d.newPoint then
         local v=c:selected();local ps={}
         for i,p in ipairs(v.points) do ps[i]=p end

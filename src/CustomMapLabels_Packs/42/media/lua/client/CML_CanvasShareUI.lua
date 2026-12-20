@@ -272,6 +272,9 @@ local function previewExport(w)
         w.status=tr("Selected").." "..#r.selected.."   "..tr("Crossing").." "..#r.crossed
         if #r.crossed>0 then edges(w,r.crossed) end
     end
+    for _,v in ipairs(out and r.selected or {}) do
+        if v.groupId or v.locked then line(w,tr("LocalTools"),true);break end
+    end
     line(w,tr("Choose"))
     local origins={}
     for source,receipt in pairs(w.state.session and w.state.session.receipts or {}) do

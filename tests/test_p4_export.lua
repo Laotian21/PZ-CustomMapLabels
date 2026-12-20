@@ -20,6 +20,21 @@ assert(not Export.decode('{"format":"CML_CANVAS_SHARE_V1","version":1,"canvas":{
 
 local Pack=require("CML_PackExporter")
 local Json=require("CML_Json")
+do
+    local localDoc=Model.clone(d)
+    localDoc.items[1].groupId="private_group";localDoc.items[1].locked=true
+    localDoc.items[3].groupId="private_group";localDoc.items[3].locked=false
+    local original=assert(Model.encode(localDoc))
+    local scoped=assert(Export.makeDocument(localDoc,{kind="rect",x1=0,y1=0,x2=10,y2=10}))
+    assert(#scoped.items==2)
+    for _,v in ipairs(scoped.items) do assert(v.groupId==nil and v.locked==nil) end
+    local direct=assert(Export.encode(localDoc))
+    assert(direct==Export.encode(d) and Model.encode(localDoc)==original)
+    local forged=assert(Json.decode(direct))
+    forged.canvas.items[1].groupId="foreign";forged.canvas.items[1].locked=true
+    local clean=assert(Export.decode(assert(Json.encode(forged))))
+    assert(clean.items[1].groupId==nil and clean.items[1].locked==nil)
+end
 local function pt(x,y) return {x=x,y=y} end
 local function rect(x1,y1,x2,y2) return {kind="rect",x1=x1,y1=y1,x2=x2,y2=y2} end
 local function line(x1,y1,x2,y2) return {kind="line",points={pt(x1,y1),pt(x2,y2)}} end

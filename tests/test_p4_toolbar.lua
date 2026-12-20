@@ -41,7 +41,16 @@ local doc=assert(Model.new("toolbar"))
 local c=assert(Controller.new(doc))
 assert(c:create({kind="text",x=1,y=2,text="alpha"}))
 assert(c:create({kind="text",x=2,y=3,text="beta"}))
-local state={controller=c,tool="select",sides=6,radius=4,changes=0}
+local state={controller=c,tool="select",sides=6,radius=4,changes=0,grid=false,snap=false,gridStep=10}
+function state:beforeLayers() return not self.pending end
+function state:configureGrid(key,arg)
+    if key=="gridStep" then self.gridStep=arg else self[key]=not self[key] end
+    return true
+end
+function state:arrangeSelection(mode)
+    self.lastMode=mode
+    return self.controller:arrangeSelection(mode)
+end
 function state:action(k,arg)
     self.last=k;self.arg=arg
     if k=="changed" then self.changes=self.changes+1
@@ -49,6 +58,9 @@ function state:action(k,arg)
     elseif k=="whole" then self.whole=not self.whole
     elseif k=="selectedOnly" then self.selectedOnly=not self.selectedOnly
     elseif k=="sides" then self.sides=self.sides+arg
+    elseif k=="multi" then self.multi=not self.multi
+    elseif k=="marquee" then self.tool=k
+    elseif k=="clearSelection" then c:clearSelection()
     elseif k=="regular" or k=="eraser" or k=="select" or k=="polyline" or k=="polygon" then self.tool=k end
 end
 local map=widget(120,50,360,480)
@@ -87,6 +99,24 @@ for i=1,bar.pages do
 end
 for _,k in ipairs({"select","text","note","line","arrow","polyline","polygon","rect","square","circle","ellipse","triangle","regular","freehand","eraser","undo","redo","properties","back","region","close","save","share","import"}) do assert(seen[k],k) end
 assert(not seen.closePath and not seen.finish)
+assert(seen.multi and seen.marquee and seen.clearSelection and seen.arrange)
+state.pending=true;reach("arrange");assert(not bar.popup)
+state.pending=false;reach("arrange")
+local arrange=bar.popup;check(arrange)
+assert(not find(arrange,"arrange","left") and not find(arrange,"arrange","distributeX"))
+local oldGrid=find(arrange,"grid")
+press(arrange,"grid");assert(state.grid and not state.snap)
+oldGrid.onclick(arrange,oldGrid);assert(state.grid,"old button cannot toggle twice")
+press(arrange,"snap");press(arrange,"grid");assert(not state.grid and state.snap)
+for _,value in ipairs({1,2,5,10,25,50,100}) do
+    press(arrange,"gridStep",value);check(arrange)
+    assert(state.gridStep==value and find(arrange,"gridStep",value)._cmlRole=="selected")
+end
+assert(Toolbar.key(map,1,false) and not bar.popup and Toolbar.key(map,1,true))
+reach("multi");assert(state.multi);reach("marquee");assert(state.tool=="marquee")
+check(bar);reach("properties");assert(state.last=="properties")
+reach("clearSelection");assert(c:selectionCount()==0)
+reach("select");reach("multi");assert(not state.multi)
 state.conflict=true;bar:render();check(bar)
 local reload=assert(find(bar,"reload"));assert(find(bar,"share"))
 state.reload={};bar:render();check(bar)
@@ -114,18 +144,55 @@ press(p,"move",-1);assert(doc.layers[1].name=="Travel");press(p,"move",1)
 local oldId=doc.layers[2].id
 press(p,"remove");assert(#doc.layers==1 and c.activeLayerId=="default")
 press(p,"object",1);press(p,"locate");assert(not bar.popup and state.last=="locate" and state.arg==doc.items[2].id)
-assert(c:addLayer("target","Target"));assert(c:setActiveLayer("default"));c.selectedId=doc.items[1].id
+assert(c:addLayer("target","Target"));assert(c:setActiveLayer("default"));assert(c:setSelection({doc.items[1].id}))
 press(bar,"layers");p=bar.popup;press(p,"browse",1);press(p,"assign")
 assert(doc.items[1].layerId=="target" and not find(p,"remove"))
 press(p,"browse",-1);press(p,"use");assert(c.activeLayerId=="default" and state.changes==10)
 assert(Toolbar.key(map,1,false) and not bar.popup and p.entry.blurred)
 assert(Toolbar.key(map,1,true) and not Toolbar.key(map,211,false))
+-- The primary already belongs to the destination. The other object must still be assignable.
+assert(c:setSelection({doc.items[1].id,doc.items[2].id},doc.items[1].id))
+map.width=800;map.height=600;bar:render()
+reach("arrange");arrange=bar.popup;check(arrange)
+assert(find(arrange,"arrange","left") and not find(arrange,"arrange","distributeX"))
+press(arrange,"arrange","left");assert(state.lastMode=="left" and doc.items[2].x==doc.items[1].x)
+assert(c:undoOnce() and doc.items[2].x==2)
+press(arrange,"arrange","right");assert(arrange.message and doc.items[1].x==1,"stale dialog must refresh")
+press(arrange,"dismiss");assert(not bar.popup)
+press(bar,"layers");p=bar.popup
+if p.layerId~="target" then press(p,"browse",1) end
+press(p,"assign");assert(doc.items[1].layerId=="target" and doc.items[2].layerId=="target")
+assert(not find(p,"assign") and state.changes==11)
+press(p,"dismiss");assert(c:undoOnce() and doc.items[2].layerId=="default")
+local source=doc.items[1].id
+assert(c:setItemsLocked({source},true) and c:setSelection({source}))
+press(bar,"layers");p=bar.popup;press(p,"browse",-1)
+assert(p.layerId=="default" and not find(p,"assign"),"a locked item cannot move to an editable layer")
+press(p,"dismiss")
+assert(c:setItemsLocked({source},false) and c:updateLayer("target",{locked=true}) and c:setSelection({source}))
+press(bar,"layers");p=bar.popup;press(p,"browse",-1)
+assert(p.layerId=="default" and not find(p,"assign"),"read-only source layer prevents assigning a located item")
+press(p,"dismiss")
+assert(c:updateLayer("target",{locked=false}))
 map.width=1440;map.height=900;height=16;assert(Theme.setPreset("classic_vanilla"));bar:render();check(bar)
 assert(bar.mapW==1440 and bar.fontH==16)
 press(bar,"layers");check(bar.popup);p=bar.popup
 p.entry:setText("Travel");press(p,"add");assert(c.activeLayerId~=oldId)
 map.onKeyRelease=function() end
 p.entry:onOtherKey(1);assert(not map._cmlCanvasEsc and not bar.consume and not bar.popup)
+assert(c:create({kind="text",x=20,y=16,text="gamma"}))
+local ids={doc.items[1].id,doc.items[2].id,doc.items[3].id}
+assert(c:setSelection(ids))
+reach("arrange");arrange=bar.popup;check(arrange)
+for _,mode in ipairs({"left","centerX","right","top","centerY","bottom","distributeX","distributeY"}) do
+    assert(find(arrange,"arrange",mode))
+end
+press(arrange,"arrange","distributeX")
+assert(state.lastMode=="distributeX" and doc.items[2].x==10.5)
+press(arrange,"dismiss")
+assert(c:setSelection({ids[1],ids[2]}) and c:groupSelected())
+assert(c:setSelection(ids));reach("arrange")
+assert(find(bar.popup,"arrange","left") and not find(bar.popup,"arrange","distributeX"),"a group counts once")
 Toolbar.close(map)
 for _ in pairs(map.children) do error("toolbar child leaked") end
 assert(not Toolbar.contains(map,0,0))

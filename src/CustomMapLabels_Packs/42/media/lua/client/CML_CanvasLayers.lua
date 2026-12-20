@@ -75,10 +75,16 @@ function Layers.assign(doc,itemId,layerId)
     local target=Layers.find(doc,layerId)
     if not target then return false,"layer not found" end
     if target.locked or target.visible==false then return false,"layer locked" end
-    for _,item in ipairs(doc.items or {}) do
+    for i,item in ipairs(doc.items or {}) do
         if item.id==itemId then
+            if item.locked then return false,"item locked" end
             if not Layers.isVisible(doc,item.layerId) or Layers.isLocked(doc,item.layerId) then return false,"source layer locked" end
-            item.layerId=layerId;doc.revision=(doc.revision or 0)+1;return true
+            local revision=doc.revision or 0
+            local copy=Model.clone(item);copy.layerId=layerId;copy.revision=revision+1
+            doc.items[i]=copy;doc.revision=copy.revision
+            local ok,err=Model.encode(doc)
+            if not ok then doc.items[i]=item;doc.revision=revision;return false,err end
+            return true
         end
     end
     return false,"canvas item not found"

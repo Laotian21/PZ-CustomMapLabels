@@ -287,6 +287,7 @@ function Export.makeDocument(doc,region,opts)
     local used,needed={},{}
     for i,item in ipairs(report.selected) do
         local copy=Model.clone(item)
+        copy.groupId,copy.locked=nil,nil
         copy.id=remapId(item.id,seed,used);copy.revision=i;copy.generation=nil
         needed[item.layerId or "default"]=true
         out.items[i]=copy
@@ -324,12 +325,24 @@ local function provenance(source,doc)
     end
     return out
 end
+-- Editor groups and item locks belong to the local board. Direct encodes
+-- (including combined shares) must obey the same rule as scoped exports.
+local function portable(doc)
+    for _,item in ipairs(doc.items) do
+        if item.groupId~=nil or item.locked~=nil then
+            local copy=Model.clone(doc)
+            for _,v in ipairs(copy.items) do v.groupId,v.locked=nil,nil end
+            return copy
+        end
+    end
+    return doc
+end
 -- Return the validated envelope alongside the bytes for combined shares.
 -- Never decode a large document just to add the separate v1 pack string.
 function Export.serialize(doc,source)
     local valid,err=Model.encode(doc);if not valid then return nil,err end
     local info,why=provenance(source,doc);if why then return nil,why end
-    local canvas=doc
+    local canvas=portable(doc)
     if #doc.items==0 then canvas=Model.serializationDocument(doc) end
     local envelope={format=Export.FORMAT,version=1,canvas=canvas,source=info}
     local ok,raw=pcall(Json.encode,envelope)
@@ -348,7 +361,7 @@ function Export.validateEnvelope(doc,raw)
         or doc.format~=Export.FORMAT or doc.version~=1 then return nil,"invalid canvas share" end
     local valid,err=Model.encode(doc.canvas);if not valid then return nil,err end
     local info,why=provenance(doc.source,doc.canvas);if why then return nil,why end
-    return doc.canvas,info
+    return portable(doc.canvas),info
 end
 -- Returns canvas, source on success and nil, reason on failure.
 function Export.decode(raw)

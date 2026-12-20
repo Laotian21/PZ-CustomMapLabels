@@ -341,4 +341,29 @@ do
     assert(R.draw(ui,board)==1000 and not R.isOverview(ui,board) and depth==0)
     getTimestampMs=nil
 end
+do
+    local b={items={},layers={{id="default"},{id="hidden",visible=false},{id="lock",locked=true}}}
+    local set={}
+    for i=1,150 do
+        local id="mark"..i;set[id]=true
+        b.items[i]={id=id,kind="line",points={{x=25,y=35},{x=65,y=35}},style={width=2}}
+    end
+    b.items[1].layerId="hidden";b.items[2].layerId="lock";b.items[3].style.minZoom=19
+    offset,iso,zoom=0,false,8
+    local draws=0
+    function ui:drawRectBorder() draws=draws+1 end
+    assert(R.draw(ui,b,{selectedIds=set})==148 and draws==1,"large selections use one enclosing border")
+    local list=ui._cmlCanvasCache.batch
+    offset=47
+    local ids=R.containedIds(ui,b,115,40,70,30)
+    assert(#ids==147 and ids[1]=="mark4" and #R.containedIds(ui,b,0,0,66,45)==0)
+    assert(#R.containedIds(ui,b,72,30,115,40)==0,"line width extends left of selection")
+    assert(R.draw(ui,b,{selectedIds={mark4=true,mark5=true}})==148 and draws==3 and ui._cmlCanvasCache.batch==list)
+    ui._cmlOverviewDoc=b
+    assert(R.containedIds(ui,b,0,0,200,150)==nil)
+    ui._cmlOverviewDoc=nil;offset=0
+    local notes={items={{id="memo",kind="note",x=40,y=60,text="AB"}}}
+    assert(#R.containedIds(ui,notes,40,60,120,120)==0)
+    assert(R.containedIds(ui,notes,30,50,120,120)[1]=="memo")
+end
 print("P4 RENDERER PASS")

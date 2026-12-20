@@ -240,5 +240,28 @@ assert(Import.apply(c,bundle(),"merge"))
 assert(#c.doc.items==4 and c.doc.items[3].points[1].x==3 and c.doc.items[4].points[1].x==88)
 assert(c:undoOnce() and c.doc.items[4].points[1].x==77 and c:redoOnce())
 assert(Store.saveCurrent(s) and open().doc.items[4].points[1].x==88)
+do
+    world="selection_rebind";s,c=open();src=assert(Model.new("selection_source"))
+    for _,id in ipairs({"a","b","c"}) do assert(Model.add(src,{kind="text",id=id,x=2,y=3,text=id})) end
+    assert(Import.apply(c,bundle(),"copy"))
+    local a,b=c.doc.items[1].id,c.doc.items[2].id
+    assert(c:setSelection({a,b},a))
+    local author=assert(Controller.new(src));author.selectedId="a";assert(author:reorder(true))
+    local changed=bundle()
+    fault="partial";assert(not Import.apply(c,changed,"merge"));fault=nil
+    assert(c.selectedId==a and c:selectionCount()==2 and c.doc.items[1].id==a)
+    assert(Import.apply(c,changed,"merge"))
+    assert(c.doc.items[3].id==a and c.selectedId==a and c:isSelected(b) and c:selectionCount()==2)
+    assert(c:undoOnce() and c.doc.items[1].id==a and c:isSelected(b) and c.selectedId==a)
+    assert(c:redoOnce() and c.doc.items[3].id==a and c:selectionCount()==2)
+    assert(author:addLayer("top","Top"))
+    author.selectedId="a";assert(author:assignSelectedToLayer("top"))
+    assert(Import.apply(c,bundle(),"merge"))
+    assert(c.selectedId==a and c.activeLayerId==c:selected().layerId and c.activeLayerId==s.receipts.selection_source.layers.top)
+    c.selectedId="import_copy_fresh"
+    assert(Model.add(src,{kind="text",id="fresh",x=1,y=1,text="new"}))
+    assert(Import.apply(c,bundle(),"merge"))
+    assert(c:selectionCount()==0 and not c.selectedId)
+end
 getModStorage,getCurrentSaveName,isClient,getTimestampMs=savedStorage,savedName,savedClient,savedClock
 print("P4 import transaction and history tests passed")

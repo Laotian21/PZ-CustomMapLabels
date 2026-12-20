@@ -558,16 +558,31 @@ local function outline(ui,r,dx,dy)
     local w,h=math.min(ui.width,r.x2+dx+3)-x,math.min(ui.height,r.y2+dy+3)-y
     if w>0 and h>0 then ui:drawRectBorder(x,y,w,h,1,.2,.85,1) end
 end
+-- Selection is local UI state. Never bake it into a retained display list.
+-- Above 128 members use one enclosing outline to bound B42 draw calls.
+local function collect(list,r)
+    if not list then list={x1=r.x1,y1=r.y1,x2=r.x2,y2=r.y2} end
+    if #list<=128 then list[#list+1]=r end
+    list.x1,list.y1=math.min(list.x1,r.x1),math.min(list.y1,r.y1)
+    list.x2,list.y2=math.max(list.x2,r.x2),math.max(list.y2,r.y2)
+    return list
+end
+local function drawSelection(ui,selected,list,dx,dy)
+    if list and #list<=128 then
+        for _,r in ipairs(list) do outline(ui,r,dx,dy) end
+    else outline(ui,list or selected,dx,dy) end
+end
 local function paint(ui,cache,opts,stencil)
-    local selected
+    local selected,list
     for _,r in ipairs(cache.visible) do
         local inside=stencil or (r.x1>=0 and r.y1>=0 and r.x2<=ui.width and r.y2<=ui.height)
         if r.text then
             if inside then r.text:draw(ui,cache.zoom) end
         elseif inside or #r.points>1 then paintPath(ui,r,inside and not opts.outlineOnly) end
-        if opts.selectedId and r.item.id==opts.selectedId then selected=r end
+        if opts.selectedIds and opts.selectedIds[r.item.id] then list=collect(list,r)
+        elseif opts.selectedId and r.item.id==opts.selectedId then selected=r end
     end
-    outline(ui,selected,0,0)
+    drawSelection(ui,selected,list,0,0)
     return #cache.visible
 end
 -- A bounded display list saves per-segment clipping, dash splitting and
@@ -635,16 +650,17 @@ end
 function Renderer.isOverview(ui,doc)
     return ui~=nil and doc~=nil and ui._cmlOverviewDoc==(doc.previewSource or doc)
 end
-local function replay(ui,cache,dx,dy,id)
+local function replay(ui,cache,dx,dy,opts)
     local batch=cache.batch
     if batch.overview then return overview(ui,cache,dx,dy) end
     local polygon,rect,text=ui.drawPolygon,ui.drawRect,ui.drawTextZoomed
-    local count,first,selected=0,1,nil
+    local count,first,selected,list=0,1,nil,nil
     for k,r in ipairs(cache.visible) do
         local last=batch.ends[k]
         if intersects(ui,r,dx,dy) then
             count=count+1
-            if id and r.item.id==id then selected=r end
+            if opts.selectedIds and opts.selectedIds[r.item.id] then list=collect(list,r)
+            elseif opts.selectedId and r.item.id==opts.selectedId then selected=r end
             for i=first,last do
                 local op=batch[i]
                 if op[1]==1 then
@@ -656,7 +672,7 @@ local function replay(ui,cache,dx,dy,id)
         end
         first=last+1
     end
-    outline(ui,selected,dx,dy)
+    drawSelection(ui,selected,list,dx,dy)
     return count
 end
 recordBatch=function(ui,cache,outlineOnly,deadline)
@@ -689,10 +705,10 @@ recordBatch=function(ui,cache,outlineOnly,deadline)
 end
 local function paintBatch(ui,cache,opts,stencil,dx,dy)
     if cache.overview then return overview(ui,cache,dx or 0,dy or 0) end
-    if dx then return replay(ui,cache,dx,dy,opts.selectedId) end
+    if dx then return replay(ui,cache,dx,dy,opts) end
     if cache.bleed==0 and #cache.visible<48 and not cache.expensive then return paint(ui,cache,opts,stencil) end
     recordBatch(ui,cache,opts.outlineOnly)
-    return replay(ui,cache,0,0,opts.selectedId)
+    return replay(ui,cache,0,0,opts)
 end
 function Renderer.draw(ui,doc,opts)
     opts=opts or {}
@@ -723,7 +739,51 @@ function Renderer.draw(ui,doc,opts)
     if source and not readOnly then ui._cmlOverviewDoc=nil end
     return count
 end
-function Renderer.hitTest(ui,doc,x,y,margin)
+-- Marquee selection requires the entire painted screen-space extent.
+-- Projected bounds include text padding, arrowheads, line width and camera pan.
+-- nil means the view is unsafe, {} means a valid empty selection.
+function Renderer.containedIds(ui,doc,x,y,a,b)
+    if not ui or not doc or Renderer.isOverview(ui,doc) then return nil end
+    local left,top=math.max(0,math.min(x,a)),math.max(0,math.min(y,b))
+    local right,bottom=math.min(ui.width,math.max(x,a)),math.min(ui.height,math.max(y,b))
+    local cache,dx,dy=frame(ui,doc,false,not doc.previewSource)
+    if not cache or cache.overview or (cache.batch and cache.batch.overview) then return nil end
+    dx,dy=dx or 0,dy or 0
+    local ids,partial,inside={},{},{}
+    for _,r in ipairs(cache.visible) do
+        if not r.locked and r.item.id and r.x1+dx>=left and r.y1+dy>=top
+            and r.x2+dx<=right and r.y2+dy<=bottom then inside[r.item.id]=true end
+    end
+    -- A hidden, off-screen or partial member excludes the entire group.
+    for _,v in ipairs(doc.items) do
+        if v.groupId and not inside[v.id] then partial[v.groupId]=true end
+    end
+    for _,r in ipairs(cache.visible) do
+        if inside[r.item.id] and not partial[r.item.groupId] then ids[#ids+1]=r.item.id end
+    end
+    return ids
+end
+local function hitRank(r,x,y,margin)
+    if r.text then return 1 end
+    local pts=r.points
+    local limit=(margin+r.width*.5)^2
+    if r.wings then
+        for _,wing in ipairs(r.wings) do
+            if Geometry.distanceToSegment2(x,y,wing.tip.x,wing.tip.y,wing.x,wing.y)<=limit then return 1 end
+        end
+    end
+    if #pts==1 and Geometry.distance2(x,y,pts[1].x,pts[1].y)<=limit then return 1 end
+    for j=1,#pts do
+        local a,b=pts[j],pts[j+1] or (r.closed and pts[1])
+        if b and Geometry.distanceToSegment2(x,y,a.x,a.y,b.x,b.y)<=limit then return 1 end
+    end
+    if r.closed and Geometry.contains({kind="polygon",points=pts},x,y,0) then
+        if r.fill and r.fill.a>0 and (r.quad or r.tris) then return 1 end
+        return 2
+    end
+end
+-- Only explicit cycling enumerates all overlaps. Normal picks exit at the first painted hit.
+function Renderer.hitTest(ui,doc,x,y,margin,stack)
     if not ui or not doc or Renderer.isOverview(ui,doc) or x<0 or y<0 or x>ui.width or y>ui.height then return nil end
     local cache,dx,dy=frame(ui,doc,false,not doc.previewSource)
     if not cache or cache.overview or (cache.batch and cache.batch.overview) then return nil end
@@ -734,27 +794,21 @@ function Renderer.hitTest(ui,doc,x,y,margin)
     for i=#cache.visible,1,-1 do
         local r=cache.visible[i]
         if not r.locked and intersects(ui,r,dx,dy) and x>=r.x1-margin and y>=r.y1-margin and x<=r.x2+margin and y<=r.y2+margin then
-            if r.text then return r.item end
-            local pts=r.points
-            local limit=(margin+r.width*.5)^2
-            if r.wings then
-                for _,wing in ipairs(r.wings) do
-                    if Geometry.distanceToSegment2(x,y,wing.tip.x,wing.tip.y,wing.x,wing.y)<=limit then return r.item end
+            local rank=hitRank(r,x,y,margin)
+            if rank==1 then
+                if not stack then return r.item end
+                stack[#stack+1]=r.item
+            elseif rank==2 then
+                if not stack then hollow=hollow or r.item
+                else
+                    hollow=hollow or {}
+                    hollow[#hollow+1]=r.item
                 end
-            end
-            if #pts==1 and Geometry.distance2(x,y,pts[1].x,pts[1].y)<=limit then return r.item end
-            for j=1,#pts do
-                local a,b=pts[j],pts[j+1] or (r.closed and pts[1])
-                if b and Geometry.distanceToSegment2(x,y,a.x,a.y,b.x,b.y)<=limit then return r.item end
-            end
-            -- Keep the frontmost empty interior draggable, behind all painted hits.
-            local filled=r.fill and r.fill.a>0 and (r.quad or r.tris)
-            if r.closed and (filled or not hollow) and Geometry.contains({kind="polygon",points=pts},x,y,0) then
-                if filled then return r.item end
-                hollow=r.item
             end
         end
     end
-    return hollow
+    if not stack then return hollow end
+    if hollow then for _,v in ipairs(hollow) do stack[#stack+1]=v end end
+    return stack[1]
 end
 return Renderer

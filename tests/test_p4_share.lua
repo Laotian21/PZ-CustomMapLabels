@@ -160,13 +160,50 @@ local extra=Model.clone(board);add(extra,"private",1,"private");extra.items[6].l
 noOrderChange(extra,baseline,front)
 local protectedOrder=Model.clone(board);protectedOrder.layers[2].locked=true
 noOrderChange(protectedOrder,baseline,front)
+do
+    local protectedItem=Model.clone(board)
+    protectedItem.items[4].locked=true
+    noOrderChange(protectedItem,baseline,front)
+    local originalWire=Model.clone(pure)
+    originalWire.doc.items[1].groupId="forged";originalWire.doc.items[1].locked=true
+    assert(Share.encode(originalWire.doc,originalWire.source,pack)==raw)
+    local imported,mapping=Share.copyInto(dest,originalWire)
+    assert(imported.items[2].locked==nil and imported.items[2].groupId==nil)
+    assert(originalWire.doc.items[1].locked and originalWire.doc.items[1].groupId=="forged")
+    local localA,localB=imported.items[2],imported.items[3]
+    imported.revision=imported.revision+1
+    localA.groupId,localB.groupId="private","private"
+    localA.revision,localB.revision=imported.revision,imported.revision
+    localB.locked=true
+    local repeatPlan=assert(Share.preview(imported,pure,mapping))
+    assert(repeatPlan.unchanged==3 and repeatPlan.conflicts==0)
+    local senderOnly=Model.clone(originalWire)
+    senderOnly.source.revision=senderOnly.source.revision+1
+    senderOnly.source.items[2].revision=senderOnly.source.revision
+    local kept,_,sameContent=Share.mergeInto(imported,senderOnly,mapping)
+    assert(sameContent.unchanged==3 and sameContent.updated==0 and Model.encode(kept)==Model.encode(imported))
+    local patched,receipt2,changes=Share.mergeInto(imported,newer,mapping)
+    assert(changes.conflicts==1 and changes.updated==2 and changes.added==1)
+    assert(patched.items[2].text=="a2" and patched.items[2].groupId=="private")
+    assert(patched.items[3].text=="b1" and patched.items[3].locked and patched.items[3].groupId=="private")
+    assert(receipt2.items.b.revision==mapping.items.b.revision)
+    patched.items[3].locked=nil;patched.revision=patched.revision+1;patched.items[3].revision=patched.revision
+    local resumed,_,retry=Share.mergeInto(patched,newer,receipt2)
+    assert(retry.updated==1 and retry.conflicts==0 and resumed.items[3].text=="b2" and resumed.items[3].groupId=="private")
+    local crossLayer=Model.clone(newer)
+    crossLayer.doc.layers[2]={id="new_layer",visible=true}
+    crossLayer.doc.items[1].layerId="new_layer"
+    local blocked,_,rejected=Share.mergeInto(imported,crossLayer,mapping)
+    assert(rejected.conflicts==2 and blocked.items[2].layerId==localA.layerId and blocked.items[2].text=="a1")
+end
 local invalidOrder=Model.clone(baseline);invalidOrder.items.b.order=0
 assert(not Share.mergeInto(board,front,invalidOrder))
 assert(sender:reorder(true))
 noOrderChange(board,baseline,(bundle(stack,nil,{itemIds={a=true,b=true}})))
 local single=bundle(stack,nil,{itemIds={a=true}})
-noOrderChange(board,baseline,single)
-local _,pending=Share.mergeInto(board,single,baseline)
+local sameOrder,pending,partialOrder=Share.mergeInto(board,single,baseline)
+assert(partialOrder.unchanged==1 and partialOrder.conflicts==0 and Model.encode(sameOrder)==Model.encode(board))
+assert(pending.items.a.revision==baseline.items.a.revision)
 assert(Share.preview(board,bundle(stack),pending).updated==1)
 local unstamped=Model.clone(stack)
 for _,item in ipairs(unstamped.items) do item.revision=baseline.items[item.id].revision end
@@ -175,4 +212,58 @@ add(stack,"inserted",2,"inserted");sender.selectedId="inserted";assert(sender:re
 local inserted,insReceipt,insReport=Share.mergeInto(moved,bundle(stack),after)
 assert(insReport.added==1 and inserted.items[2].text=="inserted" and insReceipt.items.inserted.order==1)
 assert(inserted.items[3].text=="other" and inserted.items[6].text=="first")
+do
+    local remote=Model.new("metadata_source")
+    add(remote,"a",1,"one");add(remote,"b",2,"two");add(remote,"c",3,"three")
+    local received,receipt=Share.copyInto(Model.new("metadata_target"),bundle(remote))
+    local author=Controller.new(remote)
+    assert(author:setSelection({"a","b"}) and author:groupSelected())
+    assert(author:setItemsLocked({"a"},true))
+    local subset=bundle(remote,nil,{itemIds={a=true}})
+    local untouched,partialReceipt,stats=Share.mergeInto(received,subset,receipt)
+    assert(stats.unchanged==1 and stats.conflicts==0 and stats.updated==0)
+    assert(Model.encode(untouched)==Model.encode(received) and partialReceipt.items.a.revision==receipt.items.a.revision)
+    local all=bundle(remote)
+    local _,confirmed,fullStats=Share.mergeInto(received,all,partialReceipt)
+    assert(fullStats.unchanged==3 and fullStats.conflicts==0 and confirmed.items.a.revision==remote.items[1].revision)
+    local localCtrl=Controller.new(received)
+    local first,second=received.items[1].id,received.items[2].id
+    assert(localCtrl:setSelection({first,second}) and localCtrl:groupSelected())
+    assert(Share.preview(received,all,confirmed).unchanged==3)
+    -- A hint from a prior preview must not authorize edits through a reused
+    -- item reference, a different receipt or history with the same IDs.
+    received.items[1].text="local"
+    assert(Share.preview(received,all,confirmed).conflicts==1)
+    received.items[1].text="one"
+    local changedReceipt=Model.clone(confirmed)
+    local record=Json.decode(changedReceipt.items.a.baseline)
+    record.text="unrelated";record.revision=1
+    changedReceipt.items.a.baseline=Json.encode(record)
+    assert(Share.preview(received,all,changedReceipt).conflicts==1)
+    assert(localCtrl:undoOnce() and Share.preview(received,all,receipt).unchanged==3)
+    assert(localCtrl:redoOnce() and Share.preview(received,all,confirmed).unchanged==3)
+    assert(received.items[1].groupId and receipt.items.a.revision==1)
+end
+do
+    -- Count actual codec work rather than using a machine-specific deadline.
+    local source=Model.new("large_source")
+    source.revision=5000
+    for i=1,5000 do source.items[i]={kind="text",id="t"..i,text="a",x=i,y=2,revision=i} end
+    local wire=bundle(source)
+    local board,map=Share.copyInto(Model.new("large_receiver"),wire)
+    local ids={}
+    for i,v in ipairs(board.items) do ids[i]=v.id end
+    local c=Controller.new(board)
+    assert(c:setItemsLocked(ids,true))
+    local decode=Json.decode
+    local count=0
+    Json.decode=function(...) count=count+1;return decode(...) end
+    assert(Share.preview(board,wire,map).unchanged==5000 and count<=5000)
+    count=0
+    assert(Share.preview(board,wire,map).unchanged==5000 and count==0)
+    assert(c:setItemsLocked(ids,false))
+    local _,_,replayed=Share.mergeInto(board,wire,map)
+    Json.decode=decode
+    assert(replayed.unchanged==5000 and replayed.conflicts==0 and count==0)
+end
 print("P4 C-a3 canvas and combined share tests passed")

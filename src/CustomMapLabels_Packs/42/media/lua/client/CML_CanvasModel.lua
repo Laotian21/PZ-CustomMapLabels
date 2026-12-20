@@ -66,12 +66,14 @@ end
 local fields={}
 for kind,extra in pairs({text="x y text",note="x y text",circle="cx cy r",ellipse="cx cy rx ry",rect="x1 y1 x2 y2",
     polyline="points",polygon="points",freehand="points",line="points",arrow="points"}) do
-    fields[kind]=keys("id kind layerId style revision generation "..extra)
+    fields[kind]=keys("id kind layerId style revision generation groupId locked "..extra)
 end
 local pointKeys=keys("x y")
 function Model.validateItem(v)
     if type(v)~="table" or not fields[v.kind] or not object(v,fields[v.kind]) or not idOk(v.id)
-        or (v.layerId~=nil and not idOk(v.layerId)) or (v.revision~=nil and not integer(v.revision)) then return false,"invalid canvas item" end
+        or (v.layerId~=nil and not idOk(v.layerId)) or (v.groupId~=nil and not idOk(v.groupId))
+        or (v.locked~=nil and type(v.locked)~="boolean")
+        or (v.revision~=nil and not integer(v.revision)) then return false,"invalid canvas item" end
     if v.generation~=nil and (not integer(v.generation) or v.generation<1 or not v.revision
         or v.generation>v.revision) then return false,"invalid canvas generation" end
     local text=v.kind=="note" or v.kind=="text"
@@ -150,10 +152,19 @@ function Model.add(doc,item)
     local ok,err=Model.encode(doc);if not ok then doc.items[i]=nil;doc.revision=old;return false,err end
     return true,copy.id
 end
+local function writable(doc,item)
+    if item.locked then return false end
+    local id=item.layerId or "default"
+    if not doc.layers then return id=="default" end
+    for _,l in ipairs(doc.layers) do if l.id==id then return not l.locked and l.visible~=false end end
+    return false
+end
 function Model.update(doc,id,patch)
-    if not idOk(id) or type(patch)~="table" or patch.id~=nil or patch.layerId~=nil or patch.kind~=nil or patch.revision~=nil then return false,"invalid update" end
+    if not idOk(id) or type(patch)~="table" or patch.id~=nil or patch.layerId~=nil or patch.kind~=nil
+        or patch.revision~=nil or patch.locked~=nil or patch.groupId~=nil then return false,"invalid update" end
     for i,item in ipairs(doc.items) do
         if item.id==id then
+            if not writable(doc,item) then return false,"item locked" end
             if patch.generation~=nil and patch.generation~=item.generation then return false,"invalid update" end
             local nextItem=clone(item)
             for k,v in pairs(patch) do nextItem[k]=clone(v) end
@@ -167,7 +178,12 @@ function Model.update(doc,id,patch)
 end
 function Model.remove(doc,id)
     if doc.revision>=Model.MAX_REVISION then return false,"revision limit" end
-    for i,v in ipairs(doc.items) do if v.id==id then table.remove(doc.items,i);doc.revision=doc.revision+1;return true end end
+    for i,v in ipairs(doc.items) do
+        if v.id==id then
+            if not writable(doc,v) then return false,"item locked" end
+            table.remove(doc.items,i);doc.revision=doc.revision+1;return true
+        end
+    end
     return false,"canvas item not found"
 end
 function Model.serializationDocument(doc)

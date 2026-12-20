@@ -80,7 +80,8 @@ local function label(w,value,y,maxWidth)
 end
 local function entry(w,key,title,value,rows)
     local y,x=w.nextY,w.split
-    if rows then
+    local stacked=w.ids and Layout.measureTextWidth(UIFont.Small,title)>x-6
+    if rows or stacked then
         label(w,title,y,w.inner)
         x,y=0,y+w.fh+5
     else label(w,title,y+4,x-6) end
@@ -231,13 +232,64 @@ local function readChanges(w)
     if changed then item.style=style end
     return item,changed
 end
+local function sameSelection(c,ids)
+    local current=c:selectionIds()
+    if #current~=#ids then return false end
+    for i,id in ipairs(ids) do if current[i]~=id then return false end end
+    return true
+end
+local function submitBatch(w,action)
+    local c=w.controller
+    local previous=w.confirm
+    w.confirm=nil
+    if not sameSelection(c,w.ids) then w.status=tr("Unavailable");return end
+    local patch,values,changed={style={}},{},false
+    for key,box in pairs(w.boxes) do
+        local v=raw(box)
+        values[key]=v
+        if v:find("%S") then
+            changed=true
+            if action~="Apply" then w.status=tr("Pending");return end
+            if key=="color" then
+                patch.style.color=parseColor(v)
+                if not patch.style.color then w.status=tr("Invalid");return end
+            else
+                local n=tonumber(v)
+                if not n or n~=n or math.abs(n)==math.huge or (key=="scale" and n<=0) then
+                    w.status=tr("Invalid");return
+                end
+                if key=="dx" or key=="dy" or key=="scale" then patch[key]=n
+                else patch.style[key]=n end
+            end
+        end
+    end
+    if action=="Apply" and not changed then finish(w,false);return end
+    if action=="Apply" or action=="Delete" then
+        local confirmed=previous and previous.action==action
+        for key,v in pairs(values) do if confirmed and previous.values[key]~=v then confirmed=false end end
+        if not confirmed then
+            w.confirm={action=action,values=values}
+            w.status=tr(action=="Apply" and "BatchApplyConfirm" or "BatchDeleteConfirm")
+            return
+        end
+    end
+    local ok
+    if action=="Apply" then ok=c:batchEdit(patch)
+    elseif action=="Delete" then ok=c:batchDelete()
+    elseif action=="Duplicate" then ok=c:batchDuplicate(2,2)
+    elseif action=="Front" or action=="Back" then ok=c:batchReorder(action=="Front") end
+    if ok then finish(w,c.doc.revision~=w.revision) else w.status=tr("Invalid") end
+end
 local function submit(w,action)
     if w.map._cmlCanvasProps~=w or (w.validate and not w.validate()) then return end
     local c=w.controller
-    if not w.draft and (c.selectedId~=w.original.id or c.doc.revision~=w.revision) then
+    if not w.draft and (c.selectedId~=w.original.id or c.doc.revision~=w.revision or
+        (not w.ids and c:selectionCount()~=1)) then
+        w.confirm=nil
         w.status=tr("Unavailable")
         return
     end
+    if w.ids then submitBatch(w,action);return end
     local item,changed=readChanges(w)
     if not item then w.status=tr("Invalid") return end
     local ok
@@ -245,6 +297,7 @@ local function submit(w,action)
         if w.draft then ok=c:create(item)
         elseif changed then
             item.id,item.kind,item.layerId,item.revision=nil,nil,nil,nil
+            item.locked,item.groupId=nil,nil
             ok=c:updateSelected(item)
         else finish(w,false) return end
     elseif changed then w.status=tr("Pending") return
@@ -253,7 +306,7 @@ local function submit(w,action)
     elseif action=="Front" or action=="Back" then ok=c:reorder(action=="Front") end
     if ok then finish(w,true) else w.status=tr("Invalid") end
 end
-local function buildForm(w)
+local function buildSingle(w)
     local item=w.original
     local s=item.style or {}
     local function field(key,title,v,rows) entry(w,key,tr(title),v,rows) end
@@ -307,6 +360,17 @@ local function buildForm(w)
             if item[k] then field(k,string.upper(k),item[k]) end
         end
     end
+end
+local function buildForm(w)
+    if w.ids then
+        entry(w,"dx",tr("BatchMoveX"))
+        entry(w,"dy",tr("BatchMoveY"))
+        entry(w,"scale",tr("BatchScale"))
+        entry(w,"color",tr("Color"))
+        if w.hasShape then entry(w,"width",tr("Width")) end
+        entry(w,"minZoom",tr("MinZoom"))
+        entry(w,"maxZoom",tr("MaxZoom"))
+    else buildSingle(w) end
     if not w.draft then
         local half=math.floor((w.inner-6)/2)
         for i,action in ipairs({"Duplicate","Delete","Front","Back"}) do
@@ -320,7 +384,7 @@ end
 function Props.open(ui,c,onClose,draft)
     if not ui or not c or Props.isOpen(ui) or c.gesture then return false,"UI_CML_CanvasProps_Unavailable" end
     local item=draft or c:selected()
-    if not item or not c:editable(item.layerId or c.activeLayerId) then return false,"UI_CML_CanvasProps_Unavailable" end
+    if not item or item.locked or not c:editable(item.layerId or c.activeLayerId) then return false,"UI_CML_CanvasProps_Unavailable" end
     if not ISPanel then require("ISUI/ISPanel") end
     if not ISButton then require("ISUI/ISButton") end
     if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
@@ -330,7 +394,20 @@ function Props.open(ui,c,onClose,draft)
     if width<300 or height<rh*6 then return false,"UI_CML_CanvasProps_Unavailable" end
     local w=ISPanel:new(math.floor((ui.width-width)*.5),math.floor((ui.height-height)*.5),width,height)
     w.map,w.controller,w.onClose=ui,c,onClose
-    w.original,w.draft,w.revision=Model.clone(item),draft~=nil,c.doc.revision
+    local batch=not draft and c:selectionCount()>1
+    w.original,w.draft,w.revision=batch and {id=item.id} or Model.clone(item),draft~=nil,c.doc.revision
+    if batch then
+        w.ids=c:selectionIds()
+        local checked={}
+        for _,other in ipairs(c.doc.items) do
+            if c:isSelected(other.id) then
+                local layer=other.layerId or "default"
+                if other.locked or (not checked[layer] and not c:editable(layer)) then return false,"UI_CML_CanvasProps_Unavailable" end
+                checked[layer]=true
+                if other.kind~="text" and other.kind~="note" then w.hasShape=true end
+            end
+        end
+    end
     w.isText=item.kind=="text" or item.kind=="note"
     w.rh,w.fh,w.inner,w.split,w.nextY=rh,fh,width-46,math.floor((width-46)*.4),2
     w.boxes,w.labels,w.buttons,w.choices,w.initial={},{},{},{},{}
@@ -339,19 +416,26 @@ function Props.open(ui,c,onClose,draft)
     Controls.window(w)
     ui:addChild(w)
     ui._cmlCanvasProps=w
-    local body=Controls.viewport(w,14,rh+4,width-28,height-rh*3-14)
+    local footerRows=batch and 2 or 1
+    local body=Controls.viewport(w,14,rh+4,width-28,height-rh*(2+footerRows)-14)
     w.body=body
     function body:paintContent()
         local fg=Theme.current().colors.fgSecondary
         for _,l in ipairs(w.labels) do self:drawText(l.text,0,l.y,fg.r,fg.g,fg.b,1,UIFont.Small) end
     end
     function w:render()
+        if self.confirm then
+            for k,v in pairs(self.confirm.values) do
+                if raw(self.boxes[k])~=v then self.confirm=nil;self.status=nil;break end
+            end
+        end
         local palette=Theme.current().colors
         local fg=palette.fgPrimary
-        self:drawText(tr("Title"),14,math.floor((rh-fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
+        local title=self.ids and (tr("BatchTitle").." "..#self.ids) or tr("Title")
+        self:drawText(Layout.truncateText(UIFont.Small,title,width-28),14,math.floor((rh-fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
         local col=self.status and palette.danger or palette.fgSecondary
-        local line=Layout.truncateText(UIFont.Small,self.status or tr("Hint"),width-28)
-        self:drawText(line,14,height-rh*2,col.r,col.g,col.b,1,UIFont.Small)
+        Layout.footer(self,self.status or tr(self.ids and "BatchHint" or "Hint"),14,height-rh*(1+footerRows),
+            width-28,rh*footerRows-5,footerRows,col.r,col.g,col.b)
     end
     function w:onMouseWheel(d) return self.body:onMouseWheel(d) end
     buildForm(w)

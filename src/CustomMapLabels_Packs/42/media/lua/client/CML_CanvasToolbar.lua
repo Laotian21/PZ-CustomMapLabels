@@ -28,13 +28,13 @@ local function panel(map)
     return p
 end
 local function clear(p)
-    for _,b in ipairs(p.buttons) do p:removeChild(b) end
+    for _,b in ipairs(p.buttons) do b._cmlDetached=true;p:removeChild(b) end
     p.buttons={}
 end
 local function click(owner,b)
     local bar=owner.bar or owner
     if bar.map._cmlCanvasProps or bar.state.modal or bar.map._cmlCanvasToolbar~=bar or (bar.popup or bar)~=owner or bar.state.controller.gesture then return end
-    if b.enable==false or b.enabled==false then return end
+    if b._cmlDetached or b.enable==false or b.enabled==false then return end
     if b.key=="discard" and b.confirmation~=bar.state.reload then return end
     if bar.state.validateContext and not bar.state:validateContext() then return end
     owner:dispatch(b.key,b.arg)
@@ -91,7 +91,9 @@ local function popupAction(p,key,arg)
         if item then dismiss(bar);bar.state:action("locate",item.id) end
         return
     elseif key=="use" then ok=c:setActiveLayer(l.id)
-    elseif key=="assign" then ok=c:assignSelectedToLayer(l.id)
+    elseif key=="assign" then
+        if c:selectionCount()>1 then ok=c:batchEdit({layerId=l.id})
+        else ok=c:assignSelectedToLayer(l.id) end
     elseif key=="visible" then ok=c:updateLayer(l.id,{visible=l.visible==false})
     elseif key=="locked" then ok=c:updateLayer(l.id,{locked=not l.locked})
     elseif key=="move" then ok=c:moveLayer(l.id,index+arg)
@@ -150,8 +152,19 @@ local function popupLayout(p)
     cell(3,3,3,"remove",tr("remove"),"danger",nil,l.id~="default" and not l.locked and #p.objects==0)
     cell(4,1,3,"move",tr("raise"),nil,1,index<#c.doc.layers)
     cell(4,2,3,"move",tr("lower"),nil,-1,index>1)
-    local selected=c:selected()
-    cell(4,3,3,"assign",tr("assign"),nil,nil,selected~=nil and (selected.layerId or "default")~=l.id and c:editable(l.id))
+    local assign=false
+    if c:editable(l.id) then
+        local checked={}
+        for _,item in ipairs(c.doc.items) do
+            if c:isSelected(item.id) then
+                local source=item.layerId or "default"
+                if item.locked or (not checked[source] and not c:editable(source)) then assign=false;break end
+                checked[source]=true
+                if source~=l.id then assign=true end
+            end
+        end
+    end
+    cell(4,3,3,"assign",tr("assign"),nil,nil,assign)
     local count=#p.objects
     cell(5,1,3,"object","<",nil,-1,count>1)
     cell(5,2,3,"locate",tr("locate"),"primary",nil,count>0 and l.visible~=false)
@@ -177,11 +190,95 @@ local function showLayers(bar)
     function p:render()
         local item=self.objects[self.objectIndex]
         local label=tr("empty")
-        if item then label=self.objectIndex.."/"..#self.objects.."  "..tr(item.kind).."  "..(item.text or item.id):gsub("%c"," ") end
+        if item then
+            local locked=item.locked or c:layerLocked(item.layerId)
+            label=self.objectIndex.."/"..#self.objects.."  "..(locked and (uiText("UI_CML_CanvasObjects_Locked").."  ") or "")
+                ..tr(item.kind).."  "..(item.text or item.id):gsub("%c"," ")
+        end
         line(self,label,self.objectY)
         local l=Layers.find(c.doc,self.layerId)
         line(self,self.message or (l and (tr("layer").."  "..layerName(l)) or ""),self.statusY)
     end
+end
+local gridSteps={1,2,5,10,25,50,100}
+local function arrangeLayout(p)
+    clear(p)
+    local bar,s=p.bar,p.bar.state
+    local c,map=s.controller,bar.map
+    if p.selection~=c:selectionSet() or p.revision~=c.doc.revision then
+        p.selection,p.revision=c:selectionSet(),c.doc.revision
+        p.units=c:arrangementUnitCount()
+    end
+    local n=p.units
+    local h,fh=bar.row,bar.fontH
+    local step,width=h+4,math.min(800,map.width-16)
+    local inner=width-24
+    local twoRows=inner<7*Util.calcButtonWidth("100",h,16)+24
+    local hint=p.message or tr("arrangeHint")
+    local rows=twoRows and 7 or 6
+    -- Reserve the same space for hints and errors so successive clicks never
+    -- land on a different control when an arrangement is rejected.
+    local height=24+rows*step+4*(fh+6)
+    local slots=2
+    if height>map.height-8 then slots=1;height=height-fh-6 end
+    if height>map.height-8 then dismiss(bar);return end
+    bounds(p,math.floor((map.width-width)/2),math.floor((map.height-height)/2),width,height)
+    local y=12
+    p.lines={}
+    local function caption(text)
+        p.lines[#p.lines+1]={text=text,y=y}
+        y=y+fh+6
+    end
+    local function cell(i,total,key,arg,title,role,enabled)
+        local span=(inner+4)/total
+        local x=math.floor((i-1)*span)
+        button(p,key,title,12+x,y,math.floor(i*span)-x-4,h,role,arg,enabled)
+    end
+    caption(tr("arrange").."  /  "..tr("selectedCount").." "..c:selectionCount())
+    for _,modes in ipairs({{"left","centerX","right"},{"top","centerY","bottom"},{"distributeX","distributeY"}}) do
+        for i,mode in ipairs(modes) do
+            cell(i,#modes,"arrange",mode,tr(mode),"flat",n>=(#modes==2 and 3 or 2))
+        end
+        y=y+step
+    end
+    local lines=Util.wrapTextLines(UIFont.Small,hint,inner,slots)
+    for i=1,slots do caption(lines[i] or "") end
+    for i,key in ipairs({"grid","snap"}) do
+        cell(i,2,key,nil,tr(key).."  "..tr(s[key] and "on" or "off"),s[key] and "selected" or "flat")
+    end
+    y=y+step
+    caption(tr("gridStep").."  "..(s.gridStep or 10))
+    for i,value in ipairs(gridSteps) do
+        if twoRows and i==5 then y=y+step end
+        local j=twoRows and i>4 and i-4 or i
+        cell(j,twoRows and (i>4 and 3 or 4) or 7,"gridStep",value,tostring(value),
+            value==(s.gridStep or 10) and "selected" or "flat")
+    end
+    y=y+step
+    cell(1,1,"dismiss",nil,tr("done"),"primary")
+end
+local function showArrange(bar)
+    local p=panel(bar.map)
+    bar.popup=p;p.bar=bar;p.layout=arrangeLayout
+    function p:dispatch(key,arg)
+        if key=="dismiss" then dismiss(bar);return end
+        local s=bar.state
+        local ok
+        if key=="arrange" then
+            if self.selection~=s.controller:selectionSet() or self.revision~=s.controller.doc.revision then
+                self.message=tr("unavailable");self:layout();return
+            end
+            ok=s:arrangeSelection(arg)
+        else ok=s:configureGrid(key,arg) end
+        if bar.popup~=self then return end
+        self.message=nil
+        if not ok then self.message=s.statusKey and uiText(s.statusKey) or tr("unavailable") end
+        self:layout()
+    end
+    function p:render()
+        for _,l in ipairs(self.lines) do line(self,l.text,l.y) end
+    end
+    p:layout()
 end
 local function commands(state)
     local list={}
@@ -192,8 +289,18 @@ local function commands(state)
         add("finish")
         if state.tool=="polyline" then add("closePath") end
         add("back")
-    elseif state.tool=="select" then
-        add("back")
+    elseif state.tool=="select" or state.tool=="marquee" then
+        add("multi",nil,nil,state.multi)
+        add("marquee",nil,nil,state.tool=="marquee")
+        add("properties")
+        add("arrange")
+        add("clearSelection")
+        add("objects")
+        add("cycle")
+        add("group")
+        add("ungroup")
+        add("lockItems")
+        if state.tool=="select" then add("back") end
     elseif state.tool=="eraser" then
         add("whole",tr(state.whole and "whole" or "partial"),nil,state.whole)
         add("selectedOnly",tr(state.selectedOnly and "selectedOnly" or "all"),nil,state.selectedOnly)
@@ -202,7 +309,10 @@ local function commands(state)
         add("sides",tr("sides").." -",-1);add("sides",tr("sides").." +",1)
     end
     for _,key in ipairs(tools) do add(key,nil,nil,key==state.tool) end
-    for _,key in ipairs(actions) do add(key) end
+    if state.tool~="select" and state.tool~="marquee" then add("arrange") end
+    for _,key in ipairs(actions) do
+        if key~="properties" or (state.tool~="select" and state.tool~="marquee") then add(key) end
+    end
     return list
 end
 local function layout(bar)
@@ -216,6 +326,7 @@ local function layout(bar)
     local step=h+4
     bar.row,bar.fontH,bar.mapW,bar.mapH,bar.theme=h,fontH,map.width,map.height,Theme.revision()
     bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
+    bar.multi=state.multi
     bar.conflict,bar.reload=state.conflict,state.reload
     local pages={{}}
     local x,row=0,1
@@ -255,6 +366,14 @@ local function layout(bar)
     if bar.popup then bar.popup:layout() end
 end
 local function dispatch(bar,key,arg)
+    if key=="arrange" then
+        if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
+        showArrange(bar);return
+    end
+    if key=="objects" then
+        if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
+        require("CML_CanvasObjects").open(bar);return
+    end
     if key=="layers" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         showLayers(bar);return
@@ -281,10 +400,12 @@ function Toolbar.open(map,state)
     function bar:render()
         local s=self.state
         if self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
-            or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly
+            or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly or self.multi~=s.multi
             or self.conflict~=s.conflict or self.reload~=s.reload then layout(self) end
         local layer=Layers.find(s.controller.doc,s.controller.activeLayerId)
         local status=self.page.."/"..self.pages.."  "..(s.dirty and "* " or "")..tr(s.tool or "select")
+        local count=s.controller:selectionCount()
+        if count>1 or s.multi or s.tool=="marquee" then status=status.."  "..tr("selectedCount").." "..count end
         if s.tool=="eraser" then status=status.."  "..tostring(s.radius).." "..tr("pixels") end
         if s.tool=="regular" then status=status.."  "..tr("sides").." "..tostring(s.sides) end
         if s.statusKey and s.statusKey~="" then status=status.."  "..getText(s.statusKey) end

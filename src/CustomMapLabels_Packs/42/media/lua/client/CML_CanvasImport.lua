@@ -88,6 +88,7 @@ function Import.apply(c,decoded,mode,region)
         return true,report
     end
     local before=c:snapshot()
+    local selected=c:selectionIds()
     local receipts={}
     for id,r in pairs(session.receipts) do receipts[id]=r end
     -- Detached copies leave the original receipt and its undo history intact.
@@ -101,6 +102,9 @@ function Import.apply(c,decoded,mode,region)
     end
     local ok,err=Store.commitImport(session,doc,receipts)
     if not ok then return false,err end
+    -- A merge may reorder items or move the primary to another layer.
+    -- Never reconstruct the selection from post-import slots or stale IDs.
+    if #selected~=before.size or not c:setSelection(selected,before.selected) then c:clearSelection() end
     Import.bind(c)
     c:recordSnapshot(before)
     return true,report

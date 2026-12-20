@@ -95,7 +95,7 @@ function G.hitTest(items,x,y,margin,layerId)
     margin=margin or 4
     for i=#items,1,-1 do
         local item=items[i]
-        if (not layerId or (item.layerId or "default")==layerId) and G.isMapVisible(item)
+        if not item.locked and (not layerId or (item.layerId or "default")==layerId) and G.isMapVisible(item)
             and G.contains(item,x,y,margin) then return item,i end
     end
 end

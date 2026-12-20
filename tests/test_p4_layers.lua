@@ -44,4 +44,30 @@ assert(M.add(spare,{kind="note",x=0,y=0,text="hi"}));local ctrl=C.new(spare);ctr
 ctrl.selectedId=spare.items[1].id
 for i=1,5 do assert(ctrl:updateSelected({text=tostring(i)})) end
 assert(#ctrl.undo==2 and ctrl:undoOnce() and ctrl:undoOnce() and not ctrl:undoOnce())
+do
+    local Layers=require("CML_CanvasLayers")
+    local board=M.new("locks")
+    local edit=C.new(board)
+    assert(edit:create(stroke(1)));local a=edit.selectedId
+    assert(edit:addLayer("upper","Upper") and edit:create(stroke(2)));local b=edit.selectedId
+    assert(edit:setSelection({a,b}) and edit:groupSelected())
+    assert(edit:setItemsLocked({b},true) and not Layers.assign(board,b,"default"))
+    assert(not edit:selectAt(20,2,.1) and not edit:selectObjects({a}))
+    assert(edit:setSelection({b}) and not edit:beginVertex(1))
+    assert(edit:beginEraser(10,2,{radius=5,whole=true}) and not edit:finishEraser())
+    assert(#board.items==2 and board.items[2].locked)
+    assert(edit:updateLayer("upper",{locked=true}))
+    local rev=board.revision
+    assert(not edit:setItemsLocked({a,b},false) and not edit:setItemsLocked({a,b},true))
+    assert(board.revision==rev and not board.items[1].locked and board.items[2].locked)
+    assert(edit:updateLayer("upper",{locked=false,visible=false}))
+    assert(not edit:setItemsLocked({b},false) and not edit:selectObjects({a}))
+    assert(edit:updateLayer("upper",{visible=true}) and edit:setItemsLocked({b},false))
+    assert(edit:selectObjects({a}) and edit:selectionCount()==2)
+    assert(edit:assignSelectedToLayer("default") and board.items[2].layerId=="default")
+    assert(edit:undoOnce() and board.items[2].layerId=="upper")
+    assert(edit:updateLayer("upper",{locked=true}))
+    assert(not M.update(board,b,{style={width=2}}) and not M.remove(board,b))
+    assert(not edit:selectObjects({a}) and edit:selectionCount()==0)
+end
 print("P4 layers, history, projected erasing and editable roundtrip passed")

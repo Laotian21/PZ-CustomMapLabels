@@ -130,9 +130,35 @@ local function checkReceipt(receipt,dest,source)
     end
     return true
 end
+-- Keep at most one board's scalar hints, never item references, text or
+-- receipts. A stale hint can only cause a miss: the full current content
+-- must still match the exact receipt bytes, including identity and layer.
+local hintBoard,stampHints,hintCount
+local function locallyEdited(item,old)
+    local hint=stampHints[item.id]
+    local candidate=item
+    if hint then
+        candidate={}
+        for k,v in pairs(item) do candidate[k]=v end
+        candidate.groupId,candidate.locked,candidate.revision=hint.groupId,hint.locked,hint.revision
+    end
+    local encoded=Json.encode(candidate)
+    if encoded==old.baseline then return false end
+    local baseline=Json.decode(old.baseline,{maxDepth=8,maxLength=Model.MAX_CHARS})
+    if not Model.validateItem(baseline) then return true end
+    if not hint then
+        if hintCount>=Model.MAX_ITEMS then stampHints={};hintCount=0 end
+        hintCount=hintCount+1
+    end
+    stampHints[item.id]={groupId=baseline.groupId,locked=baseline.locked,revision=baseline.revision}
+    -- Only the detached receipt decode is mutable, even on a cache miss.
+    baseline.groupId,baseline.locked,baseline.revision=item.groupId,item.locked,item.revision
+    return Json.encode(baseline)~=(hint and Json.encode(item) or encoded)
+end
 -- Revisions alone cannot tell whether a neighbour was reordered locally.
 -- Only permute slots in a fully represented layer with a known local order.
 local function orderPlan(dest,incoming,source,receipt,positions,layers,region,inScope,localScope)
+    if hintBoard~=dest.boardId then hintBoard,stampHints,hintCount=dest.boardId,{},0 end
     local groups,rank,counts,edited={},{},{},{}
     for _,item in ipairs(dest.items) do
         local layer=item.layerId or "default"
@@ -147,7 +173,7 @@ local function orderPlan(dest,incoming,source,receipt,positions,layers,region,in
         local old=receipt.items[key]
         local pos=old and positions[old.localId]
         local current=pos and dest.items[pos]
-        if current then edited[current.id]=Json.encode(current)~=old.baseline end
+        if current then edited[current.id]=locallyEdited(current,old) end
         if mapped then
             local g=groups[layer] or {ids={},last=0,fixed=0,known=0}
             groups[layer]=g
@@ -161,7 +187,7 @@ local function orderPlan(dest,incoming,source,receipt,positions,layers,region,in
                 g.known=g.known+1
                 if g.added or pos<g.last then g.changed=true end
                 g.last=pos
-                if old.order~=rank[current.id] or meta.revision<old.revision or edited[current.id] then g.unsafe=true end
+                if current.locked or old.order~=rank[current.id] or meta.revision<old.revision or edited[current.id] then g.unsafe=true end
                 -- Unchanged neighbours must retain their relative order.
                 if meta.revision==old.revision then
                     if pos<g.fixed then g.unsafe=true end
@@ -260,14 +286,32 @@ local function apply(dest,decoded,receipt,region,receipts)
         local layerId=item.layerId or "default"
         local group=groups[layerId]
         if group and group.conflict then return record("conflicts",id,"unsafe layer order") end
+        local mapped=nextReceipt.layers[layerId]
         if old then
             if not current then return record("conflicts",id,"locally removed") end
-            local currentLayer=layers[current.layerId or "default"]
             if edited[current.id] then return record("conflicts",id,"local edits") end
             if meta.revision<=old.revision then return record("unchanged",id,"no newer revision") end
+        end
+        -- apply() also accepts pre-decoded tables. Never trust editor flags
+        -- from those callers, even if the wire decoder already removed them.
+        local copy=Model.clone(item)
+        copy.groupId,copy.locked=nil,nil
+        if old then
+            local currentLayer=layers[current.layerId or "default"]
+            copy.groupId,copy.locked=current.groupId,current.locked
+            copy.id,copy.layerId,copy.generation,copy.revision=current.id,mapped,current.generation,current.revision
+            if group and not group.changed and Json.encode(copy)==Json.encode(current) then
+                -- A partial view can conceal a reorder or a local-only
+                -- lock/group stamp. Preserve the pending source revision
+                -- until a later full view proves the order.
+                if not group.partial then nextReceipt.items[key].revision=meta.revision end
+                return record("unchanged",id,"same content")
+            end
+            if current.locked or (current.groupId and current.layerId~=mapped) then
+                return record("conflicts",id,"protected item")
+            end
             if currentLayer.locked or currentLayer.visible==false then return record("conflicts",id,"protected layer") end
         end
-        local mapped=nextReceipt.layers[layerId]
         if mapped then
             if not layers[mapped] or layers[mapped].locked or (layers[mapped].visible==false and not created[mapped]) then
                 return record("conflicts",id,"missing or protected layer")
@@ -279,17 +323,10 @@ local function apply(dest,decoded,receipt,region,receipts)
             created[mapped]=true;layers[mapped]=layer
             nextReceipt.layers[layerId]=mapped
         end
-        local copy=Model.clone(item)
         copy.id=old and old.localId or allocate(used,"import_",item.id,96)
         copy.layerId=mapped
         -- Imported items have a local creation revision, independent of the sender.
         if current then copy.generation=current.generation else copy.generation=out.revision+1 end
-        -- A partial export can hide the only evidence of a move. Preserve
-        -- the old revision so a later full share can still apply that move.
-        if old and group and group.partial then
-            copy.revision=current.revision
-            if Json.encode(copy)==old.baseline then return record("conflicts",id,"incomplete layer order") end
-        end
         out.revision=out.revision+1;copy.revision=out.revision
         out.items[pos or (#out.items+1)]=copy
         if meta then

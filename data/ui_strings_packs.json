@@ -1731,6 +1731,194 @@
     "cn": "默认图层",
     "en": "Default"
   },
+  "UI_CML_BoardBar_objects": {
+    "cn": "对象列表",
+    "en": "Objects"
+  },
+  "UI_CML_BoardBar_cycle": {
+    "cn": "轮选重叠项",
+    "en": "Cycle overlaps"
+  },
+  "UI_CML_BoardBar_group": {
+    "cn": "编组",
+    "en": "Group"
+  },
+  "UI_CML_BoardBar_ungroup": {
+    "cn": "解组",
+    "en": "Ungroup"
+  },
+  "UI_CML_BoardBar_lockItems": {
+    "cn": "锁定所选",
+    "en": "Lock selection"
+  },
+  "UI_CML_CanvasObjects_Search": {
+    "cn": "搜索文字、ID、类型或图层",
+    "en": "Search text, ID, type or layer"
+  },
+  "UI_CML_CanvasObjects_Empty": {
+    "cn": "没有匹配对象",
+    "en": "No matches"
+  },
+  "UI_CML_CanvasObjects_Locked": {
+    "cn": "锁定",
+    "en": "Locked"
+  },
+  "UI_CML_CanvasObjects_Hidden": {
+    "cn": "已隐藏",
+    "en": "Hidden"
+  },
+  "UI_CML_CanvasObjects_Group": {
+    "cn": "编组",
+    "en": "Group"
+  },
+  "UI_CML_CanvasObjects_Select": {
+    "cn": "选中对象",
+    "en": "Select objects"
+  },
+  "UI_CML_CanvasObjects_All": {
+    "cn": "选择全部匹配",
+    "en": "Select all matches"
+  },
+  "UI_CML_CanvasObjects_Clear": {
+    "cn": "清空勾选",
+    "en": "Clear checks"
+  },
+  "UI_CML_CanvasObjects_Changed": {
+    "cn": "画板已更改，请重新选择。",
+    "en": "Board changed. Select again."
+  },
+  "UI_CML_Canvas_NoOverlap": {
+    "cn": "请先点选有重叠对象的位置。",
+    "en": "First pick a point with overlapping objects."
+  },
+  "UI_CML_Canvas_HiddenGroup": {
+    "cn": "编组内有隐藏对象，请在对象列表中定位。",
+    "en": "This group has hidden objects. Use the object list to locate one."
+  },
+  "UI_CML_Canvas_IncompleteGroup": {
+    "cn": "请先选中完整编组。",
+    "en": "Select the entire group first."
+  },
+  "UI_CML_Canvas_ItemLocked": {
+    "cn": "对象已锁定，可在对象列表中解锁。",
+    "en": "Object locked. Unlock it in Objects."
+  },
+  "UI_CML_CanvasShareUI_LocalTools": {
+    "cn": "编组和对象锁只在本地生效，分享后各对象均可单独编辑。",
+    "en": "Groups and object locks stay on this board. Shared objects are individually editable."
+  },
+  "UI_CML_BoardBar_arrange": {
+    "cn": "排列与网格",
+    "en": "Arrange & grid"
+  },
+  "UI_CML_BoardBar_left": {
+    "cn": "左对齐",
+    "en": "Left"
+  },
+  "UI_CML_BoardBar_centerX": {
+    "cn": "水平居中",
+    "en": "Center X"
+  },
+  "UI_CML_BoardBar_right": {
+    "cn": "右对齐",
+    "en": "Right"
+  },
+  "UI_CML_BoardBar_top": {
+    "cn": "顶对齐",
+    "en": "Top"
+  },
+  "UI_CML_BoardBar_centerY": {
+    "cn": "垂直居中",
+    "en": "Center Y"
+  },
+  "UI_CML_BoardBar_bottom": {
+    "cn": "底对齐",
+    "en": "Bottom"
+  },
+  "UI_CML_BoardBar_distributeX": {
+    "cn": "水平分布",
+    "en": "Distribute X"
+  },
+  "UI_CML_BoardBar_distributeY": {
+    "cn": "垂直分布",
+    "en": "Distribute Y"
+  },
+  "UI_CML_BoardBar_grid": {
+    "cn": "显示网格",
+    "en": "Grid"
+  },
+  "UI_CML_BoardBar_snap": {
+    "cn": "吸附网格",
+    "en": "Snap"
+  },
+  "UI_CML_BoardBar_gridStep": {
+    "cn": "网格间距",
+    "en": "Grid spacing"
+  },
+  "UI_CML_BoardBar_arrangeHint": {
+    "cn": "对齐至少选两项，分布至少选三项。整组按一项计算。",
+    "en": "Align 2+ or distribute 3+ items. Groups count as one."
+  },
+  "UI_CML_BoardBar_on": {
+    "cn": "开",
+    "en": "On"
+  },
+  "UI_CML_BoardBar_off": {
+    "cn": "关",
+    "en": "Off"
+  },
+  "UI_CML_Canvas_FewUnits": {
+    "cn": "对齐至少选两项，分布至少选三项。整组按一项计算。",
+    "en": "Align 2+ or distribute 3+ items. Groups count as one."
+  },
+  "UI_CML_Canvas_HiddenSelection": {
+    "cn": "所选对象有部分超出当前显示范围，请调整缩放或重新选择。",
+    "en": "Some selected items are hidden at this zoom. Adjust zoom or reselect."
+  },
+  "UI_CML_BoardBar_multi": {
+    "cn": "多选",
+    "en": "Multi-select"
+  },
+  "UI_CML_BoardBar_marquee": {
+    "cn": "框选对象",
+    "en": "Marquee"
+  },
+  "UI_CML_BoardBar_clearSelection": {
+    "cn": "清空选择",
+    "en": "Clear selection"
+  },
+  "UI_CML_BoardBar_selectedCount": {
+    "cn": "已选",
+    "en": "Selected"
+  },
+  "UI_CML_CanvasProps_BatchTitle": {
+    "cn": "批量编辑",
+    "en": "Batch edit"
+  },
+  "UI_CML_CanvasProps_BatchHint": {
+    "cn": "留空保留原值。线宽仅影响线条和图形。",
+    "en": "Leave fields blank to keep their values. Width applies to lines and shapes only."
+  },
+  "UI_CML_CanvasProps_BatchMoveX": {
+    "cn": "水平移动（格）",
+    "en": "Move X (tiles)"
+  },
+  "UI_CML_CanvasProps_BatchMoveY": {
+    "cn": "垂直移动（格）",
+    "en": "Move Y (tiles)"
+  },
+  "UI_CML_CanvasProps_BatchScale": {
+    "cn": "缩放倍数",
+    "en": "Scale factor"
+  },
+  "UI_CML_CanvasProps_BatchDeleteConfirm": {
+    "cn": "再次点击删除所选对象",
+    "en": "Click again to delete selection"
+  },
+  "UI_CML_CanvasProps_BatchApplyConfirm": {
+    "cn": "再次点击应用批量修改",
+    "en": "Click again to apply changes"
+  },
   "UI_CML_BoardBar_select": {
     "cn": "选择",
     "en": "Select"

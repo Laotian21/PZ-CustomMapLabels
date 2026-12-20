@@ -2,23 +2,136 @@
 -- gesture edits only its private copy and leaves the last saved state intact.
 local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
+local Arrange=require("CML_CanvasArrange")
 local Stroke=require("CML_CanvasStroke")
 local Layers=require("CML_CanvasLayers")
 local Controller={}
 Controller.__index=Controller
 local clone=Model.clone
+-- Selection sets are immutable once installed. History can safely share them.
+local function install(self,id,set,count)
+    self.selectedId,self.selectionPrimary=id,id
+    self.selectionLookup=set or (id and {[id]=true} or {})
+    self.selectionSize=count or (id and 1 or 0)
+end
+function Controller:selectionSet()
+    if not self.selectionLookup or self.selectionPrimary~=self.selectedId then install(self,self.selectedId) end
+    return self.selectionLookup
+end
+function Controller:selectionCount()
+    self:selectionSet()
+    return self.selectionSize
+end
+function Controller:isSelected(id) return self:selectionSet()[id]==true end
+function Controller:selectionIds()
+    local ids,selected={},self:selectionSet()
+    for _,v in ipairs(self.doc.items) do if selected[v.id] then ids[#ids+1]=v.id end end
+    return ids
+end
+function Controller:clearSelection()
+    if self.gesture then return false,"gesture active" end
+    install(self,nil);return true,0
+end
+local function editableLayers(self)
+    local allowed={}
+    for _,l in ipairs(self.doc.layers) do allowed[l.id]=not l.locked and l.visible~=false end
+    return allowed
+end
+local function requested(ids)
+    if type(ids)~="table" or #ids>Model.MAX_ITEMS then return nil,"selection unavailable" end
+    local set,n,total={},0,0
+    for k,id in pairs(ids) do
+        if type(k)~="number" or k<1 or k>#ids or k~=math.floor(k) or type(id)~="string" then return false,"invalid selection" end
+        total=total+1
+        if not set[id] then set[id]=true;n=n+1 end
+    end
+    if total~=#ids then return nil,"invalid selection" end
+    return set,n
+end
+local function selectItems(self,ids,primary,expand,zoom)
+    if self.gesture then return false,"gesture active" end
+    local set,n=requested(ids)
+    if not set then return false,n end
+    if primary~=nil and not set[primary] then return false,"invalid selection" end
+    if n==0 then return self:clearSelection() end
+    primary=primary or ids[#ids]
+    if expand then
+        local groups={}
+        for _,v in ipairs(self.doc.items) do if set[v.id] and v.groupId then groups[v.groupId]=true end end
+        for _,v in ipairs(self.doc.items) do
+            if groups[v.groupId] and not set[v.id] then
+                if not Geometry.isMapVisible(v,zoom) then return false,"hidden group member" end
+                set[v.id]=true;n=n+1
+            end
+        end
+    end
+    local allowed,found,active=editableLayers(self),0,nil
+    for _,v in ipairs(self.doc.items) do
+        if set[v.id] then
+            local layer=v.layerId or "default"
+            -- Locating one read-only object in the list remains possible.
+            if n>1 and (not allowed[layer] or v.locked) then return false,"layer unavailable" end
+            if v.id==primary then active=layer end
+            found=found+1
+        end
+    end
+    if found~=n then return false,"selection unavailable" end
+    install(self,primary,set,n);self.activeLayerId=active
+    return true,n
+end
+-- The object list may explicitly isolate one member. Map picks expand groups.
+function Controller:setSelection(ids,primary) return selectItems(self,ids,primary,false) end
+function Controller:selectObjects(ids,primary,zoom) return selectItems(self,ids,primary,true,zoom) end
+function Controller:toggleSelection(id,zoom)
+    if self.gesture or type(id)~="string" then return false,"selection unavailable" end
+    local ids=self:selectionIds()
+    if #ids~=self:selectionCount() then return false,"stale selection" end
+    if self:isSelected(id) then
+        local group,keep,primary=nil,{},nil
+        for _,v in ipairs(self.doc.items) do if v.id==id then group=v.groupId;break end end
+        for _,v in ipairs(self.doc.items) do
+            if self:isSelected(v.id) and v.id~=id and (not group or v.groupId~=group) then
+                keep[#keep+1]=v.id
+                if self.selectedId==v.id then primary=v.id end
+            end
+        end
+        return self:setSelection(keep,primary)
+    end
+    ids[#ids+1]=id;return self:selectObjects(ids,id,zoom)
+end
+local function targets(self)
+    if self.gesture or not self.selectedId then return nil,"selection unavailable" end
+    local out,allowed,set={},editableLayers(self),self:selectionSet()
+    for i,v in ipairs(self.doc.items) do
+        if set[v.id] then
+            if v.locked or not allowed[v.layerId or "default"] then return nil,"layer unavailable" end
+            out[#out+1]={index=i,original=v}
+        end
+    end
+    if #out~=self:selectionCount() then return nil,"stale selection" end
+    return out
+end
 local function snapshot(self)
     local doc=self.doc
     local s={layers=clone(doc.layers),items={},revision=doc.revision,selected=self.selectedId,active=self.activeLayerId,cost=0}
+    s.lookup,s.size=self:selectionSet(),self.selectionSize
+    -- Explicit snapshots taken during a drag must not share its mutable buffers.
+    local g=self.gesture
+    local transient
+    if g and g.previewItem then
+        transient={}
+        for _,e in ipairs(g.entries) do transient[e.preview]=true end
+    end
     for i,item in ipairs(doc.items) do
-        s.items[i]=item;s.cost=s.cost+(item.points and #item.points or 1)
+        s.items[i]=transient and transient[item] and clone(item) or item
+        s.cost=s.cost+(item.points and #item.points or 1)
     end
     return s
 end
 local function restore(self,s,history)
     local doc=self.doc
     doc.items,doc.layers=s.items,s.layers
-    self.activeLayerId,self.selectedId=s.active,s.selected
+    self.activeLayerId=s.active;install(self,s.selected,s.lookup,s.size)
     doc.revision=history and doc.revision+1 or s.revision
 end
 local function push(self,stack,s)
@@ -51,9 +164,12 @@ function Controller:editable(id)
     local l=Layers.find(self.doc,id)
     return l~=nil and l.visible~=false and not l.locked
 end
+function Controller:canEditItem(item)
+    return item~=nil and not item.locked and self:editable(item.layerId)
+end
 function Controller:setActiveLayer(id)
     if self.gesture or not Layers.find(self.doc,id) then return false,"layer unavailable" end
-    self.activeLayerId=id;self.selectedId=nil;return true
+    self.activeLayerId=id;install(self,nil);return true
 end
 function Controller:layerVisible(id) return Layers.isVisible(self.doc,id) end
 function Controller:layerLocked(id) return Layers.isLocked(self.doc,id) end
@@ -63,12 +179,15 @@ function Controller:selected()
 end
 function Controller:selectAt(x,y,margin,layerId)
     if self.gesture then return nil end
-    self.selectedId=nil
+    install(self,nil)
     for i=#self.doc.layers,1,-1 do
         local id=self.doc.layers[i].id
         if (not layerId or id==layerId) and self:editable(id) then
             local v=Geometry.hitTest(self.doc.items,x,y,margin,id)
-            if v then self.selectedId=v.id;self.activeLayerId=id;return v end
+            if v then
+                if self:selectObjects({v.id},v.id) then return v end
+                return nil
+            end
         end
     end
 end
@@ -91,8 +210,11 @@ function Controller:addLayer(id,name,index)
 end
 function Controller:updateLayer(id,patch)
     local ok,v=change(self,Layers.update,id,patch)
-    local item=self:selected()
-    if ok and not self:editable(id) and item and (item.layerId or "default")==id then self.selectedId=nil end
+    if ok and not self:editable(id) then
+        for _,item in ipairs(self.doc.items) do
+            if (item.layerId or "default")==id and self:isSelected(item.id) then install(self,nil);break end
+        end
+    end
     return ok,v
 end
 function Controller:removeLayer(id)
@@ -102,22 +224,24 @@ function Controller:removeLayer(id)
 end
 function Controller:moveLayer(id,index) return change(self,Layers.move,id,index) end
 function Controller:assignSelectedToLayer(id)
+    if self:selectionCount()>1 then return self:batchEdit({layerId=id}) end
     local item,index=self:selected()
-    if not item or self.gesture or not self:editable(item.layerId) or not self:editable(id) then return false,"layer unavailable" end
+    if self.gesture or not self:canEditItem(item) or not self:editable(id) then return false,"layer unavailable" end
     local s=snapshot(self);local copy=clone(item);copy.layerId=id;copy.revision=self.doc.revision+1
     self.doc.items[index]=copy;self.doc.revision=copy.revision;self.activeLayerId=id
     return finishEdit(self,s)
 end
 function Controller:create(v)
-    if type(v)~="table" then return false,"missing object" end
+    if type(v)~="table" or v.locked~=nil or v.groupId~=nil then return false,"invalid object" end
     local item=clone(v);item.layerId=item.layerId or self.activeLayerId
     if not self:editable(item.layerId) then return false,"layer unavailable" end
     local ok,id=change(self,Model.add,item)
-    if ok then self.selectedId=id;self.activeLayerId=item.layerId end
+    if ok then install(self,id);self.activeLayerId=item.layerId end
     return ok,id
 end
 function Controller:updateSelected(patch)
-    local item=self:selected();if not item or not self:editable(item.layerId) then return false,"selection unavailable" end
+    if self:selectionCount()>1 then return false,"multiple objects" end
+    local item=self:selected();if not self:canEditItem(item) then return false,"selection unavailable" end
     return change(self,Model.update,item.id,patch)
 end
 function Controller:vertex(index,p,op)
@@ -130,26 +254,247 @@ function Controller:vertex(index,p,op)
     elseif p then ps[index]=p else return false,"invalid vertex" end
     return self:updateSelected({points=ps})
 end
+local function finite(n) return type(n)=="number" and math.abs(n)<math.huge end
+local function center(entries)
+    local left,top,right,bottom=math.huge,math.huge,-math.huge,-math.huge
+    for _,e in ipairs(entries) do
+        local v=e.original
+        local x,y,x2,y2=Geometry.bounds(v)
+        local pad=v.style and v.style.width or 0
+        left,top=math.min(left,x+pad),math.min(top,y+pad)
+        right,bottom=math.max(right,x2-pad),math.max(bottom,y2-pad)
+    end
+    return {x=(left+right)/2,y=(top+bottom)/2}
+end
+local function completeBatch(self,before,count)
+    self.doc.revision=before.revision+1
+    local ok,err=finishEdit(self,before)
+    if not ok then return false,err end
+    return true,count
+end
+local function groupAllocator(doc)
+    local used={}
+    for _,v in ipairs(doc.items) do if v.groupId then used[v.groupId]=true end end
+    local index=1
+    return function()
+        while used["group_"..index] do index=index+1 end
+        local id="group_"..index;index=index+1
+        return id
+    end
+end
+local function wholeUnits(self)
+    local entries,err=targets(self);if not entries then return nil,err end
+    local groups,units={},0
+    for _,e in ipairs(entries) do
+        local id=e.original.groupId
+        if not id or not groups[id] then units=units+1 end
+        if id then groups[id]=true end
+    end
+    -- Never dissolve or replace a group via an isolated member.
+    for _,v in ipairs(self.doc.items) do
+        if groups[v.groupId] and not self:isSelected(v.id) then return nil,"incomplete group" end
+    end
+    return entries,units
+end
+function Controller:arrangementUnitCount()
+    local entries,units=wholeUnits(self)
+    return entries and units or 0
+end
+function Controller:arrangeSelection(mode)
+    local entries,units=wholeUnits(self)
+    if not entries then return false,units end
+    local list={}
+    for i,e in ipairs(entries) do list[i]=e.original end
+    local offsets,err=Arrange.plan(list,mode)
+    if not offsets then return false,err end
+    local before,count=snapshot(self),0
+    for _,e in ipairs(entries) do
+        local delta=offsets[e.original.id]
+        if delta.dx~=0 or delta.dy~=0 then
+            local v=clone(e.original)
+            Geometry.translate(v,delta.dx,delta.dy)
+            v.revision=before.revision+1;self.doc.items[e.index]=v;count=count+1
+        end
+    end
+    if count==0 then return true,0 end
+    return completeBatch(self,before,count)
+end
+local function regroup(self,group)
+    local entries,units=wholeUnits(self);if not entries then return false,units end
+    if group and #entries<2 then return false,"too few objects" end
+    if group and units==1 then return true,0 end
+    local before,count=snapshot(self),0
+    local groupId
+    if group then groupId=groupAllocator(self.doc)() end
+    for _,e in ipairs(entries) do
+        if e.original.groupId~=groupId then
+            local v=clone(e.original);v.groupId=groupId;v.revision=before.revision+1
+            self.doc.items[e.index]=v;count=count+1
+        end
+    end
+    if count==0 then return true,0 end
+    return completeBatch(self,before,count)
+end
+function Controller:groupSelected() return regroup(self,true) end
+function Controller:ungroupSelected() return regroup(self,false) end
+function Controller:setItemsLocked(ids,locked)
+    if self.gesture or type(locked)~="boolean" then return false,"invalid lock" end
+    local set,n=requested(ids)
+    if not set or n==0 then return false,"invalid selection" end
+    local found,changes,allowed=0,{},editableLayers(self)
+    for i,v in ipairs(self.doc.items) do
+        if set[v.id] then
+            if not allowed[v.layerId or "default"] then return false,"layer unavailable" end
+            found=found+1
+            if (v.locked==true)~=locked then changes[#changes+1]=i end
+        end
+    end
+    if found~=n then return false,"stale selection" end
+    if #changes==0 then return true,0 end
+    local before=snapshot(self)
+    for _,i in ipairs(changes) do
+        local v=clone(before.items[i]);v.locked=locked or nil;v.revision=before.revision+1
+        self.doc.items[i]=v
+        if locked and self:isSelected(v.id) then install(self,nil) end
+    end
+    return completeBatch(self,before,#changes)
+end
+local function setColor(s,kind,value)
+    local text=kind=="text" or kind=="note"
+    local key=text and "ink" or (kind=="freehand" and "color" or "stroke")
+    local old=(text and s.ink) or s.color or s.stroke
+    local color=clone(value)
+    if type(old)=="table" and old.a~=nil then
+        if type(color)=="string" then
+            color={r=tonumber(color:sub(2,3),16)/255,g=tonumber(color:sub(4,5),16)/255,b=tonumber(color:sub(6,7),16)/255}
+        end
+        if color.a==nil then color.a=old.a end
+    end
+    if old==color or (type(old)=="table" and type(color)=="table"
+        and old.r==color.r and old.g==color.g and old.b==color.b and old.a==color.a) then return false end
+    if not text and key=="stroke" then s.color=nil end
+    s[key]=color
+    return true
+end
+local editFields={dx=true,dy=true,scale=true,style=true,layerId=true,anchor=true}
+local styleFields={color=true,width=true,minZoom=true,maxZoom=true,visible=true}
+function Controller:batchEdit(patch)
+    if type(patch)~="table" then return false,"invalid batch" end
+    for k in pairs(patch) do if not editFields[k] then return false,"invalid batch" end end
+    local dx,dy,scale,anchor=patch.dx,patch.dy,patch.scale,patch.anchor
+    if (dx~=nil and not finite(dx)) or (dy~=nil and not finite(dy))
+        or (scale~=nil and (not finite(scale) or scale<=0))
+        or (anchor~=nil and (type(anchor)~="table" or not finite(anchor.x) or not finite(anchor.y)))
+        or (patch.layerId~=nil and (type(patch.layerId)~="string" or not self:editable(patch.layerId)))
+        or (patch.style~=nil and type(patch.style)~="table") then return false,"invalid batch" end
+    local style=patch.style or {}
+    for k in pairs(style) do if not styleFields[k] then return false,"invalid style" end end
+    -- Validate once before applying caller-supplied style values to every copy.
+    if not Model.validateItem({id="batch",kind="rect",x1=0,y1=0,x2=1,y2=1,style=style}) then return false,"invalid style" end
+    local entries,err=targets(self);if not entries then return false,err end
+    local before=snapshot(self)
+    if scale and scale~=1 then anchor=anchor or center(entries) end
+    local count=0
+    for _,e in ipairs(entries) do
+        local v=clone(e.original)
+        local changed=false
+        if scale and scale~=1 then Geometry.scale(v,anchor,scale,scale);changed=true end
+        if (dx or 0)~=0 or (dy or 0)~=0 then Geometry.translate(v,dx or 0,dy or 0);changed=true end
+        if patch.layerId and (v.layerId or "default")~=patch.layerId then v.layerId=patch.layerId;changed=true end
+        for k,value in pairs(style) do
+            if k~="width" or (v.kind~="text" and v.kind~="note") then
+                v.style=v.style or {}
+                if k=="color" then changed=setColor(v.style,v.kind,value) or changed
+                elseif v.style[k]~=value then v.style[k]=value;changed=true end
+            end
+        end
+        if changed then
+            v.revision=before.revision+1;self.doc.items[e.index]=v;count=count+1
+        end
+    end
+    if count==0 then return true,0 end
+    if patch.layerId then self.activeLayerId=patch.layerId end
+    return completeBatch(self,before,count)
+end
+function Controller:batchTranslate(dx,dy) return self:batchEdit({dx=dx,dy=dy}) end
+function Controller:batchStyle(style) return self:batchEdit({style=style}) end
+function Controller:batchDuplicate(dx,dy)
+    local entries,err=targets(self);if not entries then return false,err end
+    if (dx~=nil and not finite(dx)) or (dy~=nil and not finite(dy))
+        or #self.doc.items+#entries>Model.MAX_ITEMS then return false,"invalid duplicate" end
+    local before,allocate=snapshot(self),Model.idAllocator(self.doc,"copy")
+    local set,primary={}
+    local groups,allocateGroup={},groupAllocator(self.doc)
+    for _,e in ipairs(entries) do
+        local v=clone(e.original);v.id=allocate();set[v.id]=true
+        if v.groupId then
+            groups[v.groupId]=groups[v.groupId] or allocateGroup()
+            v.groupId=groups[v.groupId]
+        end
+        if e.original.id==self.selectedId then primary=v.id end
+        v.generation,v.revision=before.revision+1,before.revision+1
+        Geometry.translate(v,dx or 0,dy or 0)
+        self.doc.items[#self.doc.items+1]=v
+    end
+    install(self,primary,set,#entries)
+    return completeBatch(self,before,#entries)
+end
+function Controller:batchDelete()
+    local entries,err=targets(self);if not entries then return false,err end
+    local before,items,set=snapshot(self),{},self:selectionSet()
+    for _,v in ipairs(before.items) do if not set[v.id] then items[#items+1]=v end end
+    self.doc.items=items;install(self,nil)
+    return completeBatch(self,before,#entries)
+end
+function Controller:batchReorder(front)
+    local entries,err=targets(self);if not entries then return false,err end
+    local before,groups,set=snapshot(self),{},self:selectionSet()
+    -- Stable partition within each layer's slots. Other layers do not move.
+    for _,e in ipairs(entries) do groups[e.original.layerId or "default"]={slots={},first={},last={}} end
+    for i,v in ipairs(before.items) do
+        local group=groups[v.layerId or "default"]
+        if group then
+            local part=(set[v.id]==true)==front and group.last or group.first
+            part[#part+1]=v;group.slots[#group.slots+1]=i
+        end
+    end
+    local moved=0
+    for _,group in pairs(groups) do
+        for j,i in ipairs(group.slots) do
+            local v=group.first[j] or group.last[j-#group.first]
+            if before.items[i]~=v and set[v.id] then
+                v=clone(v);v.revision=before.revision+1;moved=moved+1
+            end
+            self.doc.items[i]=v
+        end
+    end
+    if moved==0 then return true,0 end
+    return completeBatch(self,before,moved)
+end
 function Controller:duplicate(dx,dy)
-    local v=self:selected();if not v or not self:editable(v.layerId) then return false end
-    local copy=clone(v);copy.id=nil;Geometry.translate(copy,dx or 0,dy or 0)
+    if self:selectionCount()>1 then return self:batchDuplicate(dx,dy) end
+    local v=self:selected();if not self:canEditItem(v) then return false end
+    local copy=clone(v);copy.id=nil;copy.groupId=nil;copy.locked=nil;Geometry.translate(copy,dx or 0,dy or 0)
     return self:create(copy)
 end
 function Controller:reorder(front)
-    local v,index=self:selected();if not v or self.gesture or not self:editable(v.layerId) then return false end
+    if self:selectionCount()>1 then return self:batchReorder(front) end
+    local v,index=self:selected();if self.gesture or not self:canEditItem(v) then return false end
     local s=snapshot(self);table.remove(self.doc.items,index)
     local copy=clone(v);copy.revision=self.doc.revision+1
     table.insert(self.doc.items,front and #self.doc.items+1 or 1,copy)
     self.doc.revision=copy.revision;return finishEdit(self,s)
 end
 function Controller:deleteSelected()
-    local v=self:selected();if not v or not self:editable(v.layerId) then return false end
-    local ok=change(self,Model.remove,v.id);if ok then self.selectedId=nil end;return ok
+    if self:selectionCount()>1 then return self:batchDelete() end
+    local v=self:selected();if not self:canEditItem(v) then return false end
+    local ok=change(self,Model.remove,v.id);if ok then install(self,nil) end;return ok
 end
 local function begin(self,kind,x,y,anchor)
+    local entries,err=targets(self);if not entries then return false,err end
+    if kind=="vertex" and #entries>1 then return false,"multiple objects" end
     local v,i=self:selected()
-    if self.gesture or not v or not self:editable(v.layerId) then return false,"selection unavailable" end
-    self.gesture={kind=kind,x=x,y=y,before=snapshot(self),itemId=v.id,index=i,anchor=clone(anchor),original=v}
+    self.gesture={kind=kind,x=x,y=y,before=snapshot(self),itemId=v.id,index=i,anchor=clone(anchor),original=v,entries=entries}
     return true
 end
 function Controller:beginMove(x,y) return begin(self,"move",x,y) end
@@ -162,19 +507,55 @@ function Controller:beginVertex(index)
 end
 local function preview(self,kind,x,y)
     local g=self.gesture
-    if not g or kind~=g.kind or self.selectedId~=g.itemId or self.doc.revision~=g.before.revision then return false end
-    local v=clone(g.original)
-    if kind=="move" then Geometry.translate(v,x-g.x,y-g.y);g.changed=x~=g.x or y~=g.y
+    if not g or kind~=g.kind or self.selectedId~=g.itemId or self.doc.revision~=g.before.revision
+        or not finite(x) or not finite(y) then return false end
+    local dx,dy
+    if kind=="move" then dx,dy=x-g.x,y-g.y;g.changed=dx~=0 or dy~=0
     elseif kind=="vertex" then
-        local p=v.points[g.vertex];g.changed=p.x~=x or p.y~=y;p.x,p.y=x,y
-    else Geometry.scale(v,g.anchor,x,y);g.changed=x~=1 or y~=1 end
-    self.doc.items[g.index]=v;g.previewItem=v;return true
+        local p=g.original.points[g.vertex];g.changed=p.x~=x or p.y~=y
+    else g.changed=x~=1 or y~=1 end
+    for _,e in ipairs(g.entries) do
+        -- Allocate one private copy per drag. Every update uses the initial
+        -- geometry, never accumulated pointer deltas or a prior font size.
+        local src=e.original
+        local v=e.preview or clone(src)
+        if kind=="vertex" then
+            local p=v.points[g.vertex];p.x,p.y=x,y
+        elseif src.points then
+            local points=v.points
+            if kind=="move" then
+                for i,p in ipairs(src.points) do
+                    local q=points[i];q.x,q.y=p.x+dx,p.y+dy
+                end
+            else
+                local ax,ay=g.anchor.x,g.anchor.y
+                for i,p in ipairs(src.points) do
+                    local q=points[i];q.x,q.y=ax+(p.x-ax)*x,ay+(p.y-ay)*y
+                end
+            end
+        else
+            if src.kind=="rect" then v.x1,v.y1,v.x2,v.y2=src.x1,src.y1,src.x2,src.y2
+            elseif src.cx then
+                v.cx,v.cy=src.cx,src.cy
+                if src.r then v.r=src.r else v.rx,v.ry=src.rx,src.ry end
+            else
+                v.x,v.y=src.x,src.y
+                if kind=="scale" and v.style then v.style.fontSize=src.style and src.style.fontSize end
+            end
+            if kind=="move" then Geometry.translate(v,dx,dy) else Geometry.scale(v,g.anchor,x,y) end
+        end
+        self.doc.items[e.index]=v;e.preview=v
+        if e.index==g.index then g.previewItem=v end
+    end
+    return true
 end
 local function discardPreview(self,g)
     if not g.previewItem then return end
-    -- An external edit may have reordered, removed or replaced the item.
+    local originals={}
+    for _,e in ipairs(g.entries) do originals[e.preview]=e.original end
+    -- External edits may have removed, reordered or replaced any preview.
     for i,item in ipairs(self.doc.items) do
-        if item==g.previewItem then self.doc.items[i]=g.original;return end
+        if originals[item] then self.doc.items[i]=originals[item] end
     end
 end
 function Controller:moveTo(x,y) return preview(self,"move",x,y) end
@@ -186,7 +567,7 @@ function Controller:commit()
     if self.doc.revision~=g.before.revision then discardPreview(self,g);return false,"stale gesture" end
     if not g.changed then restore(self,g.before);return false,"unchanged" end
     self.doc.revision=g.before.revision+1
-    if g.index then self.doc.items[g.index].revision=self.doc.revision end
+    if g.index then for _,e in ipairs(g.entries) do e.preview.revision=self.doc.revision end end
     return finishEdit(self,g.before)
 end
 function Controller:cancel()
@@ -251,7 +632,7 @@ function Controller:finishFreehand()
         local id=allocate()
         self.doc.items[#self.doc.items+1]={kind="freehand",layerId=g.layerId,id=id,revision=self.doc.revision+1,generation=self.doc.revision+1,
             points=tx.points,style=clone(g.style or {width=tx.width,color=tx.color,alpha=tx.alpha})}
-        self.selectedId=id
+        install(self,id)
     end
     self.doc.revision=self.doc.revision+1
     local valid,err=finishEdit(self,g.before)
@@ -332,8 +713,8 @@ function Controller:beginEraser(x,y,opts)
         grid={},large={},entries={},fragments={},count=0}
     g.totalItems,g.totalPoints=#self.doc.items,g.before.cost
     for i,v in ipairs(self.doc.items) do
-        if v.kind=="freehand" and (v.layerId or "default")==layer and Geometry.isMapVisible(v,opts.zoom)
-            and (not opts.selectedOnly or v.id==self.selectedId) then
+        if not v.locked and v.kind=="freehand" and (v.layerId or "default")==layer and Geometry.isMapVisible(v,opts.zoom)
+            and (not opts.selectedOnly or self:isSelected(v.id)) then
             if not indexStroke(g,v,i) then return false,"projection unavailable" end
         end
     end
@@ -373,17 +754,30 @@ function Controller:finishEraser(x,y)
     end
     if not g.changed then self.gesture=nil;return false,"eraser missed" end
     local allocate,items=Model.idAllocator(self.doc,"freehand"),{}
+    -- Rebuild from the pre-gesture identity of each source. A split and a
+    -- deletion can cancel out numerically while still changing membership.
+    local selected,count,last={},0,nil
+    local function append(piece,source)
+        items[#items+1]=piece
+        if g.before.lookup[source.id] then
+            selected[piece.id]=true;count=count+1;last=piece
+        end
+    end
     for i,v in ipairs(self.doc.items) do
         local parts=g.fragments[i]
         if parts then
             for j,p in ipairs(parts) do
                 if j>1 then p.id=allocate();p.generation=self.doc.revision+1 end
-                p.revision=self.doc.revision+1;items[#items+1]=p
+                p.revision=self.doc.revision+1;append(p,v)
             end
-            if #parts==0 and self.selectedId==v.id then self.selectedId=nil end
-        else items[#items+1]=v end
+        else append(v,v) end
     end
     self.doc.items=items
+    local primary=g.before.selected
+    if not selected[primary] and last then
+        primary=last.id;self.activeLayerId=last.layerId or "default"
+    end
+    install(self,count>0 and primary or nil,selected,count)
     return self:commit()
 end
 return Controller

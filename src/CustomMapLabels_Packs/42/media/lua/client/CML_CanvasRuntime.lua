@@ -17,7 +17,7 @@ local State={};State.__index=State
 local maps=setmetatable({},{__mode="k"})
 local recovery={}
 local unavailable="UI_CML_Canvas_Unavailable"
-local errors={ ["dense overview"]="Overview", ["unfinished"]="Unfinished",["layer unavailable"]="Layer",["point budget"]="Limit",["stale gesture"]="Cancelled",
+local errors={ ["too few units"]="FewUnits", ["hidden selection"]="HiddenSelection", ["no overlap"]="NoOverlap",["hidden group member"]="HiddenGroup",["incomplete group"]="IncompleteGroup", ["dense overview"]="Overview", ["unfinished"]="Unfinished",["layer unavailable"]="Layer",["point budget"]="Limit",["stale gesture"]="Cancelled",
     ["projection changed"]="Cancelled",["projection unavailable"]="Cancelled" }
 local function modal(u)
     return Props.isOpen(u) or ShareUI.isOpen(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup~=nil) or false
@@ -110,7 +110,7 @@ function State:reloadDisk(confirm)
     end
     local c=boundController(fresh)
     if not c then self.statusKey="UI_CML_Canvas_ReloadFailed";return false,self.statusKey end
-    self.session,self.controller,self.tool=fresh,c,"select"
+    self.session,self.controller,self.tool,self.multi=fresh,c,"select",false
     self.dirty,self.conflict,self.statusKey=false,nil,nil
     Renderer.invalidate(self.ui)
     return true
@@ -152,7 +152,33 @@ function State:beforeLayers()
     if Gestures.pending(self) then return self:fail("unfinished") end
     cancel(self);return true
 end
-local tools={select=true,text=true,note=true,line=true,arrow=true,polyline=true,polygon=true,rect=true,
+-- Grid and snap belong to the current editor, not the shared document or undo stack.
+local gridSteps={[1]=true,[2]=true,[5]=true,[10]=true,[25]=true,[50]=true,[100]=true}
+local function arrangementReady(s)
+    local u=s.ui
+    if not u or u._cmlCanvasRuntime~=s or not u._cmlCanvasToolbar or paused(u) or s.middlePan
+        or s.modal or Props.isOpen(u) or ShareUI.isOpen(u) then return false end
+    if Gestures.pending(s) or s.controller.gesture then return s:fail("unfinished") end
+    if not s:validateContext() then return false end
+    s:cancelReload();s.statusKey=nil
+    return true
+end
+function State:configureGrid(key,arg)
+    if not arrangementReady(self) then return false end
+    if key=="gridStep" and gridSteps[arg] then self.gridStep=arg
+    elseif key=="grid" then self.grid=not self.grid
+    elseif key=="snap" then self.snap=not self.snap
+    else return self:fail("invalid grid") end
+    return true
+end
+function State:arrangeSelection(mode)
+    if not arrangementReady(self) then return false end
+    local ok,n=self.controller:arrangeSelection(mode)
+    if not ok then return self:fail(n) end
+    if n>0 then self:changed();self.pick=nil;self.vertex=nil end
+    return true,n
+end
+local tools={select=true,marquee=true,text=true,note=true,line=true,arrow=true,polyline=true,polygon=true,rect=true,
     square=true,circle=true,ellipse=true,triangle=true,regular=true,freehand=true,eraser=true}
 function State:action(key,arg)
     local c,u=self.controller,self.ui
@@ -171,7 +197,25 @@ function State:action(key,arg)
         cancel(self);return self:reloadDisk(key=="discard")
     end
     cancel(self);self.statusKey=nil
-    if tools[key] then self.tool=key
+    if key~="cycle" then self.pick=nil end
+    if tools[key] then
+        self.tool=key
+        if key~="marquee" then self.multi=false end
+    elseif key=="multi" then self.tool="select";self.multi=not self.multi
+    elseif key=="clearSelection" then c:clearSelection();self.multi=false;self.tool="select"
+    elseif key=="cycle" then return Gestures.cycle(self)
+    elseif key=="arrange" then return self:arrangeSelection(arg)
+    elseif key=="grid" or key=="snap" or key=="gridStep" then return self:configureGrid(key,arg)
+    elseif key=="group" or key=="ungroup" or key=="lockItems" then
+        local ok,n
+        if key=="group" then ok,n=c:groupSelected()
+        elseif key=="ungroup" then ok,n=c:ungroupSelected()
+        else ok,n=c:setItemsLocked(c:selectionIds(),true) end
+        if not ok then return self:fail(n) end
+        if n>0 then self:changed() end
+        self.multi=false;self.tool="select"
+        if key=="lockItems" then self.statusKey="UI_CML_Canvas_ItemLocked" end
+        return true
     elseif key=="properties" then return self:openText()
     elseif key=="save" then return self:save()
     elseif key=="undo" or key=="redo" then
@@ -181,7 +225,7 @@ function State:action(key,arg)
         return ok
     elseif key=="share" or key=="import" then return Runtime.openShare(u,{import=key=="import"})
     elseif key=="region" then
-        local region=Regions.fromItem(c:selected())
+        local region=c:selectionCount()==1 and Regions.fromItem(c:selected())
         if not region then self.statusKey="UI_CML_Canvas_Frame";return false,self.statusKey end
         if not Runtime.close(u) then return false,self.statusKey end
         local selection=require("CML_SelectionTool")
@@ -197,10 +241,13 @@ function State:action(key,arg)
             if v.id==arg and c:layerVisible(v.layerId) then
                 local x,y,a,b=Geo.bounds(v)
                 if x and u.mapAPI.centerOn then u.mapAPI:centerOn((x+a)/2,(y+b)/2) end
-                c.activeLayerId=v.layerId or "default";c.selectedId=v.id;self.tool="select"
+                if not c:setSelection({v.id},v.id) then c:clearSelection();return self:fail("layer unavailable") end
+                self.multi=false;self.tool="select"
                 local style=v.style or {}
                 local z=u.mapAPI.getZoomF and u.mapAPI:getZoomF() or 0
+                self.pick=nil
                 if c:layerLocked(v.layerId) then self.statusKey="UI_CML_Canvas_LocateLocked"
+                elseif v.locked then self.statusKey="UI_CML_Canvas_ItemLocked"
                 elseif style.visible==false then self.statusKey="UI_CML_Canvas_LocateHidden"
                 elseif z<(style.minZoom or 0) or z>(style.maxZoom or 24) then self.statusKey="UI_CML_Canvas_LocateZoom" end
                 return true
@@ -238,7 +285,7 @@ local function ensure(u,retry)
     if not session and why=="canvas context unavailable" then return nil,unavailable end
     local c=boundController(session)
     if not c then u._cmlCanvasReadFailed=true;return nil,unavailable end
-    s=setmetatable({ui=u,session=session,controller=c,tool="select",radius=8,sides=6,whole=false,selectedOnly=false,dirty=false},State)
+    s=setmetatable({ui=u,session=session,controller=c,tool="select",radius=8,sides=6,grid=false,snap=false,gridStep=10,whole=false,selectedOnly=false,dirty=false},State)
     u._cmlCanvasReadFailed=nil;u._cmlCanvasRuntime=s
     return s
 end
@@ -369,7 +416,10 @@ function Runtime.key(u,key,release)
     if ShareUI.key(u,key,release) or Props.key(u,key,release) or Toolbar.key(u,key,release) then return true end
     if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         if Gestures.active(s) then interrupt(s)
-        elseif not cancel(s) then Runtime.close(u) end
+        elseif Gestures.pending(s) then cancel(s)
+        elseif s.multi or s.tool=="marquee" then s.multi=false;s.tool="select"
+        elseif s.controller:selectionCount()>1 then s.controller:clearSelection()
+        else Runtime.close(u) end
     end
     return true
 end

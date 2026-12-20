@@ -47,7 +47,7 @@ local function content(item)
 end
 -- Check all properties except the revision, which advances on undo and redo.
 local function edit(c,id,patch,vertex)
-    c.selectedId=id
+    assert(c:setSelection({id},id))
     local initial=assert(c:selected())
     local old,rev,n=content(initial),c.doc.revision,#c.undo
     local expected=Model.clone(initial)
@@ -127,6 +127,7 @@ local left,right=c.doc.items[11],c.doc.items[12]
 assert(left.id==cut and right.id~=cut and left.points[#left.points].x==47 and right.points[1].x==53)
 assert(c:undoOnce() and #c.doc.items==11 and content(c:selected())==prior)
 assert(c:redoOnce() and #c.doc.items==12 and content(c.doc.items[11])==content(left) and content(c.doc.items[12])==content(right))
+assert(c:selectionCount()==2 and c:isSelected(right.id))
 edit(c,left.id,{style={width=4,color="#111111"}})
 edit(c,right.id,{style={width=5,color="#222222"}})
 source,c=reopen(source)

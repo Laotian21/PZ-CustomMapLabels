@@ -26,6 +26,9 @@ local function baseFor(row)
         for k,v in pairs(row.rawLabel) do base[k]=v end
     end
     base.cn,base.en=row.textCn,row.textEn
+    -- This local-only preference is intentionally outside the author style
+    -- schema and never reaches a native symbol or exported label DTO.
+    base.groundOverride=nil
     base.type=row.type
     return base
 end
@@ -111,6 +114,8 @@ local function edit(w,row)
     w:closeOwnedCombo()
     w:setPage(false)
     w.boundRow,w.stylePatch=row,{}
+    w.groundOverride=row.groundOverride
+    if w.updateGroundButton then w:updateGroundButton() end
     w.personalScroll=list.getYScroll and list:getYScroll()
     w.title=tr(row.fresh and "NewTitle" or "Title").."  /  "..Templates.name(row.type)
     w.statusMsg,w.statusIsError=tr("Help"),false
@@ -194,6 +199,8 @@ local function collect(w)
         label[k]=v
         if v~=base[k] then patch[k]=v end
     end
+    label.groundOverride=w.groundOverride
+    if w.groundOverride ~= base.groundOverride then patch.groundOverride=w.groundOverride end
     if (patch.minZoom or patch.maxZoom) and not Templates.valid(kind,label.minZoom,label.maxZoom) then return end
     if not Personal.valid(patch) then return end
     return patch,{label=label,scope=row.scope,id=row.id,
@@ -337,7 +344,8 @@ function Editor.create(w,pad,bh,fh,fit,measure)
     local pick=uiText("UI_CML_AStyle_Pick")
     local undo=tr("UndoPick")
     local bw=math.min(math.floor((width-left)*0.48),
-        math.ceil(math.max(measure(UIFont.Small,pick),measure(UIFont.Small,undo)))+24)
+        math.ceil(math.max(measure(UIFont.Small,pick),measure(UIFont.Small,undo),
+            measure(UIFont.Small,tr("GroundFollow")),measure(UIFont.Small,tr("GroundOn")),measure(UIFont.Small,tr("GroundOff"))))+24)
     local function side(i,title,fn)
         local b=ISButton:new(pad+width-bw,top+(i-1)*step,bw,bh,fit(UIFont.Small,title,bw-16),w,fn)
         b:initialise()
@@ -345,6 +353,19 @@ function Editor.create(w,pad,bh,fh,fit,measure)
         body:addChild(b)
         return add(b)
     end
+    local function groundKey(value)
+        if value==true then return "GroundOn" end
+        if value==false then return "GroundOff" end
+        return "GroundFollow"
+    end
+    local function updateGroundButton(win)
+        if not win.groundBtn then return end
+        local title=tr(groundKey(win.groundOverride))
+        win.groundBtn:setTitle(fit(UIFont.Small,title,win.groundBtn.width-16))
+        win.groundBtn:setTooltip(title.."  /  "..tr("GroundHelp"))
+        Workbench.paint(win.groundBtn,win.groundOverride==false and "light" or win.groundOverride==true and "selected" or "flat")
+    end
+    w.updateGroundButton=updateGroundButton
     w.pickBtn=side(3,pick,function(win)
         disarm(win)
         Picker.pick(win,fh,fit,measure)
@@ -359,11 +380,22 @@ function Editor.create(w,pad,bh,fh,fit,measure)
         win.undoPickBtn:setEnable(false)
         win.statusMsg,win.statusIsError=tr("Undone"),false
     end)
+    w.groundBtn=side(5,tr("GroundFollow"),function(win)
+        if win.groundOverride==nil then win.groundOverride=true
+        elseif win.groundOverride==true then win.groundOverride=false
+        else win.groundOverride=nil end
+        disarm(win)
+        updateGroundButton(win)
+    end)
     Workbench.paint(w.pickBtn,"flat")
     Workbench.paint(w.undoPickBtn,"light")
+    updateGroundButton(w)
     for i,k in ipairs(fields) do
         local y=top+(i-1)*step
-        local reserve=(k=="x" or k=="y") and bw+8 or 0
+        -- The perspective tri-state button occupies the right side of the
+        -- scale row as well as the coordinate rows. Keep the text field clear
+        -- on narrow and large-font layouts.
+        local reserve=(k=="x" or k=="y" or k=="scale") and bw+8 or 0
         local box=add(w:attachBox(body,pad+left,y,width-left-reserve,bh,""))
         local onChange=box.onTextChange
         box.onTextChange=function(control,...)

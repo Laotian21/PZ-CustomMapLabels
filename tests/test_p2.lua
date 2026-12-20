@@ -1831,14 +1831,32 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     function ISPanel:setYScroll(v) self.sy=v end
     local ui=makeMockWorldMap()
     ui:createChildren()
+    local previousLanguage=Translator
+    Translator={getLanguage=function() return {name=function() return "FR" end} end}
+    assertTrue(Theme.setPreferences({showBilingualSubtitle=true,bigLabelStyle="modern_halo"}))
+    local other=Guide.open(ui,false)
+    assertTrue(not other.subtitleButton and other.bilingual)
+    other.studioBtn.onclick(other)
+    local otherStudio=ui._cmlThemeGuide
+    assertTrue(not otherStudio.toggles.showBilingualSubtitle and not otherStudio.samples.mod[2])
+    otherStudio.draft.showBilingualSubtitle=false
+    assertTrue(otherStudio:applyChoice())
+    assertTrue(Store.load().showBilingualSubtitle and Store.load().custom.showBilingualSubtitle,"hidden preference preserved on apply")
+    assertTrue(Theme.setPreferences(base))
+    assertTrue(Store.save(base))
+    Translator=previousLanguage
     local g=Guide.open(ui,false)
+    assertTrue(g.subtitleButton and not g.bilingual)
+    g.subtitleButton.onclick(g,g.subtitleButton)
+    assertTrue(g.bilingual)
+    g.subtitleButton.onclick(g,g.subtitleButton)
     g.themeButton.onclick(g,g.themeButton)
     assertTrue(Theme.current().id~=base.modernTheme)
     assertEq(Store.load().modernTheme,base.modernTheme)
     local preview=Theme.current().id
     g.studioBtn.onclick(g)
     local w=ui._cmlThemeGuide
-    assertTrue(w.wide and w.guide==g)
+    assertTrue(w.wide and w.guide==g and w.samples.mod[2])
     w:prerender();w:render();w.picker:prerender();w.pages[1]:prerender()
     local b=w.presetButtons.stealth
     b.onclick(w,b)
@@ -1850,7 +1868,7 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     assertTrue(not w.picker.gesture and ui._cmlThemeGuide==w)
     w:switch(2)
     if w.draft.bigLabelStyle=="vanilla_print" then w.styleBtn.onclick(w) end
-    assertTrue(w.dirty and w.previewStyle.id=="modern_halo")
+    assertTrue(w.dirty and w.previewStyle.id=="modern_halo" and w.toggles.showBilingualSubtitle)
     local original=Theme.getBigLabelStyle()
     local calls=0
     function w:drawTextZoomed(text,x,y,scale)

@@ -1952,7 +1952,10 @@ local function buildExportModalClass()
                 native[i]=copy
             end
         end
-        local sources={nativeCount=#native,packLabel=reg and (selected.packId.." / "..reg.id),
+        local sources={nativeCount=#native,includeShared=shared==true,
+            sharedExcluded=ps and ps.skippedByReason and ((ps.skippedByReason.shared_excluded or 0)
+                +(ps.skippedByReason.foreign_shared_excluded or 0)) or 0,
+            packLabel=reg and (selected.packId.." / "..reg.id),
             native=combined and self.sourceMode~="pack_only" and #native>0,pack=combined and self.sourceMode~="player_only"}
         -- This share contains only a subset, never an incremental replacement.
         -- Give it a distinct ID when the local update points at a known pack.
@@ -2005,7 +2008,7 @@ local function buildExportModalClass()
         end
         local function validatePack(text,region,player,pack)
             if player==nil then player,pack=sources.native,sources.pack end
-            if self.session.exportModal~=self or not self.session.sharing or not text or text~=sources.build(player,pack)
+            if self.includeShared~=shared or self.session.exportModal~=self or not self.session.sharing or not text or text~=sources.build(player,pack)
                 or not scope or Json.encode(region or {})~=scope or self:computeFormSignature()~=form
                 or self:getSelectedBasePackEntry()~=base then return false end
             if pack and (not origin or not PackManager.sourceIsCurrent(origin)) then return false end

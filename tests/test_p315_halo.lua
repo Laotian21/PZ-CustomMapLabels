@@ -208,6 +208,84 @@ near(sample.trace[5].x,10-rec.rows[2].radius,"sample subtitle radius")
 near(sample.last.r,ui.last.r,"sample subtitle ink matches map")
 eq(R.drawSample(sample,cjk,UIFont.Medium,10,20,1,light,rec.halo,0,false),2,"sample bold without halo")
 ui.trace=nil
+-- Only the overlapping Town subtitle is omitted. Main rows retain the
+-- original anchor, including the space reserved for their subtitle.
+do
+    local a=label(120,65,nil,0,3,"North","MULDRAUGH")
+    local b=label(120,92,nil,0,3,"South","RaccoonCity")
+    local mainY=a.rows[1].y
+    records={a,b}
+    ui.trace={}
+    local c=render(2,"two towns")
+    eq(c.rows,3,"one subtitle collides with another main")
+    eq(c.hiddenSubs[a],true,"upper subtitle suppressed")
+    eq(c.hiddenSubs[b],nil,"lower subtitle preserved")
+    eq(a.rows[1].y,mainY,"no main recenter")
+    eq(a.sy,65,"world projection unchanged")
+    for _,call in ipairs(ui.trace) do
+        if call.text=="MULDRAUGH" then error("covered subtitle was painted") end
+    end
+    local hidden=c.hiddenSubs
+    eq(render(2,"same camera").hiddenSubs,hidden,"layout reused")
+    api.tx=.75;api.ty=.25
+    c=render(2,"fractional pan")
+    eq(c.hiddenSubs~=hidden,true,"moving projection refreshed")
+    eq(c.rows,3,"moving four-way halo uses steady bounds")
+    now=now+200
+    eq(render(2,"settled again").rows,3,"eight-way halo remains stable")
+    api.tx=0;api.ty=0
+    api.iso=true
+    records={label(190,40,nil,0,3,"A","N"),label(217,67,nil,0,3,"B","S")}
+    eq(render(2,"isometric towns").rows,3,"isometric collision")
+    api.iso=false
+    eq(render(2,"rotation back").rows,4,"subtitles restored after separation")
+    records={label(90,60,nil,0,3,"A","Long subtitle A"),label(182,60,nil,0,3,"B","Long subtitle B")}
+    eq(render(2,"subtitle overlap only").rows,4,"subtitle overlap alone does not suppress")
+    records={label(60,40,nil,0,3,"A",string.rep("X",130)),label(420,67,nil,0,3,"B")}
+    eq(render(2,"long clipped subtitle").rows,2,"wide spans reach a distant title")
+    records={label(210,75,nil,0,3,"West","Other"),label(210,74,nil,0,3,"A<br>B")}
+    eq(render(2,"multi-row collision").rows,3,"second title line blocks subtitle")
+    records={label(210,75,nil,0,3,"West","Other"),label(210,102,nil,0,3,"B")}
+    records[2].minZoom=12
+    eq(render(1,"zoom-limited neighbor").rows,2,"invisible title cannot block")
+    api.zoom=12
+    eq(render(2,"neighbor enters range").rows,2,"visible title blocks")
+    api.zoom=11
+    eq(render(1,"neighbor fades").rows,2,"restore on zoom")
+    ctx.layers["text-place"]=a.fills
+    local poi=label(120,92,"text-place",0,3,"South","RaccoonCity")
+    records={a,poi}
+    eq(render(2,"different layer").rows,4,"other categories stay independent")
+    records={b,a}
+    eq(render(2,"reverse order").rows,3,"draw order independent")
+    records={label(100,65,nil,0,3,"A","B"),label(113,92,nil,0,3,"C")}
+    local edgeRows=render(2,"near edge").rows
+    for i=1,8 do
+        api.tx=i*.125
+        eq(render(2,"subpixel pan").rows,edgeRows,"no halo flicker from pixel snapping")
+    end
+    api.tx=0
+    ui.trace=nil
+    records={label(100,65),label(100,65)}
+    c=render(2,"primary titles only")
+    eq(c.rows,2,"overlapping primary titles are retained")
+    eq(c.townScanlines,0,"single-language layout skips sweep")
+    records={label(100,65,"cml-always-text-town",0,3,"A","B"),label(100,92)}
+    api.zoom=10
+    eq(render(1,"faded town behind pinned subtitle").rows,2,"fully faded title cannot block")
+    api.zoom=11
+    eq(render(2,"pinned bilingual town").rows,2,"always-visible town uses same rule")
+    records={}
+    for i=1,5000 do records[i]=label(150,65+i%2*27,nil,0,3,"A","B") end
+    local quiet=ui.drawTextZoomed
+    ui.drawTextZoomed=function() end
+    c=render(5000,"dense towns")
+    eq(c.rows,5000,"coincident neighboring halos block all subtitles but no mains")
+    eq(c.townScanlines<=5000*56,true,"bounded per-row sweep work")
+    local cached=c.hiddenSubs
+    eq(render(5000,"dense steady state").hiddenSubs,cached,"dense static reuse")
+    ui.drawTextZoomed=quiet
+end
 api.broken=true
 records={label(2000,2000)}
 frame=render(1,"degenerate basis falls back to exact coordinates")
@@ -215,4 +293,117 @@ eq(frame.base,nil,"discard bad projection cache")
 api.show=false
 render(0,"place names disabled")
 eq(ui._cmlLabelFrame,nil,"release cache")
+-- Real B42 scales the map font before projecting the ground plane. Keep the
+-- native metric queries out of the hot drawing loop and never store a symbol.
+do
+    api.broken,api.show,api.iso,api.zoom=false,true,false,12
+    api.tx,api.ty=0,0
+    local metrics,scales,strokes=0,0,0
+    local native={}
+    function native:getTextLayoutHeight(text,id)
+        eq(id,"text-town","metric layer")
+        metrics=metrics+1
+        return 20
+    end
+    function native:getTextLayoutWidth(text,id) return #text*10 end
+    function native:getDisplayScale(id,size,follow)
+        scales=scales+1
+        if self.fail then error("unsupported metric") end
+        return size*(follow and .2*2^(api.zoom-12) or .3)
+    end
+    function api:getSymbolsAPIv2() return native end
+    function api:getWorldScale() return self.iso and 1.4142135624 or 1 end
+    ui.javaObject={}
+    function ui.javaObject:DrawTextSdfRotated(layerId,s,x,y,ax,ay,angle,scale,ground,zoom,r,g,b,a)
+        if self.fail then error("foreign map widget") end
+        strokes=strokes+1
+        self.last={id=layerId,text=s,x=x,y=y,scale=scale,ground=ground,zoom=zoom}
+    end
+    local liveStyle=Theme.copy(ThemeData.bigLabelStyles.modern_halo)
+    local live={api=api,symbols=native,layers={},categories={Town=true},style=liveStyle}
+    local function nativeTown(x,y,override,sub,apply,title)
+        return R.prepare({x=x,y=y,scale=4.5,layerID="text-town",groundOverride=override,
+            applyZoom=apply,inherit=true},title or "Town",sub,live)
+    end
+    local a=nativeTown(160,70,nil,"Other")
+    local b=nativeTown(290,80)
+    records={a,b}
+    local f=render(2,"native layout")
+    near(a.rows[1].height,18,"zoom 12 follows native height")
+    near(a.rows[2].height,10.8,"subtitle follows title height")
+    near(a.rows[1].y,-9,"subtitle does not shift the main name")
+    eq(scales,1,"shared native scale group")
+    eq(metrics,3,"one native measurement per row")
+    eq(f.rows,3,"both languages at readable size")
+    eq(strokes,0,"flat map uses clear UI fonts")
+    render(2,"static metrics")
+    api.tx=1
+    render(2,"panning metrics")
+    eq(scales,1,"no scale queries while panning")
+    eq(metrics,3,"text metrics never repeated on pan")
+    local primaryY=a.rows[1].y
+    records={a,nativeTown(160,89)}
+    f=render(2,"occupied lower subtitle slot")
+    eq(f.aboveSubs[a],true,"use clear upper slot")
+    eq(f.rows,3,"bilingual title survives a nearby city")
+    near(a.rows[1].y,primaryY,"no anchor movement when subtitle changes side")
+    records={a,records[2],nativeTown(160,51)}
+    f=render(3,"both secondary placements occupied")
+    eq(f.hiddenSubs[a],true,"no subtitle over a third name")
+    eq(f.rows,3,"all primary rows remain")
+    records={a,b}
+    api.zoom=11
+    f=render(2,"distant map")
+    near(a.rows[1].height,16,"minimum readable title")
+    eq(f.rows,2,"tiny secondary lines collapse")
+    eq(f.townScanlines,0,"no hidden subtitle sweep")
+    api.zoom=13
+    render(2,"near map")
+    near(a.rows[1].height,36,"native growth")
+    near(a.rows[1].y,-18,"zoom retains primary anchor")
+    api.zoom=18
+    render(2,"close map")
+    near(a.rows[1].height,64,"maximum readable title")
+    api.zoom=13
+    api.iso=true
+    records={a}
+    f=render(1,"projected glyphs")
+    eq(a.ground,true,"ground enabled by default")
+    eq(strokes,f.calls,"native stroke budget")
+    eq(ui.javaObject.last.id,"text-town","correct map font")
+    eq(ui.javaObject.last.text,"Other","project subtitle too")
+    near(ui.javaObject.last.scale,1.08,"map font normalized")
+    near(ui.javaObject.last.x,a.sx+(a.rows[2].x-a.rows[2].y)/1.4142135624,"projected x")
+    near(ui.javaObject.last.y,a.sy+(a.rows[2].x+a.rows[2].y)*.5/1.4142135624,"projected y")
+    local fixed=nativeTown(160,70,nil,nil,false)
+    records={fixed}
+    render(1,"fixed-zoom style")
+    near(fixed.rows[1].height,27,"honor applyZoom false")
+    eq(ui.javaObject.last.zoom,false,"applyZoom forwarded")
+    api.zoom=12
+    render(1,"fixed style zoomed")
+    near(fixed.rows[1].height,27,"fixed style is stable")
+    liveStyle.matchPerspectiveCategories.Town=false
+    eq(nativeTown(90,30).matchPerspective,false,"category horizontal")
+    eq(nativeTown(90,30,true).matchPerspective,true,"personal opt-in")
+    liveStyle.matchPerspectiveCategories.Town=true
+    eq(nativeTown(90,30,false).matchPerspective,false,"personal opt-out")
+    liveStyle.matchPerspective=false
+    eq(nativeTown(90,30,true).matchPerspective,false,"master off takes precedence")
+    liveStyle.matchPerspective=true
+    records={nativeTown(160,70,nil,nil,true,"A<br>B")}
+    render(1,"multiline native")
+    near(records[1].rows[2].height,18,"no double-counting the number of lines")
+    native.fail=true
+    api.zoom=13
+    render(1,"metric failure")
+    near(records[1].h,36,"safe fallback to nominal size")
+    native.fail=false
+    ui.javaObject.fail=true
+    eq(R.render(ui,records),1,"Java fallback still draws")
+    eq(ui._cmlNoGround,true,"disable only broken ground path")
+    render(1,"horizontal recovery")
+    eq(records[1].ground,false,"reflow after native draw failure")
+    eq(ui.last.text,"B","horizontal title remains available")
+end
 print("P3.15 halo tests passed: "..tostring(passed))

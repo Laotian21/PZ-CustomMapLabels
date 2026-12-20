@@ -1654,7 +1654,13 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     end} end
     local native=seedTown("Louisville<br>Train Station",12500,1500,false,"text-building")
     local stock=seedTown("MapLabel_Muldraugh",10754,9926)
+    local secondStock=seedTown("MapLabel_Muldraugh",10754,9926)
+    local detailStock=seedTown("MapLabel_Muldraugh",10754,9926)
+    detailStock:setMinZoom(12)
     stock.hasCustomColor=function() return false end
+    secondStock.hasCustomColor,detailStock.hasCustomColor=stock.hasCustomColor,stock.hasCustomColor
+    stock.setPosition=function(self,x,y) self._x,self._y=x,y end
+    secondStock.setPosition,detailStock.setPosition=stock.setPosition,stock.setPosition
     native.hasCustomColor=stock.hasCustomColor
     translations.MapLabel_Muldraugh="Muldraugh"
     local note=seedTown("Louisville<br>Train Station",12500,1500)
@@ -1665,13 +1671,18 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     shared.setVisible,note.setVisible=deny,deny
     local zoom=11
     mapAPI.getZoomF=function() return zoom end
-    mapAPI.worldToUIX=function() return 80 end
-    mapAPI.worldToUIY=function() return 90 end
+    -- Separate the fixture towns so the bilingual test exercises a clear
+    -- view. A projection mapping every anchor to one pixel is a collision.
+    mapAPI.worldToUIX=function(_,x) return 80+(x-10040)*.8 end
+    mapAPI.worldToUIY=function(_,x,y) return 220+(y-10040)*.8 end
     mapAPI.getBoolean=function() return showNames end
     showNames=true
     UIFont={Small="small",Medium="medium",SdfBold="bold"}
     ui.width,ui.height=800,600
-    translations.UI_CML_Author_cn_MapLabel_NewCity="second language"
+    translations.UI_CML_Author_cn_MapLabel_NewCity="New City CN"
+    translations.UI_CML_Author_en_MapLabel_NewCity="New City EN"
+    translations.UI_CML_Author_cn_MapLabel_Muldraugh="stock CN"
+    translations.UI_CML_Author_en_MapLabel_Muldraugh="stock EN"
     local drawn={}
     ui.drawTextZoomed=function(_,text,x,y,scale,r,g,b,a,font)
         drawn[text]=true
@@ -1682,7 +1693,9 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
         end
         if text=="New City" and a==.94 then drawn.modHalo=g end
     end
-    assertTrue(Theme.setPreferences({uiMode="classic",bigLabelStyle="modern_halo"}))
+    local priorTranslator=Translator
+    Translator={getLanguage=function() return {name=function() return "CN" end} end}
+    assertTrue(Theme.setPreferences({uiMode="classic",bigLabelStyle="modern_halo",showBilingualSubtitle=true}))
     assertTrue(Engine.sync(ui))
     assertTrue(native:isVisible(),"building uses native rendering by default")
     local cats=Theme.getPreferences().haloCategories
@@ -1692,11 +1705,58 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     assertFalse(native:isVisible(),"verified vanilla rewrite hidden when selected")
     assertTrue(note:isVisible() and shared:isVisible(),"protected symbols remain")
     ui:prerender()
-    assertTrue(drawn["New City"] and drawn["second language"],"bilingual overlay")
+    assertTrue(drawn["New City"] and drawn["New City EN"],"bilingual overlay")
     assertTrue(drawn["Muldraugh"] and not stock:isVisible(),"known vanilla site without rewrite")
+    assertTrue(drawn["stock EN"] and not secondStock:isVisible(),"duplicate native sites retain one bilingual visual")
+    local stockCount,detailCount=0,0
+    for _,entry in ipairs(Engine._activeLabelOverlay) do
+        if entry.x==10754 and entry.y==9926 then
+            if entry.minZoom==12 then detailCount=detailCount+1 else stockCount=stockCount+1 end
+        end
+    end
+    assertEq(stockCount,1,"duplicate native sites draw once")
+    assertEq(detailCount,1,"different zoom bands remain independent")
     assertNear(drawn.halo,245/255,.001,"ivory outline")
     assertNear(drawn.modInk,22/255,.001,"mod map ink")
     assertNear(drawn.modHalo,244/255,.001,"mod map halo")
+    drawn={}
+    assertTrue(Engine.sync(ui))
+    ui:prerender()
+    assertTrue(drawn["Muldraugh"] and drawn["stock EN"],"Chinese locale uses the stock English subtitle")
+    Translator={getLanguage=function() return {name=function() return "EN" end} end}
+    drawn={}
+    ui:prerender()
+    assertFalse(drawn["New City EN"] or drawn["stock EN"],"no cached subtitles after a locale switch")
+    assertTrue(Theme.setPreferences({showBilingualSubtitle=true}))
+    drawn={}
+    assertTrue(Engine.sync(ui))
+    ui:prerender()
+    assertTrue(drawn["New City"] or drawn["Muldraugh"],"English locale keeps the primary label")
+    assertFalse(drawn["New City EN"] or drawn["stock EN"],"non-Chinese locale never draws an English subtitle")
+    for _,lang in ipairs({"FR","RU","KO","JP","DE"}) do
+        Translator={getLanguage=function() return {name=function() return lang end} end}
+        drawn={}
+        assertTrue(Engine.sync(ui))
+        ui:prerender()
+        assertTrue(drawn["New City"] and drawn["Muldraugh"],"keep both primary labels "..lang)
+        assertFalse(drawn["stock CN"] or drawn["New City CN"] or drawn["New City EN"] or drawn["stock EN"],"no subtitle "..lang)
+    end
+    Translator=priorTranslator
+    assertTrue(Engine.setDraftTranslation("freshLocaleTest","A CN only name",nil))
+    assertFalse(Engine._draftTranslations.freshLocaleTest.en,"never synthesize an English name")
+    Engine.setDraftTranslation("freshLocaleTest",nil,nil)
+    translations.MapLabel_Muldraugh="Muldraugh"
+    local personal=require("CML_PersonalLabels")
+    local getPersonal=personal.get
+    personal.get=function(scope,id,key)
+        if scope=="vanilla" and id=="10754_9926" then return {cn="my stock name"} end
+        return getPersonal(scope,id,key)
+    end
+    drawn={}
+    assertTrue(Engine.sync(ui))
+    ui:prerender()
+    assertTrue(drawn["Muldraugh"] and not drawn["my stock name"] and not drawn["stock EN"],"non-Chinese locale has no subtitle")
+    personal.get=getPersonal
     local index=require("CML_MapIndex")
     local discover,translated=index.discover,symAPI.addTranslatedText
     Options.controls.discoverMaps.value=true
@@ -1754,12 +1814,14 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     assertFalse(drawn["New City"] or drawn["Muldraugh"],"outside town range")
     assertTrue(Theme.setPreferences({bigLabelStyle="follow"}))
     assertTrue(Engine.sync(ui))
-    assertTrue(stock:isVisible() and native:isVisible() and #Engine._activeLabelOverlay==0,"print restored")
+    assertTrue(stock:isVisible() and secondStock:isVisible() and detailStock:isVisible()
+        and native:isVisible() and #Engine._activeLabelOverlay==0,"print restored")
     assertTrue(Theme.setPreferences({uiMode="modern",showBilingualSubtitle=false}))
     assertTrue(Engine.sync(ui))
     zoom,drawn=11,{}
     ui:prerender()
-    assertTrue(drawn["New City"] and not drawn["second language"])
+    assertTrue(drawn["New City"] and not drawn["New City EN"])
+    assertTrue(drawn["Muldraugh"] and not drawn["stock CN"],"stock subtitle is optional too")
     ui.drawTextZoomed=function() error("draw failure") end
     ui:prerender()
     ui:prerender()

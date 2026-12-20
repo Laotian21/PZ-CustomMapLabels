@@ -206,4 +206,34 @@ do
     assert(copy==nil and why==err)
     assert(#assert(Export.makeDocument(stress,{fullMap=true})).items==2)
 end
+do
+    local fixture=Model.clone(board)
+    assert(Model.add(fixture,{id="outside",kind="text",x=500,y=500,text="Far"}))
+    local r=assert(Export.inspect(fixture,box,{layerIds={"default"},itemIds={a=true,outside=true}}))
+    assert(#r.selected==1 and #r.excluded==6 and #r.crossed==0)
+    assert(r.excludedReasons.hidden==3 and r.excludedReasons.layer==1)
+    assert(r.excludedReasons.item==1 and r.excludedReasons.region==1)
+    assert(r.reasonById.a==nil and r.reasonById.b=="layer" and r.reasonById.c=="hidden")
+    assert(r.reasonById.f=="item" and r.reasonById.outside=="region")
+    local cross=assert(Export.inspect(fixture,box))
+    assert(#cross.crossed==1 and cross.reasonById.b==nil and cross.excludedReasons.region==1)
+    assert(#assert(Export.inspect(fixture,box,{includeCrossing={"b"}})).selected==3)
+    assert(#assert(Export.inspect(fixture,box,{itemIds=false})).selected==0)
+end
+do
+    local fixture=Model.new("membership")
+    local misses={}
+    for i=1,Model.MAX_ITEMS do
+        fixture.items[i]={id="row"..i,kind="line",points={{x=-2,y=2},{x=4,y=2}}}
+        misses[i]="miss"..i
+    end
+    local byLayer=assert(Export.inspect(fixture,box,{layerIds=misses}))
+    assert(byLayer.excludedReasons.layer==Model.MAX_ITEMS and #byLayer.selected==0)
+    local byId=assert(Export.inspect(fixture,box,{itemIds=misses}))
+    assert(byId.excludedReasons.item==Model.MAX_ITEMS and #byId.selected==0)
+    misses.row11=true
+    local cross=assert(Export.inspect(fixture,box,{includeCrossing=misses}))
+    assert(#cross.crossed==Model.MAX_ITEMS and #cross.selected==1 and cross.selected[1].id=="row11")
+    assert(#cross.excluded==0 and cross.excludedReasons.region==0)
+end
 print("P4 C-a3 canvas export/import tests passed")

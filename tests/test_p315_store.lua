@@ -45,8 +45,17 @@ getModStorage = storage
 local Json = require("CML_JsonCodec")
 local Store = require("CML_ThemeStore")
 local function ok(v,m) if not v then error(m) end end
+local Locale = require("CML_Locale")
+local lang
+Translator={getLanguage=function() return {name=function() return lang end} end}
+for _,v in ipairs({"CN","CH","ZH","cn"}) do lang=v;ok(Locale.isChinese(),"Chinese locale "..v) end
+for _,v in ipairs({"EN","FR","JP","DE","KO","ES","RU",""}) do lang=v;ok(not Locale.isChinese(),"other locale "..v) end
+Translator={getLanguage=function() error("translator offline") end}
+ok(not Locale.isChinese(),"unknown locale fails closed")
+Translator=nil
 local p = Store.defaults()
-ok(p.showBilingualSubtitle == true, "default subtitle")
+ok(p.showBilingualSubtitle == false, "default subtitle off")
+ok(p.matchPerspective == true and p.matchPerspectiveCategories.Town and p.matchPerspectiveCategories.Water, "perspective defaults on")
 ok(Store.save(p) == true, "save prefs")
 local loaded = Store.load()
 ok(loaded.uiMode == "modern", "load prefs")
@@ -55,6 +64,12 @@ local raw, e = Store.encodeTheme(dto)
 ok(raw and not e, "encode theme")
 local decoded = Store.decodeTheme(raw)
 ok(decoded and decoded.basePreset == "obsidian", "decode theme")
+dto.matchPerspective=false
+dto.matchPerspectiveCategories=Store.defaults().matchPerspectiveCategories
+dto.matchPerspectiveCategories.Water=false
+local perspectiveShare=assert(Store.decodeTheme(assert(Store.encodeTheme(dto))))
+ok(perspectiveShare.matchPerspective==false and not perspectiveShare.matchPerspectiveCategories.Water,
+    "perspective master and category override round trip")
 ok(Store.saveTheme("community_one", dto) == true, "save custom")
 ok(Store.saveTheme("obsidian", dto) == false, "reserved official id")
 ok(Store.decodeTheme('{"format":"CML_THEME_V1","basePreset":"obsidian","panelOpacity":2}') == nil, "reject opacity")
@@ -106,6 +121,7 @@ ok(#Store.contrastWarnings(sample)==0,"renderer uses a dark edge for light ink")
 
 local old = assert(Store.decodeTheme('{"format":"CML_THEME_V1","basePreset":"obsidian"}'))
 ok(old.splitModAndVanilla and old.haloThicknessPreset=="standard" and old.sourceProfiles.mod.textColor=="#164E63", "V1 defaults")
+ok(old.showBilingualSubtitle == false and old.matchPerspective and old.matchPerspectiveCategories.Water, "legacy share defaults")
 ok(old.sourceProfiles.vanilla.followMapColor and not old.sourceProfiles.mod.followMapColor and old.sourceProfiles.mod.haloAlpha==nil, "RGB-only defaults")
 old.sourceProfiles.mod.textColor="#01abEF"
 old.sourceProfiles.vanilla.followMapColor=false
@@ -150,6 +166,12 @@ files[prefA],files[prefB]="{","{"
 local _,badPrefs=Store.load()
 ok(badPrefs and not Store.save(p) and files[prefA]=="{" and files[prefB]=="{", "protect two damaged snapshots")
 files[prefA],files[prefB]=nil,nil
+files[Store.PREFS_PATH] = '{"uiMode":"classic","modernTheme":"stealth","density":"compact","bigLabelStyle":"follow","onboarded":true}'
+local sparse=Store.load()
+ok(sparse.uiMode=="classic" and sparse.modernTheme=="stealth" and sparse.onboarded and sparse.density=="compact"
+    and sparse.showBilingualSubtitle==false and sparse.matchPerspective==true, "absent subtitle does not reset old choices")
+files[Store.PREFS_PATH] = '{"uiMode":"modern","modernTheme":"stealth","density":"compact","bigLabelStyle":"follow","onboarded":true,"showBilingualSubtitle":true}'
+ok(Store.load().showBilingualSubtitle==true,"explicit legacy opt-in kept")
 files[Store.PREFS_PATH] = '{"uiMode":"classic","modernTheme":"old_custom","density":"compact","bigLabelStyle":"follow","onboarded":true,"showBilingualSubtitle":false}'
 local legacyPrefs=files[Store.PREFS_PATH]
 local migrated = Store.load()
@@ -246,6 +268,7 @@ end
 function panel:addTickBox(_,_,value) return {value=value,setValue=function(self,v) self.value=v end} end
 PZAPI = {ModOptions={create=function() return panel end}}
 Options.init()
+ok(not Options.controls.showBilingualSubtitle,"unavailable locale cannot change the preference")
 local halo = Options.controls.haloCategories
 ok(Options.get("haloCategories").POI and halo:getValue(2) and not halo:getValue(3), "restore halo controls")
 halo:setValue(2,false)

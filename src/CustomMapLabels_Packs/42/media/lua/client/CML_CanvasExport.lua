@@ -218,11 +218,17 @@ local function classify(item,s)
     end
     return first and "included" or "excluded"
 end
-local function member(ids,id)
-    if type(ids)~="table" then return false end
-    if ids[id]==true then return true end
-    for _,value in ipairs(ids) do if value==id then return true end end
-    return false
+-- Accept the existing array and boolean-set forms without scanning the whole
+-- list for each miss. Never mutate the caller's selection or crossing choices.
+local function membership(ids)
+    local set={}
+    if type(ids)=="table" then
+        for key,value in pairs(ids) do
+            if type(key)=="string" and value==true then set[key]=true end
+        end
+        for _,value in ipairs(ids) do if type(value)=="string" then set[value]=true end end
+    end
+    return set
 end
 -- The three geometric groups are disjoint. selected is the ordered write list.
 function Export.inspect(doc,region,opts)
@@ -231,26 +237,36 @@ function Export.inspect(doc,region,opts)
     if not valid then return nil,err end
     local s,e=selection(region,opts)
     if not s then return nil,e end
+    local layers,items,crossing=membership(opts.layerIds),membership(opts.itemIds),membership(opts.includeCrossing)
     local report={included={},crossed={},excluded={},selected={},sourceRevision=doc.revision or 0,
+        excludedReasons={hidden=0,layer=0,item=0,area=0,region=0},reasonById={},
         region={fullMap=s.fullMap,ops=s.ops},layers={}}
     local hidden={}
     for _,layer in ipairs(doc.layers or {}) do hidden[layer.id]=layer.visible==false end
     for _,item in ipairs(doc.items) do
         local id=item.layerId or "default"
         local visible=not hidden[id] and item.visible~=false and item.hidden~=true and not (item.style and item.style.visible==false)
-        local allowed=(visible or opts.includeHidden==true) and (not opts.layerId or opts.layerId==id)
-            and (opts.layerIds==nil or member(opts.layerIds,id)) and (opts.itemIds==nil or member(opts.itemIds,item.id))
+        local reason
+        if not visible and opts.includeHidden~=true then reason="hidden"
+        elseif (opts.layerId and opts.layerId~=id) or (opts.layerIds~=nil and not layers[id]) then reason="layer"
+        elseif opts.itemIds~=nil and not items[item.id] then reason="item"
+        elseif opts.areaIds~=nil and (type(opts.areaIds)~="table" or opts.areaIds[item.id]~=true) then reason="area" end
         local group,why="excluded"
-        if allowed then
+        if not reason then
             group,why=classify(item,s)
             if not group or (s.work and s.work>MAX_SELECTION_WORK) then return nil,why or LIMIT_KEY end
+            if group=="excluded" then reason="region" end
+        end
+        if reason then
+            report.excludedReasons[reason]=report.excludedReasons[reason]+1
+            report.reasonById[item.id]=reason
         end
         local list=report[group]
         list[#list+1]=item
         local counts=report.layers[id] or {included=0,crossed=0,excluded=0,selected=0}
         report.layers[id]=counts
         counts[group]=counts[group]+1
-        if group=="included" or (group=="crossed" and (opts.includeCrossing==true or member(opts.includeCrossing,item.id))) then
+        if group=="included" or (group=="crossed" and (opts.includeCrossing==true or crossing[item.id])) then
             report.selected[#report.selected+1]=item
             counts.selected=counts.selected+1
         end

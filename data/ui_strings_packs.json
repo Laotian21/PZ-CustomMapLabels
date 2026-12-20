@@ -2678,5 +2678,185 @@
   "UI_CML_Canvas_Rebuilding": {
     "cn": "画板细节加载中 · 请稍候",
     "en": "Loading canvas detail - please wait"
+  },
+  "UI_CML_CanvasShareUI_PersonalSeparate": {
+    "cn": "个人大标签不随此处分享，可在 CML → 个人大标签中管理。",
+    "en": "Manage personal labels in CML → Personal labels. They are excluded from sharing."
+  },
+  "UI_CML_CanvasShareUI_NativePack": {
+    "cn": "原生标记与标签包",
+    "en": "Native marks and label packs"
+  },
+  "UI_CML_CanvasShareUI_CanvasItems": {
+    "cn": "画板对象 · 来源、图层和范围须同时匹配",
+    "en": "Canvas objects must match the source, layer and area."
+  },
+  "UI_CML_CanvasShareUI_Origin": {
+    "cn": "画板来源",
+    "en": "Canvas source"
+  },
+  "UI_CML_CanvasShareUI_LayerHistory": {
+    "cn": "图层导入记录（不代表对象来源）",
+    "en": "Layer history only, not object source"
+  },
+  "UI_CML_CanvasShareUI_MultipleBoards": {
+    "cn": "多个来源画板",
+    "en": "Multiple boards"
+  },
+  "UI_CML_CanvasShareUI_AllOrigins": {
+    "cn": "全部来源",
+    "en": "All sources"
+  },
+  "UI_CML_CanvasShareUI_LocalItems": {
+    "cn": "本地或未追踪",
+    "en": "Local or untracked"
+  },
+  "UI_CML_CanvasShareUI_UnknownItems": {
+    "cn": "来源无法确认",
+    "en": "Unverified source"
+  },
+  "UI_CML_CanvasShareUI_SelectionOnly": {
+    "cn": "仅当前选中的画板对象",
+    "en": "Selected canvas objects only"
+  },
+  "UI_CML_CanvasShareUI_Excluded": {
+    "cn": "已排除",
+    "en": "Excluded"
+  },
+  "UI_CML_CanvasShareUI_Ex_hidden": {
+    "cn": "已隐藏",
+    "en": "Hidden"
+  },
+  "UI_CML_CanvasShareUI_Ex_layer": {
+    "cn": "图层未选",
+    "en": "Other layers"
+  },
+  "UI_CML_CanvasShareUI_Ex_item": {
+    "cn": "来源或对象不匹配",
+    "en": "Source or object filter"
+  },
+  "UI_CML_CanvasShareUI_Ex_region": {
+    "cn": "范围外",
+    "en": "Outside area"
+  },
+  "UI_CML_CanvasShareUI_Details": {
+    "cn": "切换导入明细",
+    "en": "Cycle import details"
+  },
+  "UI_CML_CanvasShareUI_AllActions": {
+    "cn": "全部操作",
+    "en": "All actions"
+  },
+  "UI_CML_CanvasShareUI_ReasonOutside": {
+    "cn": "传入对象位于选区外",
+    "en": "Incoming object outside the selection"
+  },
+  "UI_CML_CanvasShareUI_ReasonOrder": {
+    "cn": "无法安全调整图层内顺序",
+    "en": "Cannot safely reorder this layer"
+  },
+  "UI_CML_CanvasShareUI_ReasonRemoved": {
+    "cn": "本地对象已删除",
+    "en": "Deleted locally"
+  },
+  "UI_CML_CanvasShareUI_ReasonEdited": {
+    "cn": "本地对象已修改",
+    "en": "Edited locally"
+  },
+  "UI_CML_CanvasShareUI_ReasonOlder": {
+    "cn": "来源版本未更新",
+    "en": "No newer source revision"
+  },
+  "UI_CML_CanvasShareUI_ReasonSame": {
+    "cn": "内容相同",
+    "en": "Same content"
+  },
+  "UI_CML_CanvasShareUI_ReasonItem": {
+    "cn": "对象受锁定或编组保护",
+    "en": "Object protected by a lock or group"
+  },
+  "UI_CML_CanvasShareUI_ReasonLayer": {
+    "cn": "本地图层已锁定或隐藏",
+    "en": "Local layer locked or hidden"
+  },
+  "UI_CML_CanvasShareUI_ReasonMissing": {
+    "cn": "目标图层缺失、已锁定或隐藏",
+    "en": "Target layer missing, locked or hidden"
+  },
+  "UI_CML_CanvasShareUI_ReasonUnknown": {
+    "cn": "无法确认原因",
+    "en": "Reason unavailable"
+  },
+  "UI_CML_CanvasShareUI_BoardSummary": {
+    "cn": "当前画板对象",
+    "en": "Current canvas objects"
+  },
+  "UI_CML_CanvasShareUI_ShownCount": {
+    "cn": "未隐藏",
+    "en": "Not hidden"
+  },
+  "UI_CML_CanvasShareUI_BoardCount": {
+    "cn": "来自其他画板",
+    "en": "Tracked imports"
+  },
+  "UI_CML_CanvasShareUI_LayerNumber": {
+    "cn": "图层序号",
+    "en": "Layer number"
+  },
+  "UI_CML_CanvasShareUI_CenterArea": {
+    "cn": "按外接框中心归属地区",
+    "en": "Map area at bounding box center"
+  },
+  "UI_CML_CanvasShareUI_AllAreas": {
+    "cn": "全部地区",
+    "en": "All areas"
+  },
+  "UI_CML_CanvasShareUI_NoOwner": {
+    "cn": "原版或归属不明",
+    "en": "Vanilla or unassigned"
+  },
+  "UI_CML_CanvasShareUI_AreaPending": {
+    "cn": "地图归属索引尚未就绪，暂时无法按地区筛选。",
+    "en": "The map index is unavailable. Area filtering is paused."
+  },
+  "UI_CML_CanvasShareUI_AreaHint": {
+    "cn": "地区数量统计全部未隐藏的画板对象。地区仅按外接框中心筛选，不裁剪图形。框选范围和跨界确认仍单独生效。",
+    "en": "Counts cover all non-hidden canvas objects. Areas use the bounding box center and never crop shapes. Selection boundaries and crossing choices still apply."
+  },
+  "UI_CML_CanvasShareUI_Ex_area": {
+    "cn": "中心不在所选地区",
+    "en": "Center outside the chosen area"
+  },
+  "UI_CML_CanvasShareUI_ExcludedDetails": {
+    "cn": "查看排除明细（隐藏对象仅计数）",
+    "en": "Excluded objects (hidden items counted only)"
+  },
+  "UI_CML_CanvasShareUI_SharedOn": {
+    "cn": "已允许原生标记包含本人可编辑的共享笔记，复制前将再次核验权限。",
+    "en": "Native marks may include your editable shared notes. Permissions are checked again before copying."
+  },
+  "UI_CML_CanvasShareUI_SharedOff": {
+    "cn": "原生标记不包含共享笔记。",
+    "en": "Shared notes are excluded from native marks."
+  },
+  "UI_CML_CanvasShareUI_SharedExcluded": {
+    "cn": "已排除的共享笔记",
+    "en": "Shared notes excluded"
+  },
+  "UI_CML_CanvasShareUI_OriginHint": {
+    "cn": "来源和选中数包含隐藏对象。隐藏对象始终排除在导出之外。",
+    "en": "Source and selection counts include hidden items. Hidden items are never exported here."
+  },
+  "UI_CML_CanvasShareUI_ReasonLocalOutside": {
+    "cn": "本地对应对象位于选区外",
+    "en": "Local counterpart outside the selection"
+  },
+  "UI_CML_CanvasShareUI_ReasonCrossing": {
+    "cn": "对象跨越选区边界，保留原状",
+    "en": "Object crosses the selection boundary and stays unchanged"
+  },
+  "UI_CML_CanvasShareUI_CrossingExcluded": {
+    "cn": "其中跨界未导入",
+    "en": "Crossing objects skipped within that total"
   }
 }

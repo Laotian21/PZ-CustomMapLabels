@@ -173,8 +173,8 @@ local function windowClass()
             -- Direct diagnostics bypasses the point inspector. Sync the
             -- current world's optional coverage rules before scanning.
             if CustomMapLabels.prepareCoverage then CustomMapLabels.prepareCoverage(false) end
-            self.report=Diagnostics.inspect(self.ui.mapAPI)
-            if self.group and #self.report[self.group]==0 then self.group=nil end
+            self.report=Diagnostics.inspect(self.ui.mapAPI,self.ui)
+            if self.group and (not self.report[self.group] or #self.report[self.group]==0) then self.group=nil end
             local label=not self.focus and uiText("UI_CML_Menu_PickInspectOnly")
                 or tr(self.focus.x==self.wx and self.focus.y==self.wy and "ReturnPoint" or "InspectPoint")
             self.switch:setTitle(self.fit(UIFont.Small,label,self.switch.width-16))

@@ -3,6 +3,8 @@ local Glyph=require("CML_GlyphFallback")
 local Theme=require("CML_Theme")
 local ThemeData=require("CML_ThemeData")
 local Text=require("CML_TextLayout")
+local Layout=require("CML_LabelLayout")
+local Locale=require("CML_Locale")
 local Registry=require("CML_Registry")
 local Renderer={}
 local groups={['text-town']='Town',['text-place']='POI',['text-building']='Building',
@@ -53,6 +55,10 @@ local function stops(ctx,id)
             b=layer:getFillBlue(i)/255,a=layer:getFillAlpha(i)/255}
     end
     if #list==0 then return end
+    if layer.getFont and UIFont.SdfBold then
+        local ok,font=pcall(layer.getFont,layer)
+        if ok then list.sdf=(font==UIFont.SdfBold or (UIFont.SdfBoldItalic and font==UIFont.SdfBoldItalic)) end
+    end
     ctx.layers[id]=list
     return list
 end
@@ -82,6 +88,7 @@ local function line(value,sub,h,radius)
     if w<=0 then return end
     local scale=sub and math.min(1,h*.66/fh) or h/fh
     local row=makeRow(value,font,scale,radius,sub)
+    row.fw,row.fh=w,fh
     row.width,row.height=w*scale,fh*scale
     return row
 end
@@ -117,16 +124,36 @@ function Renderer.prepare(props,title,subtitle,ctx)
     end
     if #rows==0 then return end
     local sub=subtitle and Registry.singleLine(subtitle)
-    if sub and sub~="" and sub~=Registry.singleLine(title) then add(line(sub,true,h,radius)) end
+    if sub and sub~="" and sub:lower()~=Registry.singleLine(multiline(title)):lower() then add(line(sub,true,h,radius)) end
     height=height-1
     local left,top=-width*(props.anchorX or .5),-height*(props.anchorY or .5)
     for _,row in ipairs(rows) do row.x=left+(width-row.width)/2;row.y=row.y+top end
-    return {x=props.x,y=props.y,rows=rows,inherit=props.inherit and follows,
-        fills=fills,
+    local record={x=props.x,y=props.y,rows=rows,town=group=="Town",inherit=props.inherit and follows,
+        fills=fills,haloScale=haloScale,
         r=textColor.r or 0,g=textColor.g or 0,b=textColor.b or 0,a=textColor.a or 1,
         halo=haloColor,explicitInk=props.explicitInk,source=props.source,
         minZoom=props.minZoom or 0,maxZoom=props.maxZoom or 24,
         left=left-6,right=left+width+6,top=top-6,bottom=top+height+6}
+    Layout.init(record,props,group,ctx)
+    return record
+end
+-- B42 DrawTextSdfRotated takes a screen-space anchor and projects the glyphs.
+-- Offsetting that anchor in pixels keeps the outline equally thick on every
+-- side even while the ground plane rotates and compresses vertically.
+local function drawMapFont(java,rec,row,n,above)
+    local x,y=rec.sx+row.dx,rec.sy+row.dy
+    if above then x,y=x+row.upX,y+row.upY end
+    local r,g,b,a=rec.red,rec.green,rec.blue,rec.alpha
+    if row.sub then r,g,b=subInk.r,subInk.g,subInk.b end
+    local edge=ThemeData.labelEdge(r,g,b,rec.halo)
+    if row.radius==0 then n=0 end
+    for j=1,n do
+        local d=offsets[j]
+        java:DrawTextSdfRotated(rec.layer,row.text,x+d[1]*row.radius,y+d[2]*row.radius,
+            0,0,0,row.mapScale,rec.ground,rec.applyZoom,edge.r,edge.g,edge.b,edge.a*a)
+    end
+    java:DrawTextSdfRotated(rec.layer,row.text,x,y,0,0,0,row.mapScale,rec.ground,rec.applyZoom,r,g,b,a)
+    return n+1
 end
 local function draw(ui,row,x,y,r,g,b,alpha,n,haloColor)
     local left,top=math.floor(x+row.x+.5),math.floor(y+row.y+.5)
@@ -168,12 +195,108 @@ local function candidates(c,records,x,y,u,v,p,q)
         local a,b=rec.x/16384,rec.y/16384
         local margin=36*(math.abs(1-a-b)+math.abs(a)+math.abs(b))+4
         local sx,sy=x+a*(u-x)+b*(p-x),y+a*(v-y)+b*(q-y)
-        if sx+rec.right>=-margin and sx+rec.left<=c.width+margin and
-             sy+rec.bottom>=-margin and sy+rec.top<=c.height+margin then
+        local reach=rec.reach
+        if sx+(reach or rec.right)>=-margin and sx+(reach and -reach or rec.left)<=c.width+margin and
+             sy+(reach or rec.bottom)>=-margin and sy+(reach and -reach or rec.top)<=c.height+margin then
             list[#list+1]=rec
         end
     end
     return list
+end
+-- Sweep left-to-right. A subtitle is queried at its last painted column.
+-- All earlier title starts are eligible; on each scanline we need just
+-- the two furthest right edges belonging to distinct towns to exclude self.
+-- Long labels and dense stacks never cause pairwise candidate scans.
+local function layoutSubtitles(c)
+    c.hiddenSubs,c.aboveSubs=nil,nil
+    c.townScanlines=0
+    local n,hasSub=0,false
+    for _,rec in ipairs(c.visible) do
+        if rec.town then
+            n=n+1
+            local tail=rec.rows[#rec.rows]
+            if tail.sub and not tail.skip then hasSub=true end
+        end
+    end
+    if n<2 or not hasSub then return end
+    local starts,queries={},{}
+    local hidden,owner,last,other,available={},{},{},{},{}
+    c.hiddenSubs=hidden
+    local columns={}
+    -- Ignore the fractional part of a pure pan during pixel snapping.
+    -- Two adjacent rows should not alternate on/off due to independent
+    -- rounding of their final draw positions.
+    local fx,fy=c.x-math.floor(c.x+.5),c.y-math.floor(c.y+.5)
+    for _,rec in ipairs(c.visible) do
+        if rec.town then
+            for _,row in ipairs(rec.rows) do
+                local x,y=math.floor(rec.sx+(row.x1 or row.x)-fx+.5),math.floor(rec.sy+(row.y1 or row.y)-fy+.5)
+                local pad=row.radius
+                local l=math.max(0,math.floor(x-pad))
+                local w=row.x2 and row.x2-row.x1 or row.width
+                local h=row.y2 and row.y2-row.y1 or row.height
+                local r=math.min(c.width,math.ceil(x+w+pad+(row.bold and 1 or 0)))-1
+                local t=math.max(0,math.floor(y-pad))
+                local b=math.min(c.height,math.ceil(y+h+pad))-1
+                if not row.skip and l<=r and t<=b then
+                    local events=row.sub and queries or starts
+                    local column=row.sub and r or l
+                    if not starts[column] and not queries[column] then columns[#columns+1]=column end
+                    events[column]={rec=rec,edge=row.sub and l or r,t=t,b=b,next=events[column]}
+                    -- Keep a crowded subtitle if there is a clear, fully
+                    -- visible slot above the title. Test both placements in
+                    -- the same bounded sweep; never move a town's anchor.
+                    if row.sub and row.upY then
+                        local ax,ay=x+row.upX,y+row.upY
+                        local al,ar=math.floor(ax-pad),math.ceil(ax+w+pad)-1
+                        local at,ab=math.floor(ay-pad),math.ceil(ay+h+pad)-1
+                        if al>=0 and ar<c.width and at>=0 and ab<c.height then
+                            if not starts[ar] and not queries[ar] then columns[#columns+1]=ar end
+                            available[rec]=true
+                            queries[ar]={rec=rec,edge=al,t=at,b=ab,above=true,next=queries[ar]}
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local lines=0
+    table.sort(columns)
+    for _,column in ipairs(columns) do
+        local e=starts[column]
+        while e do
+            local rec,r=e.rec,e.edge
+            for y=e.t,e.b do
+                lines=lines+1
+                if not last[y] or r>last[y] then
+                    if owner[y]~=rec then other[y]=last[y] end
+                    owner[y],last[y]=rec,r
+                elseif owner[y]~=rec and (not other[y] or r>other[y]) then
+                    other[y]=r
+                end
+            end
+            e=e.next
+        end
+        e=queries[column]
+        while e do
+            for y=e.t,e.b do
+                lines=lines+1
+                local edge=last[y]
+                if owner[y]==e.rec then edge=other[y] end
+                if edge and edge>=e.edge then
+                    if e.above then available[e.rec]=nil else hidden[e.rec]=true end
+                    break
+                end
+            end
+            e=e.next
+        end
+    end
+    local above={}
+    for rec in pairs(available) do
+        if hidden[rec] then hidden[rec]=nil;above[rec]=true end
+    end
+    c.aboveSubs=above
+    c.townScanlines=lines
 end
 local function project(ui,api,records,z,c)
     local x,y=api:worldToUIX(0,0),api:worldToUIY(0,0)
@@ -187,9 +310,11 @@ local function project(ui,api,records,z,c)
     c.records,c.width,c.height=records,ui.width,ui.height
     local dx,dy=api:worldToUIX(16384,16384),api:worldToUIY(16384,16384)
     c.projections=4
-    if math.abs((u-x)*(q-y)-(v-y)*(p-x))>.001 and
+    local affine=math.abs((u-x)*(q-y)-(v-y)*(p-x))>.001 and
         math.abs(dx-u-p+x)<2 and math.abs(dy-v-q+y)<2 and
-        math.max(math.abs(x),math.abs(y),math.abs(u),math.abs(v),math.abs(p),math.abs(q))<4000000 then
+        math.max(math.abs(x),math.abs(y),math.abs(u),math.abs(v),math.abs(p),math.abs(q))<4000000
+    Layout.camera(c,ui,api,affine)
+    if affine then
         records=candidates(c,records,x,y,u,v,p,q)
     else
         c.base=nil
@@ -200,6 +325,7 @@ local function project(ui,api,records,z,c)
             local r,g,b,a=sample(rec.fills,z)
             if not rec.inherit then r,g,b,a=rec.r,rec.g,rec.b,a*rec.a end
             if a>0 then
+                Layout.place(c,rec)
                 local sx,sy=api:worldToUIX(rec.x,rec.y),api:worldToUIY(rec.x,rec.y)
                 c.projections=c.projections+1
                 if sx+rec.right>=0 and sx+rec.left<=ui.width and sy+rec.bottom>=0 and sy+rec.top<=ui.height then
@@ -211,6 +337,7 @@ local function project(ui,api,records,z,c)
         end
     end
     for i=#c.visible,count+1,-1 do c.visible[i]=nil end
+    layoutSubtitles(c)
 end
 function Renderer.render(ui,records)
     local api=ui.mapAPI
@@ -222,11 +349,27 @@ function Renderer.render(ui,records)
     ui._cmlLabelFrame=c
     project(ui,api,records,api:getZoomF(),c)
     local n=c.untilMs and getTimestampMs and getTimestampMs()<c.untilMs and 4 or 8
+    -- An already built overlay can survive a transient translator reset.
+    local hideEnglish=records.englishOnly and not Locale.isChinese()
     c.directions,c.calls,c.rows=n,0,0
     for _,rec in ipairs(c.visible) do
         for _,row in ipairs(rec.rows) do
-            c.calls=c.calls+draw(ui,row,rec.sx,rec.sy,rec.red,rec.green,rec.blue,rec.alpha,n,rec.halo)
-            c.rows=c.rows+1
+            if not row.skip and not (row.sub and (hideEnglish or (c.hiddenSubs and c.hiddenSubs[rec]))) then
+                local calls
+                local above=row.sub and c.aboveSubs and c.aboveSubs[rec]
+                if (rec.ground or rec.useSdf) and not ui._cmlNoGround then
+                    local ok,value=pcall(drawMapFont,ui.javaObject,rec,row,n,above)
+                    if ok then calls=value
+                    else
+                        -- A map replacement can expose an incompatible Java
+                        -- widget. Reflow horizontally on the next frame.
+                        ui._cmlNoGround=true
+                        ui._cmlLabelFrame=nil
+                    end
+                end
+                c.calls=c.calls+(calls or draw(ui,row,rec.sx,rec.sy+(above and row.upY or 0),rec.red,rec.green,rec.blue,rec.alpha,n,rec.halo))
+                if calls~=0 then c.rows=c.rows+1 end
+            end
         end
     end
     return #c.visible

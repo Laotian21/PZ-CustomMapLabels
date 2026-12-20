@@ -31,6 +31,8 @@ local function valid(p)
     for k,v in pairs(p) do
         if k=="cn" or k=="en" then
             if not Tracker.isTrackableText(v) or #v>256 or v:find("%c") or not v:find("%S") then return false end
+        elseif k=="groundOverride" then
+            if type(v)~="boolean" then return false end
         else numbers[k]=v end
     end
     return not Style.any(numbers) or Style.new({Style.defaults}):stage(numbers)
@@ -62,6 +64,8 @@ function Personal.apply(props,patch,kind,lang)
     for k,v in pairs(patch) do
         if k=="cn" or k=="en" then
             if k==lang then props.personalText=v end
+        elseif k=="groundOverride" then
+            props.groundOverride=v
         elseif zoom or (k~="minZoom" and k~="maxZoom") then props[k]=v end
     end
 end

@@ -158,7 +158,35 @@ assert(opts.validatePack(wholeNative,nil,true,false))
 sym.text="changed after preview"
 assert(not opts.validatePack(wholeNative,nil,true,false))
 sym.text="native"
-opts.onClose() modal:close()
+opts.onClose()
+-- Respect the v1 explicit opt-in and verify permissions again before copying.
+local originalClient=isClient
+isClient=constant(true)
+sym.isShared=constant(true)
+sym.isAuthorLocalPlayer=constant(true)
+sym.canClientModify=constant(true)
+modal:onToggleIncludeShared(false)
+assert(modal:onShareCanvas() and opts.sources.nativeCount==0 and opts.sources.sharedExcluded==1)
+assert(not opts.sources.includeShared and not opts.sources.build(true,false))
+opts.onClose()
+modal:onToggleIncludeShared(true)
+assert(modal:onShareCanvas() and opts.sources.nativeCount==1 and opts.sources.includeShared)
+local shared=assert(opts.sources.build(true,false))
+assert(opts.validatePack(shared,nil,true,false))
+sym.canClientModify=constant(false)
+assert(not opts.validatePack(shared,nil,true,false))
+sym.canClientModify=constant(true)
+sym.isAuthorLocalPlayer=constant(false)
+assert(not opts.validatePack(shared,nil,true,false))
+sym.isAuthorLocalPlayer=noop
+assert(not opts.validatePack(shared,nil,true,false))
+opts.onClose()
+modal:onToggleIncludeShared(true)
+assert(modal:onShareCanvas() and opts.sources.nativeCount==0 and not opts.sources.build(true,false))
+opts.onClose()
+sym.isShared=constant(false)
+isClient=originalClient
+modal:close()
 api=nil
 assert(S.openFullMapExportModal(ui) and not opts.region and S.isExportModalOpen(ui))
 assert(not S.start(ui) and S.onKeyRelease(ui,1)) opts.onClose()

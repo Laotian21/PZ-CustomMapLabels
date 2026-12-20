@@ -17,8 +17,9 @@ local validateTheme
 local DEFAULT_PREFS = {
     haloCategories=ThemeData.categories, custom=false,
     splitModAndVanilla=true, haloThicknessPreset="standard", sourceProfiles=ThemeData.defaultProfiles,
+    matchPerspective=true, matchPerspectiveCategories=ThemeData.perspectiveCategories,
     uiMode = "modern", modernTheme = "obsidian", density = "standard",
-    bigLabelStyle = "follow", onboarded = false, showBilingualSubtitle = true,
+    bigLabelStyle = "follow", onboarded = false, showBilingualSubtitle = false,
 }
 local VALID_MODES = { modern = true, classic = true }
 local VALID_DENSITY = { compact = true, standard = true, comfortable = true }
@@ -26,13 +27,15 @@ local VALID_LABEL = { follow = true, modern_halo = true, vanilla_print = true }
 local VALID_FONT = { vanilla = true, noto_sans = true, wenkai = true, signage = true }
 local PREF_KEYS = { haloCategories=true, custom=true, uiMode=true, modernTheme=true, density=true, bigLabelStyle=true, onboarded=true, showBilingualSubtitle=true }
 local THEME_KEYS = { haloCategories=true, format=true, basePreset=true, accent=true, panelOpacity=true, radiusPanel=true, useBgTexture=true, useNinePatch=true, customFrame=true, frameFillColor=true, frameBorderColor=true, density=true, fontProfile=true, bigLabelStyle=true, showBilingualSubtitle=true }
-for _, key in ipairs({"splitModAndVanilla", "haloThicknessPreset", "sourceProfiles"}) do
+for _, key in ipairs({"splitModAndVanilla", "haloThicknessPreset", "sourceProfiles", "matchPerspective", "matchPerspectiveCategories"}) do
     PREF_KEYS[key], THEME_KEYS[key] = true, true
 end
 local function validStyle(v)
     return (v.splitModAndVanilla == nil or type(v.splitModAndVanilla) == "boolean")
         and (v.haloThicknessPreset == nil or ThemeData.validThickness(v.haloThicknessPreset))
         and (v.sourceProfiles == nil or ThemeData.validProfiles(v.sourceProfiles))
+        and (v.matchPerspective == nil or type(v.matchPerspective) == "boolean")
+        and (v.matchPerspectiveCategories == nil or ThemeData.validPerspectiveCategories(v.matchPerspectiveCategories))
 end
 local function clone(v, seen)
     if type(v) ~= "table" then return v end
@@ -93,6 +96,9 @@ local function completeTheme(dto)
     if out.splitModAndVanilla == nil then out.splitModAndVanilla = true end
     if out.haloThicknessPreset == nil then out.haloThicknessPreset = "standard" end
     if out.sourceProfiles == nil then out.sourceProfiles = clone(ThemeData.defaultProfiles) end
+    if out.showBilingualSubtitle == nil then out.showBilingualSubtitle = false end
+    if out.matchPerspective == nil then out.matchPerspective = true end
+    if out.matchPerspectiveCategories == nil then out.matchPerspectiveCategories = clone(ThemeData.perspectiveCategories) end
     return out
 end
 local MAX_GENERATION = 999999999
@@ -177,7 +183,7 @@ presetIds()
 local function validPrefs(p, migrating)
     if not isObject(p) or not validStyle(p) or not VALID_MODES[p.uiMode] or type(p.modernTheme) ~= "string" or #p.modernTheme > 80
         or not VALID_DENSITY[p.density] or not VALID_LABEL[p.bigLabelStyle] or type(p.onboarded) ~= "boolean"
-        or type(p.showBilingualSubtitle) ~= "boolean" then return false end
+        or (p.showBilingualSubtitle ~= nil and type(p.showBilingualSubtitle) ~= "boolean") then return false end
     if p.haloCategories~=nil and not ThemeData.validCategories(p.haloCategories) then return false end
     if p.custom~=nil and p.custom~=false and (not validateTheme(p.custom) or p.custom.basePreset~=p.modernTheme) then return false end
     for k in pairs(p) do if not PREF_KEYS[k] then return false end end

@@ -292,6 +292,50 @@ fault="write";preview.buttons.Apply:click()
 assert(ui.cmlCanvasShareUI==preview and preview.error and #c.doc.items==0 and #c.undo==0)
 fault=nil;preview.buttons.Apply:click()
 assert(not ui.cmlCanvasShareUI and not s.dirty and #c.doc.items==4 and #persisted().items==4)
+do
+    local item=c.doc.items[1]
+    local board;for id in pairs(s.session.receipts) do board=id;break end
+    local saved,written=clip,writes
+    local Overview=require("CML_CanvasOverview")
+    local Map=require("CML_MapIndex")
+    local Diagnostics=require("CML_Diagnostics")
+    local ensure,at,stacks=Map.ensure,Map.at,Map.visitStacks
+    local old=CustomMapLabels.canvasDiagnostics
+    Map.ensure=function() return {maps={},grid={},cells={}} end
+    Map.visitStacks=noop
+    Map.at=function() return {dir="City"} end
+    CustomMapLabels.canvasDiagnostics=nil
+    local base=Diagnostics.inspect(ui.mapAPI,ui)
+    assert(not base.Canvas)
+    CustomMapLabels.canvasDiagnostics=Overview.inspect
+    local report=Diagnostics.inspect(ui.mapAPI,ui)
+    assert(report.checked==base.checked and #report.Canvas==3 and #report.summary==#base.summary+1)
+    assert(report.Canvas[1].detail:find("BoardCount 4") and report.Canvas[3].title:find("City"))
+    assert(Diagnostics.page(report,"Canvas",1)[1].home)
+    for _,v in ipairs(Diagnostics.report(report,"Canvas")) do
+        assert(not v.anchor and not (v.title..v.detail):find(item.id,1,true))
+    end
+    world="unrelated"
+    assert(not Overview.inspect(ui))
+    world="recipient"
+    Map.ensure,Map.at,Map.visitStacks=ensure,at,stacks
+    CustomMapLabels.canvasDiagnostics=old
+    assert(writes==written and clip==saved)
+    assert(c:setSelection({item.id}) and s:action("share"))
+    local share=assert(ui.cmlCanvasShareUI)
+    assert(not share.sourceIndex and share.selectionSize==1)
+    share.buttons.Origins:click()
+    assert(share.sourceIndex.byId[item.id]=="board:"..board)
+    share.buttons["origin:board:"..board]:click()
+    share.buttons.SelectionOnly:click()
+    share.buttons["layer:"..item.layerId]:click()
+    share.buttons.Apply:click()
+    local packet=assert(require("CML_CanvasShare").decode(clip))
+    assert(#packet.doc.items==1 and packet.source.items[1].sourceId==item.id)
+    assert(packet.source.boardId==c.doc.boardId and writes==written)
+    share.buttons.Cancel:click()
+    clip=saved
+end
 assert(s:action("undo") and s.dirty and #c.doc.items==0)
 assert(R.close(ui) and #persisted().items==0)
 R.reset();detached()

@@ -385,19 +385,7 @@ function Engine.getLastSyncStats()
     }
 end
 
-local function isChineseRuntimeLocale()
-    if Translator and type(Translator.getLanguage) == "function" then
-        local ok, lang = pcall(function()
-            local l = Translator.getLanguage()
-            return l and l:name() or ""
-        end)
-        if ok and type(lang) == "string" then
-            local up = lang:upper()
-            return up == "CN" or up == "ZH" or up == "CH"
-        end
-    end
-    return false
-end
+local isChineseRuntimeLocale=require("CML_Locale").isChinese
 
 function Engine.setDraftTranslation(key, cnText, enText)
     if type(key) ~= "string" or key == "" then
@@ -410,8 +398,11 @@ function Engine.setDraftTranslation(key, cnText, enText)
         return false
     end
     Engine._draftTranslations[key] = {
-        cn = cn or en,
-        en = en or cn,
+        -- Keep the two languages sparse. The primary display may fall back
+        -- to the other language, but the optional English subtitle must only
+        -- use a real English value and never repeat a Chinese-only draft.
+        cn = cn,
+        en = en,
     }
     Engine._dirty = true
     return true
@@ -1128,20 +1119,29 @@ function Engine.sync(mapUI)
     local colorMode = Options.getColorMode()
     local modernOverlay=Renderer.available(mapUI)
     local display=Theme.getPreferences()
-    local labelContext={api=mapUI and mapUI.mapAPI,layers={},categories=display.haloCategories,style=Theme.getBigLabelStyle()}
-    local bilingual=modernOverlay and display.showBilingualSubtitle
+    local labelContext={api=mapUI and mapUI.mapAPI,symbols=symAPI,layers={},categories=display.haloCategories,style=Theme.getBigLabelStyle()}
+    -- Bilingual mode is a Chinese-locale aid. Other languages keep their
+    -- native map lettering and do not load or draw a second script.
+    local bilingual=modernOverlay and display.showBilingualSubtitle and isChineseRuntimeLocale()
+    local subLanguage=bilingual and "en"
     local function prepare(props,key,title,names)
         if not modernOverlay then return end
         local sub
-        if bilingual and key then
-            local lang=isChineseRuntimeLocale() and "en" or "cn"
-            local pair=(type(names)=="table" and names) or Engine._draftTranslations[key] or Engine.buildNames[key]
-            sub=pair and pair[lang] or (getTextOrNull and getTextOrNull("UI_CML_Author_"..lang.."_"..key))
+        if subLanguage and key then
+            -- A personal edit may override just one language. Preserve the
+            -- opposite name from author reloads or the cold-start UI catalog.
+            local pair=Engine._draftTranslations[key] or Engine.buildNames[key]
+            sub=(type(names)=="table" and names[subLanguage]) or (pair and pair[subLanguage])
+            if not sub and getTextOrNull then
+                local field="UI_CML_Author_"..subLanguage.."_"..key
+                sub=getTextOrNull(field)
+                if sub==field then sub=nil end
+            end
         end
         local ok,record=pcall(Renderer.prepare,props,title,sub,labelContext)
         if ok then return record end
     end
-    local overlays={}
+    local overlays={englishOnly=bilingual}
     local activatedIndex = Engine.buildActivatedModsIndex()
     local usedLayers={}
 
@@ -1345,6 +1345,7 @@ function Engine.sync(mapUI)
                             copy.maxZoom=copy.maxZoom or originalSite.maxZoom
                         end
                         Personal.apply(copy,patch,Templates.fromLayer(site.layerID),isChineseRuntimeLocale() and "cn" or "en")
+                        if patch.cn or patch.en then copy.personalNames=patch end
                         override=copy
                     end
                     if override or (previous and previous.siteId) then
@@ -1544,6 +1545,7 @@ function Engine.sync(mapUI)
                     effective.inherit=colorMode==2 and not data.explicitInk
                     effective.source=data.source or "mod"
                     effective.explicitInk=data.explicitInk==true
+                    effective.groundOverride=data.groundOverride
                     local title=draftDisplayText or (getTextOrNull and getTextOrNull(data.key))
                     local record=prepare(effective,data.key,title,data.text)
                     local ok,visible=safeCall(sym,"isVisible")
@@ -1579,6 +1581,7 @@ function Engine.sync(mapUI)
     -- Only take over confirmed current rewrites, after overlap suppression.
     -- Reuse the identity-checked restoration path on the next sync.
     if modernOverlay and vanillaRewriteOn and rewriteEnumComplete and rewriteEnumErrors==0 then
+        local paintedNative={}
         for sym in pairs(presentRewrites) do nativeOverlaySites[sym]=Engine._rewritesBySymbol[sym] end
         for sym,rec in pairs(nativeOverlaySites) do
             if not Engine._hiddenTowns[sym] and not SymbolTracker.isProtectedSymbol(sym)
@@ -1591,12 +1594,22 @@ function Engine.sync(mapUI)
                     props.inherit=not custom
                     props.source="vanilla"
                     props.explicitInk=read and custom==true
-                    local overlay=read and type(custom)=="boolean" and prepare(props,rec.rewriteKey,title)
+                    if rec.siteStyle then props.groundOverride=rec.siteStyle.groundOverride end
+                    local names=rec.siteStyle and rec.siteStyle.personalNames
+                    local overlay=read and type(custom)=="boolean" and prepare(props,rec.rewriteKey,title,names)
                     local wasVisible,visible=safeCall(sym,"isVisible")
                     if overlay and wasVisible and visible and sym.setVisible then
                         local binding={api=symAPI,fp=rec.fingerprint,overlay=true}
                         Engine._hiddenTowns[sym]=binding
-                        if setTownVisible(sym,false) then overlays[#overlays+1]=overlay
+                        if setTownVisible(sym,false) then
+                            -- Multiple directories can supply the same native
+                            -- annotation. Keep every restoration binding, but
+                            -- do not let copies occlude their own subtitle.
+                            local identity=rec.fingerprint..(custom and ":custom" or ":layer")
+                            if not paintedNative[identity] then
+                                paintedNative[identity]=true
+                                overlays[#overlays+1]=overlay
+                            end
                         else Town.restore(symAPI,sym) end
                     end
                 end

@@ -1483,6 +1483,22 @@
     "en": "Template",
     "cn": "显示模板"
   },
+  "UI_CML_Personal_GroundFollow": {
+    "en": "Ground: follow category",
+    "cn": "贴地：跟随分类"
+  },
+  "UI_CML_Personal_GroundOn": {
+    "en": "Ground: on",
+    "cn": "贴地：开启"
+  },
+  "UI_CML_Personal_GroundOff": {
+    "en": "Ground: level",
+    "cn": "贴地：水平"
+  },
+  "UI_CML_Personal_GroundHelp": {
+    "en": "Personal override: follow the theme category, force ground perspective, or keep the label level. The master switch still forces all labels level.",
+    "cn": "个人覆盖：跟随主题分类设置、强制贴地或强制水平。总开关关闭时全部保持水平。"
+  },
   "UI_CML_Draft_NewLabel": {
     "en": "New label",
     "cn": "新建标签"
@@ -1608,8 +1624,8 @@
     "cn": "跟随界面模式"
   },
   "UI_CML_BigLabel_modern_halo": {
-    "en": "Modern outlined bilingual",
-    "cn": "现代描边双语"
+    "en": "Modern outline",
+    "cn": "现代描边"
   },
   "UI_CML_BigLabel_vanilla_print": {
     "en": "Vanilla map print",
@@ -1624,12 +1640,12 @@
     "cn": "重置此项可再次显示引导。"
   },
   "UI_CML_BilingualSubtitle_Text": {
-    "en": "Show bilingual label subtitles",
-    "cn": "显示双语标签副标题"
+    "en": "Show English subtitles",
+    "cn": "显示英文副标"
   },
   "UI_CML_BilingualSubtitle_Tooltip": {
-    "en": "Show optional bilingual subtitles in modern label style.",
-    "cn": "在现代标签样式中显示可选双语副标题。"
+    "en": "In Chinese game language, show an optional English subtitle under modern vanilla and mod map names when available. Subtitles move above crowded labels or hide if space runs out.",
+    "cn": "仅中文游戏语言下，为有英文译名的原版和模组地名显示可选英文副标。下方拥挤时移到上方，空间不足时自动收起。"
   },
   "UI_CML_ThemeWarn_LowPanelOpacity": {
     "en": "Map details may show through and obscure text.",
@@ -1660,8 +1676,8 @@
     "cn": "现代化界面"
   },
   "UI_CML_ThemeGuide_ModernDetail": {
-    "en": "Themes, rounded panels, modern label typography and optional bilingual subtitles.",
-    "cn": "主题、圆角面板、现代标签排版与可选双语副标题。"
+    "en": "Switch themes and customize outlined map labels.",
+    "cn": "可切换主题，现代描边地名可选英文副标。"
   },
   "UI_CML_ThemeGuide_ClassicTitle": {
     "en": "Classic vanilla",
@@ -1716,12 +1732,12 @@
     "cn": "大标签  /  %1"
   },
   "UI_CML_ThemeGuide_SubOn": {
-    "en": "Bilingual subtitles · On",
-    "cn": "双语副标 · 开"
+    "en": "English subtitles · On",
+    "cn": "英文副标 · 开"
   },
   "UI_CML_ThemeGuide_SubOff": {
-    "en": "Bilingual subtitles · Off",
-    "cn": "双语副标 · 关"
+    "en": "English subtitles · Off",
+    "cn": "英文副标 · 关"
   },
   "UI_CML_HaloCategories_Text": {
     "en": "Modern outlines",
@@ -1774,6 +1790,14 @@
   "UI_CML_Studio_CategoryHelp": {
     "en": "Choose which groups use outlines. Others keep their original lettering.",
     "cn": "选择使用现代描边的分类，未勾选的地名保留原版印刷样式。"
+  },
+  "UI_CML_Studio_Perspective": {
+    "en": "Match map perspective",
+    "cn": "标签贴合地图视角"
+  },
+  "UI_CML_Studio_PerspectiveHelp": {
+    "en": "Modern labels follow the isometric map view. Disable categories individually, or turn off the master switch to keep all labels level.",
+    "cn": "开启后现代标签随地图等距视角倾斜。可按分类单独关闭；关闭总开关会让全部标签保持水平。"
   },
   "UI_CML_Studio_SlotHelp": {
     "en": "Four local slots are shared across saves. Use Apply to activate a saved copy.",
@@ -1856,7 +1880,7 @@
     "cn": "马尔德劳"
   },
   "UI_CML_Studio_SampleSub": {
-    "en": "马尔德劳",
+    "en": "Muldraugh",
     "cn": "Muldraugh"
   },
   "UI_CML_Studio_Back": {
@@ -1932,7 +1956,7 @@
     "cn": "浣熊市"
   },
   "UI_CML_Studio_SampleModSub": {
-    "en": "浣熊市",
+    "en": "Raccoon City",
     "cn": "Raccoon City"
   },
   "UI_CML_Studio_ChangedSlot": {

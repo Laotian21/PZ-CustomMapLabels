@@ -24,6 +24,7 @@ local CML = CustomMapLabels
 local Bootstrap = CML.PacksBootstrap or {}
 
 local PROVIDER_ID = "vector_packs"
+CML.canvasDiagnostics=require("CML_CanvasOverview").inspect
 function CML.isCanvasEditing(ui) return ui~=nil and CanvasRuntime.isEditing(ui) end
 local function enterCanvas(ui,open,arg)
     if not ui or Visibility.paused(ui) or ui._cmlThemeGuide or ui._cmlDraftWindow or ui._cmlCoverage

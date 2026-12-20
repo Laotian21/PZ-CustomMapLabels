@@ -88,6 +88,7 @@ function Mine.rows()
         local full=makeLabel(id,rec)
         rows[#rows+1]={scope="mine",id=id,key=full.key,type=rec.kind,rawLabel=full,
             x=full.x,y=full.y,scale=full.scale,minZoom=full.minZoom,maxZoom=full.maxZoom,
+            groundOverride=rec.props.groundOverride,
             textCn=rec.props.cn or "",textEn=rec.props.en or "",source=caption(rec.dir,rec.modId),
             dir=rec.dir,modId=rec.modId,paused=map[rec.dir]~=rec.modId}
     end

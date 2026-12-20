@@ -98,7 +98,9 @@ local function selected(doc,region)
     if not report then return nil,err end
     local ids={}
     for _,item in ipairs(report.included) do ids[item.id]=true end
-    return ids
+    local crossed={}
+    for _,item in ipairs(report.crossed) do crossed[item.id]=true end
+    return ids,nil,crossed
 end
 -- Keep the first receipt under its original key for legacy shares. A batch
 -- may allocate several IDs in one revision, then undo can free those IDs.
@@ -241,9 +243,9 @@ local function apply(dest,decoded,receipt,region,receipts)
         local ok,e=checkReceipt(receipt,dest,source)
         if not ok then return nil,e end
     end
-    local inScope,e=selected(incoming,region)
+    local inScope,e,inCross=selected(incoming,region)
     if not inScope then return nil,e end
-    local localScope,scopeError=selected(dest,region)
+    local localScope,scopeError,localCross=selected(dest,region)
     if not localScope then return nil,scopeError end
     local out=Model.clone(dest)
     if not out.layers then out.layers=Model.new(out.boardId).layers end
@@ -268,7 +270,7 @@ local function apply(dest,decoded,receipt,region,receipts)
         groups,counts,edited,reorder=orderPlan(dest,incoming,source,receipt,positions,layers,region,inScope,localScope)
     end
     if source then nextReceipt.boardId=source.boardId;nextReceipt.revision=source.revision end
-    local report={added=0,updated=0,unchanged=0,conflicts=0,outside=0,details={},hasPack=decoded.packJson~=nil}
+    local report={added=0,updated=0,unchanged=0,conflicts=0,outside=0,crossing=0,details={},hasPack=decoded.packJson~=nil}
     local function record(action,id,reason)
         report[action]=report[action]+1
         report.details[#report.details+1]={action=action,sourceId=id,reason=reason}
@@ -281,7 +283,10 @@ local function apply(dest,decoded,receipt,region,receipts)
         local pos=old and positions[old.localId]
         local current=pos and out.items[pos]
         if region and (not inScope[item.id] or (current and not localScope[current.id])) then
-            return record("outside",id,"outside or crossing")
+            local crossing=inCross[item.id] or (current and localCross[current.id])
+            if crossing then report.crossing=report.crossing+1 end
+            local reason=crossing and "crossing boundary" or (inScope[item.id] and "local outside" or "outside")
+            return record("outside",id,reason)
         end
         local layerId=item.layerId or "default"
         local group=groups[layerId]

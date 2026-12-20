@@ -15,11 +15,11 @@ PACKS = CORE + "_Packs"
 MODULES = {
     CORE: """AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates ConstantLayers ThemeGuide ThemeStudioUI
         Coverage DataReload DebugTool Diagnostics Engine GlyphFallback Hooks IdAudit JsonCodec LiveSample
-        LocalSnapshots LabelRenderer MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
+        LocalSnapshots LabelLayout LabelRenderer MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
         PersonalEditor PersonalLabels Registry Style StyleControls SymbolTracker TextLayout Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
         WorkbenchUI CanvasText generated/ModLabelsData generated/TemplatesData generated/VanillaData
-        generated/VanillaRewritesData generated/VanillaSites""",
-    PACKS: """CoverageAreas CoverageStore CanvasArrange CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasRenderer CanvasProperties CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasToolbar Json NoteOverlap PackChanges PackDesk PackEditor
+        generated/VanillaRewritesData generated/VanillaSites Locale""",
+    PACKS: """CoverageAreas CoverageStore CanvasArrange CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasOverview CanvasSources CanvasRenderer CanvasProperties CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasToolbar Json NoteOverlap PackChanges PackDesk PackEditor
         PackExporter PackGuide PackManager PackManagerUI PackSchema PackTools Packs_Bootstrap
         Packs_Options Packs_UIUtil SelectionTool Storage StyleEditor StylePreview""",
 }

@@ -6,7 +6,8 @@ local revision=0
 local preview,resolved,committedStyle
 local prefs={haloCategories=Data.categories,custom=false,uiMode=Data.defaultUiMode,modernTheme=Data.defaultModernTheme,density="standard",
     splitModAndVanilla=true,haloThicknessPreset="standard",sourceProfiles=Data.defaultProfiles,
-    bigLabelStyle="follow",showBilingualSubtitle=true,onboarded=false}
+    matchPerspective=true,matchPerspectiveCategories=Data.perspectiveCategories,
+    bigLabelStyle="follow",showBilingualSubtitle=false,onboarded=false}
 local function copy(v,seen)
     if type(v)~="table" then return v end
     seen=seen or {}
@@ -26,6 +27,8 @@ local function normalize(p)
         elseif k=="splitModAndVanilla" and type(v)=="boolean" then out[k]=v
         elseif k=="haloThicknessPreset" and Data.validThickness(v) then out[k]=v
         elseif k=="sourceProfiles" and Data.validProfiles(v) then out[k]=copy(v)
+        elseif k=="matchPerspective" and type(v)=="boolean" then out[k]=v
+        elseif k=="matchPerspectiveCategories" and Data.validPerspectiveCategories(v) then out[k]=copy(v)
         elseif k=="custom" and (v==false or Store.validateTheme(v)) then out.custom=copy(v)
         elseif k=="density" and Data.densities[v] then out.density=v
         elseif k=="bigLabelStyle" and (v=="follow" or Data.bigLabelStyles[v]) then out.bigLabelStyle=v
@@ -93,7 +96,10 @@ function Theme.resolveBigLabelStyle(cfg)
     style.splitModAndVanilla=cfg.splitModAndVanilla~=false
     style.haloThicknessPreset=cfg.haloThicknessPreset or style.haloThicknessPreset
     style.sourceProfiles=copy(cfg.sourceProfiles or Data.defaultProfiles)
-    style.showBilingualSubtitle=cfg.showBilingualSubtitle~=false
+    -- The stored choice survives language changes. Only Chinese runtimes use it.
+    style.showBilingualSubtitle=cfg.showBilingualSubtitle==true
+    style.matchPerspective=cfg.matchPerspective~=false
+    style.matchPerspectiveCategories=copy(cfg.matchPerspectiveCategories or Data.perspectiveCategories)
     return style
 end
 Theme.getBigLabelStyle=function()

@@ -2,12 +2,17 @@
 local Data={}
 Data.schemaVersion=2
 Data.categories={Town=true,Forest=false,POI=false,Building=false,Street=false,Water=false}
+-- Perspective matching is independent from the outline category filter.  It
+-- defaults on for every supported map layer, while the user can override a
+-- single category without changing whether that category uses modern text.
+Data.perspectiveCategories={Town=true,Forest=true,POI=true,Building=true,Street=true,Water=true}
 function Data.validCategories(t)
     if type(t)~="table" then return false end
     for k in pairs(Data.categories) do if type(t[k])~="boolean" then return false end end
     for k in pairs(t) do if Data.categories[k]==nil then return false end end
     return true
 end
+Data.validPerspectiveCategories=Data.validCategories
 Data.defaultUiMode="modern"
 Data.defaultModernTheme="obsidian"
 Data.classicModeId="classic_vanilla"
@@ -76,7 +81,8 @@ Data.presets.classic_vanilla=preset("classic_vanilla","classic",{panel=0,card=0,
 Data.bigLabelStyles={
     modern_halo={id="modern_halo",haloColor=color("#F5F3EC",0.92),haloThicknessPx=5,
         haloThicknessPreset="standard",haloThicknessScale={none=0,thin=.075,standard=.105,bold=.145},
-        splitModAndVanilla=true,showBilingualSubtitle=true},
+        splitModAndVanilla=true,showBilingualSubtitle=false,
+        matchPerspective=true,matchPerspectiveCategories=Data.perspectiveCategories},
     vanilla_print={id="vanilla_print",haloColor=color("#000000",0),haloThicknessPx=0,showBilingualSubtitle=false},
 }
 -- Persist only RGB strings. Opacity belongs to the rendering style.

@@ -1,6 +1,9 @@
 local uiText=require("CML_GlyphFallback").translate
 -- Modal share preview. Only the footer action can apply the displayed snapshot.
 local Share=require("CML_CanvasShare")
+local Sources=require("CML_CanvasSources")
+local Overview=require("CML_CanvasOverview")
+local Model=require("CML_CanvasModel")
 local Export=require("CML_CanvasExport")
 local Json=require("CML_Json")
 local Theme=require("CML_Theme")
@@ -19,7 +22,7 @@ local function unfocus(w,closing)
     if p.cx and p.cy and w.map.mapAPI==p.mapAPI then p.mapAPI:centerOn(p.cx,p.cy) end
     if not closing then
         w:setVisible(true)
-        if stale(w) then refresh(w,true) end
+        if stale(w) then refresh(w,true,true) end
     end
 end
 function UI.isOpen(ui) return ui~=nil and ui.cmlCanvasShareUI~=nil end
@@ -45,10 +48,13 @@ end
 local function button(w,parent,key,text,x,y,width,role,action)
     local b=ISButton:new(x,y,width,w.rh-4,Layout.truncateText(UIFont.Small,text,width-14),w,function()
         if w.map.cmlCanvasShareUI==w and (parent==w.focus or (not w.focus and (parent==w or parent==w.body)))
-            and (not w.state.validateContext or w.state:validateContext()) then action() end
+            and (not w.state.validateContext or w.state:validateContext()) then
+            if key~="Cancel" and key~="Back" and key~="Apply" and stale(w) then refresh(w,true,true);return end
+            action()
+        end
     end)
     b:initialise()
-    b.tooltip=text
+    b.tooltip=Layout.itemHint(text,"",math.min(480,w.map.width-64))
     Controls.paint(b,role)
     parent:addChild(b)
     w.buttons[key]=b
@@ -92,15 +98,14 @@ local function packLabel(w,text)
 end
 local function read(w)
     local ok,text=pcall(function() return Clipboard.getClipboard() end)
-    w.decoded=nil
+    w.decoded,w.detailPage,w.detailFilter=nil,1,nil
     if ok then w.decoded=Share.decode(text) end
     w.mode="copy"
 end
 local function focus(w,item)
-    if stale(w) then refresh(w,true) return end
     local ui,api=w.map,w.map.mapAPI
     local x,y,a,b=Geometry.bounds(item)
-    if not x or not api or not api.centerOn or not Renderer.project(ui,x,y) then
+    if not x or not api or not api.centerOn or not api.getCenterWorldX or not api.getCenterWorldY or not Renderer.project(ui,x,y) then
         w.error=true w.status=tr("LocateFailed") return
     end
     local p=ISPanel:new(0,0,ui.width,ui.height)
@@ -108,9 +113,8 @@ local function focus(w,item)
     p.background=false
     p.prerender=function() end
     p.mapAPI=api
-    if api.getCenterWorldX and api.getCenterWorldY then
-        p.cx,p.cy=api:getCenterWorldX(),api:getCenterWorldY()
-    end
+    p.cx,p.cy=api:getCenterWorldX(),api:getCenterWorldY()
+    if not p.cx or not p.cy then w.error=true w.status=tr("LocateFailed") return end
     -- Reuse immutable geometry with a private style and projection cache.
     local mark={}
     for k,v in pairs(item) do mark[k]=v end
@@ -129,7 +133,7 @@ local function focus(w,item)
     if p.bringToTop then p:bringToTop() end
 end
 local function resetEdges(w)
-    w.crossing,w.page=false,1
+    w.crossing,w.page,w.excludedPage,w.exportCache=false,1,1,nil
 end
 local function edges(w,items)
     local size,n,checked=8,#items,0
@@ -137,6 +141,7 @@ local function edges(w,items)
     local all=checked==n
     row(w,"Crossing",(all and "[x] " or checked>0 and "[-] " or "[ ] ")..tr("AllEdges").." "..checked.."/"..n,all,function()
         w.crossing=false
+        w.exportCache=nil
         if not all then
             w.crossing={}
             for _,v in ipairs(items) do w.crossing[v.id]=true end
@@ -158,8 +163,9 @@ local function edges(w,items)
         local item=items[i]
         local id=item.id
         local picked=w.crossing and w.crossing[id]
-        local label=(picked and "[x] " or "[ ] ")..getText("UI_CML_BoardBar_"..item.kind).." / "..id.." / "..(item.layerId or "default")
+        local label=(picked and "[x] " or "[ ] ")..uiText("UI_CML_BoardBar_"..item.kind).." / "..id.." / "..(item.layerId or "default")
         button(w,w.body,"cross:"..id,label,0,w.cursorY,w.inner-width-4,picked and "selected" or "flat",function()
+            w.exportCache=nil
             w.crossing=w.crossing or {}
             if picked then
                 w.crossing[id]=nil
@@ -179,6 +185,65 @@ local function switchMode(w,importing)
     b:setTitle(Layout.truncateText(UIFont.Small,b.tooltip,b.width-14))
     refresh(w,true)
 end
+local function pagination(w,key,count,size)
+    local pages=math.max(1,math.ceil(count/size))
+    local page=math.min(w[key] or 1,pages)
+    w[key]=page
+    if pages>1 then
+        local half=math.floor((w.inner-4)/2)
+        local suffix=" "..page.."/"..pages
+        button(w,w.body,key.."Prev",tr("Prev")..suffix,0,w.cursorY,half,"flat",function()
+            w[key]=page>1 and page-1 or pages;refresh(w)
+        end)
+        button(w,w.body,key.."Next",tr("Next")..suffix,half+4,w.cursorY,half,"flat",function()
+            w[key]=page<pages and page+1 or 1;refresh(w)
+        end)
+        w.cursorY=w.cursorY+w.rh
+    end
+    return (page-1)*size+1,math.min(page*size,count)
+end
+local actions={added="Added",updated="Updated",unchanged="Unchanged",conflicts="Conflicts",outside="Outside"}
+local reasons={
+    ["outside"]="ReasonOutside",["crossing boundary"]="ReasonCrossing",
+    ["local outside"]="ReasonLocalOutside",["unsafe layer order"]="ReasonOrder",
+    ["locally removed"]="ReasonRemoved",["local edits"]="ReasonEdited",
+    ["no newer revision"]="ReasonOlder",["same content"]="ReasonSame",
+    ["protected item"]="ReasonItem",["protected layer"]="ReasonLayer",
+    ["missing or protected layer"]="ReasonMissing"
+}
+local function details(w,d,r)
+    if not r or not r.details or #r.details==0 then return end
+    local list={}
+    for i,detail in ipairs(r.details) do
+        if not w.detailFilter or detail.action==w.detailFilter then list[#list+1]=i end
+    end
+    local filters={"all"}
+    for _,key in ipairs({"conflicts","outside","added","updated","unchanged"}) do
+        if (r[key] or 0)>0 then filters[#filters+1]=key end
+    end
+    local label=w.detailFilter and actions[w.detailFilter] or "AllActions"
+    row(w,"Details",tr("Details").." / "..tr(label).." ("..#list..")",w.detailFilter~=nil,function()
+        local current=w.detailFilter or "all"
+        for i,k in ipairs(filters) do
+            if k==current then w.detailFilter=filters[i+1];break end
+        end
+        w.detailPage=1;refresh(w)
+    end)
+    local first,last=pagination(w,"detailPage",#list,6)
+    for j=first,last do
+        local i=list[j]
+        local detail,item=r.details[i],d.doc.items[i]
+        local text=tr(actions[detail.action] or "Failed")
+        if detail.reason then text=text.." / "..tr(reasons[detail.reason] or "ReasonUnknown") end
+        -- Keep the reason ahead of long source IDs at large font sizes.
+        line(w,text.." / "..detail.sourceId,detail.action=="conflicts" or detail.action=="outside")
+        if item then
+            row(w,"detail:"..i,tr("Locate").." / "..uiText("UI_CML_BoardBar_"..item.kind).." / "..item.id,false,function()
+                focus(w,item)
+            end)
+        end
+    end
+end
 local function previewImport(w)
     if w.opts.region and not w.opts.region.fullMap and w.opts.region.kind~="full" then
         line(w,tr("ImportScope"),true)
@@ -195,34 +260,123 @@ local function previewImport(w)
     end
     for _,k in ipairs({"copy","merge"}) do
         local mode=k
-        row(w,mode,(w.mode==mode and "[x] " or "[ ] ")..tr(mode),w.mode==mode,function() w.mode=mode refresh(w) end)
+        row(w,mode,(w.mode==mode and "[x] " or "[ ] ")..tr(mode),w.mode==mode,function()
+            w.mode,w.detailPage,w.detailFilter=mode,1,nil;refresh(w)
+        end)
     end
-    local r,err=w.state:previewShare(d,w.mode,w.opts.region)
+    local cache=w.importCache
+    if not cache or cache.decoded~=d or cache.mode~=w.mode then
+        local report,why=w.state:previewShare(d,w.mode,w.opts.region)
+        cache={decoded=d,mode=w.mode,report=report,err=why}
+        w.importCache=cache
+    end
+    local r,err=cache.report,cache.err
     w.report=r
     if r then
         if r.independentCopy then line(w,tr("IndependentCopy"),true) end
         line(w,tr("Added").." "..r.added.."   "..tr("Updated").." "..r.updated.."   "..tr("Unchanged").." "..r.unchanged)
         line(w,tr("Conflicts").." "..r.conflicts.."   "..tr("Outside").." "..r.outside,r.conflicts+r.outside>0)
+        if (r.crossing or 0)>0 then line(w,tr("CrossingExcluded").." "..r.crossing,true) end
         w.status=tr("ReadOnly")
     else
         w.error=true w.status=tr(err=="UI_CML_CanvasShareUI_Complex" and "Complex" or w.mode=="merge" and "NoMerge" or "Failed")
     end
+    details(w,d,r)
     local counts={}
     for _,item in ipairs(d.doc.items) do local id=item.layerId or "default" counts[id]=(counts[id] or 0)+1 end
     for _,l in ipairs(d.doc.layers or {{id="default"}}) do line(w,l.id.." / "..layerName(l).." ("..(counts[l.id] or 0)..")") end
-    local shown=0
-    for _,detail in ipairs(r and r.details or {}) do
-        if detail.action=="conflicts" or detail.action=="outside" then
-            line(w,tr(detail.action=="conflicts" and "Conflicts" or "Outside").." / "..detail.sourceId,true)
-            shown=shown+1
-            if shown==20 then break end
-        end
+end
+local function originName(group)
+    if group.key=="local" then return tr("LocalItems") end
+    if group.key=="unknown" then return tr("UnknownItems") end
+    return tr("FromBoard").." "..group.boardId
+end
+local function sourceFilters(w)
+    -- Receipt baselines are potentially large. Opening the modal, importing
+    -- and filtering by selection alone never need to parse them.
+    if w.showOrigins and not w.sourceIndex then w.sourceIndex=Sources.index(w.doc,w.receipts) end
+    local index=w.sourceIndex
+    line(w,tr("CanvasItems"))
+    if w.selectionSize>0 then
+        row(w,"SelectionOnly",(w.selectedOnly and "[x] " or "[ ] ")..tr("SelectionOnly").." ("..w.selectionSize..")",
+            w.selectedOnly,function()
+                w.selectedOnly=not w.selectedOnly;resetEdges(w);refresh(w)
+            end)
+    end
+    local current=tr("AllOrigins")
+    for _,g in ipairs(index and index.groups or {}) do if w.origin==g.key then current=originName(g);break end end
+    row(w,"Origins",tr("Origin").." / "..current,w.showOrigins,function()
+        w.showOrigins=not w.showOrigins;refresh(w)
+    end)
+    if not w.showOrigins then return end
+    local function choose(k,label)
+        row(w,"origin:"..k,(w.origin==k and "[x] " or "[ ] ")..label,w.origin==k,function()
+            w.origin,w.showOrigins=k,false;resetEdges(w);refresh(w)
+        end)
+    end
+    line(w,tr("OriginHint"))
+    choose("all",tr("AllOrigins"))
+    local first,last=pagination(w,"originPage",#index.groups,6)
+    for i=first,last do
+        local g=index.groups[i]
+        choose(g.key,originName(g).." ("..g.count..")")
+    end
+end
+local function areaFilters(w,r)
+    local current=w.area and w.area.label or tr("AllAreas")
+    row(w,"Areas",tr("CenterArea").." / "..current,w.showAreas or w.area~=nil,function()
+        w.showAreas=not w.showAreas
+        if w.showAreas and not w.areas then w.areas=Overview.areas(w.doc,r) end
+        refresh(w)
+    end)
+    if w.area or w.showAreas then line(w,tr("AreaHint"),true) end
+    if not w.showAreas then return end
+    if not w.areas then line(w,tr("AreaPending"),true);return end
+    local function choose(key,label,g)
+        row(w,key,(w.area==g and "[x] " or "[ ] ")..label,w.area==g,function()
+            w.area,w.showAreas=g,false
+            resetEdges(w);refresh(w)
+        end)
+    end
+    choose("area:all",tr("AllAreas"))
+    local groups=w.areas.groups
+    local first,last=pagination(w,"areaPage",#groups,6)
+    for i=first,last do
+        local g=groups[i]
+        choose("area:"..i,g.label.." ("..g.count..")",g)
+    end
+end
+local function exclusionSummary(w,r)
+    local e=r.excludedReasons
+    if not e or #r.excluded==0 then return end
+    local parts={}
+    for _,k in ipairs({"hidden","layer","item","area","region"}) do
+        if (e[k] or 0)>0 then parts[#parts+1]=tr("Ex_"..k).." "..e[k] end
+    end
+    line(w,tr("Excluded").." "..#r.excluded.." / "..table.concat(parts," / "))
+    if e.hidden==#r.excluded then return end
+    row(w,"Exclusions",tr("ExcludedDetails").." ("..(#r.excluded-e.hidden)..")",w.showExcluded,function()
+        w.showExcluded=not w.showExcluded;refresh(w)
+    end)
+    if not w.showExcluded then return end
+    local list={}
+    for _,v in ipairs(r.excluded) do
+        if r.reasonById[v.id]~="hidden" then list[#list+1]=v end
+    end
+    local first,last=pagination(w,"excludedPage",#list,6)
+    for i=first,last do
+        local v=list[i]
+        line(w,tr("Ex_"..r.reasonById[v.id]).." / "..uiText("UI_CML_BoardBar_"..v.kind).." / "..v.id.." / "..(v.layerId or "default"))
     end
 end
 local function previewExport(w)
     local opts=w.opts
     local sources=opts.sources
+    line(w,tr("PersonalSeparate"))
     if sources then
+        line(w,tr("NativePack"))
+        if sources.nativeCount>0 then line(w,tr(sources.includeShared and "SharedOn" or "SharedOff"),sources.includeShared) end
+        if (sources.sharedExcluded or 0)>0 then line(w,tr("SharedExcluded").." "..sources.sharedExcluded) end
         local function source(key,label)
             local enabled=w[key]==true
             row(w,"source:"..key,(enabled and "[x] " or "[ ] ")..label,enabled,function()
@@ -237,7 +391,19 @@ local function previewExport(w)
         if sources.nativeCount>0 then source("native",tr("Native").." ("..sources.nativeCount..")") end
         if sources.packLabel then source("regionPack",tr("RegionPack").." / "..sources.packLabel) end
     end
-    local out,r=Export.makeDocument(w.doc,opts.region,{fullMap=w.full,layerIds=w.layers,includeCrossing=w.crossing})
+    sourceFilters(w)
+    -- The detached board is immutable for the lifetime of this filter.
+    -- All membership changes invalidate it, including per-edge approvals.
+    local cache=w.exportCache
+    if not cache then
+        local ids=w.selectedOnly and w.selectedIds or nil
+        if w.origin~="all" then ids=Sources.filter(w.sourceIndex,w.origin,ids) end
+        local out,r=Export.makeDocument(w.doc,opts.region,{fullMap=w.full,layerIds=w.layers,itemIds=ids,
+            areaIds=w.area and w.area.ids,includeCrossing=w.crossing})
+        cache={output=out,report=r}
+        if out then w.exportCache=cache end
+    end
+    local out,r=cache.output,cache.report
     w.output=out
     if out then w.report=r else w.error=true w.status=tr(r=="UI_CML_CanvasShareUI_Complex" and "Complex" or "InvalidRegion") end
     if w.pack then
@@ -245,6 +411,7 @@ local function previewExport(w)
     elseif opts.region and opts.region.kind~="full" and not opts.region.fullMap then
         row(w,"Scope",tr(w.full and "Full" or "Selection"),true,function() w.full=not w.full resetEdges(w) refresh(w) end)
     else line(w,tr("Full")) end
+    if out then areaFilters(w,r) end
     if out and not w.full then row(w,"ImportSelection",tr("ImportSelection"),false,function() switchMode(w,true) end) end
     w.previewPackJson=w.pack and w.packJson or nil
     if sources then
@@ -270,21 +437,18 @@ local function previewExport(w)
     end
     if out and w.report then
         w.status=tr("Selected").." "..#r.selected.."   "..tr("Crossing").." "..#r.crossed
+        exclusionSummary(w,r)
         if #r.crossed>0 then edges(w,r.crossed) end
     end
     for _,v in ipairs(out and r.selected or {}) do
         if v.groupId or v.locked then line(w,tr("LocalTools"),true);break end
     end
     line(w,tr("Choose"))
-    local origins={}
-    for source,receipt in pairs(w.state.session and w.state.session.receipts or {}) do
-        for _,id in pairs(receipt.layers or {}) do origins[id]=source end
-    end
     for _,layer in ipairs(w.doc.layers or {{id="default"}}) do
         local id=layer.id
         local c=out and r.layers[id]
         local total=c and c.included+c.excluded+c.crossed or 0
-        local title=id.." / "..layerName(layer).." ("..total..")"
+        local title=id.." / "..layerName(layer).." ("..(c and c.selected or 0).."/"..total..")"
         if layer.visible==false then line(w,tr("Hidden").." "..title)
         else
             local enabled=w.layers[id]==true
@@ -294,26 +458,83 @@ local function previewExport(w)
                 w.layers[id]=not enabled resetEdges(w) refresh(w)
             end)
         end
-        line(w,origins[id] and tr("FromBoard").." "..origins[id] or tr("Untracked"))
+        if w.layerHistory[id] then line(w,tr("LayerHistory").." "..w.layerHistory[id]) end
     end
 end
-stale=function(w)
-    local doc=w.state.controller.doc
-    return w.doc~=doc or w.revision~=doc.revision or w.packJson~=w.opts.packJson or w.region~=Json.encode(w.opts.region or {})
+-- Receipts and selections are local-only. A receipt-only import may advance
+-- without a document revision, and an ID set can change without changing size.
+local function same(a,b)
+    if a==b then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
 end
-refresh=function(w,resetScroll)
+local function selection(c) return c.selectionSet and c:selectionSet() or {} end
+local function receipts(s) return s.session and s.session.receipts or {} end
+local function sourceState(opts)
+    local source=opts.sources
+    if not source then return nil end
+    return {build=source.build,packLabel=source.packLabel,nativeCount=source.nativeCount,
+        native=source.native,pack=source.pack,shareId=source.shareId,
+        includeShared=source.includeShared,sharedExcluded=source.sharedExcluded}
+end
+stale=function(w)
+    local c=w.state.controller
+    return w.controller~=c or w.session~=w.state.session or w.doc~=c.doc or w.revision~=c.doc.revision
+        or (w.areas and not Overview.current(w.areas))
+        or w.packJson~=w.opts.packJson or w.region~=Json.encode(w.opts.region or {})
+        or w.validatePack~=w.opts.validatePack or not same(w.sourceState,sourceState(w.opts))
+        or not same(w.selection,selection(c)) or not same(w.receipts,receipts(w.state))
+end
+refresh=function(w,resetScroll,invalidated)
     local offset=0
+    local rebuild=not w.body
     if w.body then
         if not resetScroll and w.body.getYScroll then offset=w.body:getYScroll() end
         w:removeChild(w.body)
-        if stale(w) then
+        -- Callers validate once at the button boundary. Pagination only
+        -- changes the presentation, never the selected geometry.
+        if invalidated then
             w.layers={} resetEdges(w) w.pack=false w.native=false w.regionPack=false w.changed=true
+            w.importCache,w.detailFilter,w.detailPage=nil,nil,1
+            rebuild=true;offset=0
             local region=w.opts.region
             w.full=not region or region.fullMap or region.kind=="full"
         end
     end
     w.doc=w.state.controller.doc
     w.revision,w.packJson,w.region=w.doc.revision,w.opts.packJson,Json.encode(w.opts.region or {})
+    if rebuild then
+        w.controller,w.session=w.state.controller,w.state.session
+        w.validatePack,w.sourceState=w.opts.validatePack,sourceState(w.opts)
+        w.receipts=Model.clone(receipts(w.state))
+        w.selection,w.selectedIds,w.selectionSize=Model.clone(selection(w.controller)),{},0
+        -- Ignore stale IDs and never interpret an array as a selection set.
+        for _,v in ipairs(w.doc.items) do
+            if w.selection[v.id]==true then
+                w.selectedIds[v.id]=true
+                w.selectionSize=w.selectionSize+1
+            end
+        end
+        w.sourceIndex=nil
+        w.area,w.areas,w.showAreas,w.areaPage=nil,nil,false,1
+        w.showExcluded,w.excludedPage=false,1
+        -- A layer mapping is historical context only. Moved and locally
+        -- created objects in this layer still use per-object provenance.
+        w.layerHistory={}
+        for board,r in pairs(w.receipts) do
+            if type(board)=="string" and board:match("^[%w_.:%-]+$") and type(r)=="table" and type(r.layers)=="table" then
+                for _,layer in pairs(r.layers) do
+                    if type(layer)=="string" then
+                        local old=w.layerHistory[layer]
+                        w.layerHistory[layer]=(old and old~=board) and tr("MultipleBoards") or board
+                    end
+                end
+            end
+        end
+        w.origin,w.originPage,w.selectedOnly,w.showOrigins="all",1,false,false
+    end
     w.report,w.status,w.error=nil,nil,false
     w.cursorY,w.lines,w.buttons=2,{},{Cancel=w.buttons.Cancel,Apply=w.buttons.Apply}
     local body=Controls.viewport(w,14,w.rh+4,w.width-28,w.height-w.rh*3-14)
@@ -330,12 +551,46 @@ refresh=function(w,resetScroll)
     if body.setYScroll then body:setYScroll(math.max(math.min(0,body.height-w.cursorY-4),offset)) end
     if w.changed then w.status=tr("Changed") w.error=true w.changed=nil end
 end
+-- Even an unversioned visibility change must not publish an old preview.
+local function stillVisible(w)
+    local layers,live,styles={},{},{}
+    if not w.doc.layers then layers.default=true end
+    for _,l in ipairs(w.doc.layers or {}) do
+        layers[l.id]=l.visible~=false
+        styles[l.id]=l
+    end
+    for _,l in ipairs(w.output.layers) do
+        if styles[l.id] and not same(l,styles[l.id]) then return false end
+    end
+    for _,v in ipairs(w.doc.items) do live[v.id]=v end
+    for i,v in ipairs(w.report.selected) do
+        local layer=v.layerId or "default"
+        if live[v.id]~=v or not layers[layer] or not w.layers[layer]
+            or (v.style and v.style.visible==false) or v.hidden or v.visible==false
+            or w.report.source.items[i].sourceId~=v.id
+            or (w.output.items[i].layerId or "default")~=layer then return false end
+        -- A third-party editor could change an item in place without bumping
+        -- the document revision. Do not publish a stale detached snapshot.
+        local sent=w.output.items[i]
+        for k,value in pairs(v) do
+            if k~="id" and k~="generation" and k~="revision" and k~="locked" and k~="groupId"
+                and not same(value,sent[k]) then return false end
+        end
+        for k in pairs(sent) do
+            if k~="id" and k~="revision" and v[k]==nil then return false end
+        end
+    end
+    return true
+end
 local function apply(w)
-    if stale(w) then refresh(w,true) return end
+    if stale(w) then refresh(w,true,true) return end
     if not w.report then return end
     if w.importing then
         local ok=w.state:importShare(w.decoded,w.mode,w.opts.region)
         if ok then UI.close(w.map) else w.error=true w.status=tr("Failed") end
+    elseif not stillVisible(w) then
+        refresh(w,true,true)
+        return
     elseif #w.output.items==0 and not (w.opts.sources and w.previewPackJson) then w.error=true w.status=tr("Empty")
     else
         if w.previewPackJson and w.validatePack then
@@ -374,7 +629,7 @@ function UI.open(ui,state,opts)
         local c=p.fgPrimary
         self:drawText(Layout.truncateText(UIFont.Small,tr(self.importing and "Import" or "Export"),width-28),14,math.floor((rh-fh)/2),c.r,c.g,c.b,1,UIFont.Small)
         c=self.error and p.danger or p.fgSecondary
-        self:drawText(Layout.truncateText(UIFont.Small,self.status or "",width-28),14,height-2*rh,c.r,c.g,c.b,1,UIFont.Small)
+        Layout.footer(self,self.status or "",14,height-2*rh,width-28,rh-4,1,c.r,c.g,c.b)
     end
     function w:onMouseWheel(d) return self.body:onMouseWheel(d) end
     local half=math.floor((width-34)/2)

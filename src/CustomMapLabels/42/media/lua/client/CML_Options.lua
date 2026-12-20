@@ -7,6 +7,7 @@ local CML = CustomMapLabels
 
 local Options = {}
 local ThemeStore = require("CML_ThemeStore")
+local Locale = require("CML_Locale")
 
 Options.MOD_OPTIONS_ID = "CustomMapLabels"
 
@@ -27,7 +28,8 @@ Options.DEFAULTS = {
     density = "standard",
     bigLabelStyle = "follow",
     onboarded = false,
-    showBilingualSubtitle = true,
+    showBilingualSubtitle = false,
+    matchPerspective = true,
 }
 
 Options.CATEGORY_ORDER = {
@@ -131,7 +133,10 @@ function Options.getPreferences()
     prefs.uiMode = comboChoice(controls.uiMode, { "modern", "classic" }, prefs.uiMode)
     prefs.density = comboChoice(controls.density, { "compact", "standard", "comfortable" }, prefs.density)
     prefs.bigLabelStyle = comboChoice(controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print" }, prefs.bigLabelStyle)
-    prefs.showBilingualSubtitle = readControlValue(controls.showBilingualSubtitle, prefs.showBilingualSubtitle)
+    if Locale.isChinese() then
+        prefs.showBilingualSubtitle = readControlValue(controls.showBilingualSubtitle, prefs.showBilingualSubtitle)
+    end
+    prefs.matchPerspective = readControlValue(controls.matchPerspective, prefs.matchPerspective)
     if controls.haloCategories then
         for i, meta in ipairs(Options.CATEGORY_ORDER) do
             local value = controls.haloCategories:getValue(i)
@@ -156,7 +161,8 @@ function Options.syncThemeControls(prefs)
     setCombo(Options.controls.modernTheme, { "obsidian", "atlas_dark", "atlas_light", "stealth" }, prefs.modernTheme)
     setCombo(Options.controls.density, { "compact", "standard", "comfortable" }, prefs.density)
     setCombo(Options.controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print" }, prefs.bigLabelStyle)
-    if Options.controls.showBilingualSubtitle and Options.controls.showBilingualSubtitle.setValue then Options.controls.showBilingualSubtitle:setValue(prefs.showBilingualSubtitle ~= false) end
+    if Options.controls.showBilingualSubtitle and Options.controls.showBilingualSubtitle.setValue then Options.controls.showBilingualSubtitle:setValue(prefs.showBilingualSubtitle == true) end
+    if Options.controls.matchPerspective and Options.controls.matchPerspective.setValue then Options.controls.matchPerspective:setValue(prefs.matchPerspective == true) end
 end
 
 -- Apply a theme from an in-game picker without requiring the ModOptions screen.
@@ -261,7 +267,10 @@ function Options.init()
     end
     Options.controls.haloCategories = halo
 
-    Options.controls.showBilingualSubtitle = panel:addTickBox("showBilingualSubtitle", "UI_CML_BilingualSubtitle_Text", Options.DEFAULTS.showBilingualSubtitle, "UI_CML_BilingualSubtitle_Tooltip")
+    if Locale.isChinese() then
+        Options.controls.showBilingualSubtitle = panel:addTickBox("showBilingualSubtitle", "UI_CML_BilingualSubtitle_Text", Options.DEFAULTS.showBilingualSubtitle, "UI_CML_BilingualSubtitle_Tooltip")
+    end
+    Options.controls.matchPerspective = panel:addTickBox("matchPerspective", "UI_CML_Studio_Perspective", Options.DEFAULTS.matchPerspective, "UI_CML_Studio_PerspectiveHelp")
 
     -- Categories & Appearance
     for _, id in ipairs({ "hideCovered", "discoverMaps" }) do

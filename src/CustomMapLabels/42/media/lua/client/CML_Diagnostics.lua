@@ -237,7 +237,7 @@ local function scan(r,j,api,byId)
     duplicates(r,groups)
 end
 
-function Diagnostics.inspect(api)
+function Diagnostics.inspect(api,ui)
     local r={summary={},warnings={},checked=0}
     for _,key in ipairs(order) do r[key]={} end
     local j=Map.ensure()
@@ -252,16 +252,27 @@ function Diagnostics.inspect(api)
             tr("Hint"..key),nil,n>0 and "winner" or nil)
         if n>0 then head.group=key end
     end
+    -- An optional map overlay may contribute aggregate rows. It never joins
+    -- the managed label scan, duplicate detection or checked-label count.
+    local provider=CustomMapLabels and CustomMapLabels.canvasDiagnostics
+    if ui and provider then
+        local ok,extra=pcall(provider,ui)
+        if ok and type(extra)=="table" and type(extra.rows)=="table" and #extra.rows>0 then
+            r.Canvas,r.canvasTitle={},extra.title
+            for _,v in ipairs(extra.rows) do row(r.Canvas,v.title,v.detail) end
+            row(r.summary,"> "..extra.title,extra.hint,nil,"winner").group="Canvas"
+        end
+    end
     return r
 end
 
 function Diagnostics.page(r,group,page)
-    if not group or #r[group]==0 then return r.summary end
+    if not group or not r[group] or #r[group]==0 then return r.summary end
     local items=r[group]
     local pages=math.ceil(#items/PAGE)
     page=math.min(page or 1,pages)
     local rows={}
-    row(rows,"< "..tr("Overview"),tr("Diag"..group).."  "..page.."/"..pages,nil,"header").home=true
+    row(rows,"< "..tr("Overview"),(group=="Canvas" and r.canvasTitle or tr("Diag"..group)).."  "..page.."/"..pages,nil,"header").home=true
     if page>1 then row(rows,"< "..tr("Previous"),"",nil,"winner").page=page-1 end
     for i=(page-1)*PAGE+1,math.min(page*PAGE,#items) do rows[#rows+1]=items[i] end
     if page<pages then row(rows,"> "..tr("Next"),"",nil,"winner").page=page+1 end
@@ -277,6 +288,10 @@ function Diagnostics.report(r,group)
             row(rows,"--- "..tr("Diag"..key).." ---","")
             for _,item in ipairs(r[key]) do rows[#rows+1]=item end
         end
+    end
+    if r.Canvas and (not group or group=="Canvas") then
+        row(rows,"--- "..r.canvasTitle.." ---","")
+        for _,item in ipairs(r.Canvas) do rows[#rows+1]=item end
     end
     return rows
 end

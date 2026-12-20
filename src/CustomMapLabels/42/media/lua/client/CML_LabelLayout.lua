@@ -1,0 +1,144 @@
+-- Camera-dependent metrics for the large-label overlay. Do not keep symbol
+-- handles here: the map may replace its annotations between two frames.
+local Layout={}
+local minHeight,maxHeight=16,64
+local function positive(n)
+    return type(n)=="number" and n>0 and n<math.huge
+end
+
+-- A single line is measured once when its overlay is built. In particular,
+-- using the height of the whole title here would multiply multiline heights.
+local function measure(api,row,id)
+    local h=api:getTextLayoutHeight(row.text,id)
+    local w=api:getTextLayoutWidth(row.text,id)
+    if positive(h) and positive(w) then return h,w end
+end
+function Layout.init(rec,props,group,ctx)
+    local style=ctx.style
+    local category=style.matchPerspectiveCategories
+    local enabled=not category or category[group]~=false
+    if props.groundOverride~=nil then enabled=props.groundOverride==true end
+    rec.matchPerspective=style.matchPerspective~=false and enabled
+    rec.layer=props.layerID
+    rec.applyZoom=props.applyZoom~=false
+    rec.anchorX,rec.anchorY=props.anchorX or .5,props.anchorY or .5
+    rec.labelScale=props.scale or 1
+    local api=ctx.symbols
+    if not api or not api.getDisplayScale or not api.getTextLayoutHeight or not api.getTextLayoutWidth then return end
+    local widest=0
+    for _,row in ipairs(rec.rows) do
+        local ok,h,w=pcall(measure,api,row,rec.layer)
+        if not ok or not h then return end
+        row.mapHeight,row.mapWidth=h,w
+        widest=math.max(widest,row.fw/row.fh,w/h)
+    end
+    rec.unitHeight=rec.rows[1].mapHeight
+    -- Conservative, zoom-independent reach for the coarse candidate cache.
+    -- It must include an oblique long name entering through the upper edge.
+    rec.reach=math.ceil((widest+#rec.rows)*(maxHeight+2))+10
+    ctx.scaleGroups=ctx.scaleGroups or {}
+    local key=rec.layer.."|"..tostring(rec.labelScale).."|"..tostring(rec.applyZoom)
+    local groupCache=ctx.scaleGroups[key] or {}
+    ctx.scaleGroups[key]=groupCache
+    rec.scaleGroup=groupCache
+end
+
+local function worldScale(api)
+    return api:getWorldScale()
+end
+local function symbols(api)
+    return api:getSymbolsAPIv2()
+end
+function Layout.camera(c,ui,api,affine)
+    local world
+    if api.getWorldScale then
+        local ok,s=pcall(worldScale,api)
+        if ok and positive(s) then world=s end
+    end
+    if c.scaleZoom~=c.zoom or c.worldScale~=world or c.scaleWidth~=c.width or
+        c.scaleHeight~=c.height or c.scaleRecords~=c.records then
+        c.scaleEpoch={}
+        c.scaleZoom,c.worldScale,c.scaleWidth,c.scaleHeight,c.scaleRecords=c.zoom,world,c.width,c.height,c.records
+        c.symbols=nil
+        if api.getSymbolsAPIv2 then
+            local ok,s=pcall(symbols,api)
+            if ok then c.symbols=s end
+        end
+    end
+    c.ground=false
+    c.mapFont=not ui._cmlNoGround and ui.javaObject~=nil and type(ui.javaObject.DrawTextSdfRotated)=="function"
+    if not world or not affine or not c.mapFont then return end
+    local side=16384*world
+    local ux,uy,vx,vy=(c.u-c.x)/side,(c.v-c.y)/side,(c.p-c.x)/side,(c.q-c.y)/side
+    -- Flat maps already have the right orientation. Use the crisp UI fonts
+    -- there, and reject degenerate or non-map third-party transforms.
+    if math.abs(ux-1)+math.abs(vy-1)+math.abs(uy)+math.abs(vx)<.001
+        or math.abs(ux*vy-uy*vx)<.01 or math.max(math.abs(ux),math.abs(uy),math.abs(vx),math.abs(vy))>1.01 then return end
+    c.ground=true
+    c.ux,c.uy,c.vx,c.vy=ux,uy,vx,vy
+end
+local function displayScale(api,rec)
+    return api:getDisplayScale(rec.layer,rec.labelScale,rec.applyZoom)
+end
+local function height(c,rec)
+    local cache=rec.scaleGroup
+    if cache.epoch~=c.scaleEpoch then
+        cache.epoch,cache.value=c.scaleEpoch,nil
+        if c.symbols then
+            local ok,s=pcall(displayScale,c.symbols,rec)
+            if ok and positive(s) then cache.value=s end
+        end
+    end
+    local h=cache.value and cache.value*rec.unitHeight or rec.labelScale*8
+    return math.min(maxHeight,math.max(minHeight,h))
+end
+
+function Layout.place(c,rec)
+    if not rec.scaleGroup then return end
+    local h=height(c,rec)
+    local ground=c.ground and rec.matchPerspective
+    local sdf=c.mapFont and rec.fills.sdf
+    local ux,uy,vx,vy=1,0,0,1
+    if ground then ux,uy,vx,vy=c.ux,c.uy,c.vx,c.vy end
+    if rec.h==h and rec.ground==ground and rec.useSdf==sdf and rec.ux==ux and rec.uy==uy and rec.vx==vx and rec.vy==vy then return end
+    rec.useSdf=sdf
+    rec.h,rec.ground,rec.ux,rec.uy,rec.vx,rec.vy=h,ground,ux,uy,vx,vy
+    local radius=math.min(5,rec.haloScale*h)
+    local titleW,titleH=0,0
+    for _,row in ipairs(rec.rows) do
+        row.height=row.sub and math.min(22,h*.6) or h
+        row.skip=row.sub and row.height<10
+        row.scale=row.height/row.fh
+        row.mapScale=row.height/row.mapHeight
+        row.width=(ground or sdf) and row.mapWidth*row.mapScale or row.fw*row.scale
+        row.radius=row.sub and radius*.55 or radius
+        row.y=titleH
+        if not row.sub then
+            titleW=math.max(titleW,row.width)
+            titleH=titleH+row.height+1
+        end
+    end
+    -- The subtitle is a separate annotation below the main block. LOD,
+    -- language changes and collisions must never move the primary anchor.
+    local top=-(titleH-1)*rec.anchorY
+    local center=titleW*(.5-rec.anchorX)
+    local left,right,up,down=math.huge,-math.huge,math.huge,-math.huge
+    for _,row in ipairs(rec.rows) do
+        row.x,row.y=center-row.width*.5,top+row.y
+        row.dx,row.dy=ux*row.x+vx*row.y,uy*row.x+vy*row.y
+        if row.sub then
+            local delta=top-row.height-1-row.y
+            row.upX,row.upY=vx*delta,vy*delta
+        end
+        if not row.skip then
+            local ax,bx=ux*row.width,vx*row.height
+            local ay,by=uy*row.width,vy*row.height
+            row.x1,row.x2=row.dx+math.min(0,ax)+math.min(0,bx),row.dx+math.max(0,ax)+math.max(0,bx)
+            row.y1,row.y2=row.dy+math.min(0,ay)+math.min(0,by),row.dy+math.max(0,ay)+math.max(0,by)
+            left,right=math.min(left,row.x1),math.max(right,row.x2)
+            up,down=math.min(up,row.y1),math.max(down,row.y2)
+        end
+    end
+    rec.left,rec.right,rec.top,rec.bottom=left-6,right+6,up-6,down+6
+end
+return Layout

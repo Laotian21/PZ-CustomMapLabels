@@ -16,6 +16,7 @@ local function tr(k,v)
     if v~=nil then return uiText("UI_CML_Studio_"..k,v) end
     return uiText("UI_CML_Studio_"..k)
 end
+local chineseLocale=require("CML_Locale").isChinese
 local function advance(ids,id)
     for i,v in ipairs(ids) do if v==id then return ids[i%#ids+1] end end
     return ids[1]
@@ -32,6 +33,8 @@ local function complete(d,prefs)
     d.density=d.density or prefs.density
     d.bigLabelStyle=d.bigLabelStyle or prefs.bigLabelStyle
     if d.showBilingualSubtitle==nil then d.showBilingualSubtitle=prefs.showBilingualSubtitle end
+    if d.matchPerspective==nil then d.matchPerspective=prefs.matchPerspective ~= false end
+    if d.matchPerspectiveCategories==nil then d.matchPerspectiveCategories=Theme.copy(prefs.matchPerspectiveCategories or Theme.data.perspectiveCategories) end
     d.haloCategories=d.haloCategories or Theme.copy(prefs.haloCategories)
     if d.splitModAndVanilla==nil then d.splitModAndVanilla=prefs.splitModAndVanilla end
     d.haloThicknessPreset=d.haloThicknessPreset or prefs.haloThicknessPreset
@@ -41,6 +44,7 @@ end
 local function preference(d)
     return {uiMode="modern",modernTheme=d.basePreset,density=d.density,haloCategories=d.haloCategories,
         splitModAndVanilla=d.splitModAndVanilla,haloThicknessPreset=d.haloThicknessPreset,sourceProfiles=d.sourceProfiles,
+        matchPerspective=d.matchPerspective,matchPerspectiveCategories=d.matchPerspectiveCategories,
         bigLabelStyle=d.bigLabelStyle,showBilingualSubtitle=d.showBilingualSubtitle,custom=d,onboarded=true}
 end
 local function label(panel,s,x,y,c,font)
@@ -82,16 +86,16 @@ local function newPage(w)
         self.cursor=self.cursor+w.bh+6
         return b
     end
-    function body:toggle(title,field,group,source)
+    function body:toggle(title,field,group,source,bucket,targetField)
         local y=self.cursor
         self:note(title,self.inner-80,"fgPrimary")
         local b=Controls.newToggle(self.inner-60,y,58,w.bh,false,w,function(owner,ctl,value)
-            local target=source and owner.draft.sourceProfiles[source] or group and owner.draft.haloCategories or owner.draft
-            target[source and "followMapColor" or field]=value
+            local target=source and owner.draft.sourceProfiles[source] or bucket and owner.draft[bucket] or group and owner.draft.haloCategories or owner.draft
+            target[targetField or (source and "followMapColor" or field)]=value
             owner:refresh(false)
         end)
         self:addChild(b)
-        w.toggles[field]={control=b,group=group,source=source}
+        w.toggles[field]={control=b,group=group,source=source,bucket=bucket,targetField=targetField}
         self.cursor=math.max(self.cursor,y+w.bh+6)
     end
     return body
@@ -169,9 +173,18 @@ local function labelPage(w)
         owner.draft.bigLabelStyle=advance({"follow","modern_halo","vanilla_print"},owner.draft.bigLabelStyle)
         owner:refresh(false)
     end)
-    labels:toggle(uiText("UI_CML_BilingualSubtitle_Text"),"showBilingualSubtitle")
+    w.toggles.showBilingualSubtitle,w.toggles.matchPerspective=nil,nil
+    for _,meta in ipairs(Options.CATEGORY_ORDER) do w.toggles["perspective_"..meta.key]=nil end
     local d=w.draft
     if d.bigLabelStyle~="vanilla_print" then
+        if chineseLocale() then labels:toggle(uiText("UI_CML_BilingualSubtitle_Text"),"showBilingualSubtitle") end
+        labels:toggle(uiText("UI_CML_Studio_Perspective"),"matchPerspective")
+        labels:note(uiText("UI_CML_Studio_PerspectiveHelp"),nil,"fgMuted")
+        if d.matchPerspective then
+            for _,meta in ipairs(Options.CATEGORY_ORDER) do
+                labels:toggle(uiText(meta.uiKey),"perspective_"..meta.key,false,nil,"matchPerspectiveCategories",meta.key)
+            end
+        end
         labels:toggle(tr("Split"),"splitModAndVanilla")
         labels:note(tr("Thickness"),nil,"fgPrimary")
         local ids={"none","thin","standard","bold"}
@@ -313,7 +326,7 @@ local function build()
                 if ok then self.emblem=tex end
             end
         end
-        local layout=tostring(d.bigLabelStyle)..tostring(d.splitModAndVanilla)..tostring(self.activeColor)
+        local layout=tostring(d.bigLabelStyle)..tostring(d.splitModAndVanilla)..tostring(d.matchPerspective)..tostring(self.activeColor)
         if self.labelLayout~=layout then
             self.labelLayout=layout
             labelPage(self)
@@ -335,8 +348,8 @@ local function build()
         self.warningText=table.concat(messages,"  ")
         for id,b in pairs(self.presetButtons) do Controls.paint(b,id==d.basePreset and "selected" or "flat") end
         for key,item in pairs(self.toggles) do
-            local data=item.source and d.sourceProfiles[item.source] or item.group and d.haloCategories or d
-            local selected=data[item.source and "followMapColor" or key]
+            local data=item.source and d.sourceProfiles[item.source] or item.bucket and d[item.bucket] or item.group and d.haloCategories or d
+            local selected=data[item.targetField or (item.source and "followMapColor" or key)]
             if item.control:isSelected()~=selected then item.control:setSelected(selected) end
         end
         if reset then self.picker:reset() end
@@ -417,7 +430,13 @@ local function build()
     end
     function Panel:applyChoice()
         release(self)
-        if not Options.applyPreferences(preference(self.draft)) then
+        local nextPrefs=preference(self.draft)
+        if not chineseLocale() then
+            nextPrefs.showBilingualSubtitle=Theme.getPreferences().showBilingualSubtitle
+            nextPrefs.custom=Theme.copy(self.draft)
+            nextPrefs.custom.showBilingualSubtitle=nextPrefs.showBilingualSubtitle
+        end
+        if not Options.applyPreferences(nextPrefs) then
             Theme.preview(preference(self.draft))
             self:notice("Failed",true)
             return false
@@ -436,7 +455,7 @@ local function build()
         local track=self.sampleColors[source]
         local ink,halo,ratio=track.ink,track.halo,track.ratio
         if not modern then ink,ratio=self.nativeInk,0 end
-        local sub=modern and style.showBilingualSubtitle and self.wide
+        local sub=modern and style.showBilingualSubtitle and self.wide and self.samples[source][2] and chineseLocale()
         local mainH=math.max(6,math.min(self.wide and 28 or 20,(height-8)/(sub and 1.75 or 1)))
         local function draw(text,top,h,isSub)
             local font=isSub and UIFont.Small or UIFont.Medium
@@ -546,7 +565,7 @@ function Studio.open(guide)
     w.tabs,w.toggles={},{}
     local function draft(custom,id)
         local d=complete(Theme.copy(custom or {basePreset=id}),prefs)
-        for _,key in ipairs({"haloCategories","density","bigLabelStyle","showBilingualSubtitle","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
+        for _,key in ipairs({"haloCategories","density","bigLabelStyle","showBilingualSubtitle","matchPerspective","matchPerspectiveCategories","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
             d[key]=Theme.copy(prefs[key])
         end
         return d
@@ -592,7 +611,10 @@ function Studio.open(guide)
     w.opacityX=math.min(w.picker.width-110,math.max(115,w.opacityWidth))
     w.sourceNames={tr("Vanilla"),tr("Mod")}
     w.exampleActions={tr("Apply"),tr("Cancel")}
-    w.samples={vanilla={tr("SampleTown"),tr("SampleSub")},mod={tr("SampleMod"),tr("SampleModSub")}}
+    w.samples={vanilla={tr("SampleTown")},mod={tr("SampleMod")}}
+    if chineseLocale() then
+        w.samples.vanilla[2],w.samples.mod[2]=tr("SampleSub"),tr("SampleModSub")
+    end
     w:refresh(true)
     w:switch(1)
     guide:setVisible(false)

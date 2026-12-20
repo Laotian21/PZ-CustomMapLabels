@@ -5,6 +5,7 @@ local Assets=require("CML_ThemeAssets")
 local Controls=require("CML_ThemeControls")
 local Text=require("CML_TextLayout")
 local Options=require("CML_Options")
+local Locale=require("CML_Locale")
 local Guide={}
 local function tr(key) return uiText("UI_CML_ThemeGuide_"..key) end
 
@@ -122,7 +123,8 @@ function Guide.open(ui,first)
     if not stack then for _,a in ipairs(cards) do a.h=tall end end
     local preferences=Theme.getPreferences()
     local settingsY=top+tall+6
-    local errY=settingsY+(first and 0 or (bh+6)*4)
+    local allowSubtitle=not first and Locale.isChinese()
+    local errY=settingsY+(first and 0 or (bh+6)*(allowSubtitle and 4 or 3))
     local failure=wrap(tr("SaveFailed"),inner)
     local height=math.min(sh-12,errY+#failure*fh+bh+20)
     local Class=makePanel()
@@ -173,15 +175,17 @@ function Guide.open(ui,first)
             caption(b,labelText())
         end)
         Controls.paint(panel.labelButton,"flat")
-        local function subtitleText()
-            return uiText(panel.bilingual and "UI_CML_ThemeGuide_SubOn" or "UI_CML_ThemeGuide_SubOff")
+        if allowSubtitle then
+            local function subtitleText()
+                return tr(panel.bilingual and "SubOn" or "SubOff")
+            end
+            panel.subtitleButton=button(18,settingsY+(bh+6)*2,inner,subtitleText(),function(w,b)
+                w.bilingual=not w.bilingual
+                caption(b,subtitleText())
+            end)
+            Controls.paint(panel.subtitleButton,"flat")
         end
-        local subtitles=button(18,settingsY+(bh+6)*2,inner,subtitleText(),function(w,b)
-            w.bilingual=not w.bilingual
-            caption(b,subtitleText())
-        end)
-        Controls.paint(subtitles,"flat")
-        panel.studioBtn=button(18,settingsY+(bh+6)*3,inner,uiText("UI_CML_Studio_Title"),function(w)
+        panel.studioBtn=button(18,settingsY+(bh+6)*(allowSubtitle and 3 or 2),inner,uiText("UI_CML_Studio_Title"),function(w)
             require("CML_ThemeStudioUI").open(w)
         end)
         Controls.paint(panel.studioBtn,"selected")

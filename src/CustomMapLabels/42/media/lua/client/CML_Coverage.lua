@@ -140,6 +140,7 @@ local function windowClass()
         if self.list.setYScroll then self.list:setYScroll(0) end
         self.list.selected = 0
         self.copy:setTitle(self.fit(UIFont.Small,tr("Copy"),self.copy.width-16))
+        self.textDiagnostics:setVisible(self.report~=nil)
         if self.areaButton then self.areaButton:setVisible(not self.report) end
         if self.list.setHeight then
             self.list:setHeight(self.report and self.diagHeight or self.pointHeight)
@@ -308,7 +309,16 @@ local function windowClass()
             self.areaButton:initialise()
             self:addChild(self.areaButton)
         end
-        self.pointHeight,self.diagHeight=listBottom-top-8,toggleY-top-8
+        local textY=toggleY-fh-20
+        local label=uiText("UI_CML_TextDiag_Title")
+        self.textDiagnostics=ISButton:new(10,textY,self.width-20,fh+14,self.fit(UIFont.Small,label,self.width-40),self,function(win)
+            if win.report and win.ui._cmlCoverage==win then require("CML_TextDiagnosticUI").open(win.ui) end
+        end)
+        self.textDiagnostics:initialise()
+        self.textDiagnostics:setTooltip(label)
+        Theme.paint(self.textDiagnostics,"primary")
+        self:addChild(self.textDiagnostics)
+        self.pointHeight,self.diagHeight=listBottom-top-8,textY-top-8
         local list = ISScrollingListBox:new(10,top,self.width-20,self.pointHeight)
         self.list = list
         list:initialise()
@@ -368,6 +378,7 @@ function Coverage.open(ui,x,y,fit,overview)
     local w = math.min(sw-24,math.max(440,math.min(sw*0.47,fh*32)))
     local h = math.min(sh-36,fh*24+118)
     if h<fh*6+110 or w<320 then return nil end
+    if ui._cmlTextDiagnostics then ui._cmlTextDiagnostics:close() end
     if ui._cmlCoverage then ui._cmlCoverage:close() end
     local o=ISCollapsableWindow:new(12,math.floor((sh-h)/2),math.floor(w),h)
     setmetatable(o,cls)

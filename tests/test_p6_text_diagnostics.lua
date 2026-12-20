@@ -49,7 +49,7 @@ local function setup(items)
     function a:getCenterWorldY() return self.y end
     local m={width=800,height=600,mapAPI=a,open=true,isVisible=function(self) return self.open end}
     ISWorldMap_instance=m
-    local e={_tracker=Tracker.new(),revision=1,sync=forbidden,dirty=false,
+    local e={_tracker=Tracker.new(true),revision=1,sync=forbidden,dirty=false,
         vanillaSites={["10_20"]={sourceKey="MapLabel_Test",layerID="text-town"}}}
     function e._resolveMapSymbolsAPI(ui) return ui.mapAPI:getSymbolsAPIv2() end
     function e.getSyncRevision() return e.revision end
@@ -117,6 +117,58 @@ m,e,api=setup({pack});e._tracker=old
 r=finish(assert(D.start(m,e)))
 assert(r.externalUnknown==1 and r.managed==0)
 
+-- A personal native rewrite has no userDefined bit. Do not fingerprint,
+-- read or reuse its original coordinates, even after a completed scan.
+do
+    local hidden=guard(false,false)
+    local public=sym("Public")
+    local builtin=sym("Town")
+    m,e,api=setup({hidden,public,builtin})
+    e._rewritesBySymbol={[hidden]={siteStyle={personalNames={en="private"}}},[public]={siteStyle={scale=2}}}
+    builtin.setUserDefined=function(self,x) self.user=x end
+    assert(e._tracker:track(api,builtin,{provider="cml_catalog",uid="__builtin__/town"}))
+    builtin.setUserDefined=forbidden
+    j=assert(D.start(m,e));r=finish(j)
+    assert(r.publicRows==2 and r.personal==1 and r.managed==1 and leaks==0)
+    assert(j:page("symbols")[2].providerId=="cml_catalog")
+    e._rewritesBySymbol[public].siteStyle.personalText="private"
+    public.getTranslatedText=function() leaks=leaks+1;error("private") end
+    assert(not j:page("symbols") and leaks==0)
+end
+-- Losing edit authority is not permission to expose a private label.
+do
+    local p=sym("private")
+    m,e,api=setup({p})
+    p.setUserDefined=function(self,value) self.user=value end
+    assert(e._tracker:track(api,p,{packId="__personal__",uid="private"}))
+    p.setUserDefined=forbidden
+    p.rotation=15
+    local removed,_,reused,failed=e._tracker:cleanup(api)
+    assert(reused==1 and removed==0 and failed==0)
+    e._tracker:invalidate()
+    p.getTranslatedText,p.getWorldX=forbidden,forbidden
+    j=assert(D.start(m,e))
+    assert(finish(j).unverified==1 and #j:page("symbols")==0 and writes==0)
+end
+-- Same-count replacements and protection changes invalidate a displayed
+-- page immediately, without rereading sensitive fields on every frame.
+for _,change in ipairs({
+    function(p) p.shared=true end,
+    function(p) p.user=true end,
+    function(p) api.items[1]=sym("replacement") end,
+    function(p) e._tracker.diagnosticExclusions[p]=api end,
+    function(p) e._rewritesBySymbol={[p]={siteStyle={personalText="private"}}} end,
+}) do
+    local p=sym("original")
+    m,e,api=setup({p,sym("other")})
+    j=assert(D.start(m,e));finish(j)
+    assert(j:page("overlaps",1,12)[1].a.text=="original")
+    p.getTranslatedText,p.getWorldX=forbidden,forbidden
+    assert(j:isCurrent("overlaps",1,12))
+    change(p)
+    assert(j:isCurrent("summary",1,12) and not j:isCurrent("overlaps",1,12))
+    assert(j:step()=="cancelled" and writes==0)
+end
 -- World coincidence alone cannot establish an on-screen collision. Only
 -- visible, clipped rectangles with simultaneous zoom intervals qualify.
 local a,b,c,d,f,g,h=sym("A",0,0),sym("B",60,0),sym("C",500,0),sym("D",0,0),

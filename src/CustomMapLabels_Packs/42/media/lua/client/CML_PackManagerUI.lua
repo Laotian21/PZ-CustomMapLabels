@@ -101,9 +101,40 @@ local function inside(rect, x, y)
     return x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h
 end
 
--- Retain only the rows actually drawn, in window-local coordinates. Never
--- build clipboard text from a clipped label or from the first URL button.
-local function drawMissingMods(win, mods, count, x, y, w, bottom, font, fontH, lh)
+-- Use original row data, never clipped labels or the first Workshop URL.
+-- Conflicting declarations are reported separately from confirmed matches.
+local function iconDetails(info, mods)
+    local seen, conflicts, ids, disputed = {}, {}, {}, {}
+    for _, other in ipairs(mods) do
+        if other.modId ~= info.modId or other.workshopId ~= info.workshopId then
+            for _, sid in ipairs(other.symbolIds or {}) do conflicts[sid] = true end
+        end
+    end
+    for _, sid in ipairs(info.symbolIds or {}) do
+        if not seen[sid] then
+            seen[sid] = true
+            local list = conflicts[sid] and disputed or ids
+            list[#list+1] = sid
+        end
+    end
+    local lines = {}
+    if #ids > 0 then
+        if info.modId == "" then
+            lines[1] = tr("UI_CML_MissingIcons_UnknownMod")
+        else
+            lines[1] = info.name ~= "" and info.name or info.modId
+            lines[2] = tr("UI_CML_MissingIcons_ModId", info.modId)
+        end
+        lines[#lines+1] = tr("UI_CML_MissingIcons_WorkshopId", info.workshopId ~= "" and info.workshopId or "-")
+        lines[#lines+1] = tr("UI_CML_MissingIcons_Ids") .. " " .. table.concat(ids, ", ")
+    end
+    if #disputed > 0 then
+        lines[#lines+1] = tr("UI_CML_MissingIcons_Disputed") .. " " .. table.concat(disputed, ", ")
+    end
+    return table.concat(lines, "\n")
+end
+
+function PackManagerUI.drawMissingMods(win, mods, count, x, y, w, bottom, font, fontH, lh)
     if y + fontH > bottom then return end
     local capacity = math.floor((bottom - y - fontH) / lh)
     local compact = capacity == 0 and #mods > 0
@@ -118,41 +149,60 @@ local function drawMissingMods(win, mods, count, x, y, w, bottom, font, fontH, l
     end
     if not compact then win:drawText(truncateText(font, header, w), x, y, 1, 0.78, 0.25, 1, font) end
     if capacity == 0 then return end
-    local area = { x = x, y = y, w = w, h = bottom - y, rows = {}, offset = offset, limit = limit }
+    local area = { x = x, y = y, w = w, h = bottom - y, rows = {}, details = {}, mods = mods, offset = offset, limit = limit }
     win.missingArea = area
     if compact then y = y - lh end
     local hover = win:isMouseOver() and not (win.isBlockedByModal and win:isBlockedByModal())
+    local copy = tr("UI_CML_MissingIcons_CopyDetails")
+    local copyW = math.min(math.floor(w * 0.46), measureTextWidth(font, copy) + 14)
     for i = offset + 1, math.min(#mods, offset + capacity) do
         local info = mods[i]
         y = y + lh
+        local rowW = w
+        if info.symbolIds and #info.symbolIds > 0 then
+            rowW = w - copyW - 6
+            local target = { x = x+w-copyW, y = y-2, w = copyW, h = math.min(lh, bottom-y+2), info = info }
+            area.details[#area.details+1] = target
+            local active = hover and inside(target, win:getMouseX(), win:getMouseY())
+            win:drawRect(target.x, target.y, copyW, target.h, active and 0.5 or 0.23, 0.4, 0.75, 1)
+            win:drawText(truncateText(font, copy, copyW-12), target.x+6, y, 0.85, 0.96, 1, 1, font)
+        end
         if info.modId == "" then
             local label = tr("UI_CML_MissingIcons_UnknownMod") .. ": " .. table.concat(info.symbolIds, ", ")
-            win:drawText(truncateText(font, label, w), x, y, 1, 0.88, 0.6, 1, font)
+            win:drawText(truncateText(font, label, rowW), x, y, 1, 0.88, 0.6, 1, font)
         else
-            local row = { x = x, y = y - 2, w = w, h = lh, info = info }
+            local row = { x = x, y = y - 2, w = rowW, h = math.min(lh, bottom-y+2), info = info }
             area.rows[#area.rows + 1] = row
             if hover and inside(row, win:getMouseX(), win:getMouseY()) then
-                win:drawRect(x, y - 2, w, lh, 0.22, 0.4, 0.75, 1)
+                win:drawRect(x, y - 2, rowW, row.h, 0.22, 0.4, 0.75, 1)
             end
-            local nameW = w
+            local nameW = rowW
             if info.workshopId ~= "" then
                 local idW = measureTextWidth(font, info.workshopId)
-                if idW + 48 < w then
-                    nameW = w - idW - 12
-                    win:drawText(info.workshopId, x + w - idW, y, 0.75, 0.9, 1, 1, font)
+                if idW + 48 < rowW then
+                    nameW = rowW - idW - 12
+                    win:drawText(info.workshopId, x + rowW - idW, y, 0.75, 0.9, 1, 1, font)
                 end
             end
-            win:drawText(truncateText(font, info.name, nameW), x, y, 0.75, 0.9, 1, 1, font)
+            win:drawText(truncateText(font, info.name ~= "" and info.name or info.modId, nameW), x, y, 0.75, 0.9, 1, 1, font)
         end
     end
 end
 
-local function missingModsMouseDown(self, x, y)
+function PackManagerUI.missingModsMouseDown(self, x, y)
     if self.isBlockedByModal and self:isBlockedByModal() then
         if self.previewModal then self.previewModal:bringToTop() end
         return true
     end
     if self.missingArea and not self.isCollapsed then
+        for _, target in ipairs(self.missingArea.details) do
+            if inside(target, x, y) then
+                local ok = safeCopyClipboard(iconDetails(target.info, self.missingArea.mods))
+                self.statusMsg = tr(ok and "UI_CML_MissingIcons_CopiedDetails" or "UI_CML_Export_ClipboardFail")
+                self.statusIsError = not ok
+                return true
+            end
+        end
         for _, row in ipairs(self.missingArea.rows) do
             if inside(row, x, y) then
                 local info = row.info
@@ -168,7 +218,7 @@ local function missingModsMouseDown(self, x, y)
     return ISCollapsableWindow.onMouseDown(self, x, y)
 end
 
-local function missingModsMouseWheel(self, delta)
+function PackManagerUI.missingModsMouseWheel(self, delta)
     if self.isBlockedByModal and self:isBlockedByModal() then return true end
     local area = self.missingArea
     if area and area.limit > 0 and not self.isCollapsed and inside(area, self:getMouseX(), self:getMouseY()) then
@@ -355,8 +405,8 @@ local function buildImportPreviewClass()
         end
     end
 
-    ImportPreviewWindow.onMouseDown = missingModsMouseDown
-    ImportPreviewWindow.onMouseWheel = missingModsMouseWheel
+    ImportPreviewWindow.onMouseDown = PackManagerUI.missingModsMouseDown
+    ImportPreviewWindow.onMouseWheel = PackManagerUI.missingModsMouseWheel
 
     function ImportPreviewWindow:render()
         self.missingArea = nil
@@ -426,10 +476,14 @@ local function buildImportPreviewClass()
             drawBanner(tr("UI_CML_Import_OverBudget"), 0.95, 0.25, 0.25, 1.0, 0.45, 0.45)
         end
 
+        -- Leave one clickable row beneath warnings on small screens.
+        local footerY = statusTopY
+        if p.missingIcons and #p.missingIcons > 0 then statusTopY = footerY - lh - 2 end
         -- Secondary details fill remaining space cleanly
         if p.diff then
             local d = p.diff
             drawWrapped(tr("UI_CML_ToolsDiff",d.previous,p.version,d.added,d.changed,d.removed),1,0.85,0.5,fontS,2)
+            drawWrapped(tr("UI_CML_Manage_checksSummary",d.moved,d.unattributed,d.conflicts,d.uncertain),1,0.85,0.5,fontS,2)
         end
         if p.action == "rename" or p.action == "remove" then
             local text = p.newName and tr("UI_CML_ToolsRenameTo",p.regionId,p.newName) or tr("UI_CML_ToolsRemoveId",p.regionId)
@@ -445,9 +499,10 @@ local function buildImportPreviewClass()
 
         drawWrapped(tr("UI_CML_Import_DefaultOffHint"), 0.7, 0.85, 1.0, fontS, 1)
         y = y + 2
+        statusTopY = footerY
 
         if p.missingIcons and #p.missingIcons > 0 then
-            drawMissingMods(self, p.missingIconMods or {}, #p.missingIcons, pad, y, innerW, statusTopY, fontS, fontH, lh)
+            PackManagerUI.drawMissingMods(self, p.missingIconMods or {}, #p.missingIcons, pad, y, innerW, statusTopY, fontS, fontH, lh)
         end
 
         if self.statusMsg and self.statusMsg ~= "" then
@@ -892,6 +947,7 @@ local function buildPackManagerClass()
         for _, reg in ipairs(entry.pack.regions or {}) do
             local rName = PackManagerUI.resolveLocalizedName(reg.name)
             local detail=reg.id.."  /  "..tostring(reg.symbolCount).." "..tr("UI_CML_Unit_Symbols")
+            if reg.scope.type=="mod" then detail=detail.." / "..table.concat(reg.scope.modIds,", ") end
             if not enabled and PackManager.isRegionEnabled(entry.packId,reg.id) then
                 detail=detail.."  /  "..tr("UI_CML_WaitHint")
             end
@@ -960,13 +1016,18 @@ local function buildPackManagerClass()
         listSelf:drawText(title,textX,line1Y,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b,1,fontS)
 
         local srcTag = (entry.source == "file") and tr("UI_CML_Tag_File") or tr("UI_CML_Tag_API")
-        local subLine = srcTag .. " | " .. tostring(entry.pack.symbolCount) .. " " .. tr("UI_CML_Unit_Symbols")
-        local hasMiss = self.missingByPack and self.missingByPack[entry.packId] and #self.missingByPack[entry.packId] > 0
-        if hasMiss then
-            subLine = subLine .. " | [!]"
+        local status=PackManager.getEditingLockStatus(false)
+        local state="locked"
+        if status=="io_error" or status=="corrupted" then state="lockUnknown"
+        elseif PackManager.isPackEditing(entry.packId) then
+            local lock=PackManager.getCurrentEditingLockSummary()
+            state=lock and lock.packId==entry.packId and "editing" or "reserved"
         end
+        local subLine = srcTag .. " | " .. tr("UI_CML_Manage_"..state) .. " | " .. tostring(entry.pack.symbolCount) .. " " .. tr("UI_CML_Unit_Symbols")
+        local hasMiss = self.missingByPack and self.missingByPack[entry.packId] and #self.missingByPack[entry.packId] > 0
+        if hasMiss then subLine = "[!] " .. subLine end
         subLine = truncateText(fontS, subLine, listW-28)
-        local secondary=hasMiss and pal.warning or pal.fgSecondary
+        local secondary=(hasMiss or state~="locked") and pal.warning or pal.fgSecondary
         listSelf:drawText(subLine,8,line2Y,secondary.r,secondary.g,secondary.b,1,fontS)
         return y + h
     end
@@ -1296,6 +1357,10 @@ local function buildPackManagerClass()
     function PackManagerWindow:previewImport(rawText, preview)
         if preview.pack then
             preview.diff = Tools.diff(preview.previousPack,preview.pack)
+            if not preview.diff then
+                self:setStatus(tr("UI_CML_Manage_Invalid"),true)
+                return
+            end
             preview.previousPack = nil
         end
         local ModalCls = buildImportPreviewClass()
@@ -1310,7 +1375,7 @@ local function buildPackManagerClass()
         local fontH = getFontHeight(fontS)
         local medH = getFontHeight(UIFont and UIFont.Medium)
         local lh = fontH + 5
-        local extraLines = preview.diff and 2 or 0
+        local extraLines = preview.diff and 4 or 0
         if preview.conflictType ~= "none" then extraLines = extraLines + 2 end
         if preview.overBudget then extraLines = extraLines + 2 end
         if preview.missingIcons and #preview.missingIcons > 0 then
@@ -1396,8 +1461,8 @@ local function buildPackManagerClass()
         end
     end
 
-    PackManagerWindow.onMouseDown = missingModsMouseDown
-    PackManagerWindow.onMouseWheel = missingModsMouseWheel
+    PackManagerWindow.onMouseDown = PackManagerUI.missingModsMouseDown
+    PackManagerWindow.onMouseWheel = PackManagerUI.missingModsMouseWheel
 
     function PackManagerWindow:render()
         self.missingArea = nil
@@ -1447,7 +1512,7 @@ local function buildPackManagerClass()
                     if i*lh <= mh then self:drawText(line,rx+8,my+3+(i-1)*lh,0.86,0.9,1,1,fontS) end
                 end
             elseif self.selectedMissingIds and #self.selectedMissingIds > 0 then
-                drawMissingMods(self, self.selectedMissingMods or {}, #self.selectedMissingIds,
+                PackManagerUI.drawMissingMods(self, self.selectedMissingMods or {}, #self.selectedMissingIds,
                     rx + 8, my + 6, boxInnerW, my + mh - 4, fontS, fontH, lh)
             elseif entry then
                 local okMsg = truncateText(fontS, tr("UI_CML_MissingIcons_None"), boxInnerW)
@@ -1520,6 +1585,7 @@ function PackManagerUI.open(worldMap)
         or CML.SelectionTool.isEditingAreas(targetMap)) then
         return nil
     end
+    if targetMap and targetMap._cmlTextDiagnostics then targetMap._cmlTextDiagnostics:close() end
     if targetMap and targetMap._cmlCoverage then targetMap._cmlCoverage:close() end
     local existing = targetMap and targetMap._cmlPackManagerWin
     if existing then

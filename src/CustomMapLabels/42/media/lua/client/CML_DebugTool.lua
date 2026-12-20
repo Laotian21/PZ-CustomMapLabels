@@ -2343,6 +2343,7 @@ end
 
 function DebugTool.openModLabelWorkbench(mapUI, worldX, worldY, preferencesOnly)
     local targetMap = mapUI or ISWorldMap_instance
+    if targetMap and targetMap._cmlTextDiagnostics then targetMap._cmlTextDiagnostics:close() end
     if targetMap and targetMap._cmlCoverage then targetMap._cmlCoverage:close() end
     if targetMap and targetMap._cmlDraftWindow then
         targetMap._cmlDraftWindow:close()
@@ -2540,6 +2541,7 @@ function DebugTool.install()
         local origClose = ISWorldMap.close
         function ISWorldMap:close(...)
             if self._cmlAuthorStyle and self._cmlAuthorStyle.pickOnly then self._cmlAuthorStyle:finish(false,true) end
+            if self._cmlTextDiagnostics then self._cmlTextDiagnostics:close() end
             if self._cmlCoverage then self._cmlCoverage:close() end
             if self._cmlDraftWindow then
                 self._cmlDraftWindow:close()
@@ -2553,7 +2555,7 @@ function DebugTool.install()
         local origIsKeyConsumed = ISWorldMap.isKeyConsumed
         function ISWorldMap:isKeyConsumed(key, ...)
             local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
-            if key == escCode and (self._cmlCoverage or DebugTool.hasOpenWorkbench(self) or isRecentWorkbenchEsc(self)) then
+            if key == escCode and (self._cmlTextDiagnostics or self._cmlCoverage or DebugTool.hasOpenWorkbench(self) or isRecentWorkbenchEsc(self)) then
                 return true
             end
             if self._cmlAuthorStyle or editingLocalLabel(self) then return true end
@@ -2569,6 +2571,10 @@ function DebugTool.install()
             if key == escCode then
                 if self._cmlAuthorStyle and self._cmlAuthorStyle.pickOnly then
                     if not hasOnKeyRelease then self._cmlAuthorStyle:finish(false) end
+                    return true
+                end
+                if self._cmlTextDiagnostics then
+                    if not hasOnKeyRelease then self._cmlTextDiagnostics:handleEscape() end
                     return true
                 end
                 if self._cmlCoverage then
@@ -2602,6 +2608,7 @@ function DebugTool.install()
                     self._cmlAuthorEsc=nil
                     if isRecentWorkbenchEsc(self) then return true end
                 end
+                if self._cmlTextDiagnostics then return self._cmlTextDiagnostics:handleEscape() end
                 if self._cmlCoverage then
                     self._cmlCoverage:close()
                     return true

@@ -36,7 +36,7 @@ local siteKeys = {}
 for _, site in pairs(Engine.vanillaSites) do siteKeys[site.sourceKey] = true end
 Engine.SUPPRESS_RADIUS = 150 -- Max world-tile distance to consider a third-party text overlapping our label
 Engine._dirty = true
-Engine._tracker = SymbolTracker.new()
+Engine._tracker = SymbolTracker.new(true)
 Engine._rewritesBySymbol = {}         -- [sym] = { api, originalText, rewriteKey, fingerprint }
 Engine._rewriteFallbackByKeyPos = {}  -- [rewriteKey .. "@" .. posKey] = originalText
 Engine._suppressedOriginals = {}      -- [canonicalKey] = array of captured original symbol props
@@ -299,6 +299,7 @@ function Engine.resetSession()
         end)
     end
     tracker:invalidate()
+    tracker.diagnosticExclusions={}
     Engine._rewritesBySymbol = {}
     Engine._rewriteFallbackByKeyPos = {}
     Engine._suppressedOriginals = {}
@@ -778,6 +779,9 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain,
         sym:setScale(target.scale)
         sym:setPosition(target.x, target.y)
     end
+    if edit and (edit.personalText or edit.personalNames or Engine._draftTranslations[edit.key]) then
+        Engine._tracker.diagnosticExclusions[sym]=symAPI
+    end
     local success, fp = pcall(function()
         write(dest, text, usePlain, pinned)
         local current = SymbolTracker.buildFingerprint(sym)
@@ -1247,6 +1251,11 @@ function Engine.sync(mapUI)
     -- Tracks enumeration completeness so a transient getSymbolByIndex() throw NEVER prunes _rewritesBySymbol (B2).
     local managedExact, managedLower = Registry.getAllManagedKeys()
     local presentRewrites = {}
+    -- B42 Kahlua tables retain strong keys. Reuse this enumeration to
+    -- release absent wrappers, even after tracker ownership was lost.
+    local excluded=Engine._tracker.diagnosticExclusions
+    local absent={}
+    for sym in pairs(excluded) do absent[sym]=true end
     local nativeOverlaySites = {}
     local activeSites = {}
     local suppressCandidates = {}
@@ -1260,6 +1269,7 @@ function Engine.sync(mapUI)
     local okTotal, totalSymbols = safeCall(symAPI, "getSymbolCount")
     local rewriteEnumComplete = okTotal and type(totalSymbols) == "number" and totalSymbols>=0 and totalSymbols%1==0
     local rewriteEnumErrors = rewriteEnumComplete and 0 or 1
+    local allWrappersSeen=rewriteEnumComplete
     totalSymbols = rewriteEnumComplete and totalSymbols or 0
 
     -- Losing the original text on a transient getter failure makes a
@@ -1275,7 +1285,9 @@ function Engine.sync(mapUI)
     end
     for i = 0, totalSymbols - 1 do
         local okSym, sym = pcall(function() return symAPI:getSymbolByIndex(i) end)
+        if okSym and sym then absent[sym]=nil end
         if not okSym or not sym then
+            allWrappersSeen=false
             rewriteEnumErrors = rewriteEnumErrors + 1
         elseif not Town.restore(symAPI, sym) then
             restoreFailures = restoreFailures + 1
@@ -1360,6 +1372,7 @@ function Engine.sync(mapUI)
                         if key and not managedExact[key] and (localized or (getTextOrNull and getTextOrNull(key))) then
                             local desired=localized or key
                             if desired~=untranslated or plain~=(localized~=nil) then
+                                if Engine._draftTranslations[key] then excluded[sym]=symAPI end
                                 local ok=setRewriteText(sym,desired,localized)
                                 local fp,valid=SymbolTracker.buildFingerprint(sym)
                                 if ok and valid and fp then
@@ -1401,6 +1414,7 @@ function Engine.sync(mapUI)
                                 local okX, wx = safeCall(sym, "getWorldX")
                                 local okY, wy = safeCall(sym, "getWorldY")
                                 local localized=Engine.getDraftDisplayText(rewriteKey)
+                                if Engine._draftTranslations[rewriteKey] then excluded[sym]=symAPI end
                                 local okSet, setErr = setRewriteText(sym, localized or rewriteKey, localized)
                                 if okSet then
                                     if okX and okY then
@@ -1447,6 +1461,9 @@ function Engine.sync(mapUI)
         end
     end
 
+    if allWrappersSeen then
+        for sym in pairs(absent) do excluded[sym]=nil end
+    end
     -- B2: Only prune stale rewrite entries when enumeration completed cleanly!
     if rewriteEnumComplete and rewriteEnumErrors == 0 then
         Engine.activeSites = activeSites
@@ -1497,6 +1514,9 @@ function Engine.sync(mapUI)
             local overlay
             local okTx, txErr, rbFailed = Engine._tracker:applyTransaction(symAPI, function(tx)
                 local meta = {
+                    -- Only catalog labels can grant public diagnostic attribution.
+                    provider = not data.privateId and not data.personalText and not Engine._draftTranslations[data.key]
+                        and "cml_catalog" or nil,
                     packId = data.privateId and "__personal__" or "__builtin__",
                     regionId = data.category or "POI",
                     symbolId = data.key,

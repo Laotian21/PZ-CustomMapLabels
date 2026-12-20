@@ -15,6 +15,7 @@ local Panel
 local colors={added={"+",0.42,1,0.54},changed={"~",1,0.83,0.22},removed={"-",1,0.4,0.37},
     unchanged={"=",0.71,0.75,0.8},meta={"i",0.55,0.85,1}}
 local groups={"all","added","changed","removed","unchanged","meta"}
+local checks={"moved","unattributed","conflict","uncertain"}
 local function tr(k) return uiText("UI_CML_Manage_"..k) end
 local function msg(e)
     if type(e)=="string" and e:sub(1,7)=="UI_CML_" then return uiText(e) end
@@ -145,11 +146,17 @@ local function build()
     function Panel:filter(group)
         local d=self.modal.preview.diff
         self.group,self.page,self.rows,self.selected,self.cache=group,1,{},nil,nil
-        if group=="all" or group=="meta" then
-            for _,item in ipairs(d.meta) do self.rows[#self.rows+1]=item end
+        self.zones,self.detail,self.fullDetail={},nil,nil
+        self.checks=false
+        for _,k in ipairs(checks) do if group==k then self.checks=true end end
+        for _,item in ipairs(d.meta) do
+            if group=="all" or group=="meta" or
+                (group=="conflict" and item.field=="scope" and d.conflictRegions[item.id]) then
+                self.rows[#self.rows+1]=item
+            end
         end
         for _,item in ipairs(d.marks) do
-            if group=="all" or group==item.kind then self.rows[#self.rows+1]=item end
+            if group=="all" or group==item.kind or (self.checks and item[group]) then self.rows[#self.rows+1]=item end
         end
     end
 
@@ -232,7 +239,7 @@ local function build()
             table.remove(self.pairs,self.pair)
             self.pair=math.max(1,math.min(self.pair,#self.pairs))
         elseif k=="filter" then self:filter(arg)
-        elseif k=="page" then self.page=arg; self.selected=nil; self.cache=nil
+        elseif k=="page" then self.page=arg; self.selected=nil; self.cache=nil; self.zones={}
         elseif k=="row" then
             self.selected=arg
             local label,from,to=describeRow(arg)
@@ -240,7 +247,8 @@ local function build()
             if arg.s then
                 local prior=arg.prior or (arg.kind=="removed" and arg.s)
                 local current=arg.kind~="removed" and arg.s
-                self.fullDetail={label,describeValue(prior or nil),describeValue(current or nil)}
+                self.fullDetail={label,describeValue(prior or nil),describeValue(current or nil),
+                    tr("scope").."  "..describeValue(arg.source)}
             else self.fullDetail=self.detail end
             focus(self,arg.s)
         elseif k=="copyRow" and self.selected then
@@ -330,10 +338,16 @@ local function build()
 
     function Panel:reviewRows(x,y,w,h)
         local diff=self.modal.preview.diff
-        local bw=math.floor(w/#groups)
-        for i,k in ipairs(groups) do
+        local set=self.checks and checks or groups
+        local tab=self.checks and tr("changes") or tr("checks")
+        local tw=math.min(math.floor(w*.49),Util.measureTextWidth(UIFont.Small,tab)+18)
+        self:label(x,y-2*h,w-tw-4,diff.previous.." > "..diff.current.."  /  "..self.pack.packId)
+        self:btn(x+w-tw,y-2*h,tw,tab,"filter",self.checks and "all" or "moved",true)
+        local bw=math.floor(w/#set)
+        for i,k in ipairs(set) do
             local color=colors[k]
             local label=tr("all")
+            if self.checks then label=(k=="conflict" and diff.conflicts or diff[k]).." "..tr(k.."Short") end
             if color then label=color[1].." "..(k=="meta" and #diff.meta or diff[k]) end
             self:btn(x+(i-1)*bw,y-h,bw-3,label,"filter",k,k==self.group,color)
         end
@@ -344,6 +358,7 @@ local function build()
                 local color=colors[row.kind or "meta"]
                 local title
                 if row.field then title=row.id.." / "..tr(row.field)
+                elseif row.moved then title="("..row.prior.x..", "..row.prior.y..") > "..describe(row.s)
                 else title=describe(row.s).."  "..row.s.uid end
                 self:btn(x,y+i*h,w,color[1].."  "..title,"row",row,row==self.selected,color)
             end
@@ -351,10 +366,16 @@ local function build()
         if self.selected then
             self:label(x,y+6*h,w,"< "..self.detail[2],colors.removed)
             self:label(x,y+7*h,w,"> "..self.detail[3],colors.added)
+            if self.selected.source and not self.status then
+                local scope=self.selected.source
+                local src=scope.type=="mod" and table.concat(scope.modIds,", ") or
+                    uiText(scope.type=="global" and "UI_CML_Export_ScopeGlobal" or "UI_CML_Tag_Vanilla")
+                self:label(x,y+8*h,w,self.selected.regionId.." / "..src)
+            end
             self:btn(x,y+9*h,w*0.6,tr("copyRow"),"copyRow")
         else
             self:label(x,y+6*h,w,tr("hint"))
-            self:label(x,y+7*h,w,tr("legend"))
+            self:label(x,y+7*h,w,self.checks and tr(self.group.."Help") or tr("legend"))
         end
     end
 
@@ -365,9 +386,9 @@ local function build()
         if self.mode=="guide" then Guide.render(self);Util.showHint(self);return end
         local x,y,w,h=12,self.top,self.width-24,self.h
         local mode=self.mode
-        self:label(x,y-2*h,w,tr(mode).." / "..self.pack.packId)
         if self.modal then self:reviewRows(x,y,w,h)
         else
+            self:label(x,y-2*h,w,tr(mode).." / "..self.pack.packId)
             local tabs=self.style and {"transfer","replace"} or {"pack","region","new","duplicates"}
             local bw=math.floor(w/#tabs)
             for i,k in ipairs(tabs) do
@@ -429,7 +450,12 @@ local function open(manager,entry,modal,style,overlap)
     local fh=Util.getFontHeight(UIFont.Small)
     local h=math.max(28,fh+12)
     local width=math.min(ui.width-24,math.max(380,fh*(overlap and 24 or 19)))
-    local height=math.min(ui.height-24,math.max(h*10+20,h*12+20))
+    if modal then
+        -- Keep the review footer inside the window at large font settings.
+        h=math.min(h,math.floor((ui.height-44)/12))
+        if h<fh+5 then return false,"UI_CML_Style_Screen" end
+    end
+    local height=math.min(ui.height-24,h*12+20)
     if width<380 or height<h*8+28 then return false,"UI_CML_Style_Screen" end
     local cls=build()
     local w=ISPanel.new(cls,math.floor((ui.width-width)/2),math.floor((ui.height-height)/2),width,height)

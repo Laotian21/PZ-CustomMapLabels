@@ -2662,6 +2662,7 @@ function SelectionTool.start(mapUI,area,initialOps)
         return false
     end
     if SelectionTool.isActive(mapUI) or SelectionTool.isExportModalOpen(mapUI) then return false end
+    if mapUI._cmlTextDiagnostics then mapUI._cmlTextDiagnostics:close() end
     if mapUI._cmlCoverage then mapUI._cmlCoverage:close() end
     -- Cleanly deactivate any active vanilla symbol drawing tool so tools never fight (I2)
     if mapUI.symbolsUI and mapUI.symbolsUI.currentTool then
@@ -2869,6 +2870,7 @@ function SelectionTool.openFullMapExportModal(mapUI)
     if CML.PackEditor and CML.PackEditor.isEditing() then
         return nil
     end
+    if mapUI._cmlTextDiagnostics then mapUI._cmlTextDiagnostics:close() end
     if mapUI._cmlCoverage then mapUI._cmlCoverage:close() end
     -- Deactivate vanilla drawing tool & close PackManagerWindow cleanly
     if mapUI.symbolsUI and mapUI.symbolsUI.currentTool then

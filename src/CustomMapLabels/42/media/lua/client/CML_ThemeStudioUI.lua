@@ -24,8 +24,12 @@ local function advance(ids,id)
 end
 local function complete(d,prefs)
     local p=Registry.resolve(d.community,d.basePreset)
-    d.accent=d.accent or p.colors.accent.hex
-    d.panelOpacity=d.panelOpacity or p.panelOpacity
+    -- A sparse community reference inherits provider values, even after a
+    -- temporary fallback. Only picker edits should pin those values.
+    if not d.community then
+        d.accent=d.accent or p.colors.accent.hex
+        d.panelOpacity=d.panelOpacity or p.panelOpacity
+    end
     if d.customFrame==nil then d.customFrame=p.customFrame end
     d.frameFillColor=d.frameFillColor or p.frameFillColor
     d.frameBorderColor=d.frameBorderColor or p.frameBorderColor
@@ -109,8 +113,8 @@ local function colorPicker(w,body,source,field)
     body.cursor=body.cursor+picker.height+8
     Picker.init(picker)
     function picker:reset()
-        local rgb=Theme.data.color(source and w.draft.sourceProfiles[source][field] or w.draft.accent)
-        if not source then rgb.a=w.draft.panelOpacity end
+        local rgb=Theme.data.color(source and w.draft.sourceProfiles[source][field] or w.displayAccent)
+        if not source then rgb.a=w.displayOpacity end
         self.model=Style.new({rgb})
         self.hue,self.sat,self.bright=Style.hsb(rgb)
     end
@@ -125,9 +129,12 @@ local function colorPicker(w,body,source,field)
                 if field=="textColor" then profile.followMapColor=false end
                 w:refresh(false)
             end
-        elseif hex~=w.draft.accent or value.a~=w.draft.panelOpacity then
-            w.draft.accent,w.draft.panelOpacity=hex,value.a
-            w:refresh(false)
+        else
+            local colorChanged=hex~=w.displayAccent:upper()
+            local alphaChanged=value.a~=w.displayOpacity
+            if colorChanged then w.draft.accent=hex end
+            if alphaChanged then w.draft.panelOpacity=value.a end
+            if colorChanged or alphaChanged then w:refresh(false) end
         end
         if finish then self.model=Style.new({value}) end
     end
@@ -143,7 +150,7 @@ local function colorPicker(w,body,source,field)
         Picker.slider(self,6,bh*3+6,self.width-12,bh,"hue",self.hue)
         if source then return end
         label(self,w.opacityText,4,bh*4+12,c.fgPrimary)
-        Picker.slider(self,x,bh*4+9,self.width-x-6,bh,"a",w.draft.panelOpacity)
+        Picker.slider(self,x,bh*4+9,self.width-x-6,bh,"a",w.displayOpacity)
     end
     function picker:onMouseDown(x,y) return Picker.down(self,x,y) end
     function picker:onMouseMove()
@@ -278,7 +285,7 @@ local function pages(w)
         paint(self)
         local c=Theme.current().colors
         local ink=w.bad and c.danger or c.fgSecondary
-        local msg=w.noticeKey and tr(w.noticeKey) or tr("Preview")
+        local msg=w.noticeKey and tr(w.noticeKey) or w.unavailableText or tr("Preview")
         self:drawRect(0,1,self.inner,w.fh+6,.14,ink.r,ink.g,ink.b)
         label(self,Text.truncateText(UIFont.Small,msg,self.inner-14),7,4,ink)
     end
@@ -317,6 +324,8 @@ local function build()
         end
         local pref=preference(d)
         Theme.preview(pref)
+        local visual=Theme.current()
+        self.displayAccent,self.displayOpacity=visual.colors.accent.hex,visual.panelOpacity
         self.dirty=self.wasClassic or Store.encodeTheme(d)~=self.applied
         Controls.paint(self.applyBtn,self.dirty and "primary" or "flat")
         self.previewStyle=Theme.resolveBigLabelStyle(pref)
@@ -328,7 +337,8 @@ local function build()
         local choice=Choices.current(d.basePreset,d.community,self.choices)
         local selectedId=not choice.unavailable and choice.id
         local key=Choices.key(choice)
-        if self.previewPreset~=key then
+        self.unavailableText=choice.unavailable and (uiText("UI_CML_Theme_Missing").."  "..Choices.label(choice)) or nil
+        if self.wide and self.previewPreset~=key then
             self.previewPreset=key
             self.previewTitle=Text.truncateText(UIFont.Small,Choices.label(choice),self.width-self.contentWidth-100)
         end
@@ -349,7 +359,7 @@ local function build()
         end
         for key,b in pairs(self.thicknessButtons) do Controls.paint(b,key==d.haloThicknessPreset and "primary" or "flat") end
         self.warnings=Store.contrastWarnings(d) or {}
-        local messages={}
+        local messages=self.unavailableText and {self.unavailableText} or {}
         for _,k in ipairs(self.warnings) do messages[#messages+1]=uiText(k) end
         self.warningText=table.concat(messages,"  ")
         for id,b in pairs(self.presetButtons) do Controls.paint(b,id==selectedId and "selected" or "flat") end
@@ -359,9 +369,9 @@ local function build()
             if item.control:isSelected()~=selected then item.control:setSelected(selected) end
         end
         if reset then self.picker:reset() end
-        local color=tr("Accent",d.accent)
+        local color=tr("Accent",self.displayAccent)
         self.accentText=Text.truncateText(UIFont.Small,color,self.picker.width-66)
-        self.opacityText=Text.truncateText(UIFont.Small,tr("Opacity",tostring(math.floor(d.panelOpacity*100+.5))),self.opacityX-10)
+        self.opacityText=Text.truncateText(UIFont.Small,tr("Opacity",tostring(math.floor(self.displayOpacity*100+.5))),self.opacityX-10)
         caption(self.densityBtn,tr("Density",uiText("UI_CML_Density_"..d.density)))
         caption(self.styleBtn,uiText("UI_CML_ThemeGuide_LabelChoice",uiText("UI_CML_BigLabel_"..d.bigLabelStyle)))
         caption(self.slotBtn,tr("Slot",tostring(self.slot)))
@@ -412,7 +422,9 @@ local function build()
         end
         self.draft=next
         self:refresh(true)
-        self:notice("Loaded")
+        -- The narrow preview has no title. Keep the fallback warning visible
+        -- instead of masking it with a generic successful import message.
+        if not self.unavailableText then self:notice("Loaded") end
     end
     function Panel:loadSlot()
         local id="personal_"..self.slot

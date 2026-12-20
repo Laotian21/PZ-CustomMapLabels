@@ -27,7 +27,7 @@ local PROVIDER_ID = "vector_packs"
 CML.canvasDiagnostics=require("CML_CanvasOverview").inspect
 function CML.isCanvasEditing(ui) return ui~=nil and CanvasRuntime.isEditing(ui) end
 local function enterCanvas(ui,open,arg)
-    if not ui or Visibility.paused(ui) or ui._cmlThemeGuide or ui._cmlDraftWindow or ui._cmlCoverage
+    if not ui or Visibility.paused(ui) or ui._cmlThemeGuide or ui._cmlDraftWindow or ui._cmlCoverage or ui._cmlTextDiagnostics
         or ui._cmlAuthorStyle or ui._cmlStyle or ui._cmlDesk or ui._cmlPackManagerWin or PackEditor.isEditing() then
         return false,"UI_CML_Canvas_Unavailable"
     end

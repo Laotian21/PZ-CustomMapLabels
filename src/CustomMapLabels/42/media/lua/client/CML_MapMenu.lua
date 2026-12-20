@@ -16,7 +16,7 @@ local function measure(s)
 end
 
 local function blocked(ui)
-    return ui._cmlDraftWindow or ui._cmlCoverage or ui._cmlAuthorStyle
+    return ui._cmlDraftWindow or ui._cmlCoverage or ui._cmlTextDiagnostics or ui._cmlAuthorStyle
         or ui._cmlThemeGuide
         or (Menu.blocked and Menu.blocked(ui))
 end

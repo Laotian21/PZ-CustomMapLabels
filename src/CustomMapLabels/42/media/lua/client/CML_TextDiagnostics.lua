@@ -45,12 +45,27 @@ end
 local function nonblank(s)
     return type(s)=="string" and #s<=4096 and s:find("%S") and not s:find("^[%?%s]+$")
 end
+local function excluded(j,s)
+    local v=j.view
+    local ok,guard=pcall(protection,s)
+    if not ok then return "unknownProtection" end
+    if guard~="public" then return guard end
+    local denied=v.tracker.diagnosticExclusions
+    if denied and denied[s]==v.api then return "unverified" end
+    -- A native site keeps both game flags false even after a player renames
+    -- it. Never ask the tracker for a fingerprint before this exclusion.
+    local rec=j.engine._rewritesBySymbol and j.engine._rewritesBySymbol[s]
+    local style=rec and rec.siteStyle
+    if style and (style.personalNames or style.personalText) then return "personal" end
+    if rec and j.engine._draftTranslations and j.engine._draftTranslations[rec.rewriteKey] then
+        return "unverified"
+    end
+end
 local function read(j,index)
     local v=j.view
     local s=assert(v.api:getSymbolByIndex(index))
-    local ok,guard=pcall(protection,s)
-    if not ok then return nil,"unknownProtection" end
-    if guard~="public" then return nil,guard end
+    local why=excluded(j,s)
+    if why then return nil,why end
     local text=s:isText()
     assert(type(text)=="boolean")
     if not text then return nil,"nonText" end
@@ -58,7 +73,12 @@ local function read(j,index)
     -- A tracker hint can exclude drafts, personal CML labels and stale
     -- wrappers. Only a verified provider can grant managed attribution.
     local tracker=v.tracker
-    local uid,failed=tracker:verifiedSource(v.api,s,"vector_packs")
+    local provider="vector_packs"
+    local uid,failed=tracker:verifiedSource(v.api,s,provider)
+    if not failed and uid==nil and tracker:hasRecord(v.api,s) then
+        provider="cml_catalog"
+        uid,failed=tracker:verifiedSource(v.api,s,provider)
+    end
     if failed then return nil,"unverified" end
     if uid==nil and tracker:hasRecord(v.api,s) then return nil,"unverified" end
     if uid~=nil then assert(failed==false and nonblank(uid)) end
@@ -79,7 +99,7 @@ local function read(j,index)
         minZoom=lo,maxZoom=hi,userDefined=false,isShared=false,visible=visible,
         sourceKind="externalUnknown",confidence="unknown",boundsQuality="unavailable"}
     if uid then
-        r.uid,r.providerId,r.sourceKind,r.confidence=uid,"vector_packs","managed","verified"
+        r.uid,r.providerId,r.sourceKind,r.confidence=uid,provider,"managed","verified"
     elseif x==math.floor(x) and y==math.floor(y) then
         local site=(j.engine.vanillaSites or {})[tostring(x).."_"..tostring(y)]
         local plain=key==nil or key==""
@@ -196,14 +216,16 @@ local function advance(j)
     return false
 end
 local function fresh(j,row)
-    local now=read(j,row.index)
+    local now,_,wrapper=read(j,row.index)
     assert(now)
+    j.displayed[row.index]=wrapper
     for k,v in pairs(row) do
         if k~="boundsQuality" then assert(now[k]==v) end
     end
     return copy(row)
 end
 local function page(j,group,n,size)
+    j.displayed,j.group,j.number,j.size={},group,n,size
     local list=group=="symbols" and j.rows or j.hits
     local out={}
     for i=(n-1)*size+1,math.min(n*size,#list) do
@@ -212,6 +234,15 @@ local function page(j,group,n,size)
         else out[#out+1]={a=fresh(j,r.a),b=fresh(j,r.b),exact=r.exact} end
     end
     return out,#list
+end
+-- Only the last displayed UI page needs per-frame checks. Never expose
+-- wrappers in public rows or read text, positions or fingerprints here.
+local function visiblePage(j,group,n,size)
+    if group~=j.group or n~=j.number or size~=j.size or size>12 then return false end
+    for index,s in pairs(j.displayed) do
+        if j.view.api:getSymbolByIndex(index)~=s or excluded(j,s) then return false end
+    end
+    return true
 end
 local function make(map,engine,opts)
     local v=view(map,engine)
@@ -235,6 +266,13 @@ local function make(map,engine,opts)
         if not j then return false end
         local ok,same=pcall(current,j)
         if not ok or not same then stop("stale");return false end
+        return true
+    end
+    function job:isCurrent(group,n,size)
+        if not valid() then return false end
+        if not group or group=="summary" then return true end
+        local ok,freshPage=pcall(visiblePage,j,group,n,size)
+        if not ok or not freshPage then stop("stale");return false end
         return true
     end
     function job:cancel() return stop("cancelled") end

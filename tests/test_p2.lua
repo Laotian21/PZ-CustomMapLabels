@@ -1984,6 +1984,56 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     w.resetBtn.onclick(w);w.closeBtn.onclick(w)
     assertTrue(not ui._cmlThemeGuide and Theme.current().id=="stealth" and Store.load().haloThicknessPreset=="bold")
     g=Guide.open(ui,false);g.studioBtn.onclick(g)
+    w=ui._cmlThemeGuide
+    -- Missing community references must stay sparse through unrelated edits,
+    -- slot/share round trips and Apply, including the narrow 28px layout.
+    Translator={getLanguage=function() return {name=function() return "EN" end} end}
+    local ref={id="r3.restore",version=1}
+    clipboardVal=Store.encodeTheme({basePreset="obsidian",community=ref})
+    w:switch(3);w:importCode();w:render()
+    assertTrue(not w.wide and not w.previewTitle and w.unavailableText and not w.noticeKey)
+    assertTrue(w._footer.text:find("UI_CML_Theme_Missing",1,true)==1)
+    assertTrue(w._footer.text:find("r3.restore",1,true) and w._footer.text:find("|1",1,true))
+    w.densityBtn.onclick(w)
+    w:copyCode()
+    local sparse=Store.decodeTheme(clipboardVal)
+    assertTrue(not sparse.accent and not sparse.panelOpacity and sparse.community.id==ref.id)
+    w.slot=2;w:saveSlot()
+    local slot=Store.loadTheme("personal_2")
+    assertTrue(not slot.accent and not slot.panelOpacity)
+    assertTrue(w:applyChoice())
+    local restored=Store.load()
+    assertTrue(not restored.custom.accent and not restored.custom.panelOpacity)
+    assertTrue(Theme.registerPreset({id=ref.id,version=1,basePreset="obsidian",nameKey="UI_CML_Theme_R3",
+        colors={accent="#ffffff",accentFg="#222222"},panelOpacity=.61}))
+    assertEq(Theme.current().colors.accentFg.hex,"#222222")
+    assertEq(Theme.current().panelOpacity,.61)
+    g=Guide.open(ui,false);g.studioBtn.onclick(g)
+    w=ui._cmlThemeGuide
+    assertTrue(not w.toggles.showBilingualSubtitle and not w.samples.mod[2])
+    assertTrue(not w.dirty and not w.unavailableText and not w.draft.accent)
+    assertEq(Theme.current().colors.accentFg.hex,"#222222")
+    assertEq(w.picker.model:current().a,.61)
+    assertTrue(w.picker.model:stage({a=0}));w.picker:changed(true)
+    assertTrue(w.draft.panelOpacity==0 and not w.draft.accent)
+    assertEq(Theme.current().colors.accentFg.hex,"#222222")
+    w.presetButtons[ref.id].onclick(w)
+    assertTrue(w.picker.model:stage({r=0}));w.picker:changed(true)
+    assertTrue(w.draft.accent=="#00FFFF" and not w.draft.panelOpacity)
+    -- A different installed version must not suppress the warning or replace
+    -- explicit input, even if those values equal the official defaults.
+    local fallback=Theme.data.presets.obsidian
+    clipboardVal=Store.encodeTheme({basePreset="obsidian",community={id=ref.id,version=2},
+        accent=fallback.colors.accent.hex,panelOpacity=fallback.panelOpacity})
+    w:importCode();w:importCode();w:render()
+    assertTrue(w.unavailableText and w._footer.text:find("|2",1,true))
+    w:copyCode()
+    local explicit=Store.decodeTheme(clipboardVal)
+    assertTrue(explicit.accent==fallback.colors.accent.hex and explicit.panelOpacity==fallback.panelOpacity)
+    w:close()
+    Translator=previousLanguage
+    assertTrue(Theme.setPreferences(saved));assertTrue(Store.save(saved))
+    g=Guide.open(ui,false);g.studioBtn.onclick(g)
     w=ui._cmlThemeGuide;w.resetBtn.onclick(w)
     ui:close()
     assertTrue(not ui._cmlThemeGuide and Theme.current().id=="stealth")

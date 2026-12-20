@@ -1016,6 +1016,33 @@ do
     assertTrue(apply())
     assertTrue(native._plain)
     assertFalse(native:isUserDefined())
+    -- Draft confidentiality survives losing the rewrite record, losing
+    -- the draft dictionary entry, and an incomplete map enumeration.
+    local key="MapLabel_LouisvilleTrainStation"
+    Engine.setDraftTranslation(key,"private","private")
+    assertTrue(Engine.sync(ui))
+    assertEq(native._text,"private")
+    Engine.setDraftTranslation(key,nil,nil)
+    local excluded=Engine._tracker.diagnosticExclusions
+    assertEq(excluded[native],symAPI)
+    native._rot=13
+    assertTrue(Engine.sync(ui))
+    assertEq(Engine._rewritesBySymbol[native],nil)
+    assertEq(excluded[native],symAPI)
+    local get=symAPI.getSymbolByIndex
+    symAPI.getSymbolByIndex=function(self,i)
+        local s=get(self,i)
+        if s==native then error("transient") end
+        return s
+    end
+    Engine.sync(ui)
+    assertEq(excluded[native],symAPI)
+    symAPI.getSymbolByIndex=get
+    for i=#mapSymbols,1,-1 do
+        if mapSymbols[i]==native then table.remove(mapSymbols,i) end
+    end
+    assertTrue(Engine.sync(ui))
+    assertEq(excluded[native],nil)
     reloadLuaFile=read
 end
 do

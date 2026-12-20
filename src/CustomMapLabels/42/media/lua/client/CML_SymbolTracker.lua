@@ -154,11 +154,14 @@ function Tracker.buildFingerprint(sym)
     return fingerprintWithBase(sym,base)
 end
 
-function Tracker.new()
+function Tracker.new(guardDiagnostics)
     return setmetatable({
         generation = 1,
         api = nil,
         owned = {},
+        -- Exclusion only. Never use this set to identify, edit or remove
+        -- symbols. Invalidation loses ownership, not confidentiality.
+        diagnosticExclusions = guardDiagnostics and {} or nil,
         count = 0,
     }, Tracker)
 end
@@ -220,6 +223,12 @@ function Tracker:claim(symAPI, sym, meta)
         return nil, "invalid symAPI or symbol"
     end
     self:ensureApi(symAPI)
+    -- The native constructor has already received the text. Preserve this
+    -- guard even if claim, rollback or later ownership verification fails.
+    if self.diagnosticExclusions and
+        (not meta or (meta.provider~="vector_packs" and meta.provider~="cml_catalog")) then
+        self.diagnosticExclusions[sym]=symAPI
+    end
 
     local okSet, setErr = pcall(function()
         if type(sym.setUserDefined) ~= "function" then

@@ -14,47 +14,9 @@ local function same(a,b)
     return true
 end
 
--- Compare normalized data by stable UID, independent of region/symbol order.
+local Maintenance=require("CML_PackMaintenance")
 function Changes.diff(before,after)
-    local old={}
-    local d={previous=before and before.version or "-",added=0,changed=0,removed=0,unchanged=0,marks={},meta={}}
-    local function mark(kind,s,prior)
-        d[kind]=d[kind]+1
-        d.marks[#d.marks+1]={kind=kind,s=s,prior=prior}
-    end
-    local function field(id,k,a,b)
-        if not same(a,b) then
-            d.meta[#d.meta+1]={id=id,field=k,before=a,after=b}
-        end
-    end
-    for _,k in ipairs({"name","author","version","defaultEnabled","requiredIconMods"}) do
-        local v
-        if before then v=before[k] end
-        field(after.packId,k,v,after[k])
-    end
-    for _,r in ipairs(before and before.regions or {}) do
-        for _,s in ipairs(r.symbols) do old[s.uid]=s end
-    end
-    for _,r in ipairs(after.regions) do
-        local prior=before and before.regionsById[r.id]
-        if not prior then field(r.id,"region",nil,r.name) end
-        for _,k in ipairs({"name","scope","defaultEnabled"}) do
-            if prior then field(r.id,k,prior[k],r[k])
-            elseif k=="scope" then field(r.id,k,nil,r[k]) end
-        end
-        for _,s in ipairs(r.symbols) do
-            local prev=old[s.uid]
-            if not prev then mark("added",s)
-            elseif same(prev,s) then mark("unchanged",s)
-            else mark("changed",s,prev) end
-            old[s.uid]=nil
-        end
-    end
-    for _,r in ipairs(before and before.regions or {}) do
-        if not after.regionsById[r.id] then field(r.id,"region",r.name,nil) end
-        for _,s in ipairs(r.symbols) do if old[s.uid] then mark("removed",s) end end
-    end
-    return d
+    return Maintenance.diff(before,after,Exporter.VANILLA_SYMBOL_IDS)
 end
 
 local function match(a,b)

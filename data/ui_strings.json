@@ -1990,5 +1990,221 @@
   "UI_CML_Studio_ConfirmDraft": {
     "en": "Replace preview",
     "cn": "确认替换预览"
+  },
+  "UI_CML_TextDiag_Title": {
+    "en": "Text overlap diagnostics",
+    "cn": "文字重叠诊断"
+  },
+  "UI_CML_TextDiag_summary": {
+    "en": "Summary",
+    "cn": "汇总"
+  },
+  "UI_CML_TextDiag_symbols": {
+    "en": "Public text",
+    "cn": "公开文字"
+  },
+  "UI_CML_TextDiag_overlaps": {
+    "en": "Overlaps",
+    "cn": "重叠对"
+  },
+  "UI_CML_TextDiag_Complete": {
+    "en": "Scan complete",
+    "cn": "扫描完成"
+  },
+  "UI_CML_TextDiag_Partial": {
+    "en": "Partial results",
+    "cn": "扫描结果不完整"
+  },
+  "UI_CML_TextDiag_Limited": {
+    "en": "Scan or list limit reached. Some results are omitted.",
+    "cn": "达到扫描或列表上限，部分结果未显示。"
+  },
+  "UI_CML_TextDiag_scanned": {
+    "en": "Symbols checked",
+    "cn": "已检查符号"
+  },
+  "UI_CML_TextDiag_total": {
+    "en": "Total symbols",
+    "cn": "符号总数"
+  },
+  "UI_CML_TextDiag_publicRows": {
+    "en": "Public labels",
+    "cn": "公开文字数"
+  },
+  "UI_CML_TextDiag_onScreen": {
+    "en": "In view",
+    "cn": "当前视口内"
+  },
+  "UI_CML_TextDiag_exact": {
+    "en": "Same text and position",
+    "cn": "同文同坐标"
+  },
+  "UI_CML_TextDiag_listed": {
+    "en": "Listed pairs",
+    "cn": "列出的重叠对"
+  },
+  "UI_CML_TextDiag_managed": {
+    "en": "Verified provider",
+    "cn": "已验证托管"
+  },
+  "UI_CML_TextDiag_vanillaCandidate": {
+    "en": "Possible base game",
+    "cn": "疑似原版"
+  },
+  "UI_CML_TextDiag_externalUnknown": {
+    "en": "Unknown source",
+    "cn": "来源未知"
+  },
+  "UI_CML_TextDiag_personal": {
+    "en": "Personal symbols skipped",
+    "cn": "跳过个人符号"
+  },
+  "UI_CML_TextDiag_shared": {
+    "en": "Shared symbols skipped",
+    "cn": "跳过共享符号"
+  },
+  "UI_CML_TextDiag_unknownProtection": {
+    "en": "Unknown protection",
+    "cn": "保护状态未知"
+  },
+  "UI_CML_TextDiag_unverified": {
+    "en": "Unverified records",
+    "cn": "未验证的跟踪记录"
+  },
+  "UI_CML_TextDiag_readErrors": {
+    "en": "Read failures",
+    "cn": "读取失败"
+  },
+  "UI_CML_TextDiag_boundsErrors": {
+    "en": "Bounds unavailable",
+    "cn": "范围不可用"
+  },
+  "UI_CML_TextDiag_nonText": {
+    "en": "Other symbols",
+    "cn": "非文字符号"
+  },
+  "UI_CML_TextDiag_hidden": {
+    "en": "Hidden or out of zoom range",
+    "cn": "不可见或超出缩放范围"
+  },
+  "UI_CML_TextDiag_offscreen": {
+    "en": "Outside view",
+    "cn": "视口以外"
+  },
+  "UI_CML_TextDiag_compared": {
+    "en": "Pairs checked",
+    "cn": "已比较的候选对"
+  },
+  "UI_CML_TextDiag_JumpA": {
+    "en": "Locate A",
+    "cn": "定位 A"
+  },
+  "UI_CML_TextDiag_JumpB": {
+    "en": "Locate B",
+    "cn": "定位 B"
+  },
+  "UI_CML_TextDiag_Previous": {
+    "en": "Previous",
+    "cn": "上一页"
+  },
+  "UI_CML_TextDiag_Back": {
+    "en": "Back",
+    "cn": "返回"
+  },
+  "UI_CML_TextDiag_Copy": {
+    "en": "Copy stats",
+    "cn": "复制汇总"
+  },
+  "UI_CML_TextDiag_Next": {
+    "en": "Next",
+    "cn": "下一页"
+  },
+  "UI_CML_TextDiag_Cancel": {
+    "en": "Cancel scan",
+    "cn": "取消扫描"
+  },
+  "UI_CML_TextDiag_Refresh": {
+    "en": "Rescan",
+    "cn": "重新扫描"
+  },
+  "UI_CML_TextDiag_Cancelled": {
+    "en": "Scan cancelled. Rescan to start again.",
+    "cn": "扫描已取消。可重新扫描。"
+  },
+  "UI_CML_TextDiag_running": {
+    "en": "Scanning",
+    "cn": "扫描中"
+  },
+  "UI_CML_TextDiag_Unavailable": {
+    "en": "Map unavailable. Rescan when ready.",
+    "cn": "地图尚未就绪，请稍后重新扫描。"
+  },
+  "UI_CML_TextDiag_Stale": {
+    "en": "Map or labels changed. Rescan to refresh.",
+    "cn": "地图或文字已变更。请重新扫描。"
+  },
+  "UI_CML_TextDiag_Layer": {
+    "en": "Layer",
+    "cn": "图层"
+  },
+  "UI_CML_TextDiag_Zoom": {
+    "en": "Zoom",
+    "cn": "缩放范围"
+  },
+  "UI_CML_TextDiag_Scale": {
+    "en": "Scale",
+    "cn": "比例"
+  },
+  "UI_CML_TextDiag_Rotation": {
+    "en": "Rotation",
+    "cn": "旋转角度"
+  },
+  "UI_CML_TextDiag_Visible": {
+    "en": "Visible",
+    "cn": "可见"
+  },
+  "UI_CML_TextDiag_Hidden": {
+    "en": "Hidden",
+    "cn": "不可见"
+  },
+  "UI_CML_TextDiag_Scope": {
+    "en": "Native map text only. Personal, shared and unknown-protection symbols are counted only. Overlaps are estimates. Custom drawing is excluded.",
+    "cn": "仅检查原生地图文字。个人、共享和保护状态未知的符号只计数。屏幕重叠为估算，自绘文字不在范围内。"
+  },
+  "UI_CML_TextDiag_Duplicate": {
+    "en": "Same text and location, estimated overlap",
+    "cn": "同文同坐标，屏幕范围估计重叠"
+  },
+  "UI_CML_TextDiag_Estimate": {
+    "en": "Estimated screen overlap",
+    "cn": "屏幕范围估计重叠"
+  },
+  "UI_CML_TextDiag_Select": {
+    "en": "Select a row for details",
+    "cn": "点击行查看详情"
+  },
+  "UI_CML_TextDiag_Empty": {
+    "en": "No results",
+    "cn": "本页没有结果"
+  },
+  "UI_CML_TextDiag_Copied": {
+    "en": "Copied",
+    "cn": "已复制"
+  },
+  "UI_CML_TextDiag_CopyFailed": {
+    "en": "Copy failed",
+    "cn": "复制失败"
+  },
+  "UI_CML_TextDiag_Close": {
+    "en": "Close",
+    "cn": "关闭"
+  },
+  "UI_CML_TextDiag_cml_catalog": {
+    "en": "CML map label",
+    "cn": "CML 地图标签"
+  },
+  "UI_CML_TextDiag_vector_packs": {
+    "en": "Label pack",
+    "cn": "标签包"
   }
 }

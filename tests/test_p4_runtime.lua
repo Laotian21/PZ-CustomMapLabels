@@ -579,4 +579,38 @@ do
     world="grid-next";assert(not state:configureGrid("snap") and not state.ui)
     R.reset()
 end
+-- One hosted world, two accounts. Do not share or save a detached draft.
+do
+    world="hosted";ui=map()
+    local name="account-one"
+    function getClientUsername() return name end
+    function getSteamModeActive() return false end
+    function getServerIP() return "localhost" end
+    function getServerPort() return "16261" end
+    function isClient() return true end
+    local old="canvas/world_"..require("CML_CoverageStore").context().file..".scope.a"
+    files[old]="anonymous"
+    local before=writes
+    s,c=open()
+    local toolbar=ui._cmlCanvasToolbar
+    local shown
+    toolbar.drawText=function(_,v) shown=v end
+    toolbar:render()
+    assert(shown=="UI_CML_Canvas_PreviousBoard",shown)
+    assert(s:action("rect"));down(302,402);up(347,454)
+    assert(s.dirty and s:action("share"))
+    local win=assert(ui.cmlCanvasShareUI)
+    assert(win.lines[1].text=="UI_CML_Canvas_PreviousHelp")
+    win.buttons["layer:default"]:click()
+    clip=nil
+    name="account-two"
+    win.buttons.Apply:click()
+    assert(not clip and not ui.cmlCanvasShareUI and writes==before and not s.ui)
+    local second=open()
+    assert(#second.controller.doc.items==0 and not second.dirty)
+    name="account-one"
+    assert(R.render(ui) and ui._cmlCanvasRuntime==s and s.dirty and #c.doc.items==1)
+    assert(R.close(ui,true) and writes==before+1 and files[old]=="anonymous")
+    R.reset()
+end
 print("P4 runtime offline integration passed")

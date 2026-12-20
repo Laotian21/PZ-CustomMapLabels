@@ -4,12 +4,14 @@ local Model=require("CML_CanvasModel")
 local Store=require("CML_CanvasStore")
 local files={}
 local fault,writes=nil,0
-local afterWrite
+local afterWrite,forbiddenA,forbiddenB,oldReads
+oldReads=0
 local old=getModStorage
 getModStorage=function()
     return {
         exists=function(_,p) if fault=="inspect" then return nil end; return files[p]~=nil end,
         reader=function(_,p)
+            if p==forbiddenA or p==forbiddenB then oldReads=oldReads+1 end
             if fault=="reader" then return nil end
             local raw=files[p]
             local used=false
@@ -128,13 +130,50 @@ world=nil
 assert(not Store.openCurrent() and not Store.isCurrent(current))
 world="SecretWorldA"
 mp=true
+local oldName,oldMode,oldSteam=getClientUsername,getSteamModeActive,getCurrentUserSteamID
+local account,steamId,steamMode="FirstAccount","76561198000000001",true
+getClientUsername=function() return account end
+getSteamModeActive=function() return steamMode end
+getCurrentUserSteamID=function() return steamId end
+local legacyFile=Coverage.context().file
+forbiddenA,forbiddenB=slot("a"),slot("b")
+files[forbiddenB]="unowned old bytes"
 local online=assert(Store.openCurrent())
-assert(#online.doc.items==0 and not Store.isCurrent(current))
+assert(online.previousBoard and #online.doc.items==0 and not Store.isCurrent(current))
+assert(not online.route.base:find(account,1,true) and not online.route.base:find(steamId,1,true))
+assert(Model.add(online.doc,{kind="text",x=1,y=2,text="account one"}))
 assert(Store.saveCurrent(online))
-assert(not Model.encode(online.doc):find(address,1,true))
+local wire=assert(Model.encode(online.doc))
+assert(not wire:find(address,1,true) and not wire:find(account,1,true) and not wire:find(steamId,1,true))
+assert(not Store.openCurrent().previousBoard)
+local firstPath=online.route.base..".a"
+local firstBytes=files[firstPath]
+account="OtherAccount"
+assert(not Store.isViewing(online) and not Store.isCurrent(online) and not Store.saveCurrent(online))
+local second=assert(Store.openCurrent())
+assert(#second.doc.items==0 and second.previousBoard and second.route.base~=online.route.base)
+assert(Coverage.context().file==legacyFile and Store.saveCurrent(second))
+files[second.route.base..".b"]=firstBytes
+assert(not Store.openCurrent() and not Store.saveCurrent(second))
+account="FirstAccount"
+steamId="76561198000000002"
+assert(not Store.isViewing(online) and not Store.isCurrent(online) and #Store.openCurrent().doc.items==0)
+steamId=nil
+assert(not Store.isViewing(online) and not Store.openCurrent())
+steamMode=false
+assert(#Store.openCurrent().doc.items==0 and not Store.isViewing(online))
+account=" "
+assert(not Store.openCurrent() and not Store.saveCurrent(online))
+getClientUsername=function() error("offline") end
+assert(not Store.openCurrent() and not Store.isViewing(online))
+getClientUsername=function() return account end
+account,steamMode,steamId="FirstAccount",true,"76561198000000001"
+assert(Store.isViewing(online) and Store.openCurrent().doc.items[1].text=="account one")
+assert(files[firstPath]==firstBytes and not files[forbiddenA] and files[forbiddenB]=="unowned old bytes" and oldReads==0)
 address="another.example"
 assert(not Store.isCurrent(online) and not Store.saveCurrent(online))
 mp=false
+getClientUsername,getSteamModeActive,getCurrentUserSteamID=oldName,oldMode,oldSteam
 assert(Store.isCurrent(current))
 -- A race after the write is visible even if the target matches exactly.
 afterWrite=function() files[b]="other writer" end

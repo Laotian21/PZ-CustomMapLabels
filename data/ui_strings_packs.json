@@ -2950,5 +2950,13 @@
   "UI_CML_MissingIcons_CopiedDetails": {
     "cn": "已复制缺失图标详情",
     "en": "Missing icon details copied"
+  },
+  "UI_CML_Canvas_PreviousBoard": {
+    "cn": "旧联机画板已保留，迁移方法见「分享」。",
+    "en": "Old board kept. See Share to migrate."
+  },
+  "UI_CML_Canvas_PreviousHelp": {
+    "cn": "旧联机画板无法确认归属，已原样保留。请仅用旧版导出自己的画板，再在这里导入。",
+    "en": "The old multiplayer board has no verified owner. Its files are unchanged. Export only your own board in the old version, then import it here."
   }
 }

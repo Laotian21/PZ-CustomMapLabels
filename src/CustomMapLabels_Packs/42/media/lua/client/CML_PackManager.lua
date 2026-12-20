@@ -188,7 +188,8 @@ local function buildLockSummary(lockObj)
     return {
         sessionId = lockObj.sessionId,
         phase = lockObj.phase,
-        needsRecovery = (lockObj.phase == "SAVE_CLEANUP_PENDING" and not lockObj.pendingSaveMeta)
+        needsRecovery = (type(sc.serverKey)=="string" and sc.serverKey:sub(1,3)=="mp:")
+            or (lockObj.phase == "SAVE_CLEANUP_PENDING" and not lockObj.pendingSaveMeta)
             or (lockObj.phase == "SAVING" and lockObj.pendingSaveMeta and lockObj.pendingSaveMeta.expectedFilename == ""),
         packId = lockObj.packId,
         targetPackId = lockObj.targetPackId or lockObj.packId,
@@ -207,15 +208,15 @@ function PackManager.setSaveContextMatcher(fn)
     saveContextMatcher = (type(fn) == "function") and fn or nil
 end
 
-local function isEditingLockForCurrentSave(lockObj)
+local function isEditingLockForCurrentSave(lockObj,strict)
     if not lockObj then
         return false
     end
     if type(saveContextMatcher) == "function" then
-        local ok, matched = pcall(saveContextMatcher, lockObj.saveContext)
+        local ok, matched = pcall(saveContextMatcher, lockObj.saveContext,strict)
         return ok and matched == true
     end
-    return true
+    return not strict
 end
 
 local function reloadEditingLockFromDisk()
@@ -1387,8 +1388,14 @@ function PackManager.importFromJson(rawJsonText, opts)
         if lockStatus ~= "ok" or not diskLock then
             return false, "editing lock missing or unreadable (" .. tostring(lockStatus) .. ": " .. tostring(lockErr) .. "); save cancelled", preview
         end
-        if diskLock.sessionId ~= opts.editingSessionId
-            or (diskLock.packId ~= preview.packId and diskLock.targetPackId ~= preview.packId)
+        local wal=diskLock.pendingSaveMeta
+        if diskLock.sessionId ~= opts.editingSessionId or diskLock.phase~="SAVING"
+            or not isEditingLockForCurrentSave(diskLock,true)
+            or not wal or diskLock.targetPackId~=preview.packId or wal.targetPackId~=preview.packId
+            or wal.expectedJson~=rawJsonText or wal.expectedFilename==""
+            or (diskLock.source=="file" and (opts.expectedFilename~=wal.expectedFilename
+                or opts.expectedOriginalRaw~=diskLock.rawSnapshot or not opts.allowOverwrite))
+            or (diskLock.source=="api" and (opts.expectedNewFilename~=wal.expectedFilename or opts.allowOverwrite))
         then
             return false, "editing lock ownership mismatch on disk; save cancelled", preview
         end

@@ -2463,6 +2463,9 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
 
     -- B1: Another session replacing disk lock -> frozen session cannot discard/clear foreign lock!
     local origLockStr = memEditLock
+    assertFalse(PackManager.importFromJson(memFiles["edit_pack.json"], {
+        allowOverwrite=true,editingSessionId=assert(Json.decode(origLockStr)).sessionId}),
+        "An EDITING session is not a committed write intent")
     local foreignLock = assert(Json.decode(origLockStr))
     foreignLock.sessionId = "foreign_session_999"
     memEditLock = assert(Json.encode(foreignLock))
@@ -2497,6 +2500,13 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     -- B3: Outside personal note dragged INTO editBounds is protected, AND recreated personal note on same symAPI raises personalConflict!
     local outsidePersonal = makeSym("text", 100, 100, { tran = "Outside Personal", user = true })
     table.insert(mapSymbols, outsidePersonal)
+    -- A locked note outside the bounds could regain access and move in.
+    -- Do not start an edit with an incomplete personal baseline.
+    mockIsClient=true
+    outsidePersonal._localAuthor=false
+    assertFalse(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "locked outside personal note must block unlock")
+    outsidePersonal._localAuthor=true
+    mockIsClient=false
     assertTrue(PackEditor.unlockRegion(wm, "edit_pack", "r1"), "R2-B3 unlock with outside personal note")
     -- Drag outsidePersonal INTO r1 editBounds
     outsidePersonal._x, outsidePersonal._y = 10695, 9865
@@ -2554,6 +2564,22 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
         end
     end
     assertTrue(targetDraft ~= nil, "Found spawned Gas Station v2 draft")
+    -- P6.3: revocation or conversion to a shared note cannot be
+    -- interpreted as deletion, copied, saved or swept up by cleanup.
+    local oldModify=targetDraft.canClientModify
+    mockIsClient=true
+    targetDraft.canClientModify=function() return false end
+    assertTrue(PackEditor.computeEditDiff(wm).hasUntrackableDraft)
+    assertFalse(PackEditor.exportEditingJson(wm))
+    assertFalse(PackEditor.saveAndRelock(wm))
+    assertFalse(PackEditor.discardAndRelock(wm))
+    targetDraft.canClientModify=oldModify
+    targetDraft._shared=true
+    assertTrue(PackEditor.computeEditDiff(wm).hasUntrackableDraft)
+    assertFalse(PackEditor.exportEditingJson(wm))
+    assertFalse(PackEditor.discardAndRelock(wm))
+    targetDraft._shared=false
+    mockIsClient=false
     targetDraft._minZ = 11.0
     local diffZoom = PackEditor.computeEditDiff(wm)
     assertEq(diffZoom.modified, 1, "I1 minZoom-only change detected as modified=1")
@@ -2817,6 +2843,15 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
             local walRaw = memEditLock
             local fname = lockI2.pendingSaveMeta.expectedFilename
             local savedRaw = memFiles[fname]
+            local options={allowOverwrite=true,editingSessionId=lockI2.sessionId,
+                expectedOriginalRaw=lockI2.rawSnapshot,expectedFilename=fname}
+            memFiles[fname]=lockI2.rawSnapshot
+            assertFalse(PackManager.importFromJson(savedRaw.." ",options),"Reject a different WAL payload")
+            activeSaveName="ForeignSave"
+            assertFalse(PackManager.importFromJson(savedRaw,options),"Reject another save's WAL")
+            activeSaveName="SaveA"
+            assertEq(memFiles[fname],lockI2.rawSnapshot)
+            memFiles[fname]=savedRaw
             local before = #mapSymbols
             local function rejectMeta(field, badValue)
                 local broken = assert(Json.decode(walRaw))
@@ -2948,6 +2983,40 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
         assertEq(kept, 2, "legacy recovery keeps both drafts as notes")
         mapSymbols = {}
 
+        -- A legacy MP lock lacks account and port. It may release ownership
+        -- with explicit confirmation, never export, overwrite or delete.
+        do
+            assertTrue(PackEditor.unlockRegion(wm,"r3_pack","r1"))
+            local lock=assert(Json.decode(memEditLock))
+            local oldContext=PackEditor.getCurrentSaveContext
+            local now={saveName="World",serverKey="mp2:opaque",legacyServerKey="mp:test@host",characterKey="Hero"}
+            lock.saveContext={saveName=now.saveName,serverKey=now.legacyServerKey,characterKey=now.characterKey}
+            memEditLock=assert(Json.encode(lock))
+            PackEditor.getCurrentSaveContext=function() return now end
+            PackEditor.resetSessionRefs()
+            PackManager.reset()
+            PackManager.reload()
+            local n=#mapSymbols
+            assertTrue(PackManager.getCurrentEditingLockSummary().needsRecovery)
+            assertFalse(PackEditor.computeEditDiff(wm).ok)
+            assertFalse(PackEditor.exportEditingJson(wm))
+            assertFalse(PackEditor.saveAndRelock(wm))
+            assertFalse(PackEditor.discardAndRelock(wm))
+            local banner=PackEditor.syncBanner(wm)
+            assertFalse(banner:onKeepNotes())
+            now.characterKey="Other"
+            assertFalse(banner:onKeepNotes())
+            assertTrue(memEditLock~=nil)
+            now.characterKey="Hero"
+            assertFalse(banner:onKeepNotes())
+            assertTrue(banner:onKeepNotes())
+            assertEq(memEditLock,nil)
+            assertEq(#mapSymbols,n)
+            assertEq(memFiles["r3_pack.json"],oldRaw)
+            PackEditor.getCurrentSaveContext=oldContext
+            mapSymbols={}
+        end
+
         -- Java persists the color as (byte)(channel * 255f).
         assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "open color test")
         local colorNote = symAPI:addTranslatedText("Gray", "text-note", 10689, 9850)
@@ -3015,6 +3084,31 @@ runTest("14. B42 map open reads save context without raising on absent methods",
         raised = raised + 1
         return oldError(msg)
     end
+    local savedIP,savedPort,savedName,savedMode,savedSteam,savedPlayer=
+        getServerIP,getServerPort,getClientUsername,getSteamModeActive,getCurrentUserSteamID,getPlayer
+    mockIsClient=true
+    getPlayer=function() return {getUsername=function() return "local" end} end
+    getServerIP=function() return "localhost" end
+    getServerPort=function() return "16261" end
+    getClientUsername=function() return "Alice" end
+    getSteamModeActive=function() return true end
+    getCurrentUserSteamID=function() return "1234" end
+    local mp=assert(PackEditor.getCurrentSaveContext())
+    assertTrue(PackEditor.saveContextsMatch(mp,PackEditor.getCurrentSaveContext()))
+    getServerPort=function() return "16262" end
+    assertFalse(PackEditor.saveContextsMatch(mp,PackEditor.getCurrentSaveContext()))
+    getServerPort=function() return "16261" end
+    getCurrentUserSteamID=function() return "1235" end
+    assertFalse(PackEditor.saveContextsMatch(mp,PackEditor.getCurrentSaveContext()))
+    getCurrentUserSteamID=nil
+    assertEq(PackEditor.getCurrentSaveContext(),nil)
+    getSteamModeActive=function() return false end
+    local lan=assert(PackEditor.getCurrentSaveContext())
+    getClientUsername=function() return "Bob" end
+    assertFalse(PackEditor.saveContextsMatch(lan,PackEditor.getCurrentSaveContext()))
+    getServerIP,getServerPort,getClientUsername,getSteamModeActive,getCurrentUserSteamID,getPlayer=
+        savedIP,savedPort,savedName,savedMode,savedSteam,savedPlayer
+    mockIsClient=false
     local context = PackEditor.getCurrentSaveContext()
     local again = PackEditor.getCurrentSaveContext()
     mode = "Sandbox"
@@ -4651,9 +4745,23 @@ runTest("23. Manage file packs, review map deltas, transfer, dedupe, replace and
     assertEq(m.preview.diff.unchanged,6)
     assertTrue(m.reviewBtn~=nil)
     local count=#mapSymbols
+    local pause,priorH,priorW,oldFont=isGamePaused,ui.height,ui.width,require("CML_Packs_UIUtil").getFontHeight
+    isGamePaused=function() return true end
+    ui.height,ui.width=600,800
+    require("CML_Packs_UIUtil").getFontHeight=function() return 34 end
     assertTrue(Desk.review(m))
     local review=ui._cmlDesk
+    isGamePaused=pause
+    require("CML_Packs_UIUtil").getFontHeight=oldFont
+    ui.height,ui.width=priorH,priorW
+    assertTrue(review.y>=132 and review.y+review.height<=600 and review.pageSize==2)
     review:render()
+    review:action("filter","unchanged")
+    review:onMouseWheel(1)
+    review:onMouseWheel(1)
+    assertEq(review.page,3)
+    review:render()
+    for _,z in ipairs(review.zones) do assertTrue(z.y+z.h<=review.height) end
     review:action("filter","moved")
     review:render()
     assertTrue(review.checks and #review.rows==0 and m.preview.diff.current=="2.0")
@@ -5096,7 +5204,13 @@ runTest("26. Template guide, native combo and current map label limits",function
     assertTrue(win.formScrollPanel.y>win.listBtn.y+win.listBtn.height)
     assertTrue(win.formScrollPanel.y+win.formScrollPanel.height<win.dividerY)
     assertTrue(win.listBtn.x+win.listBtn.width<=win.newBtn.x)
-    assertTrue(win.newBtn.x+win.newBtn.width<=win.copyBtn.x)
+    assertTrue(win.newBtn.x+win.newBtn.width<=win.batchBtn.x)
+    assertTrue(win.batchBtn.x+win.batchBtn.width<=win.copyBtn.x)
+    local oldStorage=getModStorage
+    getModStorage=function() return {list=function() return {} end} end
+    win.batchBtn.onclick(win)
+    assertEq(win.statusMsg,"BatchEmpty")
+    getModStorage=oldStorage
     assertTrue(win.styleBtn.x+win.styleBtn.width<=win.closeBtn.x)
     assertTrue(win.closeBtn.x+win.closeBtn.width<=win.saveBtn.x)
     assertTrue(win.saveBtn.x+win.saveBtn.width<=win.width-16)
@@ -5156,6 +5270,7 @@ runTest("26. Template guide, native combo and current map label limits",function
     assertTrue(win.stacked and win.formScrollPanel._hasScrollBars and win.safetyLines[1])
     win:close()
     local localWin=DebugTool.openModLabelWorkbench(wm,11556,12987,true)
+    assertFalse(localWin.batchBtn)
     localWin.tabs.mine.onclick(localWin)
     localWin.myAdd.onclick(localWin)
     local body=localWin.localViewport

@@ -736,5 +736,7 @@
     "UI_CML_MissingIcons_CopyDetails": "复制详情",
     "UI_CML_MissingIcons_Ids": "图标 ID：",
     "UI_CML_MissingIcons_Disputed": "来源冲突的图标 ID：",
-    "UI_CML_MissingIcons_CopiedDetails": "已复制缺失图标详情"
+    "UI_CML_MissingIcons_CopiedDetails": "已复制缺失图标详情",
+    "UI_CML_Canvas_PreviousBoard": "旧联机画板已保留，迁移方法见「分享」。",
+    "UI_CML_Canvas_PreviousHelp": "旧联机画板无法确认归属，已原样保留。请仅用旧版导出自己的画板，再在这里导入。"
 }

@@ -546,6 +546,9 @@ refresh=function(w,resetScroll,invalidated)
             self:drawText(l.text,0,l.y,c.r,c.g,c.b,1,UIFont.Small)
         end
     end
+    if w.session and w.session.previousBoard and w.session.generation==0 then
+        line(w,uiText("UI_CML_Canvas_PreviousHelp"),true)
+    end
     if w.importing then previewImport(w) else previewExport(w) end
     body:contentHeight(w.cursorY+4)
     if body.setYScroll then body:setYScroll(math.max(math.min(0,body.height-w.cursorY-4),offset)) end

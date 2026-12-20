@@ -410,6 +410,9 @@ function Toolbar.open(map,state)
         if s.tool=="regular" then status=status.."  "..tr("sides").." "..tostring(s.sides) end
         if s.statusKey and s.statusKey~="" then status=status.."  "..getText(s.statusKey) end
         if layer then status=status.."  /  "..layerName(layer) end
+        if s.session and s.session.previousBoard and s.session.generation==0 and not s.dirty and not s.statusKey then
+            status=uiText("UI_CML_Canvas_PreviousBoard")
+        end
         if s.conflict then status=uiText(s.statusKey or "UI_CML_Canvas_Conflict") end
         line(self,status,self.statusY)
     end

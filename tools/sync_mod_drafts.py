@@ -143,31 +143,68 @@ def _release_claimed_drafts(claimed_list: list[tuple[Path, Path, Path, Path]]) -
             print(f"[WARN] Failed to restore claimed draft {src_json}: {exc}", file=sys.stderr)
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate draft field: {key!r}")
+        result[key] = value
+    return result
+
+
+def _records(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
+        raise ValueError("Expected a complete list of draft objects")
+    return value
+
+
+def _author_batch(batch: dict[str, Any], raw: str) -> list[dict[str, Any]]:
+    if set(batch) != {"format", "sources", "drafts"} or batch["format"] != "CML_AUTHOR_BATCH_V1":
+        raise ValueError("Unsupported or incomplete CML author batch")
+    rows = _records(batch["drafts"])
+    sources = batch["sources"]
+    if (not isinstance(sources, list) or len(rows) != len(sources) or not 1 <= len(rows) <= 64
+            or len(raw.encode("utf-8")) > 131072):
+        raise ValueError("Invalid CML author batch size or source count")
+    previous = None
+    for source in sources:
+        match = isinstance(source, str) and re.fullmatch(
+            r"draft_(0|[1-9][0-9]{0,19})_(0|[1-9][0-9]{0,11})", source
+        )
+        if not match:
+            raise ValueError("Invalid author draft source")
+        order = int(match[1]), int(match[2])
+        if previous is not None and order <= previous:
+            raise ValueError("Duplicate or unordered author draft source")
+        previous = order
+    return rows
+
+
 def parse_draft_file(path: Path) -> list[dict[str, Any]]:
     raw = path.read_text(encoding="utf-8-sig").strip()
     if not raw:
         return []
     try:
-        parsed = json.loads(raw)
-        if isinstance(parsed, list):
-            return [x for x in parsed if isinstance(x, dict)]
-        if isinstance(parsed, dict):
-            if isinstance(parsed.get("drafts"), list):
-                return [x for x in parsed["drafts"] if isinstance(x, dict)]
-            return [parsed]
+        parsed = json.loads(raw, object_pairs_hook=_unique_fields)
     except json.JSONDecodeError:
-        # Fallback: JSON Lines
-        records: list[dict[str, Any]] = []
-        for line in raw.splitlines():
-            t = line.strip().rstrip(",")
-            if t.startswith("{") and t.endswith("}"):
-                obj = json.loads(t)
-                if isinstance(obj, dict):
-                    records.append(obj)
-        if records:
-            return records
-        raise
-    return []
+        # Legacy JSON Lines requires one complete record per nonempty line.
+        # Never salvage the middle of a broken array or an exchange envelope.
+        lines = [line.strip() for line in raw.splitlines() if line.strip()]
+        if len(lines) < 2 or not all(line.startswith("{") and line.endswith("}") for line in lines):
+            raise
+        records = _records([json.loads(line, object_pairs_hook=_unique_fields) for line in lines])
+        if any({"format", "sources", "drafts"}.intersection(row) for row in records):
+            raise ValueError("Nested batches are not JSON Lines drafts")
+        return records
+    if isinstance(parsed, list):
+        return _records(parsed)
+    if not isinstance(parsed, dict):
+        raise ValueError("Invalid draft document")
+    if "format" in parsed or "sources" in parsed:
+        return _author_batch(parsed, raw)
+    if "drafts" in parsed:
+        return _records(parsed["drafts"])
+    return [parsed]
 
 
 def normalize_draft_record(rec: dict[str, Any]) -> dict[str, Any]:
@@ -487,6 +524,10 @@ def _sync_once_locked(
                 claimed = None
                 read_path = p
 
+            # Never empty a game-side export receipt or a source with an
+            # independent ready marker when --input is pointed at it directly.
+            if not is_independent and not dry_run and p.with_suffix(".ready").exists():
+                raise ValueError("Use a separate copy of the draft file without its .ready marker")
             recs = parse_draft_file(read_path)
             if recs:
                 found_drafts.append((p, is_independent, recs, claimed))

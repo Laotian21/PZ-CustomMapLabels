@@ -23,7 +23,14 @@ end
 local function current()
     local ctx=Coverage.context()
     if not ctx or not safe(ctx.file) or type(ctx.key)~="string" then return nil,"canvas context unavailable" end
-    return {base="canvas/world_"..ctx.file..".scope",key=ctx.key,scope=ctx.scope}
+    local base="canvas/world_"..ctx.file..".scope"
+    if not ctx.scope.host then return {base=base,key=ctx.key,scope=ctx.scope} end
+    local ok,name,steam=pcall(Coverage.localAccount)
+    if not ok or not name then return nil,"canvas context unavailable" end
+    local key=Json.encode({world=ctx.key,account=name,steam=steam})
+    if not key then return nil,"canvas context unavailable" end
+    return {base="canvas/account_"..Coverage.scopeFile(key)..".scope",key=key,
+        scope=ctx.scope,account=name,steam=steam,previousBase=base}
 end
 local function path(route,i)
     if i==3 then return route.base end
@@ -214,7 +221,11 @@ local function load(route)
     return best
 end
 function Store.isViewing(session)
-    return session and session.route and Coverage.matchesContext(session.route.scope)
+    local route=session and session.route
+    if not route or not Coverage.matchesContext(route.scope) then return false end
+    if not route.scope.host then return true end
+    local ok,name,steam=pcall(Coverage.localAccount)
+    return ok and name~=nil and name==route.account and steam==route.steam
 end
 function Store.isCurrent(session)
     if type(session)~="table" or type(session.route)~="table" or session.route.legacy then return false end
@@ -288,6 +299,17 @@ function Store.openCurrent()
     local session,err=load(route); if not session then return nil,err end
     if not Store.isCurrent(session) then return nil,"canvas context changed" end
     if not session.doc then
+        -- Old world slots have no verifiable owner. Never open, restore or
+        -- rewrite them, even when the new account has no saved board yet.
+        if route.previousBase then
+            local storage,issue=backend(); if not storage then return nil,issue end
+            for _,suffix in ipairs({".a",".b"}) do
+                local ok,exists=pcall(storage.exists,storage,route.previousBase..suffix)
+                if not ok or type(exists)~="boolean" then return nil,"canvas inspect failed" end
+                if exists then session.previousBoard=true end
+            end
+            if not Store.isCurrent(session) then return nil,"canvas context changed" end
+        end
         local id=newId(); if not id then return nil,"canvas id unavailable" end
         session.doc,err=Model.new(id); if not session.doc then return nil,err end
         session.boardId=id

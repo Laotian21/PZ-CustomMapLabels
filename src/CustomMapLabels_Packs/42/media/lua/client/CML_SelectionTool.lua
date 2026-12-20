@@ -1850,6 +1850,34 @@ local function buildExportModalClass()
         return true
     end
 
+    -- Compare ordered snapshots, ignoring Java identities and API indices. Recheck at
+    -- each output boundary, including the second click of a frozen overwrite.
+    local function sameNative(api, ops, full, shared, items)
+        if not api or not items then return false end
+        local live=Exporter.scanSymbols(api,ops,{fullMap=full,includeShared=shared,skipFingerprint=true})
+        if not live or not live.ok or not live.complete or live.truncated or #live.items~=#items then return false end
+        for i,item in ipairs(live.items) do
+            for k,v in pairs(items[i]) do if k~="index" and item[k]~=v then return false end end
+            for k,v in pairs(item) do if k~="index" and items[i][k]~=v then return false end end
+        end
+        return true
+    end
+
+    function ExportPackWindow:checkNativeSource()
+        if self.sourceMode=="pack_only" then return true end
+        local ps=self.playerScan
+        local client=Exporter.clientMode()
+        if ps and client~=nil and ps.clientMode==client then
+            if not client then return true end
+            local api=Engine._resolveMapSymbolsAPI(self.mapUI)
+            if sameNative(api,self.frozenOps,self.fullMapMode,self.includeShared,ps.items) then return true end
+        end
+        self:invalidateOverwriteConfirm()
+        self.statusMsg=tr("UI_CML_Area_Stale")
+        self.statusIsError=true
+        return false
+    end
+
     function ExportPackWindow:buildJsonForCopy()
         self:unfocusAllTextBoxes()
         if self.targetMode=="update" and not PackManager.sourceIsCurrent(self:getSelectedBasePackEntry()) then
@@ -1858,7 +1886,7 @@ local function buildExportModalClass()
             self.statusIsError=true
             return false
         end
-        if not self:checkNewSource() then return false end
+        if not self:checkNewSource() or not self:checkNativeSource() then return false end
         if not self.scan or not self.scan.ok or not self.scan.complete then
             self.statusMsg = tr("UI_CML_Export_ErrIncomplete", tostring(self.scan and self.scan.readErrorCount or 1))
             self.statusIsError = true
@@ -2014,14 +2042,8 @@ local function buildExportModalClass()
             if pack and (not origin or not PackManager.sourceIsCurrent(origin)) then return false end
             if not player then return true end
             local api=Engine._resolveMapSymbolsAPI(self.mapUI)
-            if not api then return false end
-            local live=Exporter.scanSymbols(api,ops,{fullMap=full,includeShared=shared,skipFingerprint=true})
-            if not live or not live.ok or not live.complete or live.truncated or #live.items~=#native then return false end
-            for i,item in ipairs(live.items) do
-                for k,v in pairs(native[i]) do if item[k]~=v then return false end end
-                for k,v in pairs(item) do if k~="index" and native[i][k]~=v then return false end end
-            end
-            return true
+            return ps and ps.clientMode~=nil and ps.clientMode==Exporter.clientMode()
+                and sameNative(api,ops,full,shared,native)
         end
         local raw,err=sources.build(sources.native,sources.pack)
         if combined and (not raw or (sources.pack and not PackManager.sourceIsCurrent(origin))) then
@@ -2035,7 +2057,7 @@ local function buildExportModalClass()
     -- Local Save -> Pure JSON -> previewJsonImport -> Frozen Overwrite Confirm + B1/B2 base-pack freshness & overlimit guards
     function ExportPackWindow:onSaveLocal()
         self:unfocusAllTextBoxes()
-        if not self:checkNewSource() then return false end
+        if not self:checkNewSource() or not self:checkNativeSource() then return false end
         if not self.scan or not self.scan.ok or not self.scan.complete then
             self:invalidateOverwriteConfirm()
             self.statusMsg = tr("UI_CML_Export_ErrIncomplete", tostring(self.scan and self.scan.readErrorCount or 1))

@@ -736,5 +736,7 @@
     "UI_CML_MissingIcons_CopyDetails": "Copy details",
     "UI_CML_MissingIcons_Ids": "Icon IDs:",
     "UI_CML_MissingIcons_Disputed": "Icon IDs with conflicting sources:",
-    "UI_CML_MissingIcons_CopiedDetails": "Missing icon details copied"
+    "UI_CML_MissingIcons_CopiedDetails": "Missing icon details copied",
+    "UI_CML_Canvas_PreviousBoard": "Old board kept. See Share to migrate.",
+    "UI_CML_Canvas_PreviousHelp": "The old multiplayer board has no verified owner. Its files are unchanged. Export only your own board in the old version, then import it here."
 }

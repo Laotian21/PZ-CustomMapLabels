@@ -10,6 +10,21 @@ local function validText(s)
     return type(s)=="string" and #s<=512 and s:find("%S") and not s:find("%c")
 end
 
+-- Local account identity stays in the storage envelope, never the board.
+-- Neither a display name nor an online slot is a stable account identifier.
+function Store.localAccount()
+    if type(getClientUsername)~="function" or type(getSteamModeActive)~="function" then return nil end
+    local name=getClientUsername()
+    local steam=getSteamModeActive()
+    if type(name)~="string" or #name>512 or not name:find("%S") or name:find("%c")
+        or type(steam)~="boolean" then return nil end
+    if not steam then return name,false end
+    if type(getCurrentUserSteamID)~="function" then return nil end
+    local id=getCurrentUserSteamID()
+    if type(id)~="string" or #id>20 or not id:match("^[1-9][0-9]*$") then return nil end
+    return name,id
+end
+
 local function liveScope()
     -- getCurrentSaveName returns the full save directory in B42.23. Retain
     -- mode and world only. A character change is not a new map.
@@ -37,18 +52,23 @@ function Store.matchesContext(scope)
         and now.world==scope.world and now.host==scope.host and now.port==scope.port
 end
 
-local function identity()
-    local scope=liveScope()
-    if not scope then return nil end
-    local key=Json.encode(scope)
-    if not key then return nil end
+-- Routing only. Callers must compare the full local scope on disk.
+function Store.scopeFile(key)
     local a,b=1,7
     for i=1,#key do
         local n=key:byte(i)
         a=(a*131+n)%1000000007
         b=(b*257+n)%1000000009
     end
-    return {scope=scope,key=key,file=string.format("%d_%d",a,b)}
+    return string.format("%d_%d",a,b)
+end
+
+local function identity()
+    local scope=liveScope()
+    if not scope then return nil end
+    local key=Json.encode(scope)
+    if not key then return nil end
+    return {scope=scope,key=key,file=Store.scopeFile(key)}
 end
 
 function Store.context()

@@ -187,6 +187,50 @@
     "en": "Copy JSON Entry",
     "cn": "复制 JSON 条目"
   },
+  "UI_CML_Draft_Batch": {
+    "en": "Export drafts",
+    "cn": "导出草稿"
+  },
+  "UI_CML_Draft_BatchHelp": {
+    "en": "Review up to 64 saved author drafts. Click again to archive locally and copy JSON. The sync queue stays intact.",
+    "cn": "每批核对最多 64 条已保存的作者草稿。再点一次在本地归档并复制 JSON，保留同步队列。"
+  },
+  "UI_CML_Draft_BatchConfirm": {
+    "en": "%1 drafts, %2 removals. Click again to archive and replace clipboard.",
+    "cn": "共 %1 条草稿，含 %2 条删除。再点一次归档并覆盖剪贴板。"
+  },
+  "UI_CML_Draft_BatchCopied": {
+    "en": "Copied %1 drafts. Local archive in mod_storage/custommaplabels/%2",
+    "cn": "已复制 %1 条草稿。归档在 mod_storage/custommaplabels/%2"
+  },
+  "UI_CML_Draft_BatchArchived": {
+    "en": "Archived %1 drafts. Clipboard unavailable. Send a copy of mod_storage/custommaplabels/%2",
+    "cn": "已归档 %1 条，剪贴板不可用。可发送 mod_storage/custommaplabels/%2 的副本。"
+  },
+  "UI_CML_Draft_BatchEmpty": {
+    "en": "No new saved author drafts to export.",
+    "cn": "没有可导出的已保存作者草稿。"
+  },
+  "UI_CML_Draft_BatchChanged": {
+    "en": "Drafts changed during export. Review the queue and try again.",
+    "cn": "导出时草稿发生变化，请核对队列后重试。"
+  },
+  "UI_CML_Draft_BatchInvalid": {
+    "en": "Invalid draft or archive. Check the JSON and its ready marker.",
+    "cn": "草稿或归档无效，请核对 JSON 和 ready 标记。"
+  },
+  "UI_CML_Draft_BatchConflict": {
+    "en": "Archive name already used. Check the existing archive before retrying.",
+    "cn": "归档文件已存在，请核对已有归档后重试。"
+  },
+  "UI_CML_Draft_BatchLimit": {
+    "en": "Export limit reached. Check the queue size and archive history.",
+    "cn": "超出导出限制，请检查队列大小和归档记录。"
+  },
+  "UI_CML_Draft_BatchIO": {
+    "en": "Cannot verify local files. Check storage and pause any running sync.",
+    "cn": "无法核验本地文件，请检查存储并暂停正在运行的同步。"
+  },
   "UI_CML_Draft_Btn_Close": {
     "en": "Close",
     "cn": "关闭"

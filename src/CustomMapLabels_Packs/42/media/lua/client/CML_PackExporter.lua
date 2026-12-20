@@ -423,42 +423,30 @@ local function recordSkip(reasons, key)
     reasons[key] = (reasons[key] or 0) + 1
 end
 
--- Returns (allowed: bool, reason: string|nil, isReadError: bool)
-local function isSharedExportAllowed(sym, includeShared)
-    -- B1: Require isShared() to exist and return a real boolean; fail closed with isReadError=true otherwise!
-    if sym.isShared == nil then
-        return false, "shared_unknown", true
-    end
-    local okShared, sharedVal = safeCall(sym, "isShared")
-    if not okShared then
-        return false, "shared_getter_error", true
-    end
-    if type(sharedVal) ~= "boolean" then
-        return false, "shared_unknown", true
-    end
-    if sharedVal == false then
-        return true, nil, false
-    end
-    if not includeShared then
-        return false, "shared_excluded", false
-    end
-    -- When user opts into shared notes in multiplayer, restrict strictly to local player's own editable shared notes (I3, B42.23).
-    if type(isClient) == "function" and isClient() then
-        local okAuthor, isLocal = safeCall(sym, "isAuthorLocalPlayer")
-        if not okAuthor or type(isLocal) ~= "boolean" then
-            return false, "author_getter_error", true
+function Exporter.clientMode()
+    if type(isClient) ~= "function" then return nil end
+    local ok, client = pcall(isClient)
+    if ok and type(client) == "boolean" then return client end
+end
+
+-- B42 reports false for isAuthorLocalPlayer on private notes, and throws
+-- outside multiplayer. Only shared notes have a network author.
+function Exporter.nativePermission(sym, includeShared)
+    local okShared, shared = safeCall(sym, "isShared")
+    if not okShared then return false, "shared_getter_error", true end
+    if type(shared) ~= "boolean" then return false, "shared_unknown", true end
+    if shared and includeShared ~= true then return false, "shared_excluded", false end
+    local client = Exporter.clientMode()
+    if client == nil then return false, "client_mode_unknown", true end
+    if client then
+        if shared then
+            local okAuthor, own = safeCall(sym, "isAuthorLocalPlayer")
+            if not okAuthor or type(own) ~= "boolean" then return false, "author_getter_error", true end
+            if not own then return false, "foreign_shared_excluded", false end
         end
-        if isLocal ~= true then
-            return false, "foreign_shared_excluded", false
-        end
-        -- I3: Fail closed even when canClientModify is missing or returns non-boolean on MP client!
-        local okCan, canMod = safeCall(sym, "canClientModify")
-        if not okCan or type(canMod) ~= "boolean" then
-            return false, "can_modify_getter_error", true
-        end
-        if canMod ~= true then
-            return false, "foreign_shared_excluded", false
-        end
+        local okCan, can = safeCall(sym, "canClientModify")
+        if not okCan or type(can) ~= "boolean" then return false, "can_modify_getter_error", true end
+        if not can then return false, shared and "foreign_shared_excluded" or "private_locked", false end
     end
     return true, nil, false
 end
@@ -495,7 +483,7 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
         return nil, "non_user_defined", false
     end
 
-    local sharedOk, sharedReason, sharedReadErr = isSharedExportAllowed(sym, opts.includeShared == true)
+    local sharedOk, sharedReason, sharedReadErr = Exporter.nativePermission(sym, opts.includeShared == true)
     if not sharedOk then
         return nil, sharedReason, sharedReadErr == true
     end
@@ -770,6 +758,7 @@ end
 function Exporter.scanSymbols(symAPI, ops, opts)
     opts = opts or {}
     local result = {
+        clientMode = Exporter.clientMode(),
         ok = true,
         complete = true,
         err = nil,

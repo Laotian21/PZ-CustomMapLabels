@@ -300,7 +300,7 @@ local function build()
         if self.guideDrag then return true end
         if self.mode=="overlap" then self:action("page",self.page+(delta>0 and 1 or -1)); return true end
         if self.mode=="guide" then Guide.turn(self,delta>0 and 1 or -1); return true end
-        if self.modal then self:action("page",math.max(1,math.min(self.page+(delta>0 and 1 or -1),math.ceil(#self.rows/5)))) end
+        if self.modal then self:action("page",math.max(1,math.min(self.page+(delta>0 and 1 or -1),math.ceil(#self.rows/self.pageSize)))) end
         return true
     end
 
@@ -351,9 +351,9 @@ local function build()
             if color then label=color[1].." "..(k=="meta" and #diff.meta or diff[k]) end
             self:btn(x+(i-1)*bw,y-h,bw-3,label,"filter",k,k==self.group,color)
         end
-        self:step(y,tr(self.group),"page",self.page,math.max(1,math.ceil(#self.rows/5)))
-        for i=1,5 do
-            local row=self.rows[(self.page-1)*5+i]
+        self:step(y,tr(self.group),"page",self.page,math.max(1,math.ceil(#self.rows/self.pageSize)))
+        for i=1,self.pageSize do
+            local row=self.rows[(self.page-1)*self.pageSize+i]
             if row then
                 local color=colors[row.kind or "meta"]
                 local title
@@ -363,6 +363,7 @@ local function build()
                 self:btn(x,y+i*h,w,color[1].."  "..title,"row",row,row==self.selected,color)
             end
         end
+        y=y-(5-self.pageSize)*h
         if self.selected then
             self:label(x,y+6*h,w,"< "..self.detail[2],colors.removed)
             self:label(x,y+7*h,w,"> "..self.detail[3],colors.added)
@@ -436,6 +437,7 @@ local function build()
                 end
             end
         end
+        if self.modal then y=y-(5-self.pageSize)*h end
         if self.status then self:label(x,y+8*h,w,self.status,colors.changed) end
         self:btn(x+w*0.64,y+9*h,w*0.36,tr("back"),"back")
         Util.showHint(self)
@@ -457,8 +459,22 @@ local function open(manager,entry,modal,style,overlap)
     end
     local height=math.min(ui.height-24,h*12+20)
     if width<380 or height<h*8+28 then return false,"UI_CML_Style_Screen" end
+    local pageSize=5
+    local y=math.floor((ui.height-height)/2)
+    if modal and isGamePaused and isGamePaused() then
+        -- The native pause notice is painted above the modal. Keep all
+        -- filter buttons accessible, including at 800x600 with large text.
+        local top=math.max(132,100+fh)
+        if y<top then
+            pageSize=math.min(5,math.floor((ui.height-top-32)/h)-7)
+            if pageSize<1 then return false,"UI_CML_Style_Screen" end
+            height=(7+pageSize)*h+20
+            y=top
+        end
+    end
     local cls=build()
-    local w=ISPanel.new(cls,math.floor((ui.width-width)/2),math.floor((ui.height-height)/2),width,height)
+    local w=ISPanel.new(cls,math.floor((ui.width-width)/2),y,width,height)
+    w.pageSize=pageSize
     w.height=height
     w.ui,w.manager,w.modal,w.style,w.entry=ui,manager,modal,style,entry
     w.h,w.left,w.top=h,math.floor(width*0.32),10+h*2

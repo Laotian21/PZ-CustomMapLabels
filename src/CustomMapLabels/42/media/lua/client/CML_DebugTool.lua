@@ -1338,7 +1338,7 @@ local function buildDraftWindowClass()
     end
 
     function ModLabelDraftWindow:createLabelList(pad, top, width, bh, fontH)
-        self.formWidgets = {self.formScrollPanel, self.saveBtn, self.copyBtn, self.closeBtn, self.listBtn, self.newBtn, self.styleBtn}
+        self.formWidgets = {self.formScrollPanel, self.saveBtn, self.copyBtn, self.closeBtn, self.listBtn, self.newBtn, self.styleBtn, self.batchBtn}
         self.listWidgets = {}
         local function add(widget)
             widget:initialise()
@@ -1450,6 +1450,7 @@ local function buildDraftWindowClass()
     end
 
     function ModLabelDraftWindow:setPage(browse)
+        self.batchPreview=nil
         self.templatePage=nil
         for _,button in ipairs(self.guideButtons or {}) do button:setVisible(false) end
         self.browsing = browse
@@ -2184,7 +2185,25 @@ local function buildDraftWindowClass()
         return true
     end
 
+    function ModLabelDraftWindow:onBatch()
+        if self.preferencesOnly or self.browsing then return end
+        local pending=self.batchPreview
+        self.batchPreview=nil
+        local prior=pending and pending.message==self.statusMsg and pending.raw
+        local plan,status=require("CML_AuthorExchange").step(prior)
+        local key="UI_CML_Draft_Batch"..status
+        if status=="Confirm" then
+            self.statusMsg=tr(key,tostring(plan.count),tostring(plan.removed))
+            self.batchPreview={raw=plan.raw,message=self.statusMsg}
+        elseif plan then
+            self.statusMsg=tr(key,tostring(plan.count),plan.base..".json")
+        else self.statusMsg=tr(key) end
+        self.statusIsError=not plan and status~="Empty"
+        self.batchBtn:setTooltip(self.statusMsg)
+    end
+
     function ModLabelDraftWindow:onSaveDraft()
+        self.batchPreview=nil
         if not self:checkMapOrigin() then return end
         local draft=self:collectDraftTable()
         local check=DebugTool.validateDraftInput(draft)

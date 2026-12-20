@@ -12,6 +12,7 @@ local Visibility = require("CML_MapVisibility")
 
 local Exporter = require("CML_PackExporter")
 local PackManager = require("CML_PackManager")
+local Context = require("CML_CoverageStore")
 local Schema = require("CML_PackSchema")
 local Storage = require("CML_Storage")
 local Engine = require("CML_Engine")
@@ -192,22 +193,27 @@ function PackEditor.getCurrentSaveContext()
         end
     end
 
-    local serverKey = "singleplayer"
-    if type(isClient) == "function" then
-        local okC, client = pcall(isClient)
-        if okC and client == true then
-            local sName = ""
-            if type(getServerName) == "function" then
-                local okSN, sn = pcall(getServerName)
-                if okSN and type(sn) == "string" then sName = sn end
-            end
-            local sIp = ""
-            if type(getServerIP) == "function" then
-                local okSI, si = pcall(getServerIP)
-                if okSI and type(si) == "string" then sIp = si end
-            end
-            serverKey = "mp:" .. sName .. "@" .. sIp
+    local client = Exporter.clientMode()
+    if client == nil then return nil end
+    local serverKey, legacyServerKey = "singleplayer", nil
+    if client then
+        -- The old server name and IP are not unique across ports or accounts.
+        -- Keep old metadata only to offer the non-destructive exit action.
+        local ok, user, steam = pcall(Context.localAccount)
+        if not ok or not user or type(getServerIP)~="function" or type(getServerPort)~="function"
+            or saveName=="singleplayer_default" then return nil end
+        local okIP, ip = pcall(getServerIP)
+        local okPort, port = pcall(getServerPort)
+        if not okIP or type(ip)~="string" or not ip:find("%S") or #ip>512 or ip:find("%c")
+            or not okPort or type(port)~="string" or not port:match("^%d+$")
+            or tonumber(port)<1 or tonumber(port)>65535 then return nil end
+        local name = ""
+        if type(getServerName)=="function" then
+            local got, value = pcall(getServerName)
+            if got and type(value)=="string" then name=value end
         end
+        legacyServerKey = "mp:" .. name .. "@" .. ip
+        serverKey = "mp2:" .. #ip .. ":" .. ip .. ":" .. port .. ":" .. #user .. ":" .. user .. ":" .. tostring(steam)
     end
 
     -- I3: Use stable username + character full name (avoid volatile getOnlineID() across MP reconnects!)
@@ -227,9 +233,11 @@ function PackEditor.getCurrentSaveContext()
         end
     end
 
+    if client and (charKey=="local_player" or charKey:match("^|%s*$")) then return nil end
     return {
         saveName = saveName,
         serverKey = serverKey,
+        legacyServerKey = legacyServerKey,
         characterKey = charKey,
     }
 end
@@ -243,8 +251,14 @@ function PackEditor.saveContextsMatch(a, b)
         and tostring(a.characterKey or "") == tostring(b.characterKey or "")
 end
 
-PackManager.setSaveContextMatcher(function(lockCtx)
-    return PackEditor.saveContextsMatch(lockCtx, PackEditor.getCurrentSaveContext())
+local function legacyRecovery(a,b)
+    return a and b and b.legacyServerKey and a.serverKey==b.legacyServerKey
+        and a.saveName==b.saveName and a.characterKey==b.characterKey
+end
+
+PackManager.setSaveContextMatcher(function(lockCtx,strict)
+    local now=PackEditor.getCurrentSaveContext()
+    return PackEditor.saveContextsMatch(lockCtx,now) or (not strict and legacyRecovery(lockCtx,now))
 end)
 
 -- =========================================================================
@@ -305,7 +319,7 @@ local function overlapsPersonal(lock, keys)
 end
 
 -- B1: Strict disk-fresh lock ownership & save-context verification before any read/save/discard/cleanup!
-local function requireOwnedEditingLock(expectedSessionId)
+local function requireOwnedEditingLock(expectedSessionId, keepOnly)
     local lockObj, lockErr, status = PackManager.getEditingLockStrict()
     if status ~= "ok" or not lockObj then
         return nil, "editing lock unavailable (" .. tostring(status) .. ": " .. tostring(lockErr or "none") .. ")"
@@ -314,7 +328,8 @@ local function requireOwnedEditingLock(expectedSessionId)
     if expSid ~= nil and lockObj.sessionId ~= expSid then
         return nil, tr("UI_CML_Edit_ErrSessionChanged")
     end
-    if not PackEditor.saveContextsMatch(lockObj.saveContext, PackEditor.getCurrentSaveContext()) then
+    local now = PackEditor.getCurrentSaveContext()
+    if not PackEditor.saveContextsMatch(lockObj.saveContext, now) and not (keepOnly and legacyRecovery(lockObj.saveContext,now)) then
         return nil, tr("UI_CML_Edit_ErrWrongSaveContext")
     end
     return lockObj, nil
@@ -382,7 +397,7 @@ local function removeSymbolRefs(symAPI, refs)
     end
     for i = total - 1, 0, -1 do
         local okSym, cur = pcall(function() return symAPI:getSymbolByIndex(i) end)
-        if okSym and cur ~= nil and targetSet[cur] then
+        if okSym and cur ~= nil and targetSet[cur] and Exporter.nativePermission(cur, false) then
             pcall(function() symAPI:removeSymbolByIndex(i) end)
         end
     end
@@ -417,6 +432,7 @@ local function spawnDraftSymbol(symAPI, snap)
         return nil, "failed to create draft symbol: " .. tostring(res)
     end
     sym = res
+    if not Exporter.nativePermission(sym, false) then return sym, "draft permission unavailable" end
 
     -- I1: Mark userDefined BEFORE styling so even if setRGBA/setScale throws partway through,
     -- any residual symbol on the map can still be read accurately by extractSymbolSnapshot!
@@ -540,6 +556,7 @@ end
 -- Reasons returned by Exporter.extractSymbolSnapshot that mean a userDefined candidate inside editBounds
 -- could NOT be reliably represented or tracked (I2: illiterates '???', >512 text, missing symbolId, etc.)
 local UNRELIABLE_DRAFT_SKIP_REASONS = {
+    private_locked = true,
     untrackable_text = true,
     text_too_long = true,
     missing_symbol_id = true,
@@ -594,7 +611,7 @@ local function inspectEditArea(symAPI, lockObj, preview)
                     if isReadErr then
                         readErrors = readErrors + 1
                     elseif not snap then
-                        if UNRELIABLE_DRAFT_SKIP_REASONS[skipReason] then
+                        if UNRELIABLE_DRAFT_SKIP_REASONS[skipReason] or (live and live.draftRefs[sym]) then
                             untrackableCount = untrackableCount + 1
                         end
                     else
@@ -839,7 +856,8 @@ local function cleanupTargetDraftSymbols(symAPI, lockObj, targetKeyList, opts)
         verifyRefs[rec.sym] = true
         originalKeys[rec.sym] = rec.key
         local okCheck, cur = pcall(function() return symAPI:getSymbolByIndex(rec.index) end)
-        if okCheck and cur == rec.sym then
+        local okUser, user = safeCall(cur, "isUserDefined")
+        if okCheck and cur == rec.sym and okUser and user == true and Exporter.nativePermission(cur, false) then
             pcall(function() symAPI:removeSymbolByIndex(rec.index) end)
         end
     end
@@ -890,6 +908,7 @@ end
 -- =========================================================================
 
 function PackEditor.unlockRegion(mapUI, packId, regionId)
+    if Exporter.clientMode() == nil then return false, tr("UI_CML_Edit_ErrWrongSaveContext") end
     local targetMap = mapUI or ISWorldMap_instance
     local lockStatus = PackManager.getEditingLockStatus(true)
     if lockStatus == "corrupted" or lockStatus == "io_error" then
@@ -954,7 +973,7 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
             else
                 local inBounds = Exporter.containsPoint(boundsOps, wx, wy)
                 local snap, skipReason, isReadErr = Exporter.extractSymbolSnapshot(symAPI, sym, i, { includeShared = false, keepRawColor = true })
-                if isReadErr or (inBounds and UNRELIABLE_DRAFT_SKIP_REASONS[skipReason]) then
+                if isReadErr or skipReason == "private_locked" or (inBounds and UNRELIABLE_DRAFT_SKIP_REASONS[skipReason]) then
                     preReadErrors = preReadErrors + 1
                 elseif snap then
                     local key = PackEditor.buildSnapshotKey(snap)
@@ -996,6 +1015,7 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
 
     local sid = nextSessionId()
     local saveCtx = PackEditor.getCurrentSaveContext()
+    if not saveCtx then return false,tr("UI_CML_Edit_ErrWrongSaveContext") end
     local lockObj = {
         sessionId = sid,
         phase = "PREPARING",
@@ -1917,7 +1937,7 @@ local function buildEditBannerClass()
     function EditDraftBanner:onKeepNotes()
         self:resetDiscardConfirm()
         self:resetSaveConfirm()
-        local lock, err = requireOwnedEditingLock(self.boundSessionId)
+        local lock, err = requireOwnedEditingLock(self.boundSessionId,true)
         if not lock then
             self:resetKeepConfirm()
             self.statusMsg, self.statusIsError = tostring(err), true

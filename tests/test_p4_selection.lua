@@ -1,5 +1,6 @@
 if package and package.path then package.path="src/CustomMapLabels/42/media/lua/client/?.lua;src/CustomMapLabels_Packs/42/media/lua/client/?.lua;"..package.path end
 UIFont={Small="Small"}
+function isClient() return false end
 local now=1000
 function getTimestampMs() return now end
 function getText(k) return k end
@@ -162,6 +163,35 @@ opts.onClose()
 -- Respect the v1 explicit opt-in and verify permissions again before copying.
 local originalClient=isClient
 isClient=constant(true)
+-- Private notes have no network author. The MP modify check must still pass.
+sym.isAuthorLocalPlayer=function() error("private author getter") end
+sym.canClientModify=constant(true)
+assert(modal:onToggleIncludeShared(false) and modal:checkNativeSource())
+local writes=0
+Clipboard={setClipboard=function() writes=writes+1 end}
+modal:writeBoxText(modal.packIdBox,"private")
+modal:writeBoxText(modal.regionIdBox,"area")
+assert(modal:onCopyJson() and writes==1)
+sym.canClientModify=constant(false)
+local denied=E.scanSymbols(api,nil,{fullMap=true,includeShared=true})
+assert(denied.complete and denied.exportedCount==0 and denied.skippedByReason.private_locked==1)
+modal.pendingOverwrite={formSig=modal:computeFormSignature()}
+assert(not modal:onSaveLocal() and not modal.pendingOverwrite and modal.statusMsg=="UI_CML_Area_Stale")
+assert(not modal:onCopyJson() and writes==1)
+for _,bad in ipairs({noop,constant(1),function() error("getter failed") end}) do
+    sym.canClientModify=bad
+    assert(not E.scanSymbols(api,nil,{fullMap=true}).complete)
+end
+sym.canClientModify=nil
+assert(not E.scanSymbols(api,nil,{fullMap=true}).complete)
+sym.canClientModify=constant(true)
+isClient=nil
+assert(not modal:checkNativeSource() and not E.scanSymbols(api,nil,{fullMap=true}).complete)
+isClient=function() error("mode failed") end
+assert(not modal:checkNativeSource() and not E.scanSymbols(api,nil,{fullMap=true}).complete)
+isClient=constant(false)
+assert(not modal:checkNativeSource())
+isClient=constant(true)
 sym.isShared=constant(true)
 sym.isAuthorLocalPlayer=constant(true)
 sym.canClientModify=constant(true)
@@ -174,6 +204,7 @@ assert(modal:onShareCanvas() and opts.sources.nativeCount==1 and opts.sources.in
 local shared=assert(opts.sources.build(true,false))
 assert(opts.validatePack(shared,nil,true,false))
 sym.canClientModify=constant(false)
+assert(not modal:onCopyJson() and writes==1)
 assert(not opts.validatePack(shared,nil,true,false))
 sym.canClientModify=constant(true)
 sym.isAuthorLocalPlayer=constant(false)

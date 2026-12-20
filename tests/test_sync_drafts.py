@@ -33,6 +33,52 @@ class SyncModDraftsTests(unittest.TestCase):
             }
         ]
 
+    def test_author_batch_validates_all_sources_before_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, mods = root / "received.json", root / "mods.json"
+            mods.write_text("[]", encoding="utf8")
+            label = self.base_mods[0]["labels"][0]
+            row = dict(self.base_mods[0], label=label, scope="mod")
+            del row["labels"]
+            batch = dict(format="CML_AUTHOR_BATCH_V1", sources=["draft_2_2", "draft_2_10"], drafts=[row, row])
+            text = json.dumps(row)
+            for bad in [
+                json.dumps(dict(batch, format="CML_AUTHOR_BATCH_V2")),
+                json.dumps(dict(batch, sources=["draft_2_2"])),
+                json.dumps(dict(batch, sources=["draft_2_2", "draft_2_2"])),
+                json.dumps(dict(batch, sources=["draft_2_10", "draft_2_2"])),
+                json.dumps(dict(batch, sources=["../2", "draft_2_2"])),
+                json.dumps(dict(batch, drafts=[row, None])),
+                json.dumps(dict(batch, drafts=[row] * 65, sources=[f"draft_2_{i}" for i in range(65)])),
+                json.dumps(dict(batch, drafts=[row, dict(row, id="x" * 131072)])),
+                '{"format":"CML_AUTHOR_BATCH_V1","drafts":[\n' + text + ',\n',
+                '[\n' + text + ',\nnull\n]', text + '\ntruncated',
+                '{"id":"one","id":"two"}',
+            ]:
+                path.write_text(bad, encoding="utf8")
+                with self.assertRaises(ValueError):
+                    sync_mod_drafts.sync_once([path], mods, root / "archive", run_build=False)
+                self.assertEqual(mods.read_text(encoding="utf8"), "[]")
+                self.assertEqual(path.read_text(encoding="utf8"), bad)
+            path.write_text(json.dumps(batch), encoding="utf8")
+            self.assertEqual(sync_mod_drafts.parse_draft_file(path), [row, row])
+            marker = path.with_suffix(".ready")
+            marker.write_text("ready:1", encoding="ascii")
+            with self.assertRaises(ValueError):
+                sync_mod_drafts.sync_once([path], mods, root / "archive", run_build=False)
+            self.assertEqual(json.loads(path.read_text(encoding="utf8")), batch)
+            marker.unlink()
+            stats = sync_mod_drafts.sync_once([path], mods, root / "archive", run_build=False)
+            self.assertEqual(stats["mods_added"], 1)
+            self.assertEqual(json.loads(path.read_text(encoding="utf8")), [])
+
+    def test_complete_legacy_json_lines_remain_readable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "drafts.jsonl"
+            path.write_text('{"id":"a"}\n\n{"id":"b"}\n', encoding="utf8")
+            self.assertEqual(sync_mod_drafts.parse_draft_file(path), [{"id": "a"}, {"id": "b"}])
+
     def test_merge_new_mod_with_unicode_escapes(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)

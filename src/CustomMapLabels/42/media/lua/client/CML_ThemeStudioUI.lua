@@ -11,7 +11,8 @@ local Style=require("CML_Style")
 local Picker=require("CML_StyleControls")
 local Renderer=require("CML_LabelRenderer")
 local Studio={}
-local presets={"obsidian","atlas_dark","atlas_light","stealth"}
+local Choices=require("CML_ThemeChoices")
+local Registry=require("CML_ThemeRegistry")
 local function tr(k,v)
     if v~=nil then return uiText("UI_CML_Studio_"..k,v) end
     return uiText("UI_CML_Studio_"..k)
@@ -22,7 +23,7 @@ local function advance(ids,id)
     return ids[1]
 end
 local function complete(d,prefs)
-    local p=Theme.data.presets[d.basePreset]
+    local p=Registry.resolve(d.community,d.basePreset)
     d.accent=d.accent or p.colors.accent.hex
     d.panelOpacity=d.panelOpacity or p.panelOpacity
     if d.customFrame==nil then d.customFrame=p.customFrame end
@@ -249,17 +250,20 @@ local function pages(w)
     w.pages={[1]=surface,[3]=share}
     w.presetButtons={}
     local cols=w.wide and 2 or 1
-    for _,id in ipairs(presets) do
-        if Text.calcButtonWidth(uiText("UI_CML_Theme_"..id))>(surface.inner-6)/2 then cols=1 end
+    local choices=Choices.list()
+    w.choices=choices
+    for _,row in ipairs(choices) do
+        if Text.calcButtonWidth(Choices.label(row))>(surface.inner-6)/2 then cols=1 end
     end
     local bw=math.floor((surface.inner-6*(cols-1))/cols)
-    for i,value in ipairs(presets) do
-        local id=value
-        w.presetButtons[id]=button(surface,w,((i-1)%cols)*(bw+6),surface.cursor,bw,uiText("UI_CML_Theme_"..id),function(owner)
-            owner.draft=complete({basePreset=id},owner.draft)
+    for i,value in ipairs(choices) do
+        local choice=value
+        w.presetButtons[choice.id]=button(surface,w,((i-1)%cols)*(bw+6),surface.cursor,bw,Choices.label(choice),function(owner)
+            local dto=Choices.applyDefaults(choice,Choices.dto(choice))
+            owner.draft=complete(dto,owner.draft)
             owner:refresh(true)
         end)
-        if i%cols==0 then surface.cursor=surface.cursor+w.bh+6 end
+        if i%cols==0 or i==#choices then surface.cursor=surface.cursor+w.bh+6 end
     end
     colorPicker(w,surface)
     surface:toggle(tr("Frame"),"useNinePatch")
@@ -295,11 +299,15 @@ local function build()
     function Panel:notice(key,bad)
         self.noticeKey,self.bad=key,bad
         self.pending=nil
-        if bad and key~="Overwrite" and key~="ChangedSlot" and self.tab==3 and self.pages[3].setYScroll then
+        if bad and key~="Overwrite" and key~="ChangedSlot" and key~="ReplaceDraft" and self.tab==3 and self.pages[3].setYScroll then
             self.pages[3]:setYScroll(0)
         end
         caption(self.saveBtn,tr("Save"))
         Controls.paint(self.saveBtn,"flat")
+        caption(self.importBtn,tr("Import"))
+        caption(self.loadBtn,tr("Load"))
+        Controls.paint(self.importBtn,"flat")
+        Controls.paint(self.loadBtn,"flat")
     end
     function Panel:refresh(reset)
         local d=self.draft
@@ -317,14 +325,12 @@ local function build()
             local ink,halo,ratio=Renderer.resolveStyle(self.previewStyle,id,self.nativeInk,false)
             self.sampleColors[id]={ink=ink,halo=halo,ratio=ratio}
         end
-        if self.previewPreset~=d.basePreset then
-            self.previewPreset=d.basePreset
-            self.previewTitle=Text.truncateText(UIFont.Small,uiText("UI_CML_Theme_"..d.basePreset),self.width-self.contentWidth-100)
-            self.emblem=nil
-            if getTexture then
-                local ok,tex=pcall(getTexture,Theme.current().assets.emblemBadge)
-                if ok then self.emblem=tex end
-            end
+        local choice=Choices.current(d.basePreset,d.community,self.choices)
+        local selectedId=not choice.unavailable and choice.id
+        local key=Choices.key(choice)
+        if self.previewPreset~=key then
+            self.previewPreset=key
+            self.previewTitle=Text.truncateText(UIFont.Small,Choices.label(choice),self.width-self.contentWidth-100)
         end
         local layout=tostring(d.bigLabelStyle)..tostring(d.splitModAndVanilla)..tostring(d.matchPerspective)..tostring(self.activeColor)
         if self.labelLayout~=layout then
@@ -346,7 +352,7 @@ local function build()
         local messages={}
         for _,k in ipairs(self.warnings) do messages[#messages+1]=uiText(k) end
         self.warningText=table.concat(messages,"  ")
-        for id,b in pairs(self.presetButtons) do Controls.paint(b,id==d.basePreset and "selected" or "flat") end
+        for id,b in pairs(self.presetButtons) do Controls.paint(b,id==selectedId and "selected" or "flat") end
         for key,item in pairs(self.toggles) do
             local data=item.source and d.sourceProfiles[item.source] or item.bucket and d[item.bucket] or item.group and d.haloCategories or d
             local selected=data[item.targetField or (item.source and "followMapColor" or key)]
@@ -387,12 +393,32 @@ local function build()
         if err=="slot changed" then return self:notice("ChangedSlot",true) end
         self:notice(ok and "Saved" or "Failed",not ok)
     end
-    function Panel:loadSlot()
-        local dto=Store.loadTheme("personal_"..self.slot)
-        if not dto then return self:notice("NoSlot",true) end
-        self.draft=complete(dto,self.draft)
+    -- Confirm both ends of the replacement. A different clipboard, slot
+    -- version or local draft invalidates an earlier confirmation.
+    function Panel:replaceDraft(dto,action,source)
+        local next=complete(dto,self.draft)
+        local raw=Store.encodeTheme(self.draft)
+        local incoming=Store.encodeTheme(next)
+        if not raw or not incoming then return self:notice("Failed",true) end
+        local p=self.pending
+        if (self.wasClassic or raw~=self.applied) and raw~=incoming
+            and not (p and p.action==action and p.source==source and p.draft==raw and p.incoming==incoming) then
+            self:notice("ReplaceDraft",true)
+            self.pending={action=action,source=source,draft=raw,incoming=incoming}
+            local b=action=="load" and self.loadBtn or self.importBtn
+            caption(b,tr("ConfirmDraft"))
+            Controls.paint(b,"danger")
+            return
+        end
+        self.draft=next
         self:refresh(true)
         self:notice("Loaded")
+    end
+    function Panel:loadSlot()
+        local id="personal_"..self.slot
+        local dto,err,generation=Store.loadTheme(id)
+        if not dto then return self:notice("NoSlot",true) end
+        self:replaceDraft(dto,"load",id.."|"..tostring(generation))
     end
     function Panel:copyCode()
         local raw=Store.encodeTheme(self.draft)
@@ -405,9 +431,7 @@ local function build()
         if ok and type(raw)=="string" and #raw>8192 then return self:notice("TooLong",true) end
         local dto=ok and Store.decodeTheme(raw)
         if not dto then return self:notice("Invalid",true) end
-        self.draft=complete(dto,self.draft)
-        self:refresh(true)
-        self:notice("Loaded")
+        self:replaceDraft(dto,"import",raw)
     end
     function Panel:close()
         if self.mapUI._cmlThemeGuide~=self then return end
@@ -482,9 +506,7 @@ local function build()
         local frameH=wide and row+self.fh+20 or row
         Assets.drawPanel(self,x,y,left,frameH,{border=true})
         local badge=math.min(28,self.fh)
-        if self.emblem and self.drawTextureScaled then
-            self:drawTextureScaled(self.emblem,x+10,y+8,badge,badge,1,1,1,1)
-        else
+        if not Assets.drawBadge(self,x+10,y+8,badge,badge) then
             self:drawRect(x+10,y+8,badge,badge,1,c.accent.r,c.accent.g,c.accent.b)
         end
         if wide then
@@ -573,6 +595,8 @@ function Studio.open(guide)
     w.applied=Store.encodeTheme(draft(prefs.custom,prefs.modernTheme))
     w.wasClassic=prefs.uiMode=="classic"
     w.draft=draft(guide.custom,guide.modernTheme)
+    if guide.density then w.draft.density=guide.density end
+    if guide.sourceProfiles then w.draft.sourceProfiles=Theme.copy(guide.sourceProfiles) end
     w.draft.bigLabelStyle,w.draft.showBilingualSubtitle=guide.labelStyle,guide.bilingual
     w:initialise()
     local closeW=math.min(math.floor(width*.2),math.max(bh,Text.calcButtonWidth(tr("Close"))))

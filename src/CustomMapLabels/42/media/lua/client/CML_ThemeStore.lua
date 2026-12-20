@@ -3,6 +3,7 @@
 
 local Json = require("CML_JsonCodec")
 local ThemeData = require("CML_ThemeData")
+local Registry = require("CML_ThemeRegistry")
 
 local Store = {}
 local PREFS_PATH = "theme_preferences.json"
@@ -26,7 +27,7 @@ local VALID_DENSITY = { compact = true, standard = true, comfortable = true }
 local VALID_LABEL = { follow = true, modern_halo = true, vanilla_print = true }
 local VALID_FONT = { vanilla = true, noto_sans = true, wenkai = true, signage = true }
 local PREF_KEYS = { haloCategories=true, custom=true, uiMode=true, modernTheme=true, density=true, bigLabelStyle=true, onboarded=true, showBilingualSubtitle=true }
-local THEME_KEYS = { haloCategories=true, format=true, basePreset=true, accent=true, panelOpacity=true, radiusPanel=true, useBgTexture=true, useNinePatch=true, customFrame=true, frameFillColor=true, frameBorderColor=true, density=true, fontProfile=true, bigLabelStyle=true, showBilingualSubtitle=true }
+local THEME_KEYS = { haloCategories=true, format=true, basePreset=true, community=true, accent=true, panelOpacity=true, radiusPanel=true, useBgTexture=true, useNinePatch=true, customFrame=true, frameFillColor=true, frameBorderColor=true, density=true, fontProfile=true, bigLabelStyle=true, showBilingualSubtitle=true }
 for _, key in ipairs({"splitModAndVanilla", "haloThicknessPreset", "sourceProfiles", "matchPerspective", "matchPerspectiveCategories"}) do
     PREF_KEYS[key], THEME_KEYS[key] = true, true
 end
@@ -224,6 +225,9 @@ validateTheme=function(dto)
     if type(dto.basePreset) ~= "string" or #dto.basePreset > 80 then return false, "basePreset required" end
     if dto.haloCategories~=nil and not ThemeData.validCategories(dto.haloCategories) then return false,"invalid categories" end
     if dto.basePreset=="classic_vanilla" or official[dto.basePreset] == nil then return false, "unknown base preset" end
+    -- Validate the requested identity only. Discovery can happen after load,
+    -- and disabling a provider must not invalidate either snapshot generation.
+    if dto.community ~= nil and not Registry.validateReference(dto.community) then return false, "invalid community reference" end
     if dto.accent ~= nil and not validAccent(dto.accent) then return false, "invalid accent" end
     if dto.panelOpacity ~= nil and (not finite(dto.panelOpacity) or dto.panelOpacity < 0 or dto.panelOpacity > 1) then return false, "invalid opacity" end
     if dto.radiusPanel ~= nil and (not finite(dto.radiusPanel) or dto.radiusPanel < 0 or dto.radiusPanel > 64 or dto.radiusPanel ~= math.floor(dto.radiusPanel)) then return false, "invalid radius" end
@@ -245,7 +249,7 @@ function Store.encodeTheme(dto)
     local out = completeTheme(dto)
     out.format = FORMAT
     local raw = Json.encode(out)
-    if not raw then return nil, "cannot encode theme" end
+    if not raw or #raw > MAX_SIZE then return nil, "cannot encode theme" end
     return raw
 end
 function Store.decodeTheme(raw)
@@ -289,7 +293,7 @@ end
 function Store.loadTheme(id)
     local current, err = readTheme(id)
     if not current or not current.payload then return nil, err or "theme not found" end
-    return completeTheme(current.payload)
+    return completeTheme(current.payload),nil,current.raw
 end
 function Store.existsTheme(id)
     local raw, err = Store.snapshotTheme(id)
@@ -306,7 +310,7 @@ end
 function Store.contrastWarnings(dto)
     local ok,err=validateTheme(dto)
     if not ok then return nil,err end
-    local p=ThemeData.presets[dto.basePreset]
+    local p=dto.community and Registry.resolve(dto.community,dto.basePreset) or ThemeData.presets[dto.basePreset]
     local c=p.colors
     local alpha=dto.panelOpacity or p.panelOpacity
     local accent=dto.accent and ThemeData.color(dto.accent) or c.accent

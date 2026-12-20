@@ -18,46 +18,76 @@ end
 local function preset()
     return Theme.current()
 end
-local function texture(key)
-    if not key then return nil end
-    local v = nine[key]
-    if v ~= nil then return v end
-    local n = rawget(_G, "NinePatchTexture")
-    if not n or not n.getSharedTexture then return nil end
-    local ok, x = pcall(n.getSharedTexture, key)
-    -- B42 may return nil on the first call while the asset is queued. Retry later.
-    if ok and x then
-        if x.isReady then
-            local ready,state=pcall(x.isReady,x)
-            if not ready or not state then return nil end
-        end
-        nine[key]=x
-        return x
-    end
-    return nil
+-- Cache only assets that have finished loading. Missing or queued textures
+-- retry on demand, without an event listener or a per-frame update loop.
+local images,waiting={},{}
+local generation=Theme.assetRevision()
+local function ready(t)
+    return t and (not t.isReady or t:isReady()) and (not t.isFailure or not t:isFailure())
 end
-function Assets.invalidate() nine = {} end
-function Assets.drawNinePatch(ui, texKey, x, y, w, h, c, opts)
-    opts = opts or {}
-    local r,g,b,a = col(c)
-    local xx, yy = abs(ui, x, y)
-    if not classic() and preset().useNinePatch~=false then
-        local p = texture(texKey)
-        if p and p.render and w > 0 and h > 0 then
-            local enough = not texKey:find("btn_round",1,true) or (w>=20 and h>=20)
-            if p.getColumnWidth and p.getRowHeight then
-                local sizeOk, cw, rh = pcall(function()
-                    return (p:getColumnWidth(0) or 0) + (p:getColumnWidth(2) or 0),
-                        (p:getRowHeight(0) or 0) + (p:getRowHeight(2) or 0)
-                end)
-                if sizeOk then enough = enough and w >= cw and h >= rh end
-            end
-            if enough then
-                local ok = pcall(p.render, p, xx, yy, w, h, r, g, b, a)
-                if ok then return true end
-            end
+local function probe(key,patch)
+    if patch then
+        local n=rawget(_G,"NinePatchTexture")
+        local t=n and n.getSharedTexture and n.getSharedTexture(key)
+        if not ready(t) or not t.render then return end
+        local v={tex=t,minW=0,minH=0}
+        if t.getColumnWidth and t.getRowHeight then
+            local left,right=t:getColumnWidth(0),t:getColumnWidth(2)
+            local top,bottom=t:getRowHeight(0),t:getRowHeight(2)
+            v.minW,v.minH=left+right,top+bottom
+            -- B42 strips the left and top rulers from the decoded image.
+            local middle,center=t:getColumnWidth(1),t:getRowHeight(1)
+            v.w,v.h=v.minW+middle+1,v.minH+center+1
+            v.frame=left>0 and right>0 and top>0 and bottom>0 and middle>0 and center>0
         end
+        return v
     end
+    local get=rawget(_G,"getTexture")
+    local t=get and get(key)
+    if not ready(t) then return end
+    local w,h=t.getWidth and t:getWidth(),t.getHeight and t:getHeight()
+    if (w and w<=0) or (h and h<=0) then return end
+    return {tex=t,w=w,h=h}
+end
+local function load(key,patch,meta)
+    if not key then return end
+    local next=Theme.assetRevision()
+    if next~=generation then
+        Assets.invalidate()
+        generation=next
+    end
+    local cache=patch and nine or images
+    local v=cache[key]
+    if not v then
+        local token=(patch and "9:" or "2:")..key
+        local timer=rawget(_G,"getTimestampMs")
+        local now=timer and timer()
+        local prev=waiting[token]
+        if now and prev and now>=prev and now-prev<250 then return end
+        local ok,value=pcall(probe,key,patch)
+        if not ok or not value then waiting[token]=now;return end
+        waiting[token]=nil
+        v=value
+        cache[key]=v
+    end
+    if meta and (v.w~=meta.width or v.h~=meta.height or (patch and not v.frame)) then return end
+    return v
+end
+function Assets.invalidate() nine,images,waiting={},{},{} end
+local function fit(key,w,h,meta)
+    if not key or w<=0 or h<=0 or (key:find("btn_round",1,true) and (w<20 or h<20)) then return end
+    local t=load(key,true,meta)
+    if t and w>=t.minW and h>=t.minH then return t end
+end
+local function render(t,ui,x,y,w,h,c)
+    if not t then return false end
+    local xx,yy=abs(ui,x,y)
+    local ok,result=pcall(t.tex.render,t.tex,xx,yy,w,h,col(c))
+    return ok and result~=false
+end
+function Assets.drawNinePatch(ui, texKey, x, y, w, h, c, opts)
+    opts=opts or {}
+    if not classic() and preset().useNinePatch~=false and render(fit(texKey,w,h),ui,x,y,w,h,c) then return true end
     if not opts.noFallback then
         local fr,fg,fb,fa = col(opts.fallbackColor or c)
         if ui and ui.drawRect then ui:drawRect(x, y, w, h, fa, fr, fg, fb) end
@@ -83,40 +113,92 @@ function Assets.drawIcon(ui, key, x, y, size, c)
     end
     return false
 end
-function Assets.drawPanel(ui, x, y, w, h, opts)
-    opts = opts or {}
-    if opts.allowCustomFrame == nil then opts.allowCustomFrame = true end
-    local p = preset()
-    local colors = p.colors or {}
-    local fill = opts.fill or colors.content2 or { r=.12,g=.12,b=.14,a=1 }
-    if opts.shadow and not classic() and p.assets and p.assets.modalShadow then
-        Assets.drawNinePatch(ui, p.assets.modalShadow, x - 4, y - 4, w + 8, h + 8,
-            {r=1,g=1,b=1,a=0.62}, {noFallback=true})
+local function baseAsset(p,slot)
+    local base=Theme.data.presets[p.basePreset]
+    return base and base.assets[slot]
+end
+local function image(p,slot)
+    local meta=p.assetMeta and p.assetMeta[slot]
+    local t=load(p.assets[slot],false,meta)
+    if not t and meta then t=load(baseAsset(p,slot),false) end
+    return t
+end
+-- Fit the entire image into the supplied content box. Neither a nested
+-- stencil nor saving/restoring a caller's scissor rectangle is needed.
+local function sprite(ui,t,x,y,w,h,a,right)
+    if not t or not ui or not ui.drawTextureScaled or w<=0 or h<=0 then return false end
+    local tw,th=t.w or w,t.h or h
+    local scale=math.min(w/tw,h/th)
+    local sw,sh=tw*scale,th*scale
+    local dx=right and w-sw or (w-sw)/2
+    local ok,result=pcall(ui.drawTextureScaled,ui,t.tex,x+dx,y+(h-sh)/2,sw,sh,a,1,1,1)
+    return ok and result~=false
+end
+function Assets.drawBadge(ui,x,y,w,h)
+    if classic() or not ui or not ui.drawTextureScaled or w<=0 or (h and h<=0) then return false end
+    return sprite(ui,image(preset(),"emblemBadge"),x,y,w,h or w,1)
+end
+local function decorate(ui,p,x,y,w,h,opacity)
+    if not ui or w<=0 or h<=0 or opacity<=0 then return end
+    if p.useBgTexture and p.assets.bgTexture and ui.drawTextureTiled then
+        local t=image(p,"bgTexture")
+        if t then pcall(ui.drawTextureTiled,ui,t.tex,x,y,w,h,1,1,1,.08*opacity) end
     end
-    local key = opts.texKey or (p.assets and p.assets.ninePatchFrame)
-    local frameColor={r=1,g=1,b=1,a=p.panelOpacity or 1}
-    if opts.allowCustomFrame and p.customFrame and not classic() then
-        local fill=Theme.data.color(p.frameFillColor or "#181B22")
-        local border=Theme.data.color(p.frameBorderColor or "#FFFFFF")
-        local fillKey="media/ui/cml/frames/frame_tintable_fill_b42_9patch.png"
-        local borderKey="media/ui/cml/frames/frame_tintable_border_b42_9patch.png"
-        local fillOk=Assets.drawNinePatch(ui,fillKey,x,y,w,h,fill,{noFallback=true})
-        local borderOk=Assets.drawNinePatch(ui,borderKey,x,y,w,h,border,{noFallback=true})
-        if fillOk and borderOk then
-            return true
+    if not ui.drawTextureScaled then return end
+    if p.assets.panelBackdropSprite then
+        sprite(ui,image(p,"panelBackdropSprite"),x+w*.4,y,w*.6,h,.18*opacity,true)
+    end
+    if p.assets.watermark then
+        local size=math.min(w,h)*.55
+        sprite(ui,image(p,"watermark"),x+(w-size)/2,y+(h-size)/2,size,size,.09*opacity)
+    end
+end
+local fillKey="media/ui/cml/frames/frame_tintable_fill_b42_9patch.png"
+local borderKey="media/ui/cml/frames/frame_tintable_border_b42_9patch.png"
+function Assets.drawPanel(ui,x,y,w,h,opts)
+    opts=opts or {}
+    if w<=0 or h<=0 then return false end
+    local p=preset()
+    local fill=opts.fill or p.colors.content2
+    local opacity=p.panelOpacity or 1
+    local modern=not classic()
+    if modern and opts.shadow and p.assets.modalShadow then
+        Assets.drawNinePatch(ui,p.assets.modalShadow,x-4,y-4,w+8,h+8,{r=1,g=1,b=1,a=.62},{noFallback=true})
+    end
+    local drawn,front=false,nil
+    if modern and p.useNinePatch~=false then
+        if opts.allowCustomFrame~=false and p.customFrame then
+            -- Do not issue either draw until both layers can fit and render.
+            local bg,edge=fit(fillKey,w,h),fit(borderKey,w,h)
+            if bg and edge then
+                drawn=render(bg,ui,x,y,w,h,Theme.data.color(p.frameFillColor or "#181B22",opacity))
+                if drawn then front=edge end
+            end
+        end
+        if not drawn then
+            local key=opts.texKey or p.assets.ninePatchFrame
+            local meta=key==p.assets.ninePatchFrame and p.assetMeta and p.assetMeta.ninePatchFrame
+            local white={r=1,g=1,b=1,a=opacity}
+            drawn=render(fit(key,w,h,meta),ui,x,y,w,h,white)
+            if not drawn and meta then
+                drawn=render(fit(baseAsset(p,"ninePatchFrame"),w,h),ui,x,y,w,h,white)
+            end
         end
     end
-    local frameOpts={}
-    for k,v in pairs(opts) do frameOpts[k]=v end
-    frameOpts.fallbackColor={r=fill.r,g=fill.g,b=fill.b,a=frameColor.a}
-    local drawn=Assets.drawNinePatch(ui, key, x, y, w, h, frameColor, frameOpts)
-    if w>12 and h>12 and p.useBgTexture and not classic() and p.assets and p.assets.bgTexture and ui then
-        local get=rawget(_G,"getTexture")
-        local tex
-        if get then pcall(function() tex=get(p.assets.bgTexture) end) end
-        if tex and ui.drawTextureTiled then
-            pcall(ui.drawTextureTiled,ui,tex,x+6,y+6,w-12,h-12,1,1,1,0.08)
-        end
+    if not drawn and not opts.noFallback and ui and ui.drawRect then
+        ui:drawRect(x,y,w,h,opacity,fill.r,fill.g,fill.b)
+    end
+    if modern and (drawn or not opts.noFallback) then
+        decorate(ui,p,x+6,y+6,w-12,h-12,opacity)
+    end
+    if front then
+        local edge=Theme.data.color(p.frameBorderColor or "#FFFFFF",opacity)
+        if render(front,ui,x,y,w,h,edge) then return true end
+        if ui and ui.drawRectBorder then ui:drawRectBorder(x,y,w,h,opacity,edge.r,edge.g,edge.b) end
+        return false
+    end
+    if not drawn and opts.border and not opts.noFallback and ui and ui.drawRectBorder then
+        ui:drawRectBorder(x,y,w,h,opacity,fill.r,fill.g,fill.b)
     end
     return drawn
 end

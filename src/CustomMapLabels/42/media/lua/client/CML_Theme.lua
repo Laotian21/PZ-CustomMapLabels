@@ -2,8 +2,21 @@
 local Data=require("CML_ThemeData")
 local Theme={data=Data}
 local Store=require("CML_ThemeStore")
-local revision=0
-local preview,resolved,committedStyle
+local Registry=require("CML_ThemeRegistry")
+local revision,assetRevision,registryRevision=0,0,Registry.revision()
+local preview,resolved,committedStyle,committedPalette
+local function syncRegistry()
+    local generation=Registry.revision()
+    if generation==registryRevision then return end
+    registryRevision=generation
+    resolved,committedStyle,committedPalette=nil,nil,nil
+    assetRevision,revision=assetRevision+1,revision+1
+end
+local function onProvidersChanged()
+    syncRegistry()
+    local cml=rawget(_G,"CustomMapLabels")
+    if cml and cml.refreshThemeChoices then cml.refreshThemeChoices() end
+end
 local prefs={haloCategories=Data.categories,custom=false,uiMode=Data.defaultUiMode,modernTheme=Data.defaultModernTheme,density="standard",
     splitModAndVanilla=true,haloThicknessPreset="standard",sourceProfiles=Data.defaultProfiles,
     matchPerspective=true,matchPerspectiveCategories=Data.perspectiveCategories,
@@ -39,14 +52,17 @@ local function normalize(p)
     if out.custom and out.custom.basePreset~=out.modernTheme then out.custom=false end
     return out
 end
-local function current()
-    if resolved then return resolved end
-    local cfg=preview or prefs
+local function resolve(cfg)
     if cfg.uiMode=="classic" then return Data.presets.classic_vanilla end
-    local p=Data.presets[cfg.modernTheme]
+    local p
     local dto=cfg.custom
+    if dto and dto.community then
+        p=Registry.resolve(dto.community,cfg.modernTheme)
+    else
+        p=Data.presets[cfg.modernTheme]
+    end
+    p=copy(p)
     if dto then
-        p=copy(p)
         if dto.accent then
             local a=Data.color(dto.accent)
             p.colors.accent=a
@@ -56,8 +72,12 @@ local function current()
             if dto[k]~=nil then p[k]=dto[k] end
         end
     end
-    resolved=p
     return p
+end
+local function current()
+    syncRegistry()
+    if not resolved then resolved=resolve(preview or prefs) end
+    return resolved
 end
 -- Only visual consumers read the transient palette. Engine and persistence
 -- always see the last committed preferences, even if the map is rebuilt.
@@ -73,20 +93,80 @@ Theme.color=color
 Theme.copy=copy
 Theme.current=function() return current() end
 Theme.density=function() return Data.densities[(preview or prefs).density] or Data.densities.standard end
-Theme.revision=function() return revision end
+Theme.revision=function() syncRegistry();return revision end
+Theme.assetRevision=function() syncRegistry();return assetRevision end
 Theme.isClassic=function() return (preview or prefs).uiMode=="classic" end
 Theme.getPreferences=function() return copy(prefs) end
 Theme.setPreferences=function(partial)
     local next,err=normalize(partial)
     if not next then return false,err end
-    prefs,resolved,committedStyle=next,nil,nil
+    local prevRef=prefs.custom and prefs.custom.community
+    local nextRef=next.custom and next.custom.community
+    if next.modernTheme~=prefs.modernTheme or next.uiMode~=prefs.uiMode
+        or (nextRef and nextRef.id)~=(prevRef and prevRef.id)
+        or (nextRef and nextRef.version)~=(prevRef and prevRef.version) then
+        assetRevision=assetRevision+1
+    end
+    prefs,resolved,committedStyle,committedPalette=next,nil,nil,nil
     revision=revision+1
     return true
 end
 Theme.setPreset=function(id)
     if id=="classic_vanilla" then return Theme.setPreferences({uiMode="classic"}) end
-    if type(id)~="string" or not Data.presets[id] then return false,"unknown theme" end
-    return Theme.setPreferences({uiMode="modern",modernTheme=id,custom=false})
+    if type(id)~="string" then return false,"unknown theme" end
+    if Data.presets[id] and id~="classic_vanilla" then
+        return Theme.setPreferences({uiMode="modern",modernTheme=id,custom=false})
+    end
+    for _,def in ipairs(Registry.listPresets()) do
+        if def.id==id then
+            return Theme.setPreferences({uiMode="modern",modernTheme=def.basePreset,
+                density=def.density,sourceProfiles=def.sourceProfiles,custom={basePreset=def.basePreset,community={id=def.id,version=def.version}}})
+        end
+    end
+    return false,"unknown theme"
+end
+function Theme.registerPreset(def)
+    local ok,why=Registry.registerPreset(def)
+    if ok then onProvidersChanged() end
+    return ok,why
+end
+function Theme.refreshCommunityThemes()
+    local ok,issues=Registry.refresh()
+    if ok then onProvidersChanged() end
+    return ok,issues
+end
+function Theme.listPresets() return Registry.listPresets() end
+Theme.communityPresets=Theme.listPresets
+function Theme.themeNameKey(id)
+    if Data.presets[id] then return "UI_CML_Theme_"..id end
+    for _,def in ipairs(Registry.listPresets()) do
+        if def.id==id then return def.nameKey end
+    end
+    return "UI_CML_Theme_Missing"
+end
+-- Canvas objects store independent RGBA values. A Studio preview must never
+-- leak into newly saved artwork. Keep unbacked strokes dark on a light map.
+local function canvasPalette(c)
+    local function intensity(v) return .21*v.r+.72*v.g+.07*v.b end
+    local function rgba(v,a,limit)
+        local light=intensity(v)
+        local k=limit and light>limit and limit/light or 1
+        return color(v.r*k,v.g*k,v.b*k,a)
+    end
+    local background=rgba(c.content2,.88)
+    local note=c.fgPrimary
+    if math.abs(intensity(note)-intensity(background))<.4 then
+        note=intensity(background)>.5 and color(.04,.05,.07) or color(.98,.98,.98)
+    end
+    local ink=intensity(c.fgPrimary)<.55 and c.fgPrimary or c.content2
+    return {ink=rgba(ink,1,.42),stroke=rgba(c.accent,1,.48),
+        fill=rgba(c.accent,.24),background=background,noteInk=rgba(note,1)}
+end
+function Theme.getCanvasPalette()
+    if prefs.uiMode=="classic" then return nil end
+    syncRegistry()
+    if not committedPalette then committedPalette=canvasPalette(resolve(prefs).colors) end
+    return copy(committedPalette)
 end
 function Theme.resolveBigLabelStyle(cfg)
     local id=cfg.bigLabelStyle
@@ -103,6 +183,7 @@ function Theme.resolveBigLabelStyle(cfg)
     return style
 end
 Theme.getBigLabelStyle=function()
+    syncRegistry()
     if not committedStyle then committedStyle=Theme.resolveBigLabelStyle(prefs) end
     return committedStyle
 end

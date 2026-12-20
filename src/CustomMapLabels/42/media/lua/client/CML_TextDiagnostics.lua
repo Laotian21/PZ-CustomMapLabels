@@ -1,0 +1,268 @@
+-- Manual, map-local B42 text diagnostics. No event hooks, sync or symbol writes.
+-- start(map,Engine,options) -> job or nil,reason. Call job:step() once per
+-- frame and job:cancel() when closing. Only job:page() returns public text.
+local D={}
+local CELL=128
+local function finite(n)
+    return type(n)=="number" and n==n and math.abs(n)<1e12
+end
+local function limit(v,default,maximum)
+    if v==nil then return default end
+    assert(finite(v) and v>=1 and v==math.floor(v))
+    return math.min(v,maximum)
+end
+local function copy(t)
+    local dst={}
+    for k,v in pairs(t) do dst[k]=v end
+    return dst
+end
+local function view(m,e)
+    assert(m==ISWorldMap_instance and m:isVisible()==true and e.isDirty()==false)
+    local a=m.mapAPI
+    local api=a:getSymbolsAPIv2()
+    assert(api and api==e._resolveMapSymbolsAPI(m))
+    local v={api=api,mapAPI=a,count=api:getSymbolCount(),revision=e.getSyncRevision(),
+        zoom=a:getZoomF(),cx=a:getCenterWorldX(),cy=a:getCenterWorldY(),
+        width=m.width,height=m.height,iso=m.isometric==true,tracker=e._tracker}
+    v.generation=e._tracker:getGeneration()
+    assert(finite(v.generation) and finite(v.count) and v.count>=0 and v.count==math.floor(v.count))
+    assert(finite(v.revision) and finite(v.zoom) and finite(v.cx) and finite(v.cy))
+    assert(finite(v.width) and finite(v.height) and v.width>0 and v.height>0)
+    return v
+end
+local function current(j)
+    local v=view(j.map,j.engine)
+    for k,x in pairs(j.view) do if v[k]~=x then return false end end
+    return true
+end
+local function protection(s)
+    local user,shared=s:isUserDefined(),s:isShared()
+    if type(user)~="boolean" or type(shared)~="boolean" then return "unknownProtection" end
+    if shared then return "shared" end
+    if user then return "personal" end
+    return "public"
+end
+local function nonblank(s)
+    return type(s)=="string" and #s<=4096 and s:find("%S") and not s:find("^[%?%s]+$")
+end
+local function read(j,index)
+    local v=j.view
+    local s=assert(v.api:getSymbolByIndex(index))
+    local ok,guard=pcall(protection,s)
+    if not ok then return nil,"unknownProtection" end
+    if guard~="public" then return nil,guard end
+    local text=s:isText()
+    assert(type(text)=="boolean")
+    if not text then return nil,"nonText" end
+
+    -- A tracker hint can exclude drafts, personal CML labels and stale
+    -- wrappers. Only a verified provider can grant managed attribution.
+    local tracker=v.tracker
+    local uid,failed=tracker:verifiedSource(v.api,s,"vector_packs")
+    if failed then return nil,"unverified" end
+    if uid==nil and tracker:hasRecord(v.api,s) then return nil,"unverified" end
+    if uid~=nil then assert(failed==false and nonblank(uid)) end
+    local key,translated=s:getUntranslatedText(),s:getTranslatedText()
+    assert((key==nil or type(key)=="string") and (translated==nil or type(translated)=="string"))
+    local name=translated
+    if name==nil or name=="" then name=key end
+    assert(nonblank(name))
+    local x,y,layer=s:getWorldX(),s:getWorldY(),s:getLayerID()
+    local rot,scale,lo,hi=s:getRotation(),s:getScale(),s:getMinZoom(),s:getMaxZoom()
+    local visible=s:isVisible()
+    assert(finite(x) and finite(y) and type(layer)=="string" and #layer<=256)
+    assert(finite(rot) and finite(scale) and finite(lo) and finite(hi) and type(visible)=="boolean")
+    if lo<0 then lo=0 end
+    if hi<0 then hi=24 end
+    assert(lo<=hi)
+    local r={index=index,text=name,x=x,y=y,layer=layer,rotation=rot,scale=scale,
+        minZoom=lo,maxZoom=hi,userDefined=false,isShared=false,visible=visible,
+        sourceKind="externalUnknown",confidence="unknown",boundsQuality="unavailable"}
+    if uid then
+        r.uid,r.providerId,r.sourceKind,r.confidence=uid,"vector_packs","managed","verified"
+    elseif x==math.floor(x) and y==math.floor(y) then
+        local site=(j.engine.vanillaSites or {})[tostring(x).."_"..tostring(y)]
+        local plain=key==nil or key==""
+        if site and site.layerID==layer and site.sourceKey==(plain and name or key)
+                and (site.plain==true)==plain then
+            r.sourceKind,r.confidence="vanillaCandidate","candidate"
+        end
+    end
+    return r,nil,s
+end
+
+-- Display geometry is map-local and may differ from actual painted pixels
+-- (perspective, line layout, overlays and outlines). Report estimates only.
+local function bounds(v,r,s)
+    if not r.visible or v.zoom<r.minZoom or v.zoom>r.maxZoom then return nil,"hidden" end
+    local x,y,w,h=s:getDisplayX(),s:getDisplayY(),s:getDisplayWidth(),s:getDisplayHeight()
+    assert(finite(x) and finite(y) and finite(w) and finite(h) and w>0 and h>0)
+    if r.rotation~=0 then
+        local ax,ay=s:getAnchorX(),s:getAnchorY()
+        assert(finite(ax) and finite(ay) and ax>=0 and ax<=1 and ay>=0 and ay<=1)
+        local a=r.rotation*math.pi/180
+        local c,t=math.cos(a),math.sin(a)
+        local dx,dy=(0.5-ax)*w,(0.5-ay)*h
+        local cx,cy=x+ax*w+dx*c-dy*t,y+ay*h+dx*t+dy*c
+        w,h=math.abs(c)*w+math.abs(t)*h,math.abs(t)*w+math.abs(c)*h
+        x,y=cx-w/2,cy-h/2
+    end
+    local l,top,right,bottom=math.max(0,x),math.max(0,y),math.min(v.width,x+w),math.min(v.height,y+h)
+    if l>=right or top>=bottom then return nil,"offscreen" end
+    local box={x=l,y=top,right=right,bottom=bottom,x1=math.floor(l/CELL),y1=math.floor(top/CELL),
+        x2=math.ceil(right/CELL)-1,y2=math.ceil(bottom/CELL)-1}
+    assert((box.x2-box.x1+1)*(box.y2-box.y1+1)<=64)
+    return box
+end
+local function add(j,index)
+    local ok,r,why,s=pcall(read,j,index)
+    local stats=j.stats
+    stats.scanned=stats.scanned+1
+    if not ok then why="readErrors";r=nil end
+    if not r then
+        stats[why]=stats[why]+1
+        if why=="unknownProtection" or why=="readErrors" or why=="unverified" then stats.complete=false end
+        return
+    end
+    local valid,box,skip=pcall(bounds,j.view,r,s)
+    if not valid then
+        stats.boundsErrors=stats.boundsErrors+1
+        stats.complete=false
+    elseif not box then
+        stats[skip]=stats[skip]+1
+    else
+        r.boundsQuality="estimated"
+        box.row=r
+        stats.onScreen=stats.onScreen+1
+        for x=box.x1,box.x2 do
+            for y=box.y1,box.y2 do
+                local key=x.."/"..y
+                local cell=j.grid[key]
+                if not cell then
+                    cell={x=x,y=y,items={}}
+                    j.grid[key]=cell
+                    j.cells[#j.cells+1]=cell
+                end
+                cell.items[#cell.items+1]=box
+            end
+        end
+    end
+    stats[r.sourceKind]=stats[r.sourceKind]+1
+    j.rows[#j.rows+1]=r
+    stats.publicRows=#j.rows
+end
+local function compare(j,cell,a,b)
+    -- Multi-cell boxes meet once in the top-left common cell.
+    if cell.x~=math.max(a.x1,b.x1) or cell.y~=math.max(a.y1,b.y1) then return end
+    local st=j.stats
+    st.compared=st.compared+1
+    if a.right<=b.x or b.right<=a.x or a.bottom<=b.y or b.bottom<=a.y then return end
+    local p,q=a.row,b.row
+    if p.minZoom>q.maxZoom or q.minZoom>p.maxZoom then return end
+    local exact=p.x==q.x and p.y==q.y and p.text==q.text
+    st.overlaps=st.overlaps+1
+    if exact then st.exact=st.exact+1 end
+    if #j.hits<j.maxOverlaps then
+        j.hits[#j.hits+1]={a=p,b=q,exact=exact}
+        st.listed=#j.hits
+    else st.listTruncated=true end
+end
+local function advance(j)
+    local st=j.stats
+    if st.scanned<j.n then
+        for i=st.scanned,math.min(j.n,st.scanned+j.reads)-1 do add(j,i) end
+        if st.scanned<j.n then return false end
+    end
+    -- Charge repeated grid encounters and cell transitions too, so neither
+    -- huge stacks nor thousands of sparse cells monopolize a frame.
+    for k=1,j.work do
+        local cell=j.cells[j.cell]
+        if not cell then return true end
+        local items=cell.items
+        if j.i>=#items then
+            j.cell,j.i,j.k=j.cell+1,1,2
+        elseif j.k>#items then
+            j.i,j.k=j.i+1,j.i+2
+        else
+            if st.candidates>=j.maxPairs then
+                st.pairsTruncated,st.complete=true,false
+                return true
+            end
+            st.candidates=st.candidates+1
+            compare(j,cell,items[j.i],items[j.k])
+            j.k=j.k+1
+        end
+    end
+    return false
+end
+local function fresh(j,row)
+    local now=read(j,row.index)
+    assert(now)
+    for k,v in pairs(row) do
+        if k~="boundsQuality" then assert(now[k]==v) end
+    end
+    return copy(row)
+end
+local function page(j,group,n,size)
+    local list=group=="symbols" and j.rows or j.hits
+    local out={}
+    for i=(n-1)*size+1,math.min(n*size,#list) do
+        local r=list[i]
+        if group=="symbols" then out[#out+1]=fresh(j,r)
+        else out[#out+1]={a=fresh(j,r.a),b=fresh(j,r.b),exact=r.exact} end
+    end
+    return out,#list
+end
+local function make(map,engine,opts)
+    local v=view(map,engine)
+    local count=math.min(v.count,limit(opts.maxSymbols,5000,10000))
+    local j={map=map,engine=engine,view=v,n=count,rows={},hits={},cells={},grid={},cell=1,i=1,k=2,
+        reads=limit(opts.readsPerStep,48,128),work=limit(opts.pairsPerStep,256,1024),
+        maxPairs=limit(opts.maxPairs,20000,100000),maxOverlaps=limit(opts.maxOverlaps,200,1000),
+        stats={total=v.count,scanned=0,personal=0,shared=0,unknownProtection=0,unverified=0,
+            nonText=0,readErrors=0,boundsErrors=0,hidden=0,offscreen=0,onScreen=0,
+            publicRows=0,managed=0,vanillaCandidate=0,externalUnknown=0,
+            candidates=0,compared=0,overlaps=0,exact=0,listed=0,
+            symbolsTruncated=count<v.count,pairsTruncated=false,listTruncated=false,complete=count==v.count}}
+    local job={}
+    local reason
+    local function stop(why)
+        j=nil
+        reason=reason or why
+        return "cancelled",reason
+    end
+    local function valid()
+        if not j then return false end
+        local ok,same=pcall(current,j)
+        if not ok or not same then stop("stale");return false end
+        return true
+    end
+    function job:cancel() return stop("cancelled") end
+    function job:step()
+        if not valid() then return "cancelled",reason end
+        if not j.done then
+            local ok,done=pcall(advance,j)
+            if not ok then return stop("failed") end
+            if not valid() then return "cancelled",reason end
+            if done then j.done=true;j.grid,j.cells=nil,nil end
+        end
+        return j.done and "done" or "running",copy(j.stats)
+    end
+    function job:page(group,n,size)
+        if not valid() then return nil,reason end
+        if not j.done then return nil,"pending" end
+        n,size=n or 1,size or 20
+        if (group~="symbols" and group~="overlaps") or not finite(n) or n<1 or n~=math.floor(n)
+            or not finite(size) or size<1 or size>32 or size~=math.floor(size) then return nil,"invalid" end
+        local ok,rows,total=pcall(page,j,group,n,size)
+        if not ok or not valid() then stop("stale");return nil,reason end
+        return rows,total
+    end
+    return job
+end
+function D.start(map,engine,opts)
+    local ok,job=pcall(make,map,engine,opts or {})
+    if ok then return job end
+    return nil,"unavailable"
+end
+return D

@@ -272,8 +272,16 @@ assert(ok==false and err and writes==before and not R.isEditing(ui),"failed read
 fault=nil;R.reset();s,c=open()
 assert(#c.doc.items==5 and writes==before)
 esc();detached()
+local paletteTheme=require("CML_Theme")
+local oldPalette=paletteTheme.getCanvasPalette
+local paletteReads=0
+paletteTheme.getCanvasPalette=function()
+    paletteReads=paletteReads+1
+    return {ink={r=.8,g=.4,b=.2,a=1},fill={r=.8,g=.4,b=.2,a=.2}}
+end
 assert(R.copySelection(ui,{kind="rect",x1=700,y1=300,x2=750,y2=350}))
 assert(R.isEditing(ui) and ui._cmlCanvasRuntime.controller:selected().x1==700)
+assert(ui._cmlCanvasRuntime.controller:selected().style.fill.a==.2 and paletteReads==1)
 assert(not R.copySelection(ui,{kind="rect",x1=10,y1=10,x2=20,y2=20}))
 before=writes;world="beta"
 s,c=open()
@@ -292,6 +300,8 @@ fault="write";preview.buttons.Apply:click()
 assert(ui.cmlCanvasShareUI==preview and preview.error and #c.doc.items==0 and #c.undo==0)
 fault=nil;preview.buttons.Apply:click()
 assert(not ui.cmlCanvasShareUI and not s.dirty and #c.doc.items==4 and #persisted().items==4)
+assert(paletteReads==1,"opening, reloading and importing must not request tool defaults")
+paletteTheme.getCanvasPalette=oldPalette
 do
     local item=c.doc.items[1]
     local board;for id in pairs(s.session.receipts) do board=id;break end

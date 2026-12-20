@@ -348,6 +348,7 @@ function Runtime.copySelection(u,region)
     if Runtime.isEditing(u) then return false,unavailable end
     local ok,err=Runtime.open(u);if not ok then return false,err end
     local s=u._cmlCanvasRuntime
+    draft.style=Gestures.creationStyle(draft.kind,s.style)
     if not s.controller:create(draft) then restoreClose(u);Toolbar.close(u);return false,"UI_CML_Canvas_Layer" end
     s:changed();s.tool="select";return true
 end

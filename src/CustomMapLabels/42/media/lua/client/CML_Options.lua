@@ -7,6 +7,8 @@ local CML = CustomMapLabels
 
 local Options = {}
 local ThemeStore = require("CML_ThemeStore")
+local Theme = require("CML_Theme")
+local Choices = require("CML_ThemeChoices")
 local Locale = require("CML_Locale")
 
 Options.MOD_OPTIONS_ID = "CustomMapLabels"
@@ -44,6 +46,12 @@ Options.CATEGORY_ORDER = {
 Options.panel = nil
 Options.controls = {}
 Options._initialized = false
+
+function Options.themeChoiceIds()
+    local ids={}
+    for _,row in ipairs(Choices.list()) do ids[#ids+1]=row.id end
+    return ids
+end
 
 local function readControlValue(control, fallback)
     if type(control) == "table" then
@@ -124,14 +132,56 @@ local function comboChoice(control, values, fallback)
     return values[index] or fallback
 end
 
+-- ModOptions stores a selected index and creates a separate ISComboBox when
+-- MainOptions opens. Its element can have an unapplied selection of its own.
+local function rebuildThemes(prefs,preserve)
+    local control=Options.controls.modernTheme
+    if not control then return end
+    local old=control._cmlRows or {}
+    local selected=readControlValue(control,nil)
+    local box=control.element
+    local rows=Choices.list()
+    local function ensure(row)
+        for i,item in ipairs(rows) do if Choices.same(item,row) then return i end end
+        rows[#rows+1]={id=row.id,version=row.version,basePreset=row.basePreset,unavailable=true}
+        return #rows
+    end
+    local committed=ensure(Choices.current(prefs.modernTheme,prefs.custom and prefs.custom.community,rows))
+    local index=preserve and old[selected] and ensure(old[selected]) or committed
+    local pending=preserve and box and old[box.selected] and ensure(old[box.selected]) or index
+    control._cmlRows=rows
+    if box and box.expanded and box.hidePopup then box:hidePopup();box.expanded=false end
+    if box and box.clear then box:clear() end
+    if control.values then control.values={} end
+    for i,row in ipairs(rows) do
+        local label=Choices.label(row)
+        -- addItem translates a key immediately. Pretranslated labels include
+        -- dynamic version text and must not be treated as translation keys.
+        if control.values then control.values[i]=label else control:addItem(label,i==index) end
+        if box and box.addOption then box:addOption(label) end
+    end
+    control:setValue(index)
+    if box then box.selected=pending end
+end
+function Options.refreshThemeChoices()
+    rebuildThemes(Theme.getPreferences(),true)
+end
+
 function Options.getPreferences()
-    local prefs = require("CML_Theme").getPreferences()
+    local prefs = Theme.getPreferences()
     local controls = Options.controls
-    local theme = comboChoice(controls.modernTheme, { "obsidian", "atlas_dark", "atlas_light", "stealth" }, prefs.modernTheme)
-    if theme ~= prefs.modernTheme then prefs.custom = false end
-    prefs.modernTheme = theme
+    local combo=controls.modernTheme
+    local row=combo and combo._cmlRows and combo._cmlRows[readControlValue(combo,nil)]
+    local density=comboChoice(controls.density, { "compact", "standard", "comfortable" }, prefs.density)
+    if row and not Choices.same(row,Choices.current(prefs.modernTheme,prefs.custom and prefs.custom.community,combo._cmlRows)) then
+        local changedDensity=density~=prefs.density
+        prefs.modernTheme=row.basePreset
+        prefs.custom=row.version and Choices.dto(row) or false
+        Choices.applyDefaults(row,prefs)
+        if not changedDensity then density=prefs.density end
+    end
     prefs.uiMode = comboChoice(controls.uiMode, { "modern", "classic" }, prefs.uiMode)
-    prefs.density = comboChoice(controls.density, { "compact", "standard", "comfortable" }, prefs.density)
+    prefs.density = density
     prefs.bigLabelStyle = comboChoice(controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print" }, prefs.bigLabelStyle)
     if Locale.isChinese() then
         prefs.showBilingualSubtitle = readControlValue(controls.showBilingualSubtitle, prefs.showBilingualSubtitle)
@@ -158,7 +208,7 @@ function Options.syncThemeControls(prefs)
         for i, meta in ipairs(Options.CATEGORY_ORDER) do halo:setValue(i, prefs.haloCategories[meta.key]) end
     end
     setCombo(Options.controls.uiMode, { "modern", "classic" }, prefs.uiMode)
-    setCombo(Options.controls.modernTheme, { "obsidian", "atlas_dark", "atlas_light", "stealth" }, prefs.modernTheme)
+    rebuildThemes(prefs,false)
     setCombo(Options.controls.density, { "compact", "standard", "comfortable" }, prefs.density)
     setCombo(Options.controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print" }, prefs.bigLabelStyle)
     if Options.controls.showBilingualSubtitle and Options.controls.showBilingualSubtitle.setValue then Options.controls.showBilingualSubtitle:setValue(prefs.showBilingualSubtitle == true) end
@@ -197,7 +247,8 @@ function Options.loadTheme()
     if Options.themeLoaded then return end
     local stored = ThemeStore.load()
     for k,v in pairs(stored) do Options.DEFAULTS[k]=v end
-    require("CML_Theme").setPreferences(stored)
+    Theme.refreshCommunityThemes()
+    Theme.setPreferences(stored)
     Options.themeLoaded=true
 end
 
@@ -253,8 +304,9 @@ function Options.init()
     mode:addItem("UI_CML_UIMode_Classic", Options.DEFAULTS.uiMode == "classic")
     Options.controls.uiMode = mode
     local theme = panel:addComboBox("modernTheme", "UI_CML_ModernTheme_Text", "UI_CML_ModernTheme_Tooltip")
-    for _, id in ipairs({ "obsidian", "atlas_dark", "atlas_light", "stealth" }) do theme:addItem("UI_CML_Theme_" .. id, id == Options.DEFAULTS.modernTheme) end
     Options.controls.modernTheme = theme
+    rebuildThemes(Theme.getPreferences(),false)
+    CML.refreshThemeChoices=Options.refreshThemeChoices
     local density = panel:addComboBox("density", "UI_CML_Density_Text", "UI_CML_Density_Tooltip")
     for _, id in ipairs({ "compact", "standard", "comfortable" }) do density:addItem("UI_CML_Density_" .. id, id == Options.DEFAULTS.density) end
     Options.controls.density = density

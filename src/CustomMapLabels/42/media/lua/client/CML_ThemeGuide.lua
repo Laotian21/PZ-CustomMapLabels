@@ -1,6 +1,7 @@
 local uiText=require("CML_GlyphFallback").translate
 -- One choice per player installation, independent of saves and servers.
 local Theme=require("CML_Theme")
+local Choices=require("CML_ThemeChoices")
 local Assets=require("CML_ThemeAssets")
 local Controls=require("CML_ThemeControls")
 local Text=require("CML_TextLayout")
@@ -8,6 +9,9 @@ local Options=require("CML_Options")
 local Locale=require("CML_Locale")
 local Guide={}
 local function tr(key) return uiText("UI_CML_ThemeGuide_"..key) end
+local function choice(panel)
+    return Choices.current(panel.modernTheme,panel.custom and panel.custom.community)
+end
 
 local function caption(b,value)
     local shown=Text.truncateText(UIFont.Small,value,b.width-16)
@@ -20,11 +24,14 @@ local function makePanel()
     function Panel:choose(id)
         self.selected=id
         self.failed=false
-        Theme.preview({uiMode=id,modernTheme=self.modernTheme,custom=self.custom})
+        Theme.preview({uiMode=id,modernTheme=self.modernTheme,custom=self.custom,
+            density=self.density,sourceProfiles=self.sourceProfiles})
         if self.studioBtn then self.studioBtn:setVisible(id=="modern") end
         if self.themeButton then
             self.themeButton:setVisible(id=="modern")
-            caption(self.themeButton,uiText("UI_CML_Theme_"..self.modernTheme))
+            local row=choice(self)
+            self.themeId=row.id
+            caption(self.themeButton,Choices.label(row))
         end
         if self.applyBtn and self.firstRun then
             caption(self.applyBtn,tr(id=="modern" and "ModernButton" or "ClassicButton"))
@@ -44,7 +51,8 @@ local function makePanel()
     function Panel:applyChoice()
         Theme.preview(nil)
         if not Options.applyPreferences({uiMode=self.selected,onboarded=true,modernTheme=self.modernTheme,custom=self.custom,
-            bigLabelStyle=self.labelStyle,showBilingualSubtitle=self.bilingual}) then
+            bigLabelStyle=self.labelStyle,showBilingualSubtitle=self.bilingual,
+            density=self.density,sourceProfiles=self.sourceProfiles}) then
             self.failed=true
             return false
         end
@@ -134,6 +142,7 @@ function Guide.open(ui,first)
     panel.fh,panel.mh,panel.bh,panel.failure,panel.errY=fh,mh,bh,failure,height-bh-16-#failure*fh
     panel.modernTheme,panel.labelStyle,panel.bilingual=preferences.modernTheme,preferences.bigLabelStyle,preferences.showBilingualSubtitle
     panel.custom=preferences.custom
+    panel.themeId=choice(panel).id
     panel.wantMouseEvents=true
     panel:initialise()
     panel.body=Controls.viewport(panel,0,0,width,panel.errY-2)
@@ -162,8 +171,11 @@ function Guide.open(ui,first)
             return options[1]
         end
         panel.themeButton=button(18,settingsY,inner,"",function(w,b)
-            w.modernTheme=cycle({"obsidian","atlas_dark","atlas_light","stealth"},w.modernTheme)
-            w.custom=false
+            local row=Choices.next(choice(w))
+            w.modernTheme=row.basePreset
+            w.custom=row.version and Choices.dto(row) or false
+            w.density,w.sourceProfiles=nil,nil
+            Choices.applyDefaults(row,w)
             w:choose("modern")
         end)
         Controls.paint(panel.themeButton,"flat")

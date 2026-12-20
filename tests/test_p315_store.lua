@@ -281,4 +281,103 @@ ok(Theme.getPreferences().custom.accent == dto.accent and Store.load().custom.ac
 ok(Options.controls.modernTheme.value == 1, "restore combo")
 Options.controls.modernTheme:setValue(4)
 ok(panel:apply() and Store.load().custom == false and Store.load().modernTheme == "stealth", "explicit new base clears custom")
+
+-- Community references may outlive the provider. Storage and sharing must
+-- never expand one into an asset descriptor, a path or an executable field.
+local function communityStorage()
+    local Registry=require("CML_ThemeRegistry")
+    local originalList,originalReader=getActivatedMods,getModFileReader
+    local active,version,reads={},1,0
+    getActivatedMods=function() return active end
+    getModFileReader=function(id,name)
+        reads=reads+1
+        assert(id=="Author" and name=="media/cml/themes.json")
+        local text=assert(Json.encode({format="CML_THEMES_V1",presets=Json.array({
+            {id="author.skin",version=version,basePreset="obsidian",nameKey="UI_CML_Theme_author_skin",
+                colors={accent="#2A303D"},assets={emblemBadge={path="media/ui/author/badge.png",width=32,height=32}}}
+        })}))
+        return {readLine=function() local line=text;text=nil;return line end,close=function() end}
+    end
+    local legacyCode='{"format":"CML_THEME_V1","basePreset":"obsidian"}'
+    local official=assert(Store.decodeTheme(legacyCode))
+    ok(official.community==nil and not assert(Store.encodeTheme(official)):find("community",1,true),"legacy without reference")
+    local ref={id="author.skin",version=1}
+    local custom={basePreset="obsidian",community=ref,showBilingualSubtitle=true,matchPerspective=false,
+        matchPerspectiveCategories=Store.defaults().matchPerspectiveCategories}
+    custom.matchPerspectiveCategories.Water=false
+    local code=assert(Store.encodeTheme(custom))
+    local copy=assert(Store.decodeTheme(code))
+    ok(copy.community.id==ref.id and copy.community.version==1 and copy.showBilingualSubtitle
+        and not copy.matchPerspective and not copy.matchPerspectiveCategories.Water,"community share and display overrides")
+    copy.community.version=4
+    ok(ref.version==1 and Store.decodeTheme(code).community.version==1,"detached reference")
+    local prefs=Store.defaults()
+    prefs.custom=custom
+    prefs.showBilingualSubtitle=true
+    prefs.matchPerspective=false
+    prefs.matchPerspectiveCategories.Water=false
+    local id="personal_3"
+    ok(Store.saveTheme(id,official,false),"seed official snapshot")
+    local prior=Store.snapshotTheme(id)
+    ok(Store.saveTheme(id,custom,prior) and Store.save(prefs),"persist without provider")
+    local saved=Store.snapshotTheme(id)
+    ok(saved~=prior and not Store.saveTheme(id,official,prior),"stale confirmation cannot overwrite community")
+    ok(reads==0,"persistence does not discover packs")
+    local function check(reason)
+        local stored,err=Store.load()
+        ok(not err and stored.modernTheme=="obsidian" and stored.custom.community.id==ref.id
+            and stored.showBilingualSubtitle and not stored.matchPerspective and not stored.matchPerspectiveCategories.Water,
+            "latest preferences survive "..reason)
+        local theme=assert(Store.loadTheme(id))
+        local effective,state=Registry.resolve(theme.community,theme.basePreset)
+        ok(state==reason and effective.id==(reason=="ok" and ref.id or "obsidian"),"effective preset "..reason)
+        ok(Store.encodeTheme(theme)==code and Store.encodeTheme(stored.custom)==code,"stable share "..reason)
+        ok(Store.snapshotTheme(id)==saved and not saved:find("media/ui/",1,true),"slot unchanged "..reason)
+        ok((#Store.contrastWarnings(theme)>0)==(reason=="ok"),"contrast uses effective palette "..reason)
+    end
+    check("missing")
+    local a,b=files[prefA],files[prefB]
+    active={"Author"}
+    assert(Registry.refresh())
+    check("ok")
+    active={}
+    assert(Registry.refresh())
+    check("missing")
+    active={"Author"}
+    version=2
+    assert(Registry.refresh())
+    check("version")
+    version=1
+    assert(Registry.refresh())
+    check("ok")
+    ok(files[prefA]==a and files[prefB]==b,"provider changes never rewrite preferences")
+    for _,bad in ipairs({false,Json.null,Json.array(),{}, {id="author.skin"}, {version=1},
+        {id="author.skin",version=1,path="media/ui/author/badge.png"}, {id="author.skin",version=1,script="x"},
+        {id="author.skin",version=1,assets={}}, {id="author.skin",version="1"}, {id="author.skin",version=-1},
+        {id="author.skin",version=0.1},{id="../author.skin",version=1},{id="obsidian",version=1}}) do
+        local invalid={basePreset="obsidian",community=bad}
+        prefs.custom=invalid
+        ok(not Store.saveTheme(id,invalid,saved) and not Store.save(prefs) and not Store.encodeTheme(invalid),
+            "unsafe reference cannot be saved")
+        invalid.format=Store.FORMAT
+        ok(not Store.decodeTheme(assert(Json.encode(invalid))),"unsafe reference cannot be imported")
+    end
+    ok(not Store.decodeTheme('{"format":"CML_THEME_V1","basePreset":"obsidian","community":{"id":"author.skin","version":1,"version":2}}'),
+        "reject duplicate community keys")
+    ok(not Store.encodeTheme({basePreset="author.skin",community=ref}),"community ID is never an official fallback")
+    prefs.custom=custom
+    prefs.community=ref
+    ok(not Store.save(prefs),"reference allowed only in custom")
+    ok(files[prefA]==a and files[prefB]==b and Store.snapshotTheme(id)==saved,"invalid input leaves disk unchanged")
+    local slot=Store.THEME_DIR..id..".json.b"
+    local broken=assert(Json.decode(saved))
+    broken.payload.community.resource="unsafe"
+    files[slot]=assert(Json.encode(broken))
+    ok(Store.snapshotTheme(id)==prior and Store.loadTheme(id).community==nil,"invalid reference falls back to valid generation")
+    files[slot]=saved
+    active={}
+    assert(Registry.refresh())
+    getActivatedMods,getModFileReader=originalList,originalReader
+end
+communityStorage()
 print("test_p315_store: all assertions passed")

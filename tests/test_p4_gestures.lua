@@ -408,4 +408,52 @@ do
     assert(ctrl.selectedId==lower and not G.cycle(st) and ctrl.doc.items[3].x1==150)
     api.zoom=8
 end
+do
+    local Theme=require("CML_Theme")
+    local previous=Theme.getCanvasPalette
+    local palette={ink={r=.1,g=.2,b=.3,a=.9},fill={r=.7,g=.8,b=.9,a=.2}}
+    local reads=0
+    Theme.getCanvasPalette=function() reads=reads+1;return palette end
+    local st,ctrl=state("rect")
+    assert(G.down(st,10,10))
+    palette.ink.r=.4;palette.fill.a=.3
+    assert(G.up(st,40,40))
+    local old=ctrl:selected().style
+    assert(old.color.r==.1 and old.fill.a==.2 and old.width==2)
+    assert(ctrl:duplicate(50,50) and ctrl:selected().style.color.r==.1 and reads==1)
+    drag(st,50,50,80,80)
+    assert(ctrl:selected().style.color.r==.4 and ctrl:selected().style.fill.a==.3)
+    assert(ctrl.doc.items[1].style.color.r==.1 and M.validate(ctrl.doc))
+    st.style={stroke="#AABBCC",fill="#112233",width=4}
+    drag(st,10,80,90,100)
+    local v=ctrl:selected().style
+    assert(v.stroke=="#AABBCC" and not v.color and v.fill=="#112233" and v.width==4)
+    st.style={alpha=0,fillAlpha=0}
+    drag(st,10,80,90,100)
+    assert(ctrl:selected().style.color.a==0 and ctrl:selected().style.fill.a==0)
+    assert(not st.style.color and not st.style.fill and palette.ink.a==.9 and palette.fill.a==.3)
+    for _,tool in ipairs({"line","arrow","freehand"}) do
+        st,ctrl=state(tool);drag(st,20,30,80,90)
+        assert(ctrl:selected().style.color.r==.4 and not ctrl:selected().style.fill)
+    end
+    st,ctrl=state("polygon")
+    local prior=reads
+    click(st,20,20);palette.ink.r=.8;click(st,60,20);click(st,20,60)
+    assert(G.finish(st) and reads==prior+1 and ctrl:selected().style.color.r==.4)
+    assert(ctrl:selected().style.fill.a==.3)
+    st,ctrl=state("note");click(st,40,40)
+    assert(st.draft.style.background.a==.3 and st.draft.style.ink.r==.8)
+    st.style={background="#112233",ink="#445566",stroke=2};click(st,40,40)
+    assert(st.draft.style.background=="#112233" and st.draft.style.ink=="#445566")
+    st,ctrl=state("text");st.style={stroke=2};click(st,40,40)
+    assert(st.draft.style.ink.r==.8 and not st.draft.style.background and st.draft.style.stroke==2)
+    st,ctrl=state("line");st.style={r=0,g=.5,b=0};drag(st,10,30,80,70)
+    assert(not ctrl:selected().style.color and ctrl:selected().style.r==0)
+    prior=reads;st.tool="select";click(st,210,210)
+    assert(reads==prior)
+    palette=nil
+    st,ctrl=state("rect");drag(st,10,10,40,40)
+    assert(not ctrl:selected().style.color and not ctrl:selected().style.fill)
+    Theme.getCanvasPalette=previous
+end
 print("p4_gestures OK")

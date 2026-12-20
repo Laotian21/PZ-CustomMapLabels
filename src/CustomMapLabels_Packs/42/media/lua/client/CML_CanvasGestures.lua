@@ -5,7 +5,32 @@ local Geo=require("CML_CanvasGeometry")
 local Shapes=require("CML_CanvasShapes")
 local Layout=require("CML_TextLayout")
 local Arrange=require("CML_CanvasArrange")
+local Theme=require("CML_Theme")
 local G={}
+local closed={rect=true,square=true,circle=true,ellipse=true,triangle=true,regular=true,polygon=true}
+-- Snapshot committed defaults at the start of creation. Controller:create also
+-- handles duplicates, so applying defaults there would recolor old objects.
+function G.creationStyle(tool,style)
+    local out=M.clone(style)
+    local palette=Theme.getCanvasPalette and Theme.getCanvasPalette()
+    if not palette then return out end
+    out=out or {}
+    local text=tool=="text" or tool=="note"
+    -- Text stroke is a numeric outline width. For paths it is an RGB color.
+    local primary=(tool=="note" and palette.noteInk) or (not text and palette.stroke) or palette.ink
+    if primary and not (out.color or out.r or out.g or out.b or (text and out.ink) or (not text and out.stroke)) then
+        local ink=M.clone(primary)
+        ink.a=out.a or out.alpha or ink.a
+        if text then out.ink=ink else out.color=ink end
+    end
+    if closed[tool] and palette.fill and not out.fill then
+        out.fill=M.clone(palette.fill)
+        out.fill.a=out.fillAlpha or out.fill.a
+    elseif tool=="note" and not out.background then
+        out.background=M.clone(palette.background or palette.fill)
+    end
+    return out
+end
 local function pt(x,y) return {x=x,y=y} end
 local function finite(x) return type(x)=="number" and math.abs(x)<math.huge end
 local function timestamp()
@@ -271,7 +296,10 @@ function G.down(s,x,y,blocked)
     if not f or not a then return abort(s,"projection unavailable") end
     if k~="select" and k~="marquee" and not c:editable(c.activeLayerId) then return abort(s,"layer unavailable") end
     a=snapCreation(s,a,k)
-    local d={tool=k,a=a,b=a,frame=f,doc=c.doc,revision=c.doc.revision,style=M.clone(s.style or {width=2}),sides=s.sides or 6}
+    local d={tool=k,a=a,b=a,frame=f,doc=c.doc,revision=c.doc.revision,sides=s.sides or 6}
+    if k~="select" and k~="marquee" and k~="eraser" then
+        d.style=s.pen and s.pen.style or G.creationStyle(k,s.style or {width=2})
+    end
     d.x,d.y,d.previous,d.priorClick=x,y,pt(x,y),s.textClick
     s.textClick=nil
     if s.pen then s.pen.paused=false end

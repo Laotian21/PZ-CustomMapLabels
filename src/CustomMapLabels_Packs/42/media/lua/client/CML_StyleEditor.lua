@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 local Visibility = require("CML_MapVisibility")
 local Style=require("CML_Style")
 local Controls=require("CML_StyleControls")
@@ -26,9 +27,9 @@ end
 local Panel
 local tabs={"List","Color","Size","Range","Sample"}
 local fields={"Color","Alpha","Scale","Angle","Anchor","Range"}
-local function tr(k) return getText("UI_CML_Style_"..k) end
+local function tr(k) return uiText("UI_CML_Style_"..k) end
 local function message(s)
-    if type(s)=="string" and s:sub(1,7)=="UI_CML_" then return getText(s) end
+    if type(s)=="string" and s:sub(1,7)=="UI_CML_" then return uiText(s) end
     return tostring(s or "")
 end
 local function title(s)

@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 local Visibility = require("CML_MapVisibility")
 local Theme=require("CML_Theme")
 -- Map child anchored above CML. Packs contributes its own actions when loaded.
@@ -8,7 +9,7 @@ local ThemeGuide=require("CML_ThemeGuide")
 local Assets=require("CML_ThemeAssets")
 local Controls=require("CML_ThemeControls")
 local Menu={}
-local function tr(id) return getText("UI_CML_Menu_"..id) end
+local function tr(id) return uiText("UI_CML_Menu_"..id) end
 local function measure(s)
     local tm=getTextManager and getTextManager()
     return tm and math.ceil(tm:MeasureStringX(UIFont.Small,s)) or #s*9
@@ -221,7 +222,7 @@ local function open(ui)
             if not ok or not result then
                 w.tools:setTitle(tr("Failed"))
                 if ok and type(reason)=="string" and reason:find("^UI_CML_") then
-                    local message=getText(reason)
+                    local message=uiText(reason)
                     w.tools.tooltip=message
                     ctl.tooltip=message
                     ctl:setTitle(require("CML_TextLayout").truncateText(UIFont.Small,message,ctl.width-14))

@@ -42,7 +42,7 @@ local function reopen(s)
 end
 local function point(x,y) return {x=x,y=y} end
 local function content(item)
-    local v=Model.clone(item);v.id=nil;v.revision=nil;v.layerId=nil
+    local v=Model.clone(item);v.id=nil;v.revision=nil;v.generation=nil;v.layerId=nil
     return assert(Json.encode(v))
 end
 -- Check all properties except the revision, which advances on undo and redo.

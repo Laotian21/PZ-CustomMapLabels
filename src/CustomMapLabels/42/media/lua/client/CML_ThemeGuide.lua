@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- One choice per player installation, independent of saves and servers.
 local Theme=require("CML_Theme")
 local Assets=require("CML_ThemeAssets")
@@ -5,7 +6,7 @@ local Controls=require("CML_ThemeControls")
 local Text=require("CML_TextLayout")
 local Options=require("CML_Options")
 local Guide={}
-local function tr(key) return getText("UI_CML_ThemeGuide_"..key) end
+local function tr(key) return uiText("UI_CML_ThemeGuide_"..key) end
 
 local function caption(b,value)
     local shown=Text.truncateText(UIFont.Small,value,b.width-16)
@@ -22,7 +23,7 @@ local function makePanel()
         if self.studioBtn then self.studioBtn:setVisible(id=="modern") end
         if self.themeButton then
             self.themeButton:setVisible(id=="modern")
-            caption(self.themeButton,getText("UI_CML_Theme_"..self.modernTheme))
+            caption(self.themeButton,uiText("UI_CML_Theme_"..self.modernTheme))
         end
         if self.applyBtn and self.firstRun then
             caption(self.applyBtn,tr(id=="modern" and "ModernButton" or "ClassicButton"))
@@ -165,7 +166,7 @@ function Guide.open(ui,first)
         end)
         Controls.paint(panel.themeButton,"flat")
         local function labelText()
-            return getText("UI_CML_ThemeGuide_LabelChoice",getText("UI_CML_BigLabel_"..panel.labelStyle))
+            return uiText("UI_CML_ThemeGuide_LabelChoice",uiText("UI_CML_BigLabel_"..panel.labelStyle))
         end
         panel.labelButton=button(18,settingsY+bh+6,inner,labelText(),function(w,b)
             w.labelStyle=cycle({"follow","modern_halo","vanilla_print"},w.labelStyle)
@@ -173,14 +174,14 @@ function Guide.open(ui,first)
         end)
         Controls.paint(panel.labelButton,"flat")
         local function subtitleText()
-            return getText(panel.bilingual and "UI_CML_ThemeGuide_SubOn" or "UI_CML_ThemeGuide_SubOff")
+            return uiText(panel.bilingual and "UI_CML_ThemeGuide_SubOn" or "UI_CML_ThemeGuide_SubOff")
         end
         local subtitles=button(18,settingsY+(bh+6)*2,inner,subtitleText(),function(w,b)
             w.bilingual=not w.bilingual
             caption(b,subtitleText())
         end)
         Controls.paint(subtitles,"flat")
-        panel.studioBtn=button(18,settingsY+(bh+6)*3,inner,getText("UI_CML_Studio_Title"),function(w)
+        panel.studioBtn=button(18,settingsY+(bh+6)*3,inner,uiText("UI_CML_Studio_Title"),function(w)
             require("CML_ThemeStudioUI").open(w)
         end)
         Controls.paint(panel.studioBtn,"selected")

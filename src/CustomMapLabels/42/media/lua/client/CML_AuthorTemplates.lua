@@ -1,16 +1,17 @@
+local uiText=require("CML_GlyphFallback").translate
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 -- Author UI only. IDs on disk and in the registry stay language independent.
 local Registry=require("CML_Registry")
 local Templates={order={"Town","POI","Building","Lake","River","Forest","Street","Pond"}}
 
-local function tr(k) return getText("UI_CML_Template_"..k) end
+local function tr(k) return uiText("UI_CML_Template_"..k) end
 function Templates.name(id)
     local builtin=false
     for _,name in ipairs(Templates.order) do if name==id then builtin=true; break end end
     if not builtin then return id end
     local key="UI_CML_Template_"..id
-    local text=getText and getText(key)
+    local text=getText and uiText(key)
     return (text and text~=key) and text or id
 end
 

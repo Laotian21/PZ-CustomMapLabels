@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 local Theme=require("CML_Theme")
 local Layout=require("CML_TextLayout")
 -- On-demand point inspection. No retained Java objects or per-frame searches.
@@ -9,7 +10,7 @@ local Names = require("CML_MapNames")
 local Coverage = {}
 
 local function tr(key)
-    return getText("UI_CML_Coverage_" .. key)
+    return uiText("UI_CML_Coverage_" .. key)
 end
 
 local function point(x,y)
@@ -174,7 +175,7 @@ local function windowClass()
             if CustomMapLabels.prepareCoverage then CustomMapLabels.prepareCoverage(false) end
             self.report=Diagnostics.inspect(self.ui.mapAPI)
             if self.group and #self.report[self.group]==0 then self.group=nil end
-            local label=not self.focus and getText("UI_CML_Menu_PickInspectOnly")
+            local label=not self.focus and uiText("UI_CML_Menu_PickInspectOnly")
                 or tr(self.focus.x==self.wx and self.focus.y==self.wy and "ReturnPoint" or "InspectPoint")
             self.switch:setTitle(self.fit(UIFont.Small,label,self.switch.width-16))
         else
@@ -189,7 +190,7 @@ local function windowClass()
 
     function Window:pickPoint()
         if not CustomMapLabels.DebugTool.pickCoverage(self.ui) then
-            self.title=getText("UI_CML_AStyle_Busy")
+            self.title=uiText("UI_CML_AStyle_Busy")
         end
     end
 

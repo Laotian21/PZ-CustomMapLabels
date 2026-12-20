@@ -2219,6 +2219,10 @@
     "en": "Canvas import failed.",
     "cn": "画板导入失败。"
   },
+  "UI_CML_CanvasShareUI_Complex": {
+    "en": "Selection too complex. Use fewer shapes or points.",
+    "cn": "选区过于复杂，请减少形状或顶点。"
+  },
   "UI_CML_CanvasShareUI_InvalidRegion": {
     "en": "Invalid selection. Check the area.",
     "cn": "选区无效，请检查范围。"
@@ -2478,5 +2482,13 @@
   "UI_CML_CanvasShareUI_SeparateId": {
     "cn": "分享仅包含所选内容，已分配独立包 ID。原包和本地更新设置不变。",
     "en": "Only selected content is shared under a separate pack ID. The original pack and local update settings are unchanged."
+  },
+  "UI_CML_Canvas_Overview": {
+    "cn": "画板概览 · 请放大地图或隐藏部分图层后编辑",
+    "en": "Canvas overview - Zoom in or hide layers to edit"
+  },
+  "UI_CML_Canvas_Rebuilding": {
+    "cn": "画板细节加载中 · 请稍候",
+    "en": "Loading canvas detail - please wait"
   }
 }

@@ -154,6 +154,23 @@ runTest("3. JSON strict rejection: duplicate keys, trailing comma/garbage, bad n
         assertTrue(type(err) == "string" and #err > 0, "bad input #" .. tostring(i) .. " has error message")
     end
 
+    -- pcall does not suppress B42's on-screen exception counter.
+    local thrown, original = 0, error
+    error = function(...) thrown = thrown + 1 return original(...) end
+    local badKey, keyErr = Json.decode('[{"truncated')
+    local badValue, valueErr = Json.decode('{"ok":false,"data":[1,{"a":"half')
+    local badNumber, numberErr = Json.decode('[false,[1e+]]')
+    local invalid = Json.array({false, {bad=Json.array({[2]=1})}})
+    local badEncoded, encodeErr = Json.encode(invalid)
+    error = original
+    assertEq(thrown, 0, "expected JSON rejection must not throw")
+    assertTrue(badKey==nil and keyErr:find("at pos 13: unterminated string",1,true))
+    assertTrue(badValue==nil and valueErr:find("unterminated string",1,true))
+    assertTrue(badNumber==nil and numberErr:find("exponent",1,true))
+    assertTrue(badEncoded==nil and encodeErr:find("sparse array",1,true))
+    local okFalse, noErr = Json.decode("false")
+    assertTrue(okFalse==false and noErr==nil, "boolean false is a valid document")
+
     local deep = string.rep("[", 33) .. string.rep("]", 33)
     local dv, derr = Json.decode(deep)
     assertEq(dv, nil, "depth > 32 rejected")

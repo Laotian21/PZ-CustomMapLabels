@@ -4,7 +4,12 @@ local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
 local Stroke=require("CML_CanvasStroke")
 local Pack=require("CML_PackExporter")
-local Export={FORMAT="CML_CANVAS_SHARE_V1"}
+local Export={FORMAT="CML_CANVAS_SHARE_V1",MAX_CHARS=2*1024*1024,MAX_DEPTH=14}
+-- Selection classification can compare every boundary edge with every other
+-- edge for closed objects. Keep the operation bounded so malformed or
+-- adversarial 64-op selections fail closed instead of freezing the UI.
+local MAX_SELECTION_WORK=500000
+local LIMIT_KEY="UI_CML_CanvasShareUI_Complex"
 local EPS=1e-9
 local function corners(r)
     return {{x=r.x1,y=r.y1},{x=r.x2,y=r.y1},{x=r.x2,y=r.y2},{x=r.x1,y=r.y2}}
@@ -18,7 +23,7 @@ local function selection(region,opts)
     for k in pairs(raw) do
         if type(k)~="number" or k<1 or k>#raw or k~=math.floor(k) then return nil,"invalid selection list" end
     end
-    local s={ops={},edges={},rings={}}
+    local s={ops={},edges={},rings={},work=0}
     for i=1,#raw do
         local v=raw[i]
         if type(v)~="table" then return nil,"invalid selection op" end
@@ -45,6 +50,10 @@ local function selection(region,opts)
         s.rings[i]=ring
     end
     return s
+end
+local function charge(s,n)
+    s.work=s.work+n
+    return s.work<=MAX_SELECTION_WORK
 end
 local function cut(ts,t)
     if t>=-EPS and t<=1+EPS then ts[#ts+1]=math.max(0,math.min(1,t)) end
@@ -115,11 +124,13 @@ local function ellipseCuts(ts,a,b,cx,cy,rx,ry)
 end
 local function classify(item,s)
     if s.fullMap then return "included" end
+    if not charge(s,#s.edges) then return nil,LIMIT_KEY end
     if item.kind=="text" or item.kind=="note" then
         return Pack.containsPoint(s.ops,item.x,item.y) and "included" or "excluded"
     end
     local x1,y1,x2,y2=Geometry.bounds(item)
     local edges={}
+    if not charge(s,#s.edges) then return nil,LIMIT_KEY end
     for _,e in ipairs(s.edges) do
         local a,b=e.a,e.b
         if math.max(a.x,b.x)>=x1-Pack.BOUNDARY_EPS and math.min(a.x,b.x)<=x2+Pack.BOUNDARY_EPS
@@ -134,6 +145,9 @@ local function classify(item,s)
     end
     local first
     local function probe(x,y)
+        -- Return true to stop visit immediately. inspect discards the whole
+        -- report if a nested probe exhausted the shared budget.
+        if not charge(s,#s.edges) then return true end
         local hit=Pack.containsPoint(s.ops,x,y)
         if first==nil then first=hit end
         return first~=hit
@@ -150,6 +164,7 @@ local function classify(item,s)
             for i=1,closed and #path or #path-1 do
                 local a,b=path[i],path[i%#path+1]
                 local ts={0,1}
+                if not charge(s,#edges) then return true end
                 for _,e in ipairs(edges) do split(ts,a,b,e.a,e.b) end
                 if visit(ts,a,b,probe) then return true end
             end
@@ -165,6 +180,8 @@ local function classify(item,s)
     -- A selection island or hole can lie entirely inside a face. Every change
     -- there borders a selection edge. Ellipse contacts are solved analytically.
     if closed or oval then
+        -- Reserve all ring/ring and ring/object splits before walking faces.
+        if not charge(s,#edges*(#edges+(oval and 1 or #p))) then return nil,LIMIT_KEY end
         for _,e in ipairs(edges) do
             local a,b=e.a,e.b
             local ts={0,1}
@@ -182,6 +199,7 @@ local function classify(item,s)
                     if q>=1 then return probe(x,y) end
                 else
                     -- Object boundary points have already been visited above.
+                    if not charge(s,2*#p) then return true end
                     if not Geometry.contains(faceShape,x,y,0) then return false end
                     for i=1,#p do
                         local u,v=p[i],p[i%#p+1]
@@ -190,6 +208,7 @@ local function classify(item,s)
                 end
                 if probe(x,y) then return true end
                 if interval then
+                    if not charge(s,2*#s.edges) then return true end
                     local l,r=sides(s,x,y,b.x-a.x,b.y-a.y)
                     return l~=first or r~=first
                 end
@@ -221,7 +240,11 @@ function Export.inspect(doc,region,opts)
         local visible=not hidden[id] and item.visible~=false and item.hidden~=true and not (item.style and item.style.visible==false)
         local allowed=(visible or opts.includeHidden==true) and (not opts.layerId or opts.layerId==id)
             and (opts.layerIds==nil or member(opts.layerIds,id)) and (opts.itemIds==nil or member(opts.itemIds,item.id))
-        local group=allowed and classify(item,s) or "excluded"
+        local group,why="excluded"
+        if allowed then
+            group,why=classify(item,s)
+            if not group or (s.work and s.work>MAX_SELECTION_WORK) then return nil,why or LIMIT_KEY end
+        end
         local list=report[group]
         list[#list+1]=item
         local counts=report.layers[id] or {included=0,crossed=0,excluded=0,selected=0}
@@ -264,10 +287,10 @@ function Export.makeDocument(doc,region,opts)
     local used,needed={},{}
     for i,item in ipairs(report.selected) do
         local copy=Model.clone(item)
-        copy.id=remapId(item.id,seed,used);copy.revision=i
+        copy.id=remapId(item.id,seed,used);copy.revision=i;copy.generation=nil
         needed[item.layerId or "default"]=true
         out.items[i]=copy
-        source.items[i]={id=copy.id,sourceId=item.id,revision=item.revision or source.revision}
+        source.items[i]={id=copy.id,sourceId=item.id,revision=item.revision or source.revision,generation=item.generation}
     end
     local layers=Json.array()
     for _,layer in ipairs(doc.layers or {}) do
@@ -292,31 +315,46 @@ local function provenance(source,doc)
     for i,item in ipairs(doc.items) do
         local v=source.items[i]
         if type(v)~="table" or v.id~=item.id or not validId(v.sourceId) or seen[v.sourceId] or not revision(v.revision)
-            or v.revision>source.revision then
+            or v.revision>source.revision or (v.generation~=nil and
+                (not revision(v.generation) or v.generation<1 or v.generation>v.revision)) then
             return nil,"invalid canvas source mapping"
         end
         seen[v.sourceId]=true
-        out.items[i]={id=v.id,sourceId=v.sourceId,revision=v.revision}
+        out.items[i]={id=v.id,sourceId=v.sourceId,revision=v.revision,generation=v.generation}
     end
     return out
 end
-local LIMIT=2*1024*1024
-function Export.encode(doc,source)
+-- Return the validated envelope alongside the bytes for combined shares.
+-- Never decode a large document just to add the separate v1 pack string.
+function Export.serialize(doc,source)
     local valid,err=Model.encode(doc);if not valid then return nil,err end
     local info,why=provenance(source,doc);if why then return nil,why end
     local canvas=doc
     if #doc.items==0 then canvas=Model.serializationDocument(doc) end
-    local ok,raw=pcall(Json.encode,{format=Export.FORMAT,version=1,canvas=canvas,source=info})
-    if not ok or type(raw)~="string" or #raw>LIMIT then return nil,"cannot encode canvas share" end
+    local envelope={format=Export.FORMAT,version=1,canvas=canvas,source=info}
+    local ok,raw=pcall(Json.encode,envelope)
+    if not ok or type(raw)~="string" or #raw>Export.MAX_CHARS then return nil,"cannot encode canvas share" end
+    return raw,envelope
+end
+function Export.encode(doc,source)
+    local raw,err=Export.serialize(doc,source)
+    if not raw then return nil,err end
     return raw
 end
--- Returns canvas, source on success and nil, reason on failure.
-function Export.decode(raw)
-    if type(raw)~="string" or #raw>LIMIT then return nil,"invalid canvas share" end
-    local ok,doc=pcall(Json.decode,raw,{maxDepth=14,maxLength=LIMIT})
-    if not ok or type(doc)~="table" or doc.format~=Export.FORMAT or doc.version~=1 then return nil,"invalid canvas share" end
+-- Both wire readers enforce MAX_DEPTH while parsing. The size of the
+-- standalone canvas envelope is checked even when a v1 pack travels with it.
+function Export.validateEnvelope(doc,raw)
+    if type(raw)~="string" or #raw>Export.MAX_CHARS or type(doc)~="table"
+        or doc.format~=Export.FORMAT or doc.version~=1 then return nil,"invalid canvas share" end
     local valid,err=Model.encode(doc.canvas);if not valid then return nil,err end
     local info,why=provenance(doc.source,doc.canvas);if why then return nil,why end
     return doc.canvas,info
+end
+-- Returns canvas, source on success and nil, reason on failure.
+function Export.decode(raw)
+    if type(raw)~="string" or #raw>Export.MAX_CHARS then return nil,"invalid canvas share" end
+    local ok,doc=pcall(Json.decode,raw,{maxDepth=Export.MAX_DEPTH,maxLength=Export.MAX_CHARS})
+    if not ok then return nil,"invalid canvas share" end
+    return Export.validateEnvelope(doc,raw)
 end
 return Export

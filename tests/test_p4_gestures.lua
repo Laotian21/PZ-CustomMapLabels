@@ -156,7 +156,11 @@ api.scale=1;api.offset=0;api.iso=false
 s,c=state("polygon");click(s,20,20);click(s,60,20);click(s,60,60)
 api.offset=5;assert(G.finish(s) and c:selected().points[1].x==20)
 s,c=state("polyline");click(s,20,20);assert(G.down(s,30,30))
-api.offset=10;G.draw(s);assert(not G.pending(s) and s.error=="projection changed" and #c.doc.items==0)
+api.offset=10;G.draw(s);assert(not G.active(s) and s.error=="projection changed" and #c.doc.items==0)
+assert(s.pen.paused and #s.pen.points==1 and s.pen.points[1].x==15 and not s.cursor)
+assert(not G.up(s,30,30) and #s.pen.points==1,"late release cannot place a cancelled point")
+api.scale=0;G.draw(s);assert(s.pen.paused and s.error=="projection unavailable")
+api.scale=1
 click(s,20,20);c.doc.revision=c.doc.revision+1;api.offset=0
 assert(not G.validate(s) and not G.pending(s) and s.error=="stale gesture")
 for _,kind in ipairs({"polygon","polyline"}) do
@@ -172,4 +176,114 @@ s,c=state("polyline")
 click(s,10,10);click(s,60,60);click(s,10,60);click(s,60,10)
 assert(not G.finish(s,true) and #s.pen.points==4 and #c.doc.items==0)
 assert(G.finish(s) and c:selected().kind=="polyline" and #c:selected().points==4)
+do
+    local cursor=state("eraser")
+    local lines=ui.lines
+    G.move(cursor,100.25,90.5)
+    G.draw(cursor)
+    assert(ui.lines==lines+48,"legacy cursor uses drawLine")
+    local quads={}
+    function ui:drawPolygon(_,a,b,x,y,u,v,e,f,r,g,blue,alpha)
+        assert(r==1 and alpha==1 and g==(cursor.whole and .25 or 1) and blue==(cursor.whole and .15 or 1))
+        for _,px in ipairs({a,x,u,e}) do assert(px>=0 and px<=self.width) end
+        for _,py in ipairs({b,y,v,f}) do assert(py>=0 and py<=self.height) end
+        quads[#quads+1]={a,b,x,y,u,v,e,f}
+    end
+    for _,whole in ipairs({false,true}) do
+        cursor.whole=whole
+        quads={}
+        G.draw(cursor)
+        assert(#quads==48 and ui.lines==lines+48,"prefer float polygons")
+        local half=whole and 1 or .5
+        assert(quads[1][1]==100.25+cursor.radius-half and quads[1][7]==100.25+cursor.radius+half)
+        for i,q in ipairs(quads) do
+            local nextQuad=quads[i%48+1]
+            assert(q[3]==nextQuad[1] and q[4]==nextQuad[2] and q[5]==nextQuad[7] and q[6]==nextQuad[8],"open cursor seam")
+        end
+    end
+    quads={}
+    G.move(cursor,1,1);G.draw(cursor)
+    assert(#quads>0 and #quads<48,"only visible arc at map corner")
+    ui.drawPolygon=nil
+end
+do
+    local R=require("CML_CanvasRenderer")
+    local draw,hit,overview,rect=R.draw,R.hitTest,R.isOverview,ui.drawRect
+    local dx,dy,hx,hy=53,-12
+    local function shifted(u)
+        u._cmlCanvasCache.shiftX,u._cmlCanvasCache.shiftY=dx,dy
+    end
+    function R.draw(u,doc,opts)
+        local n=draw(u,doc,opts);shifted(u);return n
+    end
+    function R.hitTest(u,doc,x,y,margin)
+        local v=hit(u,doc,x-dx,y-dy,margin);shifted(u);return v
+    end
+    function ui:drawRect(x,y,w,h)
+        if w==6 and h==6 then hx,hy=x+3,y+3 end
+    end
+    for _,kind in ipairs({"text","note"}) do
+        local st,ctrl=state("select")
+        assert(ctrl:create({kind=kind,x=40,y=40,text="A"}))
+        dx,dy,hx,hy=53,-12,nil,nil
+        G.draw(st)
+        local r=ui._cmlCanvasCache.objects[ctrl:selected()]
+        assert(hx==r.x2+3+dx and hy==r.y2+3+dy,"marker follows retained text bounds")
+        dx,dy=71,16 -- hit test refreshes the shift before the next frame
+        assert(G.down(st,r.x2+3+dx,r.y2+3+dy) and st.drag.handle.fontSize,"shifted text handle hit")
+        G.cancel(st)
+        dx,dy,hx,hy=ui.width,0,nil,nil
+        G.draw(st);assert(not hx and not hy,"shifted handle outside viewport")
+    end
+    R.draw,R.hitTest,ui.drawRect=draw,hit,rect
+    local dense
+    function R.isOverview(u,doc) return u==ui and doc==dense end
+    for _,tool in ipairs({"select","eraser","freehand","rect","polyline"}) do
+        local st,ctrl=state(tool)
+        dense=ctrl.doc
+        assert(not G.down(st,50,50) and st.error=="dense overview" and not G.pending(st) and not ctrl.gesture)
+    end
+    local st,ctrl=state("freehand")
+    drag(st,20,100,200,100)
+    st.tool="eraser"
+    assert(G.down(st,100,100))
+    dense=ctrl:erasePreview()
+    assert(dense~=ctrl.doc and #dense.items==2)
+    local draws=0
+    function R.draw(u,doc,opts)
+        draws=draws+1;assert(doc==dense and opts.synchronous==G.active(st));return 17
+    end
+    local lines,marks=ui.lines,ui.marks
+    assert(G.draw(st)==17 and st.error=="dense overview" and not G.pending(st) and not ctrl.gesture)
+    assert(#ctrl.doc.items==1 and #ctrl.undo==1 and ui.lines==lines,"overview cancels erase without cursor or commit")
+    st.tool="select";dense=ctrl.doc
+    assert(G.draw(st)==17 and ui.marks==marks,"overview hides handles")
+    st.tool="polyline";dense=nil;click(st,40,40);dense=ctrl.doc
+    assert(G.draw(st)==17 and st.pen.paused and draws==3 and ui.marks==marks,"overview suppresses pen preview")
+    assert(not G.down(st,50,50) and not G.up(st,50,50) and #st.pen.points==1 and not G.active(st))
+    assert(G.draw(st)==17 and #st.pen.points==1 and ui.marks==marks)
+    dense=nil;click(st,70,70);click(st,90,40)
+    dense=ctrl.doc
+    assert(not G.finish(st) and st.pen.paused and not st.cursor)
+    assert(not G.finish(st,true) and G.back(st) and #st.pen.points==2 and #ctrl.undo==1,
+        "only uncommitted pen anchors may be removed during an overview")
+    dense=nil
+    assert(G.finish(st) and #ctrl:selected().points==2 and ctrl:selected().points[1].x==40)
+    st.tool="rect";assert(G.down(st,10,10));dense=ctrl.doc
+    assert(G.up(st,90,90) and not G.active(st) and #ctrl.undo==2,"overview before release prevents commit")
+    dense=nil;st,ctrl=state("polyline")
+    click(st,40,40);click(st,80,40);click(st,80,80);assert(G.finish(st))
+    st.tool="select";click(st,80,40);assert(st.vertex)
+    dense=ctrl.doc
+    assert(not G.back(st) and #ctrl:selected().points==3 and #ctrl.undo==1)
+    dense=nil;st.tool="rect"
+    for i=2,1001 do ctrl.doc.items[i]=ctrl.doc.items[1] end
+    assert(G.down(st,10,10))
+    function R.draw(u,doc,opts)
+        assert(doc==ctrl.doc and opts.synchronous==true,"live drags must not slice large documents")
+        return 1001
+    end
+    assert(G.draw(st)==1001 and G.active(st));G.cancel(st)
+    R.draw,R.isOverview=draw,overview
+end
 print("p4_gestures OK")

@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- The desk is always read-only until control returns to the existing
 -- confirmation dialog. Review draws UI overlays, never game map symbols.
 local Tools=require("CML_PackTools")
@@ -14,9 +15,9 @@ local Panel
 local colors={added={"+",0.42,1,0.54},changed={"~",1,0.83,0.22},removed={"-",1,0.4,0.37},
     unchanged={"=",0.71,0.75,0.8},meta={"i",0.55,0.85,1}}
 local groups={"all","added","changed","removed","unchanged","meta"}
-local function tr(k) return getText("UI_CML_Manage_"..k) end
+local function tr(k) return uiText("UI_CML_Manage_"..k) end
 local function msg(e)
-    if type(e)=="string" and e:sub(1,7)=="UI_CML_" then return getText(e) end
+    if type(e)=="string" and e:sub(1,7)=="UI_CML_" then return uiText(e) end
     return tostring(e or "")
 end
 local function describe(s)
@@ -206,7 +207,7 @@ local function build()
         elseif k=="submit" then
             local cmd=self:read()
             if not (cmd.cn or cmd.en or cmd.author or cmd.version or cmd.ids or cmd.wid) then
-                self.status=getText("UI_CML_Style_NoChange")
+                self.status=uiText("UI_CML_Style_NoChange")
                 return
             end
             if cmd.kind=="new" then
@@ -244,7 +245,7 @@ local function build()
             focus(self,arg.s)
         elseif k=="copyRow" and self.selected then
             local ok,res=pcall(function() return Clipboard.setClipboard(table.concat(self.fullDetail,"\n")) end)
-            self.status=getText(ok and res~=false and "UI_CML_Coverage_Copied" or "UI_CML_Coverage_Failed")
+            self.status=uiText(ok and res~=false and "UI_CML_Coverage_Copied" or "UI_CML_Coverage_Failed")
         end
     end
 

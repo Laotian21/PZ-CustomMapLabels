@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 local MapVisibility = require("CML_MapVisibility")
 -- CustomMapLabels v3.0 Core -- Optional World Map Right-Click Coordinate Picker, Symbol Inspector & Author Big-Label Workbench
 -- Strictly self-contained inside CustomMapLabels core (NEVER requires CustomMapLabels_Packs modules).
@@ -71,7 +72,7 @@ end
 
 local function tr(key, ...)
     if type(getText) == "function" then
-        local ok, val = pcall(getText, key, ...)
+        local ok, val = pcall(uiText, key, ...)
         if ok and type(val) == "string" then
             return val
         end
@@ -2464,16 +2465,16 @@ function DebugTool.install()
         local iy = math.floor(worldY + 0.5)
         local zoomStr = string.format("%.1f", zoom)
 
-        local rootOpt = context:addOption(getText("UI_CML_Debug_MenuTitle"))
+        local rootOpt = context:addOption(uiText("UI_CML_Debug_MenuTitle"))
         local sub = ISContextMenu:getNew(context)
         context:addSubMenu(rootOpt, sub)
         CML.MapIndex.addMenu(sub, self, worldX, worldY)
-        sub:addOption(getText("UI_CML_Coverage_Title"),self,function()
+        sub:addOption(uiText("UI_CML_Coverage_Title"),self,function()
             DebugTool.openCoverage(self,worldX,worldY)
         end)
 
         sub:addOption(
-            getText("UI_CML_Debug_AddModLabel"),
+            uiText("UI_CML_Debug_AddModLabel"),
             self,
             function()
                 DebugTool.openModLabelWorkbench(self, worldX, worldY)
@@ -2481,7 +2482,7 @@ function DebugTool.install()
         )
 
         sub:addOption(
-            getText("UI_CML_Debug_CopyJson", ix, iy, zoomStr),
+            uiText("UI_CML_Debug_CopyJson", ix, iy, zoomStr),
             self,
             function()
                 copyToClipboard(DebugTool.formatJsonSnippet(worldX, worldY, zoom))
@@ -2489,7 +2490,7 @@ function DebugTool.install()
         )
 
         sub:addOption(
-            getText("UI_CML_Debug_CopyLua", ix, iy),
+            uiText("UI_CML_Debug_CopyLua", ix, iy),
             self,
             function()
                 copyToClipboard(DebugTool.formatLuaSnippet(worldX, worldY))
@@ -2497,7 +2498,7 @@ function DebugTool.install()
         )
 
         sub:addOption(
-            getText("UI_CML_Debug_InspectNearby"),
+            uiText("UI_CML_Debug_InspectNearby"),
             self,
             function()
                 DebugTool.inspectNearbySymbols(self, worldX, worldY)
@@ -2505,7 +2506,7 @@ function DebugTool.install()
         )
 
         sub:addOption(
-            getText("UI_CML_Debug_ForceSync"),
+            uiText("UI_CML_Debug_ForceSync"),
             self,
             function()
                 Engine.reloadAll(self)
@@ -2514,7 +2515,7 @@ function DebugTool.install()
 
         if type(CML.openPackManager) == "function" then
             sub:addOption(
-                getText("UI_CML_Packs_Title"),
+                uiText("UI_CML_Packs_Title"),
                 self,
                 function()
                     CML.openPackManager(self)
@@ -2524,7 +2525,7 @@ function DebugTool.install()
 
         if type(CML.startAreaExport) == "function" then
             sub:addOption(
-                getText("UI_CML_Btn_ExportArea"),
+                uiText("UI_CML_Btn_ExportArea"),
                 self,
                 function()
                     CML.startAreaExport(self)

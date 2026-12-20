@@ -48,11 +48,11 @@ local function checkPack(raw)
     return true
 end
 function Share.encode(doc,source,packJson)
-    local raw,err=Export.encode(doc,source)
-    if not raw or packJson==nil then return raw,err end
+    if packJson==nil then return Export.encode(doc,source) end
+    local raw,envelope=Export.serialize(doc,source)
+    if not raw then return nil,envelope end
     local valid,why=checkPack(packJson)
     if not valid then return nil,why end
-    local envelope=Json.decode(raw,{maxLength=Share.MAX_CHARS})
     envelope.format=Share.FORMAT
     envelope.packJson=packJson
     local data,e=Json.encode(envelope)
@@ -62,7 +62,8 @@ end
 local envelopeKeys=keys("format version canvas source packJson")
 function Share.decode(raw)
     if type(raw)~="string" or #raw>Share.MAX_CHARS then return nil,"invalid share text" end
-    local v,err=Json.decode(raw,{maxLength=Share.MAX_CHARS,maxDepth=16})
+    -- The pack is a string. It does not increase the canvas nesting depth.
+    local v,err=Json.decode(raw,{maxLength=Share.MAX_CHARS,maxDepth=Export.MAX_DEPTH})
     if not only(v,envelopeKeys) or v.version~=1 then return nil,err or "invalid share envelope" end
     local packJson=v.packJson
     if v.format==Share.FORMAT then
@@ -71,7 +72,7 @@ function Share.decode(raw)
         v.format=Export.FORMAT;v.packJson=nil
         raw=Json.encode(v)
     elseif v.format~=Export.FORMAT or packJson~=nil then return nil,"invalid share format" end
-    local doc,source=Export.decode(raw)
+    local doc,source=Export.validateEnvelope(v,raw)
     if not doc then return nil,source end
     return {doc=doc,source=source,packJson=packJson}
 end
@@ -98,6 +99,17 @@ local function selected(doc,region)
     local ids={}
     for _,item in ipairs(report.included) do ids[item.id]=true end
     return ids
+end
+-- Keep the first receipt under its original key for legacy shares. A batch
+-- may allocate several IDs in one revision, then undo can free those IDs.
+-- '~' is reserved for local receipt keys and cannot occur in a source ID.
+local function mappingKey(receipt,meta)
+    local id=meta.sourceId
+    local first=receipt.items[id]
+    if first and first.generation~=meta.generation then
+        return id.."~"..string.format("%.0f",meta.generation or 0)
+    end
+    return id
 end
 local function checkReceipt(receipt,dest,source)
     if type(receipt)~="table" or not source or receipt.boardId~=source.boardId or receipt.destination~=dest.boardId
@@ -131,14 +143,15 @@ local function orderPlan(dest,incoming,source,receipt,positions,layers,region,in
         local layer=item.layerId or "default"
         local mapped=receipt.layers[layer]
         local meta=source.items[i]
-        local old=receipt.items[meta.sourceId]
+        local key=mappingKey(receipt,meta)
+        local old=receipt.items[key]
         local pos=old and positions[old.localId]
         local current=pos and dest.items[pos]
         if current then edited[current.id]=Json.encode(current)~=old.baseline end
         if mapped then
             local g=groups[layer] or {ids={},last=0,fixed=0,known=0}
             groups[layer]=g
-            g.ids[#g.ids+1]=meta.sourceId
+            g.ids[#g.ids+1]=key
             if region and (not inScope[item.id] or (current and not localScope[current.id])) then g.unsafe=true end
             if not old then
                 g.added=true
@@ -237,7 +250,8 @@ local function apply(dest,decoded,receipt,region,receipts)
     local function importItem(i,item)
         local meta=source and source.items[i]
         local id=meta and meta.sourceId or item.id
-        local old=nextReceipt.items[id]
+        local key=meta and mappingKey(nextReceipt,meta) or id
+        local old=nextReceipt.items[key]
         local pos=old and positions[old.localId]
         local current=pos and out.items[pos]
         if region and (not inScope[item.id] or (current and not localScope[current.id])) then
@@ -268,6 +282,8 @@ local function apply(dest,decoded,receipt,region,receipts)
         local copy=Model.clone(item)
         copy.id=old and old.localId or allocate(used,"import_",item.id,96)
         copy.layerId=mapped
+        -- Imported items have a local creation revision, independent of the sender.
+        if current then copy.generation=current.generation else copy.generation=out.revision+1 end
         -- A partial export can hide the only evidence of a move. Preserve
         -- the old revision so a later full share can still apply that move.
         if old and group and group.partial then
@@ -280,7 +296,7 @@ local function apply(dest,decoded,receipt,region,receipts)
             local order=old and old.order
             if not old then counts[mapped]=(counts[mapped] or 0)+1;order=counts[mapped]
             elseif current.layerId~=mapped then order=nil end
-            nextReceipt.items[id]={localId=copy.id,revision=meta.revision,baseline=Json.encode(copy),order=order}
+            nextReceipt.items[key]={localId=copy.id,revision=meta.revision,generation=meta.generation,baseline=Json.encode(copy),order=order}
         end
         record(old and "updated" or "added",id)
     end

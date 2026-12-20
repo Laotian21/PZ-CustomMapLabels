@@ -4,7 +4,9 @@ local Stroke=require("CML_CanvasStroke")
 local Shapes=require("CML_CanvasShapes")
 local CanvasText=require("CML_CanvasText")
 local Layout=require("CML_TextLayout")
+local Glyph=require("CML_GlyphFallback")
 local Renderer={}
+local maxOps,maxQuads=26000,36000
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function bounded(n,d,lo,hi) return finite(n) and math.min(hi,math.max(lo,n)) or d end
 local function rgba(v,d)
@@ -66,12 +68,7 @@ local function path(item)
     if item.kind=="rect" then
         return {{x=item.x1,y=item.y1},{x=item.x2,y=item.y1},{x=item.x2,y=item.y2},{x=item.x1,y=item.y2}},true
     elseif item.kind=="circle" or item.kind=="ellipse" then
-        local p={}
-        for i=0,63 do
-            local t=i*math.pi/32
-            p[i+1]={x=item.cx+(item.r or item.rx)*math.cos(t),y=item.cy+(item.r or item.ry)*math.sin(t)}
-        end
-        return p,true
+        return nil,true -- Project just the centre and two axes below.
     end
     if item.kind=="freehand" then return Geometry.smoothedPoints(item),false end
     return item.points,item.kind=="polygon"
@@ -100,10 +97,10 @@ local function viewport(ui)
     if dx<=0 or dy<=0 then return nil end
     return {x1=x1,y1=y1,x2=x2,y2=y2,dx=dx,dy=dy}
 end
-local function inView(r,view)
+local function inView(r,view,bleed)
     if not view or not r.wx1 then return true end
     -- Pixel widths stay constant under zoom. Allow for rounding at each edge.
-    local pad=r.width*.5+3
+    local pad=r.width*.5+3+bleed
     if r.item.kind=="arrow" or (r.item.style and r.item.style.arrow) then
         pad=pad+4+r.width*.75
     end
@@ -134,11 +131,7 @@ local function prepare(item,r)
     if r.closed and s.fill then
         r.fill=rgba(s.fill,{r=ink.r,g=ink.g,b=ink.b,a=bounded(s.fillAlpha,ink.a*.25,0,1)})
         if item.kind=="polygon" then r.tris=triangulate(r.world)
-        elseif item.kind=="rect" then r.quad=true
-        else
-            r.tris={}
-            for i=2,#r.world-1 do r.tris[#r.tris+1]={1,i,i+1} end
-        end
+        elseif item.kind=="rect" then r.quad=true end
     end
     return r
 end
@@ -155,6 +148,39 @@ local function arrowWings(pts,index,step,wings,width)
         wings[#wings+1]={tip=tip,x=tip.x+dx-side*dy*.5,y=tip.y+dy+side*dx*.5}
     end
 end
+-- The map is affine. Use common unit rings and a screen-space chord error
+-- below half a pixel at low zoom. Keep the original 64 samples up close.
+local rings={}
+local function ellipse(ui,r)
+    local v=r.item
+    local cx,cy=Renderer.project(ui,v.cx,v.cy)
+    local ax,ay=Renderer.project(ui,v.cx+(v.r or v.rx),v.cy)
+    local bx,by=Renderer.project(ui,v.cx,v.cy+(v.r or v.ry))
+    if not cx or not ax or not bx then return false end
+    ax,ay,bx,by=ax-cx,ay-cy,bx-cx,by-cy
+    local size2=ax*ax+ay*ay+bx*bx+by*by
+    local n=size2<36 and 8 or (size2<484 and 16 or (size2<1600 and 32 or 64))
+    local ring=rings[n]
+    if not ring then
+        ring={tris={}}
+        for i=0,n-1 do
+            local t=i*2*math.pi/n
+            ring[i+1]={x=math.cos(t),y=math.sin(t)}
+            if i>=2 then ring.tris[i-1]={1,i,i+1} end
+        end
+        rings[n]=ring
+    end
+    local pts={}
+    for i=1,n do
+        local d=ring[i]
+        pts[i]={x=cx+d.x*ax+d.y*bx,y=cy+d.x*ay+d.y*by}
+    end
+    r.points,r.tris=pts,r.fill and ring.tris
+    local hx=math.sqrt(ax*ax+bx*bx)+r.width*.5
+    local hy=math.sqrt(ay*ay+by*by)+r.width*.5
+    r.x1,r.y1,r.x2,r.y2=cx-hx,cy-hy,cx+hx,cy+hy
+    return true
+end
 local function projectItem(ui,r)
     local item=r.item
     if r.text then
@@ -165,6 +191,7 @@ local function projectItem(ui,r)
         r.x1,r.y1,r.x2,r.y2=x-pad,y-pad,x+t.width+pad,y+t.height+pad
         return true
     end
+    if item.kind=="circle" or item.kind=="ellipse" then return ellipse(ui,r) end
     local pts={}
     local x1,y1,x2,y2=math.huge,math.huge,-math.huge,-math.huge
     for i,v in ipairs(r.world) do
@@ -190,44 +217,76 @@ local function projectItem(ui,r)
     r.x1,r.y1,r.x2,r.y2=x1-pad,y1-pad,x2+pad,y2+pad
     return #pts>0
 end
-local function frame(ui,doc,noCache)
-    if not ui or not ui.mapAPI or not doc or not doc.items then return nil end
-    local x,y=Renderer.project(ui,0,0)
-    local u,v=Renderer.project(ui,16384,0)
-    local p,q=Renderer.project(ui,0,16384)
-    if not x or not u or not p then return nil end
-    local z=ui.mapAPI.getZoomF and ui.mapAPI:getZoomF() or 0
-    local cache=ui._cmlCanvasCache
-    -- Text extents and handle positions depend on the live UI font even
-    -- when the camera and the board have not moved. Check once per font.
-    if cache and cache.fonts then
-        for name,metric in pairs(cache.fonts) do
-            local font=UIFont and (UIFont[name] or UIFont.Small)
-            if metric.font~=font or metric.height~=Layout.getFontHeight(font) then
-                cache=nil
-                break
+local function overviewAnchor(item)
+    if item.kind=="text" or item.kind=="note" then return item.x,item.y end
+    if item.kind=="circle" or item.kind=="ellipse" then return item.cx,item.cy end
+    if item.kind=="rect" then return (item.x1+item.x2)*.5,(item.y1+item.y2)*.5 end
+    local p=item.points
+    if type(p)=="table" and p[1] then
+        local x,y=0,0
+        for _,v in ipairs(p) do x=x+v.x;y=y+v.y end
+        return x/#p,y/#p
+    end
+end
+local function shouldOverview(ui,doc,z,noCache)
+    return not noCache and ui.mapAPI.getZoomF and #doc.items>=3000 and z<=16.5
+end
+local defaultDot={r=1,g=1,b=1,a=1}
+-- Anchor geometry and colors are independent of the camera. Reproject the
+-- original world anchors, never a previously rounded or simplified path.
+local function makeOverview(ui,doc,x,y,u,v,p,q,z,cloud)
+    local cache={doc=doc,items=doc.items,revision=doc.revision,objects={},visible={},
+        x=x,y=y,u=u,v=v,p=p,q=q,zoom=z,w=ui.width,h=ui.height,view=nil,
+        -- Keep the same edge protection as the detailed cache.  Overview
+        -- points are deliberately cheap, so retaining a wider guard band
+        -- avoids a visible blank strip during small pans.
+        bleed=128,shiftX=0,shiftY=0,overview=true,batch={overview=true,count=0}}
+    if not cloud then
+        cloud={}
+        local layers={}
+        for _,l in ipairs(doc.layers or {}) do layers[l.id]=l end
+        for _,item in ipairs(doc.items) do
+            local layer=layers[item.layerId or "default"]
+            if not layer or layer.visible~=false then
+                local wx,wy=overviewAnchor(item)
+                if wx then
+                    local s=item.style
+                    local ink=s and rgba(s.ink or s.color or s.stroke,rgba(s,defaultDot)) or defaultDot
+                    cloud[#cloud+1]={item=item,wx=wx,wy=wy,ink=ink}
+                end
             end
         end
     end
-    local sameView=not noCache and cache and cache.x==x and cache.y==y and cache.u==u and cache.v==v
-        and cache.p==p and cache.q==q and cache.zoom==z and cache.w==ui.width and cache.h==ui.height
-    local previous,view
-    if sameView then view=cache.view
-    elseif not noCache and #doc.items>0 and ui.mapAPI.uiToWorldX and ui.mapAPI.uiToWorldY then
-        local ok,box=pcall(viewport,ui)
-        if ok then view=box end
+    cache.cloud=cloud
+    local a,b,c,d=(u-x)/16384,(v-y)/16384,(p-x)/16384,(q-y)/16384
+    local w,h=ui.width+128,ui.height+128
+    -- Coalesce dense far-view dots only. Snap the cell grid to the projection
+    -- used for the guard band so a short pan does not reshuffle the groups.
+    local columns=z<=16.5 and #cloud>=3000 and math.floor((w+128)/32)+1
+    if columns then cache.cells={} end
+    for _,r in ipairs(cloud) do
+        if Geometry.isMapVisible(r.item,z) then
+            local px,py=x+a*r.wx+c*r.wy,y+b*r.wx+d*r.wy
+            if px>=-128 and py>=-128 and px<=w and py<=h then
+                r.x1,r.y1,r.x2,r.y2=px-2,py-2,px+2,py+2
+                if columns then r.cell=math.floor((px+128)/32)+columns*math.floor((py+128)/32) end
+                cache.objects[r.item]=r;cache.visible[#cache.visible+1]=r
+            end
+        end
     end
-    if noCache or not cache or cache.doc~=doc or cache.items~=doc.items or cache.revision~=doc.revision then
-        -- Eraser previews share immutable items. Keep only objects in the new frame.
-        if sameView and doc.previewSource and doc.previewSource==(cache.doc.previewSource or cache.doc)
-            and cache.revision==doc.revision then previous=cache.objects end
-        cache={doc=doc,items=doc.items,revision=doc.revision,objects={}}
-        ui._cmlCanvasCache=cache
-    elseif sameView then return cache end
-    local layers,groups={},{}
-    for i,l in ipairs(doc.layers or {}) do layers[l.id]=i groups[i]={} end
-    groups[#groups+1]={}
-    for _,item in ipairs(doc.items) do
+    return cache
+end
+local function projectRange(ui,cache,previous,deadline)
+    local doc,z,view,bleed=cache.doc,cache.zoom,cache.view,cache.bleed
+    if not cache.groups then
+        local layers,groups={},{}
+        for i,l in ipairs(doc.layers or {}) do layers[l.id]=i groups[i]={} end
+        groups[#groups+1]={}
+        cache.layers,cache.groups=layers,groups
+    end
+    local layers,groups=cache.layers,cache.groups
+    for i=cache.nextItem or 1,#doc.items do
+        local item=doc.items[i]
         local rank=layers[item.layerId or "default"] or #groups
         local layer=doc.layers and doc.layers[rank]
         if (not layer or layer.visible~=false) and Geometry.isMapVisible(item,z) then
@@ -252,21 +311,132 @@ local function frame(ui,doc,noCache)
             r.locked=item.locked or (layer and layer.locked)
             if not reused then
                 r.projected=false
-                if inView(r,view) then
+                if inView(r,view,bleed) then
                     if not r.ink then prepare(item,r) end
                     r.projected=projectItem(ui,r)
                 end
             end
-            if r.projected and r.x2>=0 and r.y2>=0 and r.x1<=ui.width and r.y1<=ui.height then
+            if r.projected and r.x2>=-bleed and r.y2>=-bleed and r.x1<=ui.width+bleed and r.y1<=ui.height+bleed then
+                if r.text or (item.style and item.style.dash) or (r.points and #r.points>256) then
+                    cache.expensive=true
+                end
                 local group=groups[rank]
                 group[#group+1]=r
             end
         end
+        if deadline and (i%16==0 or (item.points and #item.points>128)) and getTimestampMs()>=deadline then
+            cache.nextItem=i+1
+            return false
+        end
     end
+    cache.nextItem,cache.layers,cache.groups=nil,nil,nil
     cache.visible={}
     for _,group in ipairs(groups) do for _,r in ipairs(group) do cache.visible[#cache.visible+1]=r end end
+    return true
+end
+local function fontsMatch(cache)
+    if cache and cache.fonts then
+        for name,metric in pairs(cache.fonts) do
+            local font=UIFont and (UIFont[name] or UIFont.Small)
+            if metric.font~=font or metric.height~=Layout.getFontHeight(font) then return false end
+        end
+    end
+    return true
+end
+local recordBatch
+-- Build into a private cache. Only a complete display list may replace the
+-- read-only preview. A recolor, font change or new camera discards the job.
+local function advance(ui,work,deadline)
+    if not work.visible and not projectRange(ui,work,nil,deadline) then return false end
+    return recordBatch(ui,work,false,deadline)
+end
+local function frame(ui,doc,noCache,replay,slice)
+    if not ui or not ui.mapAPI or not doc or not doc.items then return nil end
+    local x,y=Renderer.project(ui,0,0)
+    local u,v=Renderer.project(ui,16384,0)
+    local p,q=Renderer.project(ui,0,16384)
+    if not x or not u or not p then
+        if not noCache then Renderer.invalidate(ui) end
+        return nil
+    end
+    local z=ui.mapAPI.getZoomF and ui.mapAPI:getZoomF() or 0
+    local cache=ui._cmlCanvasCache
+    local compatible=cache and cache.doc==doc and cache.items==doc.items and cache.revision==doc.revision
+    local cloud=compatible and cache.cloud or nil
+    local sized=compatible and cache.zoom==z and cache.w==ui.width and cache.h==ui.height
+    local dx,dy=0,0
+    if sized then dx,dy=x-cache.x,y-cache.y end
+    local translated=sized and math.abs(dx)<=cache.bleed and math.abs(dy)<=cache.bleed
+        and math.abs(u-cache.u-dx)<.01 and math.abs(v-cache.v-dy)<.01
+        and math.abs(p-cache.p-dx)<.01 and math.abs(q-cache.q-dy)<.01
+    local settled=translated and dx==cache.shiftX and dy==cache.shiftY
+    local far=replay and shouldOverview(ui,doc,z,noCache)
+    -- A finished display list can pan inside its guard band without rebuilding.
+    if replay and translated and not far and not cache.overview and cache.batch and fontsMatch(cache) then
+        cache.shiftX,cache.shiftY=dx,dy
+        return cache,dx,dy
+    end
+    if far or (slice and compatible and not settled) then
+        -- Compare against the last displayed camera, not the original anchor.
+        -- A moving camera never starts a fresh detail job on alternate frames.
+        if not translated or not cache.overview then
+            cache=makeOverview(ui,doc,x,y,u,v,p,q,z,cloud)
+            dx,dy=0,0
+        end
+        cache.shiftX,cache.shiftY=dx,dy
+        cache.pending,cache.waiting=nil,not far
+        ui._cmlCanvasCache=cache
+        return cache,dx,dy
+    end
+    local preview
+    if cache and cache.overview then
+        if slice and compatible then preview=cache end
+        local job=preview and preview.pending
+        if job and fontsMatch(job) then
+            local ready=advance(ui,job,getTimestampMs()+12)
+            if not ready then return preview,dx,dy end
+            ui._cmlCanvasCache=job
+            return job,0,0
+        end
+        -- Never reuse anchor-only records as detailed paths.
+        cache=nil
+    end
+    if not fontsMatch(cache) then cache=nil end
+    local sameView=not noCache and cache and cache.x==x and cache.y==y and cache.u==u and cache.v==v
+        and cache.p==p and cache.q==q and cache.zoom==z and cache.w==ui.width and cache.h==ui.height
+    local bleed=replay and #doc.items>=48 and 128 or 0
+    local previous,view
+    if sameView then view=cache.view
+    elseif not noCache and #doc.items>0 and ui.mapAPI.uiToWorldX and ui.mapAPI.uiToWorldY then
+        local ok,box=pcall(viewport,ui)
+        if ok then view=box end
+    end
+    if slice or noCache or not cache or not compatible then
+        -- Eraser previews share immutable items. Keep only objects in the new frame.
+        if sameView and doc.previewSource and doc.previewSource==(cache.doc.previewSource or cache.doc)
+            and cache.revision==doc.revision then previous=cache.objects end
+        cache={doc=doc,items=doc.items,revision=doc.revision,objects={}}
+    elseif sameView and cache.bleed==bleed and cache.visible then return cache end
+    cache.batch,cache.shiftX,cache.shiftY,cache.bleed=nil,0,0,bleed
+    cache.expensive=false
     cache.x,cache.y,cache.u,cache.v,cache.p,cache.q=x,y,u,v,p,q
     cache.zoom,cache.w,cache.h,cache.view=z,ui.width,ui.height,view
+    cache.visible=nil
+    if slice then
+        cache.cloud=cloud
+        local ready=advance(ui,cache,getTimestampMs()+12)
+        if ready then
+            ui._cmlCanvasCache=cache
+            return cache,0,0
+        end
+        preview=preview or makeOverview(ui,doc,x,y,u,v,p,q,z,cloud)
+        cache.cloud=preview.cloud
+        preview.pending,preview.waiting=cache,nil
+        ui._cmlCanvasCache=preview
+        return preview,preview.shiftX,preview.shiftY
+    end
+    projectRange(ui,cache,previous)
+    if not noCache then ui._cmlCanvasCache=cache end
     return cache
 end
 -- Clip before splitting a dash. Invisible lengths still advance its phase.
@@ -278,15 +448,39 @@ local function slab(lo,hi,start,delta,limit)
     local a,b=-start/delta,(limit-start)/delta
     return math.max(lo,math.min(a,b)),math.min(hi,math.max(a,b))
 end
+-- UIElement.DrawLine rounds both ends in B42. Draw float quads instead.
+-- The two adjacent solid spans share a cross-section at each ordinary join.
+-- Bound the miter at acute turns and avoid folding very short spans over.
+local function joinOffset(a,b,c,half)
+    local ux,uy=b.x-a.x,b.y-a.y
+    local vx,vy=c.x-b.x,c.y-b.y
+    local u,v=math.sqrt(ux*ux+uy*uy),math.sqrt(vx*vx+vy*vy)
+    if u==0 or v==0 then return end
+    ux,uy,vx,vy=ux/u,uy/u,vx/v,vy/v
+    local d=1+ux*vx+uy*vy
+    if d<.5 or half*math.abs(ux*vy-uy*vx)>.49*math.min(u,v)*d then return end
+    b.jx,b.jy=-(uy+vy)*half/d,(ux+vx)*half/d
+end
+local function joinPath(r)
+    local pts=r.points
+    if pts.joined then return end
+    local n=#pts
+    for i=1,n do
+        local a,c=pts[i-1] or (r.closed and pts[n]),pts[i+1] or (r.closed and pts[1])
+        if a and c then joinOffset(a,pts[i],c,r.width*.5) end
+    end
+    pts.joined=true
+end
 local function segment(ui,r,a,b,phase,on,gap)
     local dx,dy=b.x-a.x,b.y-a.y
     local len=math.sqrt(dx*dx+dy*dy)
     if len<=0 or not finite(len) then return phase end
-    local lo,hi=slab(0,1,a.x,dx,ui.width)
-    lo,hi=slab(lo,hi,a.y,dy,ui.height)
+    local extra=ui._cmlBleed or 0
+    local lo,hi=slab(0,1,a.x+extra,dx,ui.width+2*extra)
+    lo,hi=slab(lo,hi,a.y+extra,dy,ui.height+2*extra)
     if lo>=hi and ui.setStencilRect and ui.clearStencilRect then
         -- A thick stroke can touch the map even if its centreline never does.
-        local pad=r.width*.5
+        local pad=r.width*.5+extra
         lo,hi=slab(0,1,a.x+pad,dx,ui.width+2*pad)
         lo,hi=slab(lo,hi,a.y+pad,dy,ui.height+2*pad)
     end
@@ -294,14 +488,27 @@ local function segment(ui,r,a,b,phase,on,gap)
     if lo<hi then
         dx,dy=dx/len,dy/len
         local function line(i,j)
-            ui:drawLine(nil,a.x+i*dx,a.y+i*dy,a.x+j*dx,a.y+j*dy,r.width,ink.a,ink.r,ink.g,ink.b)
+            local ax,ay=a.x+i*dx,a.y+i*dy
+            local bx,by=a.x+j*dx,a.y+j*dy
+            if ui.drawPolygon then
+                local nx,ny=-dy*r.width*.5,dx*r.width*.5
+                local mx,my=nx,ny
+                if not on and not b.tip then
+                    if i==0 and a.jx then nx,ny=a.jx,a.jy end
+                    if j==len and b.jx then mx,my=b.jx,b.jy end
+                end
+                ui:drawPolygon(nil,ax+nx,ay+ny,bx+mx,by+my,bx-mx,by-my,ax-nx,ay-ny,
+                    ink.r,ink.g,ink.b,ink.a)
+            elseif ui.drawLine then
+                ui:drawLine(nil,ax,ay,bx,by,r.width,ink.a,ink.r,ink.g,ink.b)
+            end
         end
         local first,last=lo*len,hi*len
         if on and (last-first)/(on+gap)<2048 then
             local period=on+gap
             local start=first-(first+phase)%period
             local count=0
-            while start<last and count<2049 do
+            while start<last and count<2049 and not ui._cmlFull do
                 if start+on>first then line(math.max(first,start),math.min(last,start+on)) end
                 start=start+period
                 count=count+1
@@ -328,18 +535,28 @@ local function paintPath(ui,r,allowFill)
         ui:drawRect(r.x1,r.y1,r.width,r.width,ink.a,ink.r,ink.g,ink.b)
         return
     end
-    if not ui.drawLine then return end
+    if not ui.drawLine and not ui.drawPolygon then return end
     local s=r.item.style or {}
     local on,gap
     if s.dash=="dashed" then on,gap=8,5
     elseif s.dash=="dotted" then on,gap=1,math.max(3,r.width+1)
     elseif type(s.dash)=="table" then on,gap=bounded(s.dash[1],8,.5,100000),bounded(s.dash[2],5,.5,100000) end
+    if not on and ui.drawPolygon and #pts>2 then joinPath(r) end
     local phase=bounded(s.dashPhase,0,-100000,100000)
-    for i=2,#pts do phase=segment(ui,r,pts[i-1],pts[i],phase,on,gap) end
+    for i=2,#pts do
+        if ui._cmlFull then return end
+        phase=segment(ui,r,pts[i-1],pts[i],phase,on,gap)
+    end
     if r.closed then segment(ui,r,pts[#pts],pts[1],phase,on,gap) end
     if r.wings then
         for _,wing in ipairs(r.wings) do segment(ui,r,wing.tip,wing,0) end
     end
+end
+local function outline(ui,r,dx,dy)
+    if not r or not ui.drawRectBorder then return end
+    local x,y=math.max(0,r.x1+dx-3),math.max(0,r.y1+dy-3)
+    local w,h=math.min(ui.width,r.x2+dx+3)-x,math.min(ui.height,r.y2+dy+3)-y
+    if w>0 and h>0 then ui:drawRectBorder(x,y,w,h,1,.2,.85,1) end
 end
 local function paint(ui,cache,opts,stencil)
     local selected
@@ -350,33 +567,173 @@ local function paint(ui,cache,opts,stencil)
         elseif inside or #r.points>1 then paintPath(ui,r,inside and not opts.outlineOnly) end
         if opts.selectedId and r.item.id==opts.selectedId then selected=r end
     end
-    if selected and ui.drawRectBorder then
-        local x,y=math.max(0,selected.x1-3),math.max(0,selected.y1-3)
-        local w,h=math.min(ui.width,selected.x2+3)-x,math.min(ui.height,selected.y2+3)-y
-        ui:drawRectBorder(x,y,w,h,1,.2,.85,1)
-    end
+    outline(ui,selected,0,0)
     return #cache.visible
+end
+-- A bounded display list saves per-segment clipping, dash splitting and
+-- repeated label layout on dense boards. Never persist UI or camera data.
+local Batch={}
+Batch.__index=Batch
+function Batch:drawPolygon(_,a,b,c,d,e,f,g,h,r,s,t,u)
+    if self.count>=maxOps or self.count+self.glyphs>=maxQuads then self._cmlFull=true;return end
+    self.count=self.count+1
+    self[self.count]={1,a,b,c,d,e,f,g,h,r,s,t,u}
+end
+function Batch:drawRect(x,y,w,h,a,r,g,b)
+    if self.count>=maxOps or self.count+self.glyphs>=maxQuads then self._cmlFull=true;return end
+    self.count=self.count+1
+    self[self.count]={2,x,y,w,h,a,r,g,b}
+end
+function Batch:drawRectBorder(x,y,w,h,a,r,g,b)
+    if self.count>=maxOps or self.count+self.glyphs>=maxQuads then self._cmlFull=true;return end
+    self.count=self.count+1
+    self[self.count]={3,x,y,w,h,a,r,g,b}
+end
+function Batch:drawTextZoomed(text,x,y,scale,r,g,b,a,font)
+    self.glyphs=self.glyphs+#text
+    if self.count>=maxOps or self.count+self.glyphs>=maxQuads then self._cmlFull=true;return end
+    self.count=self.count+1
+    self[self.count]={4,x,y,text,scale,r,g,b,a,font}
+end
+local function intersects(ui,r,dx,dy)
+    return r.x2+dx>=0 and r.y2+dy>=0 and r.x1+dx<=ui.width and r.y1+dy<=ui.height
+end
+-- Do not submit a truncated region, or retry a full unbounded draw after
+-- exhaustion. A high-density overview is read-only until detail returns.
+local function overview(ui,cache,dx,dy)
+    local n=0
+    local cells=cache.cells
+    local pass=(cache.pass or 0)+1
+    cache.pass=pass
+    local left,top,right,bottom=-dx,-dy,ui.width-dx,ui.height-dy
+    local draw=ui.drawRect
+    for _,r in ipairs(cache.visible) do
+        if r.x2>=left and r.y2>=top and r.x1<=right and r.y1<=bottom then
+            n=n+1
+            -- Never let a clipped representative hide a visible neighbour.
+            if not cells or cells[r.cell]~=pass then
+                if cells then cells[r.cell]=pass end
+                local x,y=(r.x1+r.x2)*.5+dx,(r.y1+r.y2)*.5+dy
+                if x<1 then x=1 elseif x>ui.width-1 then x=ui.width-1 end
+                if y<1 then y=1 elseif y>ui.height-1 then y=ui.height-1 end
+                local c=r.ink
+                draw(ui,x-1,y-1,3,3,.85,c.r,c.g,c.b)
+            end
+        end
+    end
+    if getText and UIFont and ui.width>30 and ui.height>40 then
+        local font=UIFont.Small
+        local h=Layout.getFontHeight(font)
+        local label=Layout.truncateText(font,Glyph.translate((cache.pending or cache.waiting) and "UI_CML_Canvas_Rebuilding" or "UI_CML_Canvas_Overview"),ui.width-24)
+        local w=Layout.measureTextWidth(font,label)
+        local x,y=(ui.width-w)*.5,(ui.height-h)*.5
+        ui:drawRect(x-8,y-4,w+16,h+8,.94,.09,.1,.12)
+        ui:drawTextZoomed(label,x,y,1,1,.92,.72,1,font)
+    end
+    return n
+end
+function Renderer.isOverview(ui,doc)
+    return ui~=nil and doc~=nil and ui._cmlOverviewDoc==(doc.previewSource or doc)
+end
+local function replay(ui,cache,dx,dy,id)
+    local batch=cache.batch
+    if batch.overview then return overview(ui,cache,dx,dy) end
+    local polygon,rect,text=ui.drawPolygon,ui.drawRect,ui.drawTextZoomed
+    local count,first,selected=0,1,nil
+    for k,r in ipairs(cache.visible) do
+        local last=batch.ends[k]
+        if intersects(ui,r,dx,dy) then
+            count=count+1
+            if id and r.item.id==id then selected=r end
+            for i=first,last do
+                local op=batch[i]
+                if op[1]==1 then
+                    polygon(ui,nil,op[2]+dx,op[3]+dy,op[4]+dx,op[5]+dy,op[6]+dx,op[7]+dy,op[8]+dx,op[9]+dy,op[10],op[11],op[12],op[13])
+                elseif op[1]==2 then rect(ui,op[2]+dx,op[3]+dy,op[4],op[5],op[6],op[7],op[8],op[9])
+                elseif op[1]==3 then ui:drawRectBorder(op[2]+dx,op[3]+dy,op[4],op[5],op[6],op[7],op[8],op[9])
+                else text(ui,op[4],op[2]+dx,op[3]+dy,op[5],op[6],op[7],op[8],op[9],op[10]) end
+            end
+        end
+        first=last+1
+    end
+    outline(ui,selected,dx,dy)
+    return count
+end
+recordBatch=function(ui,cache,outlineOnly,deadline)
+    local batch=cache.recording or setmetatable({width=ui.width,height=ui.height,count=0,glyphs=0,ends={},_cmlBleed=cache.bleed,
+        setStencilRect=true,clearStencilRect=true},Batch)
+    for i=#batch.ends+1,#cache.visible do
+        local r=cache.visible[i]
+        if r.text then r.text:draw(batch,cache.zoom) else paintPath(batch,r,not outlineOnly) end
+        batch.ends[i]=batch.count
+        if batch._cmlFull then break end
+        if deadline and (i%16==0 or r.text or (r.item.style and r.item.style.dash) or (r.points and #r.points>128)) and getTimestampMs()>=deadline then
+            cache.recording=batch
+            return false
+        end
+    end
+    cache.recording=nil
+    if batch._cmlFull and cache.bleed>0 then
+        -- Off-screen geometry must not force read-only mode. Retry only
+        -- the exact view, with the same hard limits and no extra margin.
+        local visible={}
+        for _,r in ipairs(cache.visible) do
+            if intersects(ui,r,0,0) then visible[#visible+1]=r end
+        end
+        cache.visible,cache.bleed=visible,0
+        return recordBatch(ui,cache,outlineOnly,deadline)
+    end
+    if batch._cmlFull then batch={overview=true,count=0} end
+    cache.batch=batch
+    return true
+end
+local function paintBatch(ui,cache,opts,stencil,dx,dy)
+    if cache.overview then return overview(ui,cache,dx or 0,dy or 0) end
+    if dx then return replay(ui,cache,dx,dy,opts.selectedId) end
+    if cache.bleed==0 and #cache.visible<48 and not cache.expensive then return paint(ui,cache,opts,stencil) end
+    recordBatch(ui,cache,opts.outlineOnly)
+    return replay(ui,cache,0,0,opts.selectedId)
 end
 function Renderer.draw(ui,doc,opts)
     opts=opts or {}
-    local cache=frame(ui,doc,opts.noCache)
-    if not cache or #cache.visible==0 then return 0 end
-    local stencil=ui.setStencilRect and ui.clearStencilRect
+    local stencil=ui and ui.setStencilRect and ui.clearStencilRect
+    local boundedDraw=stencil and ui.drawPolygon and ui.drawRect and ui.drawRectBorder and ui.drawTextZoomed
+    local retain=boundedDraw and not (opts.noCache or opts.outlineOnly or doc and doc.previewSource)
+    local slice=retain and not opts.synchronous and getTimestampMs and doc and doc.items and #doc.items>=1000
+    -- Block input until both projection and painting succeed. A failed draw
+    -- must not make an invisible stroke editable, even on an empty preview.
+    local source=not opts.noCache and ui and doc and (doc.previewSource or doc)
+    if source then ui._cmlOverviewDoc=source end
+    local built,cache,dx,dy=pcall(frame,ui,doc,opts.noCache,retain,slice)
+    if not built then
+        if source then Renderer.invalidate(ui) end
+        error(cache)
+    end
+    if not cache then return 0 end
+    if #cache.visible==0 and not cache.overview then
+        if source then ui._cmlOverviewDoc=nil end
+        return 0
+    end
     if stencil then ui:setStencilRect(0,0,ui.width,ui.height) end
-    local ok,count=pcall(paint,ui,cache,opts,stencil)
+    local ok,count=pcall(boundedDraw and paintBatch or paint,ui,cache,opts,stencil,dx,dy)
+    local readOnly=cache.overview or (cache.batch and cache.batch.overview)
+    if not retain then cache.batch=nil end
     if stencil then ui:clearStencilRect() end
     if not ok then error(count) end
+    if source and not readOnly then ui._cmlOverviewDoc=nil end
     return count
 end
 function Renderer.hitTest(ui,doc,x,y,margin)
-    if not ui or x<0 or y<0 or x>ui.width or y>ui.height then return nil end
-    local cache=frame(ui,doc)
-    if not cache then return nil end
+    if not ui or not doc or Renderer.isOverview(ui,doc) or x<0 or y<0 or x>ui.width or y>ui.height then return nil end
+    local cache,dx,dy=frame(ui,doc,false,not doc.previewSource)
+    if not cache or cache.overview or (cache.batch and cache.batch.overview) then return nil end
+    dx,dy=dx or 0,dy or 0
+    x,y=x-dx,y-dy
     margin=math.max(0,margin or 4)
     local hollow
     for i=#cache.visible,1,-1 do
         local r=cache.visible[i]
-        if not r.locked and x>=r.x1-margin and y>=r.y1-margin and x<=r.x2+margin and y<=r.y2+margin then
+        if not r.locked and intersects(ui,r,dx,dy) and x>=r.x1-margin and y>=r.y1-margin and x<=r.x2+margin and y<=r.y2+margin then
             if r.text then return r.item end
             local pts=r.points
             local limit=(margin+r.width*.5)^2

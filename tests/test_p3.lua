@@ -4344,6 +4344,29 @@ runTest("22. Style editor: precise patches, preview ownership, gestures and save
     end
     local w=open()
     do
+        local btn=ui._cmlPacksBtn
+        local function verifyKeys(visible)
+            mapHotkeyHit=false
+            assertEq(ui:isKeyConsumed(Keyboard.KEY_C),visible)
+            assertEq(ui:onKeyPress(Keyboard.KEY_C),visible)
+            ui:onKeyRelease(Keyboard.KEY_C)
+            assertEq(mapHotkeyHit,not visible)
+            assertEq(ui:isKeyConsumed(Keyboard.KEY_ESCAPE),visible)
+            if not visible then
+                assertFalse(PackManagerUI.handleEscapeKey(ui))
+                assertEq(ui._cmlStyle,w)
+            end
+        end
+        verifyKeys(true)
+        w:setVisible(false)
+        verifyKeys(false)
+        w:setVisible(true)
+        ui._cmlPacksBtn={visible=false}
+        verifyKeys(false)
+        ui._cmlPacksBtn=btn
+        verifyKeys(true)
+    end
+    do
         local oldMouse,oldCenter=isMouseButtonDown,mapAPI.centerOn
         local held,moved=true,0
         isMouseButtonDown=function(i) return held and i==2 end
@@ -4400,6 +4423,12 @@ runTest("22. Style editor: precise patches, preview ownership, gestures and save
     assertEq(note._r,0.1)
     w:onMouseUpOutside()
     assertEq(#m.history,1)
+    w:onMouseDown(sv.x+5,sv.y+5)
+    assertTrue(w.gesture~=nil and m.pending~=nil)
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(ui._cmlStyle==w and not w.gesture and not m.pending,"map ESC cancels only the live color preview")
+    assertEq(#m.history,1,"previous edit survives")
     assertEq(memFiles[file],initial)
     w:action("Star")
     assertEq(#w.colors.stars,1)
@@ -4523,6 +4552,14 @@ runTest("22. Style editor: precise patches, preview ownership, gestures and save
     pm.previewModal:onConfirmImport()
     assertEq(Json.decode(Storage.palette()).recent[1],"#FF00FF")
     w=open()
+    w:fold(true)
+    w.arm=true
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(ui._cmlStyle==w and w.collapsed and not w.arm,"ESC cancels the armed tool first")
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertTrue(ui._cmlStyle==w and not w.collapsed,"ESC expands before closing the editor")
     ui:onKeyPress(Keyboard.KEY_ESCAPE)
     ui:onKeyRelease(Keyboard.KEY_ESCAPE)
     assertEq(ui._cmlStyle,nil)

@@ -485,8 +485,7 @@ function Bootstrap.installHooks()
         function ISWorldMap:isKeyConsumed(key, ...)
             if isInGameSession() then
                 if self._cmlCanvasEsc==key or CanvasRuntime.consumesKey(self,key) then return true end
-                local manager = self._cmlPackManagerWin
-                if ((self._cmlDesk and not Visibility.editorPaused(self,self._cmlDesk)) or (manager and manager.toolMode)) and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
+                if key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) and PackManagerUI.consumesToolKeys(self) then return true end
                 if SelectionTool.isKeyConsumed(self, key) then
                     return true
                 end
@@ -507,8 +506,7 @@ function Bootstrap.installHooks()
         local origOnKeyPress = ISWorldMap.onKeyPress
         function ISWorldMap:onKeyPress(key, ...)
             if isInGameSession() then
-                local manager = self._cmlPackManagerWin
-                if ((self._cmlDesk and not Visibility.editorPaused(self,self._cmlDesk)) or (manager and manager.toolMode)) and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
+                if key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) and PackManagerUI.consumesToolKeys(self) then return true end
                 if self._cmlCanvasEsc==key then return true end
                 if CanvasRuntime.key(self,key,false) then
                     if hasOnKeyRelease and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then self._cmlCanvasEsc=key end
@@ -541,8 +539,7 @@ function Bootstrap.installHooks()
                     CanvasRuntime.key(self,key,true)
                     return true
                 end
-                local manager = self._cmlPackManagerWin
-                if ((self._cmlDesk and not Visibility.editorPaused(self,self._cmlDesk)) or (manager and manager.toolMode)) and key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) then return true end
+                if key ~= ((Keyboard and Keyboard.KEY_ESCAPE) or 1) and PackManagerUI.consumesToolKeys(self) then return true end
                 if CanvasRuntime.key(self,key,true) then return true end
                 if SelectionTool.onKeyRelease(self, key) then
                     return true

@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- The guide and studio occupy the same modal slot. Only Apply changes map
 -- rendering. A saved slot is an explicit, independent copy of the draft.
 local Theme=require("CML_Theme")
@@ -12,8 +13,8 @@ local Renderer=require("CML_LabelRenderer")
 local Studio={}
 local presets={"obsidian","atlas_dark","atlas_light","stealth"}
 local function tr(k,v)
-    if v~=nil then return getText("UI_CML_Studio_"..k,v) end
-    return getText("UI_CML_Studio_"..k)
+    if v~=nil then return uiText("UI_CML_Studio_"..k,v) end
+    return uiText("UI_CML_Studio_"..k)
 end
 local function advance(ids,id)
     for i,v in ipairs(ids) do if v==id then return ids[i%#ids+1] end end
@@ -168,7 +169,7 @@ local function labelPage(w)
         owner.draft.bigLabelStyle=advance({"follow","modern_halo","vanilla_print"},owner.draft.bigLabelStyle)
         owner:refresh(false)
     end)
-    labels:toggle(getText("UI_CML_BilingualSubtitle_Text"),"showBilingualSubtitle")
+    labels:toggle(uiText("UI_CML_BilingualSubtitle_Text"),"showBilingualSubtitle")
     local d=w.draft
     if d.bigLabelStyle~="vanilla_print" then
         labels:toggle(tr("Split"),"splitModAndVanilla")
@@ -222,7 +223,7 @@ local function labelPage(w)
         if d.splitModAndVanilla then track("mod",tr("Mod")) end
     end
     labels:note(tr("CategoryHelp"))
-    for _,meta in ipairs(Options.CATEGORY_ORDER) do labels:toggle(getText(meta.uiKey),meta.key,true) end
+    for _,meta in ipairs(Options.CATEGORY_ORDER) do labels:toggle(uiText(meta.uiKey),meta.key,true) end
     labels:note(tr("Rotation"),nil,"fgMuted")
     labels:contentHeight(labels.cursor+8)
     if labels.setYScroll then
@@ -236,12 +237,12 @@ local function pages(w)
     w.presetButtons={}
     local cols=w.wide and 2 or 1
     for _,id in ipairs(presets) do
-        if Text.calcButtonWidth(getText("UI_CML_Theme_"..id))>(surface.inner-6)/2 then cols=1 end
+        if Text.calcButtonWidth(uiText("UI_CML_Theme_"..id))>(surface.inner-6)/2 then cols=1 end
     end
     local bw=math.floor((surface.inner-6*(cols-1))/cols)
     for i,value in ipairs(presets) do
         local id=value
-        w.presetButtons[id]=button(surface,w,((i-1)%cols)*(bw+6),surface.cursor,bw,getText("UI_CML_Theme_"..id),function(owner)
+        w.presetButtons[id]=button(surface,w,((i-1)%cols)*(bw+6),surface.cursor,bw,uiText("UI_CML_Theme_"..id),function(owner)
             owner.draft=complete({basePreset=id},owner.draft)
             owner:refresh(true)
         end)
@@ -305,7 +306,7 @@ local function build()
         end
         if self.previewPreset~=d.basePreset then
             self.previewPreset=d.basePreset
-            self.previewTitle=Text.truncateText(UIFont.Small,getText("UI_CML_Theme_"..d.basePreset),self.width-self.contentWidth-100)
+            self.previewTitle=Text.truncateText(UIFont.Small,uiText("UI_CML_Theme_"..d.basePreset),self.width-self.contentWidth-100)
             self.emblem=nil
             if getTexture then
                 local ok,tex=pcall(getTexture,Theme.current().assets.emblemBadge)
@@ -330,7 +331,7 @@ local function build()
         for key,b in pairs(self.thicknessButtons) do Controls.paint(b,key==d.haloThicknessPreset and "primary" or "flat") end
         self.warnings=Store.contrastWarnings(d) or {}
         local messages={}
-        for _,k in ipairs(self.warnings) do messages[#messages+1]=getText(k) end
+        for _,k in ipairs(self.warnings) do messages[#messages+1]=uiText(k) end
         self.warningText=table.concat(messages,"  ")
         for id,b in pairs(self.presetButtons) do Controls.paint(b,id==d.basePreset and "selected" or "flat") end
         for key,item in pairs(self.toggles) do
@@ -342,8 +343,8 @@ local function build()
         local color=tr("Accent",d.accent)
         self.accentText=Text.truncateText(UIFont.Small,color,self.picker.width-66)
         self.opacityText=Text.truncateText(UIFont.Small,tr("Opacity",tostring(math.floor(d.panelOpacity*100+.5))),self.opacityX-10)
-        caption(self.densityBtn,tr("Density",getText("UI_CML_Density_"..d.density)))
-        caption(self.styleBtn,getText("UI_CML_ThemeGuide_LabelChoice",getText("UI_CML_BigLabel_"..d.bigLabelStyle)))
+        caption(self.densityBtn,tr("Density",uiText("UI_CML_Density_"..d.density)))
+        caption(self.styleBtn,uiText("UI_CML_ThemeGuide_LabelChoice",uiText("UI_CML_BigLabel_"..d.bigLabelStyle)))
         caption(self.slotBtn,tr("Slot",tostring(self.slot)))
     end
     function Panel:switch(index)

@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- Modal property editor. All widgets edit a private draft, committed once.
 local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
@@ -7,7 +8,7 @@ local Layout=require("CML_TextLayout")
 local CanvasText=require("CML_CanvasText")
 local Style=require("CML_Style")
 local Props={}
-local function tr(k) return getText("UI_CML_CanvasProps_"..k) end
+local function tr(k) return uiText("UI_CML_CanvasProps_"..k) end
 local function hex(c,alpha)
     if not c then return "" end
     local rgb=type(c)=="string" and c or Style.hex(c)

@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 local Visibility = require("CML_MapVisibility")
 local Layout=require("CML_TextLayout")
 -- Transient workbench editor. Changes return to the form only on Apply.
@@ -18,7 +19,7 @@ local Author={fields={"rotation","anchorX","anchorY","minZoom","maxZoom","r","g"
 local allowed={}
 for _,key in ipairs(Author.fields) do allowed[key]=true end
 local Panel
-local function tr(k) return getText("UI_CML_AStyle_"..k) end
+local function tr(k) return uiText("UI_CML_AStyle_"..k) end
 local function round(n) return math.floor(n+0.5) end
 
 function Author.validate(label,patch)

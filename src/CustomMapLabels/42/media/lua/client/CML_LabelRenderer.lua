@@ -1,3 +1,4 @@
+local Glyph=require("CML_GlyphFallback")
 -- Only Engine changes native visibility. No Java symbol handles survive prepare().
 local Theme=require("CML_Theme")
 local ThemeData=require("CML_ThemeData")
@@ -75,6 +76,7 @@ local function makeRow(value,font,scale,radius,sub)
 end
 local function line(value,sub,h,radius)
     local font=sub and UIFont.Small or (not value:find("[^ -~]") and UIFont.SdfBold or UIFont.Medium)
+    value=Glyph.display(value,font)
     local fh=Text.getFontHeight(font)
     local w=Text.measureTextWidth(font,value)
     if w<=0 then return end

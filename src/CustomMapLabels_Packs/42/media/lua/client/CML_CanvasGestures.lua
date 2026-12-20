@@ -41,23 +41,38 @@ local function frame(s)
 end
 function G.active(s) return s.drag~=nil end
 function G.pending(s) return s.drag~=nil or s.pen~=nil end
-function G.cancel(s)
+-- Interrupt only the live input. Earlier clicks are already in world space.
+function G.interrupt(s)
     local had=G.pending(s)
     if s.drag and s.controller.gesture then s.controller:cancel();R.invalidate(s.ui) end
-    s.drag,s.pen,s.cursor,s.vertex,s.textClick=nil,nil,nil,nil,nil
+    s.drag,s.cursor,s.vertex,s.textClick=nil,nil,nil,nil
+    if s.pen then s.pen.paused=true end
+    return had
+end
+function G.cancel(s)
+    local had=G.interrupt(s)
+    s.pen=nil
     return had
 end
 local function abort(s,reason)
-    G.cancel(s);s:fail(reason);return false
+    if reason=="projection changed" or reason=="projection unavailable" or reason=="dense overview" then
+        G.interrupt(s)
+    else G.cancel(s) end
+    s:fail(reason);return false
+end
+local function allowEdit(s)
+    if R.isOverview and R.isOverview(s.ui,s.controller.doc) then return abort(s,"dense overview") end
+    return true
 end
 function G.validate(s)
     local d,c=s.drag or s.pen,s.controller
     if not d then return true end
     local f=frame(s)
-    if not f or d.doc~=c.doc or d.revision~=c.doc.revision or d.tool~=s.tool or d.layer~=c.activeLayerId
+    if d.doc~=c.doc or d.revision~=c.doc.revision or d.tool~=s.tool or d.layer~=c.activeLayerId
         or (not d.empty and not c:editable(d.layer)) or d.gesture~=c.gesture or d.selected~=c.selectedId then
         return abort(s,"stale gesture")
     end
+    if not f then return abort(s,"projection unavailable") end
     if not sameCamera(f,d.frame) then
         -- Between clicks the pen stores world vertices. A live drag still depends on the old projection.
         if s.drag or not d.points or #d.points==0 then return abort(s,"projection changed") end
@@ -107,9 +122,11 @@ local function handles(s)
         -- Use the painted bounds, including soft wrapping, note padding and halo.
         local cache=u._cmlCanvasCache
         local r=cache and cache.doc==c.doc and cache.revision==c.doc.revision and cache.objects[v]
-        if r and r.projected and inside(s,r.x2+3,r.y2+3) then
+        if r and r.projected then
+            local x,y=r.x2+3+(cache.shiftX or 0),r.y2+3+(cache.shiftY or 0)
+            if not inside(s,x,y) then return out end
             local t=r.text
-            out[1]={x=r.x2+3,y=r.y2+3,anchor=pt(v.x,v.y),w=t.width,h=t.height,
+            out[1]={x=x,y=y,anchor=pt(v.x,v.y),w=t.width,h=t.height,
                 fontSize=style.fontSize or Layout.getFontHeight(t.style.font)}
         end
     elseif v.points and v.kind~="freehand" then
@@ -184,7 +201,7 @@ function G.down(s,x,y,blocked)
         s.textClick,s.cursor=nil,nil
         return false
     end
-    if not G.validate(s) then return false end
+    if not G.validate(s) or not allowEdit(s) then return false end
     local c,k=s.controller,s.tool
     local f,a=frame(s),world(s,x,y)
     if not f or not a then return abort(s,"projection unavailable") end
@@ -212,7 +229,7 @@ local function sample(s,x,y,blocked,force)
     local previous=s.cursor
     s.cursor=valid and pt(x,y) or nil
     local d,c=s.drag,s.controller
-    if not G.validate(s) then return false end
+    if not G.validate(s) or (d and not allowEdit(s)) then return false end
     if not valid then
         s.textClick=nil
         if s.pen then s.pen.paused=true end
@@ -307,7 +324,7 @@ function G.up(s,x,y,blocked)
     return true
 end
 function G.finish(s,closePath)
-    if s.drag or not s.pen or not G.validate(s) then return false end
+    if s.drag or not s.pen or not G.validate(s) or not allowEdit(s) then return false end
     local d=s.pen
     local kind=closePath==true and "polygon" or d.tool
     local ps=d.points
@@ -326,6 +343,7 @@ end
 function G.back(s)
     if s.drag or not G.validate(s) then return false end
     if not s.pen then
+        if not allowEdit(s) then return false end
         local h,c=s.vertex,s.controller
         if s.tool~="select" or not h or h.item~=c:selected() then return false end
         s.vertex=nil
@@ -341,16 +359,37 @@ local function marker(u,x,y,small)
         u:drawRect(x-r,y-r,2*r,2*r,1,small and 1 or .15,.85,small and .25 or 1)
     end
 end
+local circle={}
+for i=1,47 do
+    local t=i*math.pi/24
+    circle[i]=pt(math.cos(t),math.sin(t))
+end
+circle[48]=pt(1,0)
 local function ring(u,p,r,whole)
-    if not p or not u.drawLine then return end
+    if not p or not (u.drawPolygon or u.drawLine) then return end
+    local half=whole and 1 or .5
+    local green,blue=whole and .25 or 1,whole and .15 or 1
+    local outer,inner=r+half,math.max(0,r-half)
     local a,b=p.x+r,p.y
+    local ox,oy,ix,iy=p.x+outer,p.y,p.x+inner,p.y
     for i=1,48 do
-        local t=i*math.pi/24
-        local x,y=p.x+r*math.cos(t),p.y+r*math.sin(t)
-        if math.min(x,a)>=0 and math.min(y,b)>=0 and math.max(x,a)<=u.width and math.max(y,b)<=u.height then
-            u:drawLine(nil,a,b,x,y,whole and 2 or 1,1,1,whole and .25 or 1,whole and .15 or 1)
+        local v=circle[i]
+        if u.drawPolygon then
+            -- B42 truncates drawLine coordinates. Adjacent quads share both
+            -- radial endpoints, including the seam at the positive X axis.
+            local x,y=p.x+outer*v.x,p.y+outer*v.y
+            local tx,ty=p.x+inner*v.x,p.y+inner*v.y
+            if math.min(ox,x)>=0 and math.min(oy,y)>=0 and math.max(ox,x)<=u.width and math.max(oy,y)<=u.height then
+                u:drawPolygon(nil,ix,iy,tx,ty,x,y,ox,oy,1,green,blue,1)
+            end
+            ox,oy,ix,iy=x,y,tx,ty
+        else
+            local x,y=p.x+r*v.x,p.y+r*v.y
+            if math.min(x,a)>=0 and math.min(y,b)>=0 and math.max(x,a)<=u.width and math.max(y,b)<=u.height then
+                u:drawLine(nil,a,b,x,y,half*2,1,1,green,blue)
+            end
+            a,b=x,y
         end
-        a,b=x,y
     end
 end
 function G.draw(s)
@@ -359,7 +398,13 @@ function G.draw(s)
     if not frame(s) then return 0 end
     local g,doc=c.gesture,c.doc
     if g and g.kind=="eraser" and not g.whole then doc=c:erasePreview() end
-    local count=R.draw(u,doc,{selectedId=c.selectedId})
+    -- A live drag must keep its projection. Between clicks the pen can wait for a sliced rebuild.
+    local count=R.draw(u,doc,{selectedId=c.selectedId,synchronous=G.active(s)})
+    if R.isOverview and R.isOverview(u,doc) then
+        if s.drag or (s.pen and not s.pen.paused) then abort(s,"dense overview")
+        else s.cursor,s.vertex,s.textClick=nil,nil,nil end
+        return count
+    end
     local preview={}
     if g and g.kind=="freehand" then
         local function run(ps)
@@ -385,9 +430,7 @@ function G.draw(s)
         preview[1]={kind=v.kind,points=ps,style={color="#20DDFF",width=2}}
     elseif d then preview[1]=shape(d,d.b) end
     if #preview>0 then
-        local cache=u._cmlCanvasCache
         R.draw(u,{items=preview,layers=doc.layers},{noCache=true,outlineOnly=s.pen~=nil})
-        u._cmlCanvasCache=cache
     end
     if s.tool=="select" then
         local chosen=s.vertex and s.vertex.item==c:selected() and s.vertex.index

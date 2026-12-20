@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- CustomMapLabels P1b -- ModOptions Panel & Safe Accessors
 -- Pure ASCII source code.
 
@@ -203,7 +204,7 @@ function Options.init()
         return nil
     end
 
-    local title = getText and getText("UI_CML_PanelTitle") or "UI_CML_PanelTitle"
+    local title = getText and uiText("UI_CML_PanelTitle") or "UI_CML_PanelTitle"
     local panel = PZAPI.ModOptions:create(Options.MOD_OPTIONS_ID, title)
     Options.panel = panel
 

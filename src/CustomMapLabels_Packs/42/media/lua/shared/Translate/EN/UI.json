@@ -554,6 +554,7 @@
     "UI_CML_CanvasShareUI_ReadOnly": "Read-only preview until import.",
     "UI_CML_CanvasShareUI_NoMerge": "No matching import history or stale share.",
     "UI_CML_CanvasShareUI_Failed": "Canvas import failed.",
+    "UI_CML_CanvasShareUI_Complex": "Selection too complex. Use fewer shapes or points.",
     "UI_CML_CanvasShareUI_InvalidRegion": "Invalid selection. Check the area.",
     "UI_CML_CanvasShareUI_Full": "Scope · Full map",
     "UI_CML_CanvasShareUI_Selection": "Scope · Selection",
@@ -618,5 +619,7 @@
     "UI_CML_CanvasShareUI_Native": "Player-drawn marks",
     "UI_CML_CanvasShareUI_RegionPack": "Pack region",
     "UI_CML_CanvasShareUI_V1Only": "No canvas objects selected. Only the standard v1 pack will be copied.",
-    "UI_CML_CanvasShareUI_SeparateId": "Only selected content is shared under a separate pack ID. The original pack and local update settings are unchanged."
+    "UI_CML_CanvasShareUI_SeparateId": "Only selected content is shared under a separate pack ID. The original pack and local update settings are unchanged.",
+    "UI_CML_Canvas_Overview": "Canvas overview - Zoom in or hide layers to edit",
+    "UI_CML_Canvas_Rebuilding": "Loading canvas detail - please wait"
 }

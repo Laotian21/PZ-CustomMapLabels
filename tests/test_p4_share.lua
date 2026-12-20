@@ -25,6 +25,29 @@ local pure,pureRaw=bundle(src)
 assert(pure.packJson==nil and pure.source.boardId=="sender" and Export.decode(pureRaw))
 local combined,raw=bundle(src,pack)
 assert(combined.packJson==pack and #combined.doc.items==3)
+do
+    local decode=Json.decode
+    local count=0
+    function Json.decode(s,opts)
+        if s~=pack then
+            count=count+1
+            assert(opts.maxDepth==14,"share depth must match the canvas reader")
+        end
+        return decode(s,opts)
+    end
+    assert(Share.decode(pureRaw) and count==1,"plain share must parse the canvas once")
+    assert(Share.decode(raw) and count==2,"combined share must parse the canvas once")
+    assert(Share.encode(pure.doc,pure.source,pack)==raw and count==2,"combining must not reparse the canvas")
+    Json.decode=decode
+    local over=pureRaw..string.rep(" ",Export.MAX_CHARS+1-#pureRaw)
+    assert(not Share.decode(over) and not Export.decode(over),"plain share limit still applies")
+    local bad=assert(Json.decode(raw))
+    bad.source.items[1].sourceId=bad.source.items[2].sourceId
+    assert(not Share.decode(Json.encode(bad)),"combined shares must validate source identities")
+    local deep=string.rep("[",13).."0"..string.rep("]",13)
+    local nested,n=pureRaw:gsub('"source":{','"source":{"extra":'..deep..',',1)
+    assert(n==1 and not Share.decode(nested),"reject depth 15 before source normalization")
+end
 assert(not Export.decode(raw))
 local invalid=Json.decode(raw)
 invalid.packJson=pack:gsub('"schemaVersion":1','"schemaVersion":2')

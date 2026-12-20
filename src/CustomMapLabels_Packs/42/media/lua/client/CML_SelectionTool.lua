@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 local Visibility = require("CML_MapVisibility")
@@ -33,7 +34,7 @@ SelectionTool.ESC_DEBOUNCE_MS = 120
 
 local function tr(key, ...)
     if type(getText) == "function" then
-        local ok, val = pcall(getText, key, ...)
+        local ok, val = pcall((key=="UI_CML_Export_FullMapName" or key=="UI_CML_Export_OtherAreas") and getText or uiText, key, ...)
         if ok and type(val) == "string" then
             return val
         end

@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- A separate form: never pass local edits to the author draft pipeline.
 local Personal=require("CML_PersonalLabels")
 local Picker=require("CML_MapPicker")
@@ -13,7 +14,7 @@ local Workbench=require("CML_WorkbenchUI")
 local Theme=require("CML_Theme")
 local ThemeControls=require("CML_ThemeControls")
 local Editor={}
-local function tr(k) return getText("UI_CML_Personal_"..k) end
+local function tr(k) return uiText("UI_CML_Personal_"..k) end
 local fields={"cn","en","x","y","scale"}
 
 local function baseFor(row)
@@ -152,7 +153,7 @@ function Editor.reload(w)
     if not Map.ensure() then w:showList("mine");return end
     local ok=Engine.sync(w.mapUI)
     w:showList("mine")
-    if not ok then w.title=getText("UI_CML_Draft_PrefSyncFailed") end
+    if not ok then w.title=uiText("UI_CML_Draft_PrefSyncFailed") end
 end
 
 local function changeTemplate(w,combo)
@@ -333,7 +334,7 @@ function Editor.create(w,pad,bh,fh,fit,measure)
             self.myMap.options[1]=title
         end
     end
-    local pick=getText("UI_CML_AStyle_Pick")
+    local pick=uiText("UI_CML_AStyle_Pick")
     local undo=tr("UndoPick")
     local bw=math.min(math.floor((width-left)*0.48),
         math.ceil(math.max(measure(UIFont.Small,pick),measure(UIFont.Small,undo)))+24)

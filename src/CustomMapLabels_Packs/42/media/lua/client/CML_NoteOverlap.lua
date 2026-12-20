@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- On-demand comparison of private drawings and verified live pack marks.
 -- Keep only plain snapshots inside the desk. Never modify or export notes.
 local Engine=require("CML_Engine")
@@ -10,7 +11,7 @@ local Theme=require("CML_Theme")
 local Overlap={}
 local radius=1.25
 local huge=math.huge or 1/0
-local function tr(key) return getText("UI_CML_Overlap_"..key) end
+local function tr(key) return uiText("UI_CML_Overlap_"..key) end
 
 local function blocked(refresh)
     local state=Packs.getEditingLockStatus(refresh)
@@ -198,7 +199,7 @@ function Overlap.render(w)
     local pal=Theme.current().colors
     w:label(x,y-2*h,width,tr("Title"),{nil,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b})
     w:btn(x,y+9*h,width*0.46,tr("Refresh"),"refresh")
-    w:btn(x+width*0.54,y+9*h,width*0.46,getText("UI_CML_Manage_back"),"back")
+    w:btn(x+width*0.54,y+9*h,width*0.46,uiText("UI_CML_Manage_back"),"back")
     if not j then w:label(x,y,width,tr(w.scanError),{nil,pal.warning.r,pal.warning.g,pal.warning.b}); return end
     if not j.done then
         local msg=j.offset<j.n and (tr("Reading").."  "..j.offset.."/"..j.n)

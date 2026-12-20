@@ -17,7 +17,7 @@ local State={};State.__index=State
 local maps=setmetatable({},{__mode="k"})
 local recovery={}
 local unavailable="UI_CML_Canvas_Unavailable"
-local errors={ ["unfinished"]="Unfinished",["layer unavailable"]="Layer",["point budget"]="Limit",["stale gesture"]="Cancelled",
+local errors={ ["dense overview"]="Overview", ["unfinished"]="Unfinished",["layer unavailable"]="Layer",["point budget"]="Limit",["stale gesture"]="Cancelled",
     ["projection changed"]="Cancelled",["projection unavailable"]="Cancelled" }
 local function modal(u)
     return Props.isOpen(u) or ShareUI.isOpen(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup~=nil) or false
@@ -36,11 +36,10 @@ local function cancel(s)
     capture(s,false);s.middlePan=nil
     return Gestures.cancel(s)
 end
-local function missedRelease(s)
-    -- Only the unfinished drag is stale. Keep previously placed pen anchors.
-    local pen=s.pen
-    cancel(s)
-    s.pen=pen
+local function interrupt(s)
+    capture(s,false);s.middlePan=nil
+    s.middleHeld=isMouseButtonDown and isMouseButtonDown(2) or false
+    return Gestures.interrupt(s)
 end
 local function axis(a,b,x,w,t0,t1)
     if b==a then if a>=x and a<=x+w then return t0,t1 end;return nil end
@@ -219,7 +218,7 @@ local function detach(u)
         s.ui=nil
     end
     u._cmlCanvasRuntime,u._cmlCanvasReadFailed=nil,nil
-    Renderer.invalidate(u);maps[u]=nil
+    Renderer.invalidate(u);u._cmlOverviewDoc=nil;maps[u]=nil
 end
 local function ensure(u,retry)
     if not u or not u.mapAPI then return nil,unavailable end
@@ -327,13 +326,13 @@ local function input(u)
     local s=u._cmlCanvasRuntime
     if not s then return nil end
     if not Store.isViewing(s.session) then Runtime.close(u,true);return nil end
-    if paused(u) then cancel(s);return nil end
+    if paused(u) then interrupt(s);return nil end
     return s
 end
 function Runtime.down(u,x,y,outside)
     local s=input(u);if not s then return false end
     -- A new press can precede the render check for a missed release.
-    if Gestures.active(s) then missedRelease(s) end
+    if Gestures.active(s) then interrupt(s) end
     if s.reload and (outside or not x or not y or not Toolbar.contains(u,x,y)) then s:cancelReload() end
     if modal(u) or s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then return true end
     if not Store.isCurrent(s.session) then Runtime.close(u,true);return true end
@@ -369,7 +368,8 @@ function Runtime.key(u,key,release)
     if not release and s:cancelReload() then return true end
     if ShareUI.key(u,key,release) or Props.key(u,key,release) or Toolbar.key(u,key,release) then return true end
     if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
-        if not cancel(s) then Runtime.close(u) end
+        if Gestures.active(s) then interrupt(s)
+        elseif not cancel(s) then Runtime.close(u) end
     end
     return true
 end
@@ -380,8 +380,8 @@ function Runtime.render(u)
         if #s.controller.doc.items>0 then Renderer.draw(u,s.controller.doc,{}) end
         return true
     end
-    if paused(u) then s:cancelReload();cancel(s);return false end
-    if Gestures.active(s) and isMouseButtonDown and not isMouseButtonDown(0) then missedRelease(s) end
+    if paused(u) then s:cancelReload();interrupt(s);return false end
+    if Gestures.active(s) and isMouseButtonDown and not isMouseButtonDown(0) then interrupt(s) end
     Pan.update(u,s,modal(u) or Gestures.active(s),blocked)
     if s.middlePan then s:cancelReload() end
     Gestures.draw(s)

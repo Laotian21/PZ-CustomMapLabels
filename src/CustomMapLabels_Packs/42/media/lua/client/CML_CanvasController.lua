@@ -249,7 +249,7 @@ function Controller:finishFreehand()
     for _,points in ipairs(g.runs) do
         g.stroke.points=points;tx=g.stroke:finish()
         local id=allocate()
-        self.doc.items[#self.doc.items+1]={kind="freehand",layerId=g.layerId,id=id,revision=self.doc.revision+1,
+        self.doc.items[#self.doc.items+1]={kind="freehand",layerId=g.layerId,id=id,revision=self.doc.revision+1,generation=self.doc.revision+1,
             points=tx.points,style=clone(g.style or {width=tx.width,color=tx.color,alpha=tx.alpha})}
         self.selectedId=id
     end
@@ -377,7 +377,7 @@ function Controller:finishEraser(x,y)
         local parts=g.fragments[i]
         if parts then
             for j,p in ipairs(parts) do
-                if j>1 then p.id=allocate() end
+                if j>1 then p.id=allocate();p.generation=self.doc.revision+1 end
                 p.revision=self.doc.revision+1;items[#items+1]=p
             end
             if #parts==0 and self.selectedId==v.id then self.selectedId=nil end

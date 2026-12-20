@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- On-demand inventory of managed label sources. No live symbol enumeration,
 -- state changes, file reloads or per-frame work. Keep rows free of Java refs.
 local Map=require("CML_MapIndex")
@@ -10,7 +11,7 @@ local order={"Maps","UnknownMaps","Stacks","Scopes","Icons","Duplicates","Bounds
 local PAGE=40
 
 local function tr(key)
-    return getText("UI_CML_Coverage_"..key)
+    return uiText("UI_CML_Coverage_"..key)
 end
 
 local function row(list,title,detail,anchor,style)

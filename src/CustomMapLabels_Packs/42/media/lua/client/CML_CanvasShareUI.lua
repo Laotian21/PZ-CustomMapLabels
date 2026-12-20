@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- Modal share preview. Only the footer action can apply the displayed snapshot.
 local Share=require("CML_CanvasShare")
 local Export=require("CML_CanvasExport")
@@ -8,7 +9,7 @@ local Layout=require("CML_TextLayout")
 local Geometry=require("CML_CanvasGeometry")
 local Renderer=require("CML_CanvasRenderer")
 local UI={}
-local function tr(key) return getText("UI_CML_CanvasShareUI_"..key) end
+local function tr(key) return uiText("UI_CML_CanvasShareUI_"..key) end
 local refresh,stale
 local function unfocus(w,closing)
     local p=w.focus
@@ -64,7 +65,7 @@ local function line(w,text,warning)
     w.cursorY=w.cursorY+4
 end
 local function layerName(l)
-    return (l.name or (l.nameKey=="UI_CML_Canvas_LayerDefault" and getText(l.nameKey)) or l.id):gsub("%c"," ")
+    return (l.name or (l.nameKey=="UI_CML_Canvas_LayerDefault" and uiText(l.nameKey)) or l.id):gsub("%c"," ")
 end
 local function clipboard(w,text,success)
     local ok,result=pcall(function() return Clipboard.setClipboard(text) end)
@@ -196,7 +197,7 @@ local function previewImport(w)
         local mode=k
         row(w,mode,(w.mode==mode and "[x] " or "[ ] ")..tr(mode),w.mode==mode,function() w.mode=mode refresh(w) end)
     end
-    local r=w.state:previewShare(d,w.mode,w.opts.region)
+    local r,err=w.state:previewShare(d,w.mode,w.opts.region)
     w.report=r
     if r then
         if r.independentCopy then line(w,tr("IndependentCopy"),true) end
@@ -204,7 +205,7 @@ local function previewImport(w)
         line(w,tr("Conflicts").." "..r.conflicts.."   "..tr("Outside").." "..r.outside,r.conflicts+r.outside>0)
         w.status=tr("ReadOnly")
     else
-        w.error=true w.status=tr(w.mode=="merge" and "NoMerge" or "Failed")
+        w.error=true w.status=tr(err=="UI_CML_CanvasShareUI_Complex" and "Complex" or w.mode=="merge" and "NoMerge" or "Failed")
     end
     local counts={}
     for _,item in ipairs(d.doc.items) do local id=item.layerId or "default" counts[id]=(counts[id] or 0)+1 end
@@ -238,7 +239,7 @@ local function previewExport(w)
     end
     local out,r=Export.makeDocument(w.doc,opts.region,{fullMap=w.full,layerIds=w.layers,includeCrossing=w.crossing})
     w.output=out
-    if out then w.report=r else w.error=true w.status=tr("InvalidRegion") end
+    if out then w.report=r else w.error=true w.status=tr(r=="UI_CML_CanvasShareUI_Complex" and "Complex" or "InvalidRegion") end
     if w.pack then
         line(w,tr(w.full and "Full" or "Selection").." / "..tr("ScopeLocked"))
     elseif opts.region and opts.region.kind~="full" and not opts.region.fullMap then

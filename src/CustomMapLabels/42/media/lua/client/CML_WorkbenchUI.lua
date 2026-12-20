@@ -1,7 +1,8 @@
+local uiText=require("CML_GlyphFallback").translate
 -- Native ISUI controls retain their input, keyboard and popup behaviour.
 -- Only layout, paint and the disclosure of source identifiers live here.
 local UI={}
-local function tr(key) return getText("UI_CML_Draft_"..key) end
+local function tr(key) return uiText("UI_CML_Draft_"..key) end
 local Theme=require("CML_Theme")
 local ThemeControls=require("CML_ThemeControls")
 -- Keep native edit and combo widgets, including their Java focus and popup handling.
@@ -58,7 +59,7 @@ function UI.actions(win,pad,inner,h,top,fit,measure)
     win.newBtn=btn(pad+lw+8,top,nw,new,win.onNewLabel)
     win.newBtn:setEnable(#win.candidates>0)
     win.copyBtn=btn(pad+inner-cw,top,cw,copy,win.onCopyEntry)
-    local save,close,style=tr("Btn_SavePreview"),tr("Btn_Close"),getText("UI_CML_AStyle_Open")
+    local save,close,style=tr("Btn_SavePreview"),tr("Btn_Close"),uiText("UI_CML_AStyle_Open")
     local closeW=math.min(math.floor(inner*0.22),math.max(86,width(close)))
     local styleW=math.min(math.floor(inner*0.33),math.max(128,width(style)))
     local saveW=math.min(inner-closeW-styleW-20,math.max(180,width(save)))
@@ -117,7 +118,7 @@ function UI.attach(win,parent,defs,pad,width,h,fh,fit)
     for _,d in ipairs(defs) do
         local y=win.rowY[d.key]
         if y then
-            local label=getText(d.labelKey)
+            local label=uiText(d.labelKey)
             local title=fit(UIFont.Small,label,win.stacked and width-12 or win.layoutLabelW-14)
             win.formCaptions[#win.formCaptions+1]={title=title,y=y+(win.stacked and -fh-4 or math.floor((h-fh)/2)),info=y>win.idsY}
         end

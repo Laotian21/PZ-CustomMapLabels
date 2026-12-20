@@ -554,6 +554,7 @@
     "UI_CML_CanvasShareUI_ReadOnly": "确认导入前仅供预览。",
     "UI_CML_CanvasShareUI_NoMerge": "缺少同源导入记录或分享版本过旧。",
     "UI_CML_CanvasShareUI_Failed": "画板导入失败。",
+    "UI_CML_CanvasShareUI_Complex": "选区过于复杂，请减少形状或顶点。",
     "UI_CML_CanvasShareUI_InvalidRegion": "选区无效，请检查范围。",
     "UI_CML_CanvasShareUI_Full": "范围 · 全图",
     "UI_CML_CanvasShareUI_Selection": "范围 · 选区",
@@ -618,5 +619,7 @@
     "UI_CML_CanvasShareUI_Native": "原生自绘标记",
     "UI_CML_CanvasShareUI_RegionPack": "标签包地区",
     "UI_CML_CanvasShareUI_V1Only": "未选择画板对象，将仅复制标准 v1 标签包。",
-    "UI_CML_CanvasShareUI_SeparateId": "分享仅包含所选内容，已分配独立包 ID。原包和本地更新设置不变。"
+    "UI_CML_CanvasShareUI_SeparateId": "分享仅包含所选内容，已分配独立包 ID。原包和本地更新设置不变。",
+    "UI_CML_Canvas_Overview": "画板概览 · 请放大地图或隐藏部分图层后编辑",
+    "UI_CML_Canvas_Rebuilding": "画板细节加载中 · 请稍候"
 }

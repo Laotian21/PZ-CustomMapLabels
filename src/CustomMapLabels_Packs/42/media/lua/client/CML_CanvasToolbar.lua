@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- Map-local controls. The controller owns all document and history changes.
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
@@ -6,8 +7,8 @@ local Layers=require("CML_CanvasLayers")
 local Toolbar={}
 local tools={"select","text","note","line","arrow","polyline","polygon","rect","square","circle","ellipse","triangle","regular","freehand","eraser"}
 local actions={"undo","redo","properties","region","share","import"}
-local function tr(k) return getText("UI_CML_BoardBar_"..k) end
-local function layerName(l) return l.name or (l.nameKey and getText(l.nameKey)) or l.id end
+local function tr(k) return uiText("UI_CML_BoardBar_"..k) end
+local function layerName(l) return l.name or (l.nameKey and uiText(l.nameKey)) or l.id end
 local function bounds(w,x,y,width,height)
     w:setX(x);w:setY(y);w:setWidth(width);w:setHeight(height)
 end
@@ -105,7 +106,7 @@ local function popupAction(p,key,arg)
             -- Reusing a removed layer ID would redirect later source merges.
             local n,id=doc.revision
             repeat n=n+1;id="layer_r"..string.format("%.0f",n) until not Layers.find(doc,id)
-            if name==layerName(l) then name=tr("layer").." "..(#doc.layers+1) end
+            if name==layerName(l) then name=getText("UI_CML_BoardBar_layer").." "..(#doc.layers+1) end
             ok=c:addLayer(id,name)
         end
     end
@@ -288,7 +289,7 @@ function Toolbar.open(map,state)
         if s.tool=="regular" then status=status.."  "..tr("sides").." "..tostring(s.sides) end
         if s.statusKey and s.statusKey~="" then status=status.."  "..getText(s.statusKey) end
         if layer then status=status.."  /  "..layerName(layer) end
-        if s.conflict then status=getText(s.statusKey or "UI_CML_Canvas_Conflict") end
+        if s.conflict then status=uiText(s.statusKey or "UI_CML_Canvas_Conflict") end
         line(self,status,self.statusY)
     end
     return bar

@@ -1,14 +1,39 @@
+local Glyph=require("CML_GlyphFallback")
 -- Pure layout. Keep the source line number when a soft wrap splits one color run.
 local Text=require("CML_TextLayout")
 local CanvasText={}
 CanvasText.__index=CanvasText
 local offsets={{-1,-1},{-1,1},{1,-1},{1,1},{-1,0},{1,0},{0,-1},{0,1}}
+local white={r=1,g=1,b=1,a=1}
+local clear={r=0,g=0,b=0,a=0}
+local shade={r=0,g=0,b=0,a=.35}
 local function number(v,d)
     return type(v)=="number" and v==v and math.abs(v)<math.huge and v or d
 end
 local function color(v,d)
-    if type(v)~="table" then return d end
+    if type(v)~="table" then v=d end
     return {r=number(v.r,d.r),g=number(v.g,d.g),b=number(v.b,d.b),a=number(v.a,d.a)}
+end
+-- Resolve sparse JSON string keys and partial RGBA overrides once per source
+-- line. All soft-wrapped fragments of that line share the same resolved ink.
+local function prepareColors(self)
+    local s=self.style
+    self.border=s.background and s.backgroundBorder and color(s.backgroundBorder,s.background) or nil
+    local colors=s.lineColors
+    local inks
+    if type(colors)=="table" then
+        for k in pairs(colors) do
+            local i=tonumber(k)
+            if i and i>=1 and i<=self.sourceLines[#self.sourceLines] and i==math.floor(i) then
+                local v=colors[i] or colors[tostring(i)]
+                if v then
+                    inks=inks or {}
+                    inks[i]=color(v,s.ink)
+                end
+            end
+        end
+    end
+    self.inks=inks
 end
 local function copy(v)
     if type(v)~="table" then return v end
@@ -30,7 +55,7 @@ function CanvasText.parse(text,style)
     local first,index=1,1
     while first<=#s+1 do
         local stop=s:find("\n",first,true) or #s+1
-        local line=s:sub(first,stop-1)
+        local line=Glyph.display(s:sub(first,stop-1),font)
         if width>0 and Text.measureTextWidth(font,line)>width then
             local part=""
             for _,ch in ipairs(Text.splitChars(line)) do
@@ -62,6 +87,7 @@ end
 function CanvasText:setLineColor(i,v)
     self.style.lineColors=self.style.lineColors or {}
     self.style.lineColors[i]=copy(v)
+    prepareColors(self)
     return self
 end
 function CanvasText:setStyle(patch)
@@ -71,17 +97,19 @@ function CanvasText:setStyle(patch)
     end
     n.font=n.font or (UIFont and UIFont.Small)
     n.scale=math.max(.01,number(n.scale,1))
-    n.lineHeight=math.max(1,number(n.lineHeight,Text.getFontHeight(n.font)+2))
+    if patch and patch.lineHeight~=nil then self.fixedHeight=number(patch.lineHeight,nil) end
+    local fontHeight=Text.getFontHeight(n.font)
+    n.lineHeight=math.max(1,self.fixedHeight or fontHeight+2)
     n.align=(n.align=="center" or n.align=="right") and n.align or "left"
     n.minZoom=math.max(0,number(n.minZoom,0))
     n.maxZoom=number(n.maxZoom,24)
     if n.maxZoom<n.minZoom then n.minZoom,n.maxZoom=n.maxZoom,n.minZoom end
-    n.ink=color(n.ink,{r=1,g=1,b=1,a=1})
-    n.halo=color(n.halo,{r=0,g=0,b=0,a=0})
+    n.ink=color(n.ink,white)
+    n.halo=color(n.halo,clear)
     n.stroke=math.max(0,number(n.stroke,0))
-    n.background=n.background and color(n.background,{r=0,g=0,b=0,a=.35}) or nil
+    n.background=n.background and color(n.background,shade) or nil
     n.padding=math.max(0,number(n.padding,4))
-    return self:_rebuild()
+    return self:_rebuild(fontHeight)
 end
 function CanvasText:update(p)
     p=p or {}
@@ -89,20 +117,35 @@ function CanvasText:update(p)
     self.x,self.y=number(p.x,self.x),number(p.y,self.y)
     return self:setStyle(p)
 end
-function CanvasText:_rebuild()
+function CanvasText:_rebuild(fontHeight)
     local s=self.style
-    self.lines,self.sourceLines=CanvasText.parse(self.text,s)
-    self.width,self.widths=0,{}
-    for i,line in ipairs(self.lines) do
-        self.widths[i]=Text.measureTextWidth(s.font,line)*s.scale
-        self.width=math.max(self.width,self.widths[i])
+    fontHeight=fontHeight or Text.getFontHeight(s.font)
+    local manager
+    if type(getTextManager)=="function" then
+        local ok,tm=pcall(getTextManager)
+        if ok then manager=tm end
     end
+    if not self.fixedHeight then s.lineHeight=fontHeight+2 end
+    if not self.lines or self.input~=self.text or self.font~=s.font or self.scale~=s.scale
+        or self.wrapWidth~=s.wrapWidth or self.fontHeight~=fontHeight or self.manager~=manager or not manager then
+        self.input,self.font,self.scale,self.wrapWidth=self.text,s.font,s.scale,s.wrapWidth
+        self.fontHeight,self.manager=fontHeight,manager
+        self.lines,self.sourceLines=CanvasText.parse(self.text,s)
+        self.width,self.widths=0,{}
+        for i,line in ipairs(self.lines) do
+            self.widths[i]=Text.measureTextWidth(s.font,line)*s.scale
+            self.width=math.max(self.width,self.widths[i])
+        end
+    end
+    prepareColors(self)
     self.height=#self.lines*s.lineHeight*s.scale
     return self:setPosition(self.x,self.y)
 end
 function CanvasText:setPosition(x,y)
     self.x,self.y=x,y
-    self.bounds={left=x,right=x+self.width,top=y,bottom=y+self.height}
+    local bounds=self.bounds or {}
+    bounds.left,bounds.right,bounds.top,bounds.bottom=x,x+self.width,y,y+self.height
+    self.bounds=bounds
     return self
 end
 function CanvasText:visibleAt(z)
@@ -117,29 +160,33 @@ function CanvasText:draw(ui,z)
         local bg=s.background
         ui:drawRect(self.x-pad,self.y-pad,width+pad*2,self.height+pad*2,bg.a,bg.r,bg.g,bg.b)
         if s.backgroundBorder and ui.drawRectBorder then
-            local b=color(s.backgroundBorder,bg)
+            local b=self.border
             ui:drawRectBorder(self.x-pad,self.y-pad,width+pad*2,self.height+pad*2,b.a,b.r,b.g,b.b)
         end
     end
-    for i,line in ipairs(self.lines) do
+    local lines,inks=self.lines,self.inks
+    local zoomed,plain=ui.drawTextZoomed,ui.drawText
+    local halo,stroke=s.halo,s.stroke
+    local outlined=stroke>0 and halo.a>0
+    for i=1,#lines do
+        local line=lines[i]
         local left=self.x
         if s.align=="center" then left=left+(width-self.widths[i])/2
         elseif s.align=="right" then left=left+width-self.widths[i] end
         local top=self.y+(i-1)*s.lineHeight*s.scale
-        local index=self.sourceLines[i]
-        local colors=s.lineColors
-        local ink=color(colors and (colors[index] or colors[tostring(index)]),s.ink)
-        if ui.drawTextZoomed then
-            if s.stroke>0 and s.halo.a>0 then
-                for _,d in ipairs(offsets) do
-                    ui:drawTextZoomed(line,left+d[1]*s.stroke,top+d[2]*s.stroke,s.scale,s.halo.r,s.halo.g,s.halo.b,s.halo.a,s.font)
-                    drawn=drawn+1
+        local ink=inks and inks[self.sourceLines[i]] or s.ink
+        if zoomed then
+            if outlined then
+                for j=1,#offsets do
+                    local d=offsets[j]
+                    zoomed(ui,line,left+d[1]*stroke,top+d[2]*stroke,s.scale,halo.r,halo.g,halo.b,halo.a,s.font)
                 end
+                drawn=drawn+#offsets
             end
-            ui:drawTextZoomed(line,left,top,s.scale,ink.r,ink.g,ink.b,ink.a,s.font)
+            zoomed(ui,line,left,top,s.scale,ink.r,ink.g,ink.b,ink.a,s.font)
             drawn=drawn+1
-        elseif ui.drawText then
-            ui:drawText(line,left,top,ink.r,ink.g,ink.b,ink.a,s.font)
+        elseif plain then
+            plain(ui,line,left,top,ink.r,ink.g,ink.b,ink.a,s.font)
             drawn=drawn+1
         end
     end

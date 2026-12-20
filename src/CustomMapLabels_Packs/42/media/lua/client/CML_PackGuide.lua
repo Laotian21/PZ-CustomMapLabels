@@ -1,9 +1,10 @@
+local uiText=require("CML_GlyphFallback").translate
 -- Read-only guide hosted by the existing desk. No map or pack reads.
 local Util=require("CML_Packs_UIUtil")
 local Theme=require("CML_Theme")
 local Guide={}
 local topics={"Keys","Coverage","Duplicates","Export","Update","Edit","Areas","Overlap"}
-local function tr(name) return getText("UI_CML_Guide_"..name) end
+local function tr(name) return uiText("UI_CML_Guide_"..name) end
 
 -- Keep Latin words together. The shared wrapper handles CJK and long words.
 local function wrap(text,width)
@@ -86,7 +87,7 @@ function Guide.render(w)
         end
         y=y+w.lineH
     end
-    w:btn(12,bottom,x-28,getText("UI_CML_Manage_back"),"back")
+    w:btn(12,bottom,x-28,uiText("UI_CML_Manage_back"),"back")
     local n=#w.guidePages
     if n>1 then
         if w.page>1 then w:btn(x+12,bottom,48,"<","turn",-1) end
@@ -107,7 +108,7 @@ function Guide.open(manager,cls,ui)
         left=math.max(left,math.ceil(Util.measureTextWidth(UIFont.Small,tr(key)))+46)
     end
     if height<(#topics+2)*h+42 or width-left<260 then
-        if manager then manager:setStatus(getText("UI_CML_Style_Screen"),true) end
+        if manager then manager:setStatus(uiText("UI_CML_Style_Screen"),true) end
         return false
     end
     local w=ISPanel.new(cls,math.floor((ui.width-width)/2),math.floor((ui.height-height)/2),width,height)

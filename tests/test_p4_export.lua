@@ -170,4 +170,25 @@ do
     end
     check(line(0,0,10000,0),{ops=ops},"crossed")
 end
+-- A dense 64x64 edge comparison must fail closed within the export budget
+-- instead of freezing the map. No partial report or copy is acceptable.
+do
+    local ops={}
+    for j=1,64 do
+        local points={}
+        for i=1,64 do
+            local a=i*math.pi/32
+            points[i]=pt(50+30*math.cos(a),50+30*math.sin(a))
+        end
+        ops[j]={mode=j%2==1 and "add" or "sub",kind="poly",points=points}
+    end
+    local stress=assert(Model.new("selection_budget"))
+    assert(Model.add(stress,{id="early",kind="text",x=20,y=20,text="first"}))
+    assert(Model.add(stress,{id="stress_rect",kind="rect",x1=-10,y1=-10,x2=110,y2=110}))
+    local report,err=Export.inspect(stress,{ops=ops})
+    assert(report==nil and err=="UI_CML_CanvasShareUI_Complex")
+    local copy,why=Export.makeDocument(stress,{ops=ops},{includeCrossing=true})
+    assert(copy==nil and why==err)
+    assert(#assert(Export.makeDocument(stress,{fullMap=true})).items==2)
+end
 print("P4 C-a3 canvas export/import tests passed")

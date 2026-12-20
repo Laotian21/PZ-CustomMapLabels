@@ -197,6 +197,22 @@ w.buttons.merge:click()
 assert(not w.report.independentCopy)
 assert(w.report.unchanged==2 and state.writes==1)
 w.buttons.Apply:click() assert(state.writes==2 and not UI.isOpen(ui))
+-- A failed preview must drop the previous valid result and leave the clipboard untouched.
+local export=require("CML_CanvasExport")
+local inspect=export.inspect
+local before=clip
+w=open({region=opts.region})
+assert(w.report)
+export.inspect=function() return nil,"UI_CML_CanvasShareUI_Complex" end
+w.buttons["layer:default"]:click()
+assert(not w.report and not w.output and w.error and w.status=="UI_CML_CanvasShareUI_Complex")
+w.buttons.Apply:click() assert(clip==before)
+w.buttons.Cancel:click()
+clip=combined w=open({import=true,region=opts.region})
+assert(not w.report and w.error and w.status=="UI_CML_CanvasShareUI_Complex")
+w.buttons.Apply:click() assert(state.writes==2)
+w.buttons.Cancel:click()
+export.inspect=inspect
 Clipboard=nil w=open({import=true}) assert(w.error and not w.report)
 w.buttons.Cancel:click() assert(not UI.isOpen(ui))
 print("P4 SHARE UI PASS")

@@ -1428,10 +1428,35 @@ runTest("7. UI polish gates: B1 no ModOptions:save, B2 overwrite banner visible,
         wm:createChildren()
 
         -- I1: PackManagerWindow at 800x600 with 28px font -> ZERO button overlaps across all 6 top buttons!
+        local oldText=getText
+        local captions={
+            Btn_ReloadPacks="Reload Packs",Btn_ImportClipboard="Import Clipboard",Btn_ExportArea="Export Area",
+            Btn_ExportFullMap="Export Full Map...",Btn_QuickPinsOn="Map Pins: ON",Btn_QuickPinsOff="Map Pins: OFF",
+            Btn_Close="Close",ToolsOpen="Organize",ToolsGuide="Help",ToolsCompose="Save as new",ToolsStyle="Style",
+            ToolsManage="Manage",ToolsRename="Rename",ToolsRemove="Remove region",Tools1="Undo 1",Tools2="Undo 2",
+            Tools3="Undo 3",ToolsBack="Back",ToolsOverlap="Note overlaps",Btn_EnablePack="Enable Pack",
+            Btn_DisablePack="Disable Pack",Btn_DeletePack="Delete File",Btn_ConfirmDelete="Confirm Delete?",
+            Btn_CopyWorkshop="Copy Workshop URL"
+        }
+        getText=function(key,...) return captions[string.sub(key,8)] or oldText(key,...) end
         local win = PackManagerUI.open(wm)
+        getText=oldText
         assertTrue(win.singleColumn and win.packList.visible and not win.regionList.visible,"pack page at 800px")
         win:onSelectPack(win.packList.items[1].item)
         assertTrue(win.regionList.visible and not win.packList.visible and win.togglePackBtn.visible,"details page")
+        win.selectedMissingIds={"a","b"}
+        win.selectedMissingMods={{name="First",modId="a",workshopId="1"},{name="Second",modId="b",workshopId="2"}}
+        win:render()
+        assertTrue(win.regionList.height>=win.regionList.itemheight,"at least one complete region")
+        assertTrue(win.missingArea and #win.missingArea.rows>=1,"at least one usable dependency at 800x600")
+        local row=win.missingArea.rows[1]
+        win.getMouseX=function() return row.x+3 end
+        win.getMouseY=function() return row.y+3 end
+        assertTrue(win:onMouseWheel(1))
+        win:render()
+        row=win.missingArea.rows[1]
+        win:onMouseDown(row.x+3,row.y+3)
+        assertEq(clipboardVal,"Second (Workshop ID: 2)")
         win.listTab.onclick(win)
         assertFalse(win.togglePackBtn.visible,"hidden actions on list")
         local util=require("CML_Packs_UIUtil")

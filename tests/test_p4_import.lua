@@ -210,5 +210,35 @@ assert(c.doc.items[1].text=="three-a" and c.doc.items[2].text=="mine")
 assert(c.doc.items[3].text=="two-a" and c.doc.items[4].text=="new")
 assert(c.doc.items[5].text=="three-n" and c.doc.items[5].layerId==c.doc.items[1].layerId)
 assert(c.doc.items[5].layerId~=c.doc.items[4].layerId and s.receipts.sender.items.n.localId==c.doc.items[5].id)
+-- Three runs share a creation revision. Undo and draw again: the numeric
+-- allocator reuses the third ID, but that old fragment still exists remotely.
+world="fragment_receiver"
+s,c=open()
+src=assert(Model.new("runs"))
+local pen=assert(Controller.new(src))
+assert(pen:beginFreehand())
+for i=1,3 do assert(pen:addFreehandPoint(i,0));assert(pen:breakFreehand()) end
+assert(pen:finishFreehand())
+local oldId=src.items[3].id
+assert(Import.apply(c,bundle(),"copy"))
+assert(pen:undoOnce() and pen:beginFreehand() and pen:addFreehandPoint(77,42) and pen:finishFreehand())
+assert(src.items[1].id==oldId)
+local fromDisk=assert(Model.decode(assert(Model.encode(src))))
+assert(fromDisk.items[1].generation==3)
+assert(not Model.update(src,oldId,{generation=1}))
+local wire=bundle()
+assert(wire.source.items[1].generation==3)
+local malformed=Model.clone(wire);malformed.source.items[1].generation=4
+assert(not Share.encode(malformed.doc,malformed.source))
+local applied,stats=Import.apply(c,wire,"merge")
+assert(applied and stats.added==1 and stats.updated==0 and #c.doc.items==4)
+assert(c.doc.items[3].points[1].x==3 and c.doc.items[4].points[1].x==77)
+s,c=open()
+assert(Import.preview(c,wire,"merge").unchanged==1)
+assert(pen:updateSelected({points={{x=88,y=42}}}))
+assert(Import.apply(c,bundle(),"merge"))
+assert(#c.doc.items==4 and c.doc.items[3].points[1].x==3 and c.doc.items[4].points[1].x==88)
+assert(c:undoOnce() and c.doc.items[4].points[1].x==77 and c:redoOnce())
+assert(Store.saveCurrent(s) and open().doc.items[4].points[1].x==88)
 getModStorage,getCurrentSaveName,isClient,getTimestampMs=savedStorage,savedName,savedClient,savedClock
 print("P4 import transaction and history tests passed")

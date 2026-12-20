@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- Build 42: disk lots are 256 squares. Building priority uses a distinct
 -- 300-square grid. Keep both; never hide marks from an unproven owner.
 local ModIndex = require("CML_ModIndex")
@@ -576,16 +577,16 @@ function Map.addMenu(menu, mapUI, x,y)
     local j = Map.ensure()
     if not j or #j.maps < 2 then return end
     local owner = Map.at(x,y)
-    local label = getText("UI_CML_MapGrid")
+    local label = uiText("UI_CML_MapGrid")
     if owner then
         label = label .. " - " .. owner.dir .. " (" .. owner.modId .. ")"
         if owner.workshopId then label = label .. " / " .. owner.workshopId end
     end
-    if j.unresolved then label = label .. " - " .. getText("UI_CML_MapUncertain") end
+    if j.unresolved then label = label .. " - " .. uiText("UI_CML_MapUncertain") end
     menu:addOption(label, mapUI, function() Map.setGridVisible(not overlay) end)
     if owner then
         local name = exceptions[owner.dir] and "UI_CML_MapRestore" or "UI_CML_MapExcept"
-        menu:addOption(getText(name) .. " - " .. owner.dir, mapUI, function()
+        menu:addOption(uiText(name) .. " - " .. owner.dir, mapUI, function()
             exceptions[owner.dir] = not exceptions[owner.dir]
             revision = revision + 1
             CustomMapLabels.markDirty(true)

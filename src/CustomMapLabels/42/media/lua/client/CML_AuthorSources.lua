@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- Source selectors are keyed by logical map and label key, never Workshop ID.
 local Registry=require("CML_Registry")
 local Map=require("CML_MapIndex")
@@ -32,7 +33,7 @@ function Sources.maySwitch(win,target)
     local token=target.."|"..current
     if win.sourceBaseline and current~=win.sourceBaseline and win.switchConfirm~=token then
         win.switchConfirm=token
-        win.statusMsg=getText("UI_CML_Draft_DiscardChanges")
+        win.statusMsg=uiText("UI_CML_Draft_DiscardChanges")
         win.statusIsError=true
         return false
     end
@@ -54,7 +55,7 @@ function Sources.refresh(win)
     reset(combo)
     win.labelKeys={}
     if not win.selectedCandIdx then
-        combo:addOption(getText("UI_CML_Draft_NotMod"))
+        combo:addOption(uiText("UI_CML_Draft_NotMod"))
         combo:setSelected(1)
         combo:setEnabled(false)
         return
@@ -65,12 +66,12 @@ function Sources.refresh(win)
         local en=Registry.singleLine(row.textEn)
         if name=="" then name=en elseif en~="" and name~=en then name=name.." / "..en end
         if name=="" then name=row.key end
-        if Visibility.get(row.scope,row.id,row.key) then name=getText("UI_CML_Draft_AlwaysTag").." "..name end
+        if Visibility.get(row.scope,row.id,row.key) then name=uiText("UI_CML_Draft_AlwaysTag").." "..name end
         combo:addOption(name.."  ("..row.x..", "..row.y..")  "..row.key)
         win.labelKeys[i]=row.key
         if win.boundRow and row.id==win.boundRow.id and row.key==win.boundRow.key then selected=i end
     end
-    combo:addOption(getText("UI_CML_Draft_NewChoice"))
+    combo:addOption(uiText("UI_CML_Draft_NewChoice"))
     win.labelIndex=selected or (#win.labelKeys+1)
     combo:setSelected(win.labelIndex)
     combo:setEnabled(true)
@@ -87,7 +88,7 @@ function Sources.choose(win,combo)
         if row.key==key then win:loadRow(row,win.selectedCandIdx);return end
     end
     Sources.refresh(win)
-    win.statusMsg=getText("UI_CML_Draft_Stale")
+    win.statusMsg=uiText("UI_CML_Draft_Stale")
     win.statusIsError=true
 end
 
@@ -114,7 +115,7 @@ function Sources.filter(win,rows)
         return titles[a]<titles[b]
     end)
     win.filterIds={}
-    combo:addOption(getText("UI_CML_Draft_AllSources").."  ("..#rows..")")
+    combo:addOption(uiText("UI_CML_Draft_AllSources").."  ("..#rows..")")
     combo:setSelected(1)
     for i,id in ipairs(ids) do
         combo:addOption(titles[id].."  ("..counts[id]..")")

@@ -1,9 +1,10 @@
+local uiText=require("CML_GlyphFallback").translate
 -- Use the existing exclusive map interaction slot, without creating a sample
 -- or validating unrelated draft fields. Only a completed click edits the form.
 local Picker={}
 Picker.__index=Picker
 
-local function tr(k) return getText("UI_CML_AStyle_"..k) end
+local function tr(k) return uiText("UI_CML_AStyle_"..k) end
 local function round(n) return math.floor(n+0.5) end
 
 local function begin(ui,owner,fh,fit,measure,inspect)

@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 -- CustomMapLabels_Packs -- Expansion ModOptions Panel & Safe Accessors
 -- Pure ASCII source code.
 
@@ -99,7 +100,7 @@ function PacksOptions.init()
         return nil
     end
 
-    local title = getText and getText("UI_CML_Packs_OptionsTitle") or "UI_CML_Packs_OptionsTitle"
+    local title = getText and uiText("UI_CML_Packs_OptionsTitle") or "UI_CML_Packs_OptionsTitle"
     local panel = PZAPI.ModOptions:create(PacksOptions.MOD_OPTIONS_ID, title)
     PacksOptions.panel = panel
 

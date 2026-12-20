@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 local Visibility = require("CML_MapVisibility")
 -- CustomMapLabels_Packs P3.5b -- Per-Region Lock / Unlock In-Place Editing Workflow
 -- Features:
@@ -51,7 +52,7 @@ end
 
 local function tr(key, ...)
     if type(getText) == "function" then
-        local ok, val = pcall(getText, key, ...)
+        local ok, val = pcall(uiText, key, ...)
         if ok and type(val) == "string" then
             return val
         end

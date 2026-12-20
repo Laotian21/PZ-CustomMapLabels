@@ -66,12 +66,14 @@ end
 local fields={}
 for kind,extra in pairs({text="x y text",note="x y text",circle="cx cy r",ellipse="cx cy rx ry",rect="x1 y1 x2 y2",
     polyline="points",polygon="points",freehand="points",line="points",arrow="points"}) do
-    fields[kind]=keys("id kind layerId style revision "..extra)
+    fields[kind]=keys("id kind layerId style revision generation "..extra)
 end
 local pointKeys=keys("x y")
 function Model.validateItem(v)
     if type(v)~="table" or not fields[v.kind] or not object(v,fields[v.kind]) or not idOk(v.id)
         or (v.layerId~=nil and not idOk(v.layerId)) or (v.revision~=nil and not integer(v.revision)) then return false,"invalid canvas item" end
+    if v.generation~=nil and (not integer(v.generation) or v.generation<1 or not v.revision
+        or v.generation>v.revision) then return false,"invalid canvas generation" end
     local text=v.kind=="note" or v.kind=="text"
     if not validStyle(v.style,text) then return false,"invalid style" end
     if text then
@@ -143,6 +145,7 @@ function Model.nextId(doc,prefix) return Model.idAllocator(doc,prefix)() end
 function Model.add(doc,item)
     if type(item)~="table" or type(item.kind)~="string" then return false,"invalid item" end
     local copy=clone(item);copy.id=copy.id or Model.nextId(doc,copy.kind);copy.revision=doc.revision+1
+    copy.generation=not item.id and copy.revision or nil
     local i,old=#doc.items+1,doc.revision;doc.items[i]=copy;doc.revision=copy.revision
     local ok,err=Model.encode(doc);if not ok then doc.items[i]=nil;doc.revision=old;return false,err end
     return true,copy.id
@@ -151,6 +154,7 @@ function Model.update(doc,id,patch)
     if not idOk(id) or type(patch)~="table" or patch.id~=nil or patch.layerId~=nil or patch.kind~=nil or patch.revision~=nil then return false,"invalid update" end
     for i,item in ipairs(doc.items) do
         if item.id==id then
+            if patch.generation~=nil and patch.generation~=item.generation then return false,"invalid update" end
             local nextItem=clone(item)
             for k,v in pairs(patch) do nextItem[k]=clone(v) end
             local old=doc.revision

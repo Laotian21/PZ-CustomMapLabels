@@ -99,7 +99,15 @@ local function revision(v,max)
     return type(v)=="number" and v>=0 and v<=max and v==math.floor(v)
 end
 local receiptFields={boardId=true,destination=true,revision=true,localRevision=true,items=true,layers=true}
-local mappingFields={localId=true,revision=true,baseline=true,order=true}
+local mappingFields={localId=true,revision=true,baseline=true,order=true,generation=true}
+local function validMappingKey(k,v,items)
+    if v.generation~=nil and (not revision(v.generation,v.revision) or v.generation<1) then return false end
+    if id(k) then return true end
+    if type(k)~="string" then return false end
+    local base,suffix=k:match("^([^~]+)~(%d+)$")
+    return id(base) and map(items[base]) and items[base].generation~=v.generation
+        and suffix==string.format("%.0f",v.generation or 0)
+end
 local function validReceipts(receipts,doc)
     if not map(receipts) then return false end
     -- A destination ID belongs to one sender, including after a local delete.
@@ -115,8 +123,8 @@ local function validReceipts(receipts,doc)
             claimedLayers[v]=source
         end
         for k,v in pairs(r.items) do
-            if not id(k) or not map(v) or not id(v.localId) or claimedItems[v.localId]
-                or not revision(v.revision,r.revision) or type(v.baseline)~="string" then return false end
+            if not map(v) or not id(v.localId) or claimedItems[v.localId]
+                or not revision(v.revision,r.revision) or not validMappingKey(k,v,r.items) or type(v.baseline)~="string" then return false end
             for field in pairs(v) do if not mappingFields[field] then return false end end
             if v.order~=nil and (not revision(v.order,Model.MAX_ITEMS) or v.order<1) then return false end
             local item=Json.decode(v.baseline,{maxDepth=8,maxLength=MAX})

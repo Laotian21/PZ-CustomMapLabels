@@ -1,3 +1,4 @@
+local uiText=require("CML_GlyphFallback").translate
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 local Assets=require("CML_ThemeAssets")
@@ -27,7 +28,7 @@ PackManagerUI.QUICK_PIN_MAX_ZOOM = 17.0
 
 local function tr(key, ...)
     if type(getText) == "function" then
-        local ok, val = pcall(getText, key, ...)
+        local ok, val = pcall(uiText, key, ...)
         if ok and type(val) == "string" then
             return val
         end
@@ -104,7 +105,9 @@ end
 -- build clipboard text from a clipped label or from the first URL button.
 local function drawMissingMods(win, mods, count, x, y, w, bottom, font, fontH, lh)
     if y + fontH > bottom then return end
-    local capacity = math.max(0, math.floor((bottom - y - fontH) / lh))
+    local capacity = math.floor((bottom - y - fontH) / lh)
+    local compact = capacity == 0 and #mods > 0
+    if compact then capacity = 1 end
     local limit = math.max(0, #mods - capacity)
     local offset = math.min(win.missingOffset or 0, limit)
     local clickable = mods[1] and mods[1].modId ~= ""
@@ -113,10 +116,11 @@ local function drawMissingMods(win, mods, count, x, y, w, bottom, font, fontH, l
     if limit > 0 and capacity > 0 then
         header = "[" .. (offset + 1) .. "-" .. (offset + capacity) .. "/" .. #mods .. "] " .. header
     end
-    win:drawText(truncateText(font, header, w), x, y, 1, 0.78, 0.25, 1, font)
+    if not compact then win:drawText(truncateText(font, header, w), x, y, 1, 0.78, 0.25, 1, font) end
     if capacity == 0 then return end
     local area = { x = x, y = y, w = w, h = bottom - y, rows = {}, offset = offset, limit = limit }
     win.missingArea = area
+    if compact then y = y - lh end
     local hover = win:isMouseOver() and not (win.isBlockedByModal and win:isBlockedByModal())
     for i = offset + 1, math.min(#mods, offset + capacity) do
         local info = mods[i]
@@ -728,6 +732,12 @@ local function buildPackManagerClass()
             missingBoxH = math.max(lh + 12, math.min(idealMissingH, math.floor(remH * 0.36)))
             regListH = math.max(24, remH - missingBoxH - 8)
             missingBoxH = math.max(0, remH - regListH - 8)
+        end
+        -- Reserve a complete region and a dependency row, including the 6+4px panel padding.
+        local room = remH - 8 - math.max(32, fontH + 12)
+        if room >= fontH + 10 then
+            missingBoxH = math.min(room, math.max(missingBoxH, fontH + lh + 10))
+            regListH = remH - missingBoxH - 8
         end
         self.missingBoxY = regListY + regListH + 8
         self.missingBoxH = missingBoxH
@@ -1592,21 +1602,34 @@ function PackManagerUI.isPreviewModalOpen(mapUI)
     return pm ~= nil and pm:isVisible()
 end
 
-function PackManagerUI.hasOpenWindow(mapUI)
-    if mapUI and mapUI._cmlDesk then return true end
-    if not mapUI or not mapUI._cmlPackManagerWin then
-        return false
+-- A hidden manager retains toolMode while its child owns input. Resolve the
+-- actual owner for all three key callbacks, including third-party UI pauses.
+local function keyboardOwner(ui)
+    if not ui then return nil end
+    local win=ui._cmlPackManagerWin
+    if PackManagerUI.isPreviewModalOpen(ui) then return win.previewModal end
+    local child=ui._cmlDesk or ui._cmlStyle
+    if child then
+        if not Visibility.editorPaused(ui,child) then return child end
+    elseif win and win:isVisible() and not Visibility.paused(ui) then
+        return win
     end
-    local win = mapUI._cmlPackManagerWin
-    if win.previewModal and win.previewModal:isVisible() then
-        return true
-    end
-    return mapUI._cmlDesk~=nil or mapUI._cmlStyle~=nil or win:isVisible() == true
 end
 
--- ESC priority: close preview modal -> close pack manager window -> let world map handle ESC (I3)
+function PackManagerUI.hasOpenWindow(ui)
+    return keyboardOwner(ui)~=nil
+end
+
+function PackManagerUI.consumesToolKeys(ui)
+    local owner=keyboardOwner(ui)
+    return owner~=nil and (owner~=ui._cmlPackManagerWin or owner.toolMode==true)
+end
+
+-- ESC priority: preview -> style editor layers -> pack manager -> world map.
 function PackManagerUI.handleEscapeKey(mapUI)
-    if mapUI and mapUI._cmlDesk then mapUI._cmlDesk:close(); return true end
+    local owner=keyboardOwner(mapUI)
+    if not owner then return false end
+    if owner==mapUI._cmlDesk then owner:close(); return true end
     if not mapUI or not mapUI._cmlPackManagerWin then
         return false
     end
@@ -1621,7 +1644,7 @@ function PackManagerUI.handleEscapeKey(mapUI)
         return true
     end
     if mapUI._cmlStyle then
-        mapUI._cmlStyle:close()
+        mapUI._cmlStyle:escape()
         return true
     end
     if win:isVisible() then

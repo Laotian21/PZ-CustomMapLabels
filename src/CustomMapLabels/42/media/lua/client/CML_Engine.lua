@@ -386,7 +386,8 @@ function Engine.getLastSyncStats()
     }
 end
 
-local isChineseRuntimeLocale=require("CML_Locale").isChinese
+local Locale=require("CML_Locale")
+local isChineseRuntimeLocale=Locale.isChinese
 
 function Engine.setDraftTranslation(key, cnText, enText)
     if type(key) ~= "string" or key == "" then
@@ -1124,9 +1125,9 @@ function Engine.sync(mapUI)
     local modernOverlay=Renderer.available(mapUI)
     local display=Theme.getPreferences()
     local labelContext={api=mapUI and mapUI.mapAPI,symbols=symAPI,layers={},categories=display.haloCategories,style=Theme.getBigLabelStyle()}
-    -- Bilingual mode is a Chinese-locale aid. Other languages keep their
+    -- English subtitles are for Simplified Chinese only. Other languages keep their
     -- native map lettering and do not load or draw a second script.
-    local bilingual=modernOverlay and display.showBilingualSubtitle and isChineseRuntimeLocale()
+    local bilingual=modernOverlay and display.showBilingualSubtitle and Locale.allowsEnglishSubtitle()
     local subLanguage=bilingual and "en"
     local function prepare(props,key,title,names)
         if not modernOverlay then return end

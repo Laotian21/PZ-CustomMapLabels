@@ -131,7 +131,7 @@ function Guide.open(ui,first)
     if not stack then for _,a in ipairs(cards) do a.h=tall end end
     local preferences=Theme.getPreferences()
     local settingsY=top+tall+6
-    local allowSubtitle=not first and Locale.isChinese()
+    local allowSubtitle=not first and Locale.allowsEnglishSubtitle()
     local errY=settingsY+(first and 0 or (bh+6)*(allowSubtitle and 4 or 3))
     local failure=wrap(tr("SaveFailed"),inner)
     local height=math.min(sh-12,errY+#failure*fh+bh+20)

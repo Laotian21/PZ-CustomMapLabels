@@ -366,4 +366,56 @@ do
     assert(#R.containedIds(ui,notes,40,60,120,120)==0)
     assert(R.containedIds(ui,notes,30,50,120,120)[1]=="memo")
 end
+do
+    -- The same 500 objects can be cheap or expensive depending on the
+    -- viewport. Exercise an actual deferred job, not a count-only cutoff.
+    local b={items={},revision=1}
+    for i=1,500 do b.items[i]=S.line(10,60,110,60) end
+    local now,step,probes=0,0,0
+    local project=api.worldToUIX
+    function getTimestampMs() now=now+step;return now end
+    function api:worldToUIX(x,y) probes=probes+1;return project(self,x,y) end
+    zoom,offset=12,0
+    assert(R.draw(ui,b)==500 and not R.isOverview(ui,b))
+    local geometry=ui._cmlCanvasCache.objects[b.items[1]]
+    zoom=13
+    assert(R.draw(ui,b)==500 and not R.isOverview(ui,b))
+    assert(ui._cmlCanvasCache.objects[b.items[1]]==geometry,"lost prepared geometry")
+    step=13;zoom=14
+    assert(R.draw(ui,b)==500 and R.isOverview(ui,b) and ui._cmlCanvasCache.pending)
+    assert(not R.hitTest(ui,b,40,60) and not R.containedIds(ui,b,0,0,200,150))
+    probes=0
+    for i=1,8 do
+        zoom=zoom+.1
+        assert(R.draw(ui,b)==500 and R.isOverview(ui,b) and ui._cmlCanvasCache.waiting)
+    end
+    assert(probes==24,"camera movement restarted detailed projection")
+    for i=1,70 do
+        assert(R.draw(ui,b)==500)
+        if not R.isOverview(ui,b) then break end
+    end
+    assert(R.hitTest(ui,b,40,60)==b.items[500] and ui._cmlCanvasCache.slowBuild)
+    local batch=ui._cmlCanvasCache.batch
+    offset=4
+    assert(R.draw(ui,b)==500 and ui._cmlCanvasCache.batch==batch and not R.isOverview(ui,b))
+    -- A cheap rebuild after motion restores real-time detail. Empty
+    -- views retain a completed batch too.
+    step=0;offset=400
+    assert(R.draw(ui,b)==0 and R.isOverview(ui,b))
+    assert(R.draw(ui,b)==0 and not R.isOverview(ui,b))
+    probes=0
+    assert(R.draw(ui,b)==0 and probes==3)
+    offset=0
+    assert(R.draw(ui,b)==500 and not R.isOverview(ui,b) and not ui._cmlCanvasCache.slowBuild)
+    -- In-progress strokes and uncached previews must never be sliced.
+    step=13;zoom=16
+    assert(R.draw(ui,b)==500 and ui._cmlCanvasCache.pending)
+    assert(R.draw(ui,b,{synchronous=true})==500 and not R.isOverview(ui,b))
+    assert(R.hitTest(ui,b,40,60)==b.items[500])
+    batch=ui._cmlCanvasCache.batch
+    assert(R.draw(ui,b,{noCache=true})==500 and ui._cmlCanvasCache.batch==batch)
+    assert(depth==0)
+    api.worldToUIX=project
+    getTimestampMs=nil
+end
 print("P4 RENDERER PASS")

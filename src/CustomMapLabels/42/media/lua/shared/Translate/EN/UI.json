@@ -421,7 +421,7 @@
     "UI_CML_Onboarded_Text": "Hide first-run guide",
     "UI_CML_Onboarded_Tooltip": "Reset this preference to show the guide again.",
     "UI_CML_BilingualSubtitle_Text": "Show English subtitles",
-    "UI_CML_BilingualSubtitle_Tooltip": "In Chinese game language, show an optional English subtitle under modern vanilla and mod map names when available. Subtitles move above crowded labels or hide if space runs out.",
+    "UI_CML_BilingualSubtitle_Tooltip": "When the game language is Simplified Chinese, show an optional English subtitle under modern vanilla and mod map names when available. Subtitles move above crowded labels or hide if space runs out.",
     "UI_CML_ThemeWarn_LowPanelOpacity": "Map details may show through and obscure text.",
     "UI_CML_ThemeWarn_LowAccentContrast": "Low contrast around the accent color.",
     "UI_CML_Menu_Theme": "Theme and labels",

@@ -193,6 +193,33 @@ press(arrange,"dismiss")
 assert(c:setSelection({ids[1],ids[2]}) and c:groupSelected())
 assert(c:setSelection(ids));reach("arrange")
 assert(find(bar.popup,"arrange","left") and not find(bar.popup,"arrange","distributeX"),"a group counts once")
+press(bar.popup,"dismiss")
+local Layout=require("CML_TextLayout")
+local oldPause,oldUI=isGamePaused,UIManager
+isGamePaused=function() return true end
+UIManager={isShowPausedMessage=function() return true end}
+for _,dims in ipairs({{800,600,34},{1280,800,28},{1920,1080,26}}) do
+    map.width,map.height,height=dims[1],dims[2],dims[3]
+    bar:render()
+    local top,bottom,half=Layout.pauseBand(map,height)
+    assert(bar.paused and bottom>map.height/6 and top<map.height/6)
+    local all={}
+    for i=1,bar.pages do
+        check(bar)
+        for _,b in ipairs(bar.buttons) do
+            all[b.key]=true
+            local x,y=bar.x+b.x,bar.y+b.y
+            assert(y+b.height<=top or y>=bottom or x+b.width<=map.width/2-half or x>=map.width/2+half,"pause overlap "..b.key)
+        end
+        press(bar,"page",1)
+    end
+    assert(all.select and all.arrange and all.share and all.eraser)
+    press(bar,"layers");assert(bar.popup.y>=bottom);press(bar.popup,"dismiss")
+    reach("arrange");assert(bar.popup.y>=bottom);press(bar.popup,"dismiss")
+end
+UIManager.isShowPausedMessage=function() return false end
+bar:render();assert(not bar.paused)
+isGamePaused,UIManager=oldPause,oldUI
 Toolbar.close(map)
 for _ in pairs(map.children) do error("toolbar child leaked") end
 assert(not Toolbar.contains(map,0,0))

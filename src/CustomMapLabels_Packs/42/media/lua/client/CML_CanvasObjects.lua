@@ -167,10 +167,12 @@ local function layout(p)
     local step,inner=h+4,width-24
     local row=fh*2+12
     local top=12+fh+6+step
+    local y0
+    y0,height=Layout.mapPanelBounds(map,fh,height,top+3*step+fh+22+row)
     local room=height-top-3*step-fh-22
     if room<row or inner<240 then close(p);return end
     p.fh,p.row,p.top,p.pageSize=fh,row,top,math.floor(room/row)
-    bounds(p,math.floor((map.width-width)/2),math.floor((map.height-height)/2),width,height)
+    bounds(p,math.floor((map.width-width)/2),y0,width,height)
     bounds(p.entry,12,top-step,inner,h)
     local function cells(y,defs)
         local span=(inner+4)/#defs

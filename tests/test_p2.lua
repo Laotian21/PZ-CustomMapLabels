@@ -1832,7 +1832,13 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     local ui=makeMockWorldMap()
     ui:createChildren()
     local previousLanguage=Translator
-    Translator={getLanguage=function() return {name=function() return "FR" end} end}
+    Translator={getLanguage=function() return {name=function() return "CH" end} end}
+    local hidden=Guide.open(ui,false)
+    assertTrue(not hidden.subtitleButton)
+    hidden.studioBtn.onclick(hidden)
+    assertTrue(not ui._cmlThemeGuide.toggles.showBilingualSubtitle and not ui._cmlThemeGuide.samples.vanilla[2])
+    ui._cmlThemeGuide:close()
+    Translator={getLanguage=function() return {name=function() return "EN" end} end}
     assertTrue(Theme.setPreferences({showBilingualSubtitle=true,bigLabelStyle="modern_halo"}))
     local other=Guide.open(ui,false)
     assertTrue(not other.subtitleButton and other.bilingual)

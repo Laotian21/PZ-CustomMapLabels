@@ -461,10 +461,10 @@ local function open(manager,entry,modal,style,overlap)
     if width<380 or height<h*8+28 then return false,"UI_CML_Style_Screen" end
     local pageSize=5
     local y=math.floor((ui.height-height)/2)
-    if modal and isGamePaused and isGamePaused() then
+    if modal and Util.pauseVisible() then
         -- The native pause notice is painted above the modal. Keep all
         -- filter buttons accessible, including at 800x600 with large text.
-        local top=math.max(132,100+fh)
+        local _,top=Util.pauseBand(ui,fh)
         if y<top then
             pageSize=math.min(5,math.floor((ui.height-top-32)/h)-7)
             if pageSize<1 then return false,"UI_CML_Style_Screen" end

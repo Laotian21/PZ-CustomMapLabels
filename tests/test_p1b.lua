@@ -1722,7 +1722,11 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     drawn={}
     assertTrue(Engine.sync(ui))
     ui:prerender()
-    assertTrue(drawn["Muldraugh"] and drawn["stock EN"],"Chinese locale uses the stock English subtitle")
+    assertTrue(drawn["Muldraugh"] and drawn["stock EN"],"Simplified Chinese uses the stock English subtitle")
+    Translator={getLanguage=function() return {name=function() return "CH" end} end}
+    drawn={}
+    ui:prerender()
+    assertFalse(drawn["New City EN"] or drawn["stock EN"],"cached subtitles require CN even for a Chinese primary")
     Translator={getLanguage=function() return {name=function() return "EN" end} end}
     drawn={}
     ui:prerender()
@@ -1733,7 +1737,7 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     ui:prerender()
     assertTrue(drawn["New City"] or drawn["Muldraugh"],"English locale keeps the primary label")
     assertFalse(drawn["New City EN"] or drawn["stock EN"],"non-Chinese locale never draws an English subtitle")
-    for _,lang in ipairs({"FR","RU","KO","JP","DE"}) do
+    for _,lang in ipairs({"CH","ZH","FR","RU","KO","JP","DE"}) do
         Translator={getLanguage=function() return {name=function() return lang end} end}
         drawn={}
         assertTrue(Engine.sync(ui))

@@ -149,7 +149,7 @@ function Model.add(doc,item)
     local copy=clone(item);copy.id=copy.id or Model.nextId(doc,copy.kind);copy.revision=doc.revision+1
     copy.generation=not item.id and copy.revision or nil
     local i,old=#doc.items+1,doc.revision;doc.items[i]=copy;doc.revision=copy.revision
-    local ok,err=Model.encode(doc);if not ok then doc.items[i]=nil;doc.revision=old;return false,err end
+    local ok,err=Model.checkEdit(doc);if not ok then doc.items[i]=nil;doc.revision=old;return false,err end
     return true,copy.id
 end
 local function writable(doc,item)
@@ -170,7 +170,7 @@ function Model.update(doc,id,patch)
             for k,v in pairs(patch) do nextItem[k]=clone(v) end
             local old=doc.revision
             nextItem.revision=old+1;doc.items[i]=nextItem;doc.revision=nextItem.revision
-            local ok,err=Model.encode(doc);if not ok then doc.items[i]=item;doc.revision=old;return false,err end
+            local ok,err=Model.checkEdit(doc);if not ok then doc.items[i]=item;doc.revision=old;return false,err end
             return true
         end
     end
@@ -201,6 +201,79 @@ function Model.encode(doc)
     if not raw then return nil,e end
     if #raw>Model.MAX_CHARS then return nil,"canvas too large" end
     return raw
+end
+-- Edit validation needs the exact size, but no serialized copy. Keep all
+-- scalar reuse local to this pass. Even an unmarked in-place mutation of
+-- another item, a point or a nested style must be observed immediately.
+local objectMT,arrayMT=getmetatable(Json.object({})),getmetatable(Json.array({}))
+local function plain(value,expected)
+    local mt=getmetatable(value)
+    return mt==nil or mt==expected
+end
+local function editLength(doc)
+    if not plain(doc,objectMT) or not plain(doc.items,arrayMT) then return nil end
+    local header={}
+    for k,v in pairs(doc) do header[k]=v end
+    header.items=Json.array({})
+    local raw=Json.encode(header)
+    if not raw then return nil end
+    local total=#raw+math.max(0,#doc.items-1)
+    local numbers,n={},0
+    local function numberSize(value)
+        local size=numbers[value]
+        if size then return size end
+        local encoded=Json.encode(value)
+        if not encoded then return nil end
+        size=#encoded
+        if n<2048 then numbers[value]=size;n=n+1 end
+        return size
+    end
+    for _,item in ipairs(doc.items) do
+        if not plain(item,objectMT) then return nil end
+        -- Nonempty object: braces less the final comma. Validated keys
+        -- and identifiers use only characters that never need escaping.
+        total=total+1
+        for key,value in pairs(item) do
+            total=total+#key+4
+            if key=="points" then
+                -- Nonempty array of {"x":X,"y":Y}, including separators.
+                if not plain(value,arrayMT) then return nil end
+                total=total+1+12*#value
+                for _,point in ipairs(value) do
+                    if not plain(point,objectMT) then return nil end
+                    local x,y=numberSize(point.x),numberSize(point.y)
+                    if not x or not y then return nil end
+                    total=total+x+y
+                end
+            elseif key=="id" or key=="kind" or key=="layerId" or key=="groupId" then
+                total=total+#value+2
+            elseif type(value)=="number" then
+                local size=numberSize(value)
+                if not size then return nil end
+                total=total+size
+            else
+                local encoded=Json.encode(value)
+                if not encoded then return nil end
+                total=total+#encoded
+            end
+        end
+    end
+    return total
+end
+function Model.checkEdit(doc)
+    local ok,err=Model.validate(doc)
+    if not ok then return nil,err end
+    -- Use the canonical encoder for unusual depth limits and to preserve
+    -- its exact error ordering whenever measurement encounters an error.
+    -- The deepest valid table is an RGBA entry in style.lineColors.
+    local size=Json.DEFAULT_MAX_DEPTH>=6 and editLength(doc)
+    if not size then
+        local raw,e=Model.encode(doc)
+        if not raw then return nil,e end
+        size=#raw
+    end
+    if size>Model.MAX_CHARS then return nil,"canvas too large" end
+    return size
 end
 function Model.decode(raw)
     if type(raw)~="string" then return nil,"canvas data must be text" end

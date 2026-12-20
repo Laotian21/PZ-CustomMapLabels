@@ -115,7 +115,21 @@ local function validMappingKey(k,v,items)
     return id(base) and map(items[base]) and items[base].generation~=v.generation
         and suffix==string.format("%.0f",v.generation or 0)
 end
-local function validReceipts(receipts,doc)
+-- The reference is a private, validated receipt tree with bounded depth.
+-- It contains only string-keyed maps and scalar values. Compare both key
+-- sets, including IDs deleted from a live table without a revision bump.
+local function sameReceipts(currentValue,reference)
+    if type(reference)~="table" then return currentValue==reference end
+    if not map(currentValue) then return false end
+    local count=0
+    for k,v in pairs(reference) do
+        if not sameReceipts(rawget(currentValue,k),v) then return false end
+        count=count+1
+    end
+    for _ in pairs(currentValue) do count=count-1 end
+    return count==0
+end
+local function validReceipts(receipts,doc,prior)
     if not map(receipts) then return false end
     -- A destination ID belongs to one sender, including after a local delete.
     -- Sharing it across receipts could redirect a later incremental edit.
@@ -129,14 +143,21 @@ local function validReceipts(receipts,doc)
             if not id(k) or not id(v) or #k>64 or #v>64 or claimedLayers[v] then return false end
             claimedLayers[v]=source
         end
+        -- Undo can refresh just one import baseline. Only reuse a
+        -- baseline when the owning layer map is still identical.
+        local old=prior and prior[source]
+        local known=old and sameReceipts(r.layers,old.layers) and old.items
         for k,v in pairs(r.items) do
             if not map(v) or not id(v.localId) or claimedItems[v.localId]
                 or not revision(v.revision,r.revision) or not validMappingKey(k,v,r.items) or type(v.baseline)~="string" then return false end
             for field in pairs(v) do if not mappingFields[field] then return false end end
             if v.order~=nil and (not revision(v.order,Model.MAX_ITEMS) or v.order<1) then return false end
-            local item=Json.decode(v.baseline,{maxDepth=8,maxLength=MAX})
-            if not Model.validateItem(item) or item.id~=v.localId or claimedLayers[item.layerId]~=source
-                or not revision(item.revision,doc.revision) then return false end
+            local previous=known and known[k]
+            if not previous or previous.localId~=v.localId or previous.baseline~=v.baseline then
+                local item=Json.decode(v.baseline,{maxDepth=8,maxLength=MAX})
+                if not Model.validateItem(item) or item.id~=v.localId or claimedLayers[item.layerId]~=source
+                    or not revision(item.revision,doc.revision) then return false end
+            end
             claimedItems[v.localId]=true
         end
     end
@@ -195,15 +216,35 @@ local function unpackSlot(raw,route)
     end
     return nil,"unsupported canvas data or import receipts"
 end
+-- Keep only the winning decoded slot. Never expose its tables to an editor.
+local cached
+function Store.clearReopenCache() cached=nil end
+local function matches(route,files)
+    return cached and cached.key==route.key and cached.base==route.base and same(cached.files,files)
+end
+local function cacheSlot(route,files,active,slot)
+    cached={key=route.key,base=route.base,files={files[1],files[2]},active=active,slot=slot}
+end
 local function load(route)
     local s,err=backend(); if not s then return nil,err end
+    if not route.legacy and pending[route.base] then cached=nil end
     local files,why=stableFiles(s,route); if not files then return nil,why end
+    if not route.legacy then
+        if matches(route,files) then
+            local slot=cached.slot
+            return {route=route,files=files,active=cached.active,generation=slot.generation,
+                boardId=slot.doc.boardId,doc=Model.clone(slot.doc),receipts=Model.clone(slot.receipts)}
+        end
+        cached=nil
+    end
     local best={route=route,files=files,generation=0,receipts={}}
+    local complete=true
     for i=1,2 do
         if files[i] then
             local rec,issue=unpackSlot(files[i],route)
             if issue then return nil,issue end
-            if rec then
+            if not rec then complete=false
+            else
                 if best.doc and (best.doc.boardId~=rec.doc.boardId or
                     (best.generation==rec.generation and files[best.active]~=files[i])) then
                     return nil,"conflicting canvas snapshots"
@@ -218,6 +259,10 @@ local function load(route)
     if not best.doc and files[3] then best.doc=Model.decode(files[3]) end
     if not best.doc and (files[1] or files[2] or files[3]) then return nil,"no valid canvas snapshot" end
     if best.doc then best.boardId=best.doc.boardId end
+    if not route.legacy and complete and best.active then
+        cacheSlot(route,files,best.active,{generation=best.generation,
+            doc=Model.clone(best.doc),receipts=Model.clone(best.receipts)})
+    end
     return best
 end
 function Store.isViewing(session)
@@ -239,17 +284,54 @@ local function rollback(s,session,target,raw)
     pending[route.base]={key=route.key,target=target,raw=raw,previous=session.files[target]}
     return stableFiles(s,route)
 end
+
+-- Only reuse a receipt that was validated for this very board, scope and
+-- disk baseline. Its revision bounds remain valid for a newer document.
+local function sealReceipts(session,doc,receipts)
+    local route=session.route
+    local prior=not route.legacy and not pending[route.base] and matches(route,session.files) and cached.slot
+    if prior and (prior.doc.boardId~=doc.boardId or prior.doc.revision>doc.revision) then prior=nil end
+    if prior and sameReceipts(receipts,prior.receipts) then
+        return prior.receiptJson or Json.encode(prior.receipts,{maxDepth=5}),prior.receipts
+    end
+    local encoded=Json.encode(receipts,{maxDepth=5})
+    local parsed=encoded and Json.decode(encoded,{maxDepth=5,maxLength=LIMIT})
+    if parsed and validReceipts(parsed,doc,prior and prior.receipts) then return encoded,parsed end
+end
+-- This is the same v1 envelope as Json.encode, with its keys in canonical
+-- order. Encode every dynamic value with the strict codec. Validate the
+-- two independent subdocuments before writing, then compare the complete
+-- file on disk byte for byte. External files always use unpackSlot.
+local function packSlot(session,n,payload,receipts)
+    if not revision(n,9007199254740991) or n<1 or type(session.route.key)~="string" then return nil end
+    -- Model.encode has already enforced the canonical size. Decode an
+    -- independent snapshot and check its shape without encoding it again.
+    local doc=Json.decode(payload,{maxDepth=12,maxLength=MAX})
+    if not doc or not Model.validate(doc) then return nil end
+    local slot={generation=n,doc=doc,receipts={}}
+    local extra=""
+    if receipts~=nil then
+        if not map(receipts) then return nil end
+        for _ in pairs(receipts) do
+            slot.receiptJson,slot.receipts=sealReceipts(session,doc,receipts)
+            if not slot.receiptJson then return nil end
+            extra=',"receipts":'..slot.receiptJson
+            break
+        end
+    end
+    local seq,body,scope=Json.encode(n),Json.encode(payload),Json.encode(session.route.key)
+    if not seq or not body or not scope then return nil end
+    local raw='{"generation":'..seq..',"payload":'..body..extra..',"scope":'..scope..',"version":1}'
+    if #raw<=LIMIT then return raw,slot end
+end
 local function commit(session,doc,importReceipts)
     if session.boardId and (type(doc)~="table" or session.boardId~=doc.boardId) then return false,"canvas identity changed" end
     local payload,err=Model.encode(doc); if not payload then return false,err end
     if #payload>MAX or session.generation>=9007199254740991 then return false,"canvas limit" end
     local route=session.route
     local n=session.generation+1
-    local rec={version=1,scope=route.key,generation=n,payload=payload}
-    local receipts=importReceipts or session.receipts
-    if receipts then for _ in pairs(receipts) do rec.receipts=receipts;break end end
-    local raw=Json.encode(rec)
-    if not raw or #raw>LIMIT or not unpackSlot(raw,route) then return false,"invalid canvas snapshot" end
+    local raw,verified=packSlot(session,n,payload,importReceipts or session.receipts)
+    if not verified then return false,"invalid canvas snapshot" end
     local s,issue=backend(); if not s then return false,issue end
     local before,why=stableFiles(s,route)
     if not same(before,session.files) then return false,why or "canvas changed on disk" end
@@ -282,6 +364,13 @@ local function commit(session,doc,importReceipts)
     if not route.legacy and not Store.isCurrent(session) then
         rollback(s,session,target,raw)
         return false,"canvas context changed"
+    end
+    -- The untouched slot must also be trusted. Session fields are mutable.
+    if not route.legacy then
+        if not after[3-target] or (matches(route,session.files) and cached.active==3-target
+            and cached.slot.generation<n and cached.slot.doc.boardId==verified.doc.boardId) then
+            cacheSlot(route,after,target,verified)
+        else cached=nil end
     end
     session.files,session.generation,session.active,session.boardId=after,n,target,doc.boardId
     return true
@@ -318,6 +407,11 @@ function Store.openCurrent()
     return session
 end
 function Store.forDocument(doc) return sessions[doc] end
+-- B42 uses a LinkedHashMap for a Lua table. Do not rely on __mode to
+-- release closed documents, their slot contents and import receipts.
+function Store.releaseCurrent(session)
+    if session and sessions[session.doc]==session then sessions[session.doc]=nil end
+end
 function Store.commitImport(session,doc,receipts)
     if not Store.isCurrent(session) or sessions[session.doc]~=session or not map(receipts) then
         return false,"invalid canvas session"
@@ -330,7 +424,9 @@ function Store.commitImport(session,doc,receipts)
     return true
 end
 function Store.saveCurrent(session)
-    if not Store.isCurrent(session) or not session.files then return false,"canvas context changed" end
+    if not Store.isCurrent(session) or not session.files or sessions[session.doc]~=session then
+        return false,"canvas context changed"
+    end
     return commit(session,session.doc)
 end
 -- The legacy API accepts documents directly. Keep baselines outside the DTO.

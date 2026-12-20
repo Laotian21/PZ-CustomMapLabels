@@ -130,7 +130,8 @@ local function popupLayout(p)
     local w=math.min(680,map.width-16)
     local step=h+4
     local height=7*step+bar.fontH+16
-    bounds(p,math.floor((map.width-w)/2),math.max(0,math.floor((map.height-height)/2)),w,height)
+    local y=Util.mapPanelBounds(map,bar.fontH,height,height)
+    bounds(p,math.floor((map.width-w)/2),math.max(0,y),w,height)
     local inner=w-16
     local function cell(row,col,cols,key,title,role,arg,enabled)
         local size=(inner+4)/cols
@@ -220,9 +221,19 @@ local function arrangeLayout(p)
     -- land on a different control when an arrangement is rejected.
     local height=24+rows*step+4*(fh+6)
     local slots=2
-    if height>map.height-8 then slots=1;height=height-fh-6 end
+    local _,bottom=Util.pauseBand(map,fh)
+    local room=map.height-8-(bottom or 0)
+    if height>room then slots=1;height=height-fh-6 end
+    if height>room and bottom and rows==7 then
+        -- Keep the seven numeric grid steps on one line if they fit.
+        local cellW=math.floor((inner+4)/7)-4
+        if cellW>=Util.measureTextWidth(UIFont.Small,"100")+14 then
+            twoRows=false;height=height-step
+        end
+    end
     if height>map.height-8 then dismiss(bar);return end
-    bounds(p,math.floor((map.width-width)/2),math.floor((map.height-height)/2),width,height)
+    local y0=Util.mapPanelBounds(map,fh,height,height)
+    bounds(p,math.floor((map.width-width)/2),y0,width,height)
     local y=12
     p.lines={}
     local function caption(text)
@@ -328,12 +339,37 @@ local function layout(bar)
     bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
     bar.multi=state.multi
     bar.conflict,bar.reload=state.conflict,state.reload
+    local top,bottom,half=Util.pauseBand(map,fontH)
+    bar.paused=top~=nil
+    local barY=8
+    if top and barY+8+h>top then barY=bottom end
+    local function overlaps(y,height)
+        return top and barY+y<bottom and barY+y+height>top
+    end
+    -- Split only intersecting command rows around the toast. Preserve two
+    -- rows and the usable drawing area even at 800x600 with large fonts.
     local pages={{}}
     local x,row=0,1
     for _,def in ipairs(commands(state)) do
         local size=math.min(inner,Util.calcButtonWidth(def.title,h,20))
-        if x>0 and x+size>inner then row=row+1;x=0 end
-        if row>rows then pages[#pages+1]={};row=1 end
+        while true do
+            local gap=overlaps(8+row*step,h)
+            if gap then
+                local span=math.floor(inner/2)-half
+                if span>=h then
+                    local fit=math.min(size,span)
+                    if x+fit>span and x<inner-span then x=inner-span end
+                    if x+fit<=inner then size=fit;break end
+                else
+                    -- A very long translation needs a full-width clear band.
+                    barY=bottom
+                    gap=false
+                end
+            end
+            if not gap and x+size<=inner then break end
+            x=0;row=row+1
+            if row>rows then pages[#pages+1]={};row=1 end
+        end
         def.x,def.row,def.w=x,row,size
         local page=pages[#pages];page[#page+1]=def
         x=x+size+4
@@ -342,8 +378,9 @@ local function layout(bar)
     local page=pages[bar.page]
     local visibleRows=page[#page].row
     bar.statusY=8+(visibleRows+1)*step
+    if overlaps(bar.statusY,fontH+(state.conflict and step or 0)) then bar.statusY=bottom-barY end
     if state.conflict then bar.statusY=bar.statusY+step end
-    bounds(bar,math.floor((map.width-w)/2),8,w,bar.statusY+fontH+8)
+    bounds(bar,math.floor((map.width-w)/2),barY,w,bar.statusY+fontH+8)
     local arrow=math.min(h,math.floor(inner/6))
     button(bar,"page","<",8,8,arrow,h,nil,-1,#pages>1)
     button(bar,"page",">",12+arrow,8,arrow,h,nil,1,#pages>1)
@@ -399,7 +436,7 @@ function Toolbar.open(map,state)
     layout(bar)
     function bar:render()
         local s=self.state
-        if self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
+        if self.paused~=Util.pauseVisible() or self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
             or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly or self.multi~=s.multi
             or self.conflict~=s.conflict or self.reload~=s.reload then layout(self) end
         local layer=Layers.find(s.controller.doc,s.controller.activeLayerId)

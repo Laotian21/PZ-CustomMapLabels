@@ -183,7 +183,7 @@ function Options.getPreferences()
     prefs.uiMode = comboChoice(controls.uiMode, { "modern", "classic" }, prefs.uiMode)
     prefs.density = density
     prefs.bigLabelStyle = comboChoice(controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print" }, prefs.bigLabelStyle)
-    if Locale.isChinese() then
+    if Locale.allowsEnglishSubtitle() then
         prefs.showBilingualSubtitle = readControlValue(controls.showBilingualSubtitle, prefs.showBilingualSubtitle)
     end
     prefs.matchPerspective = readControlValue(controls.matchPerspective, prefs.matchPerspective)
@@ -319,7 +319,7 @@ function Options.init()
     end
     Options.controls.haloCategories = halo
 
-    if Locale.isChinese() then
+    if Locale.allowsEnglishSubtitle() then
         Options.controls.showBilingualSubtitle = panel:addTickBox("showBilingualSubtitle", "UI_CML_BilingualSubtitle_Text", Options.DEFAULTS.showBilingualSubtitle, "UI_CML_BilingualSubtitle_Tooltip")
     end
     Options.controls.matchPerspective = panel:addTickBox("matchPerspective", "UI_CML_Studio_Perspective", Options.DEFAULTS.matchPerspective, "UI_CML_Studio_PerspectiveHelp")

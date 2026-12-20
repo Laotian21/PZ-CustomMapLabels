@@ -17,7 +17,7 @@ local function tr(k,v)
     if v~=nil then return uiText("UI_CML_Studio_"..k,v) end
     return uiText("UI_CML_Studio_"..k)
 end
-local chineseLocale=require("CML_Locale").isChinese
+local allowsEnglishSubtitle=require("CML_Locale").allowsEnglishSubtitle
 local function advance(ids,id)
     for i,v in ipairs(ids) do if v==id then return ids[i%#ids+1] end end
     return ids[1]
@@ -185,7 +185,7 @@ local function labelPage(w)
     for _,meta in ipairs(Options.CATEGORY_ORDER) do w.toggles["perspective_"..meta.key]=nil end
     local d=w.draft
     if d.bigLabelStyle~="vanilla_print" then
-        if chineseLocale() then labels:toggle(uiText("UI_CML_BilingualSubtitle_Text"),"showBilingualSubtitle") end
+        if allowsEnglishSubtitle() then labels:toggle(uiText("UI_CML_BilingualSubtitle_Text"),"showBilingualSubtitle") end
         labels:toggle(uiText("UI_CML_Studio_Perspective"),"matchPerspective")
         labels:note(uiText("UI_CML_Studio_PerspectiveHelp"),nil,"fgMuted")
         if d.matchPerspective then
@@ -467,7 +467,7 @@ local function build()
     function Panel:applyChoice()
         release(self)
         local nextPrefs=preference(self.draft)
-        if not chineseLocale() then
+        if not allowsEnglishSubtitle() then
             nextPrefs.showBilingualSubtitle=Theme.getPreferences().showBilingualSubtitle
             nextPrefs.custom=Theme.copy(self.draft)
             nextPrefs.custom.showBilingualSubtitle=nextPrefs.showBilingualSubtitle
@@ -491,7 +491,7 @@ local function build()
         local track=self.sampleColors[source]
         local ink,halo,ratio=track.ink,track.halo,track.ratio
         if not modern then ink,ratio=self.nativeInk,0 end
-        local sub=modern and style.showBilingualSubtitle and self.wide and self.samples[source][2] and chineseLocale()
+        local sub=modern and style.showBilingualSubtitle and self.wide and self.samples[source][2] and allowsEnglishSubtitle()
         local mainH=math.max(6,math.min(self.wide and 28 or 20,(height-8)/(sub and 1.75 or 1)))
         local function draw(text,top,h,isSub)
             local font=isSub and UIFont.Small or UIFont.Medium
@@ -648,7 +648,7 @@ function Studio.open(guide)
     w.sourceNames={tr("Vanilla"),tr("Mod")}
     w.exampleActions={tr("Apply"),tr("Cancel")}
     w.samples={vanilla={tr("SampleTown")},mod={tr("SampleMod")}}
-    if chineseLocale() then
+    if allowsEnglishSubtitle() then
         w.samples.vanilla[2],w.samples.mod[2]=tr("SampleSub"),tr("SampleModSub")
     end
     w:refresh(true)

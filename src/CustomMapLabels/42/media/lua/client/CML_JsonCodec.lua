@@ -177,9 +177,10 @@ function Json.decode(text, opts)
             if b == 32 or b == 9 or b == 10 or b == 13 then
                 pos = pos + 1
             else
-                break
+                return b
             end
         end
+        return nil
     end
 
     local parseValue
@@ -187,26 +188,29 @@ function Json.decode(text, opts)
     local function parseString()
         -- Opening quote already verified at pos
         pos = pos + 1
-        local chunks = {}
+        local chunks
         local chunkCount = 0
         local chunkStart = pos
 
         while pos <= len do
             local b = string.byte(text, pos)
             if b == 34 then -- '"'
+                if not chunks then
+                    pos = pos + 1
+                    return string.sub(text, chunkStart, pos - 2)
+                end
                 if pos > chunkStart then
                     chunkCount = chunkCount + 1
                     chunks[chunkCount] = string.sub(text, chunkStart, pos - 1)
                 end
                 pos = pos + 1
-                if chunkCount == 0 then
-                    return ""
-                elseif chunkCount == 1 then
+                if chunkCount == 1 then
                     return chunks[1]
                 else
                     return table.concat(chunks)
                 end
             elseif b == 92 then -- '\'
+                chunks = chunks or {}
                 if pos > chunkStart then
                     chunkCount = chunkCount + 1
                     chunks[chunkCount] = string.sub(text, chunkStart, pos - 1)
@@ -323,9 +327,8 @@ function Json.decode(text, opts)
         return fail("unterminated string", pos)
     end
 
-    local function parseNumber()
+    local function parseNumber(b)
         local startPos = pos
-        local b = string.byte(text, pos)
 
         -- Optional minus
         if b == 45 then -- '-'
@@ -434,31 +437,29 @@ function Json.decode(text, opts)
         local arr = Json.array({})
         local count = 0
 
-        skipWhitespace()
-        if pos <= len and string.byte(text, pos) == 93 then -- ']'
+        local first = skipWhitespace()
+        if first == 93 then -- ']'
             pos = pos + 1
             return arr
         end
 
         while true do
-            skipWhitespace()
             if pos > len then
                 return fail("unterminated array", pos)
             end
-            local val = parseValue(depth)
+            local val = parseValue(depth, first)
             if val == nil then return nil end
             count = count + 1
             arr[count] = val
 
-            skipWhitespace()
-            if pos > len then
+            local sep = skipWhitespace()
+            if not sep then
                 return fail("unterminated array", pos)
             end
-            local sep = string.byte(text, pos)
             if sep == 44 then -- ','
                 pos = pos + 1
-                skipWhitespace()
-                if pos <= len and string.byte(text, pos) == 93 then
+                first = skipWhitespace()
+                if first == 93 then
                     return fail("trailing comma in array", pos)
                 end
             elseif sep == 93 then -- ']'
@@ -477,18 +478,17 @@ function Json.decode(text, opts)
         pos = pos + 1 -- skip '{'
         local obj = Json.object({})
 
-        skipWhitespace()
-        if pos <= len and string.byte(text, pos) == 125 then -- '}'
+        local first = skipWhitespace()
+        if first == 125 then -- '}'
             pos = pos + 1
             return obj
         end
 
         while true do
-            skipWhitespace()
             if pos > len then
                 return fail("unterminated object", pos)
             end
-            if string.byte(text, pos) ~= 34 then
+            if first ~= 34 then
                 return fail("expected string key in object", pos)
             end
             local keyPos = pos
@@ -498,26 +498,23 @@ function Json.decode(text, opts)
                 return fail("duplicate object key '" .. key .. "'", keyPos)
             end
 
-            skipWhitespace()
-            if pos > len or string.byte(text, pos) ~= 58 then -- ':'
+            if skipWhitespace() ~= 58 then -- ':'
                 return fail("expected ':' after object key", pos)
             end
             pos = pos + 1
 
-            skipWhitespace()
             local val = parseValue(depth)
             if val == nil then return nil end
             obj[key] = val
 
-            skipWhitespace()
-            if pos > len then
+            local sep = skipWhitespace()
+            if not sep then
                 return fail("unterminated object", pos)
             end
-            local sep = string.byte(text, pos)
             if sep == 44 then -- ','
                 pos = pos + 1
-                skipWhitespace()
-                if pos <= len and string.byte(text, pos) == 125 then
+                first = skipWhitespace()
+                if first == 125 then
                     return fail("trailing comma in object", pos)
                 end
             elseif sep == 125 then -- '}'
@@ -529,12 +526,11 @@ function Json.decode(text, opts)
         end
     end
 
-    parseValue = function(depth)
-        skipWhitespace()
-        if pos > len then
+    parseValue = function(depth, first)
+        local b = first or skipWhitespace()
+        if not b then
             return fail("unexpected end of JSON input", pos)
         end
-        local b = string.byte(text, pos)
         if b == 34 then -- '"'
             return parseString()
         elseif b == 123 then -- '{'
@@ -560,7 +556,7 @@ function Json.decode(text, opts)
             end
             return fail("invalid literal", pos)
         elseif b == 45 or (b >= 48 and b <= 57) then
-            return parseNumber()
+            return parseNumber(b)
         else
             return fail("unexpected token", pos)
         end
@@ -597,9 +593,11 @@ local ENCODE_ESCAPES = {
 local function validateRawUnicodeString(str)
     local len = #str
     local i = 1
+    local needsEscape = false
     if IS_UTF16_STRING then
         while i <= len do
             local b = string.byte(str, i)
+            if b < 0x20 or b == 34 or b == 92 then needsEscape = true end
             if b >= 0xD800 and b <= 0xDBFF then
                 if i + 1 > len then
                     return false, "unpaired high surrogate in string"
@@ -618,6 +616,7 @@ local function validateRawUnicodeString(str)
     else
         while i <= len do
             local b = string.byte(str, i)
+            if b < 0x20 or b == 34 or b == 92 then needsEscape = true end
             if b < 0x80 then
                 i = i + 1
             elseif b >= 0xC2 and b <= 0xDF then
@@ -659,14 +658,15 @@ local function validateRawUnicodeString(str)
             end
         end
     end
-    return true, nil
+    return true, nil, needsEscape
 end
 
 local function encodeString(str)
-    local okUni, uniErr = validateRawUnicodeString(str)
+    local okUni, uniErr, needsEscape = validateRawUnicodeString(str)
     if not okUni then
         return nil, uniErr
     end
+    if not needsEscape then return '"' .. str .. '"', nil end
     local len = #str
     local out = { '"' }
     local outCount = 1
@@ -757,6 +757,10 @@ local function encodeNumber(n)
     -- 1. Try tostring(n) first: in Kahlua2 this uses Java Double.toString() (exact IEEE-754 round-trip!)
     local raw = tostring(n)
     if type(raw) == "string" then
+        -- Plain nonzero integers already satisfy the JSON grammar.
+        if raw:find("^-?[1-9][0-9]*$") and tonumber(raw) == n then
+            return raw, nil
+        end
         -- Clean trailing ".0" on exact integers (e.g. 10760.0 -> 10760)
         local stripped = raw:match("^(-?[0-9]+)%.0$")
         if stripped then
@@ -874,6 +878,9 @@ function Json.encode(value, opts)
     opts = opts or {}
     local maxDepth = opts.maxDepth or Json.DEFAULT_MAX_DEPTH
     local visiting = {}
+    -- Bound per-call reuse to short repeated field names. Only memoize
+    -- successful encodings, preserving validation and sorted error order.
+    local encodedKeys, cachedKeys = {}, 0
 
     local encodeError
     local function fail(msg)
@@ -934,10 +941,18 @@ function Json.encode(value, opts)
                 local parts = {}
                 for i = 1, kc do
                     local k = keys[i]
-                    local ek, kErr = encodeString(k)
+                    local ek = encodedKeys[k]
                     if not ek then
-                        visiting[v] = nil
-                        return fail(kErr)
+                        local kErr
+                        ek, kErr = encodeString(k)
+                        if not ek then
+                            visiting[v] = nil
+                            return fail(kErr)
+                        end
+                        if cachedKeys < 128 and #k <= 64 then
+                            encodedKeys[k] = ek
+                            cachedKeys = cachedKeys + 1
+                        end
                     end
                     local valueText = encodeValue(v[k], depth + 1)
                     if not valueText then return nil end

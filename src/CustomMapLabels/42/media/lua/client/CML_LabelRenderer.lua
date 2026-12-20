@@ -350,7 +350,7 @@ function Renderer.render(ui,records)
     project(ui,api,records,api:getZoomF(),c)
     local n=c.untilMs and getTimestampMs and getTimestampMs()<c.untilMs and 4 or 8
     -- An already built overlay can survive a transient translator reset.
-    local hideEnglish=records.englishOnly and not Locale.isChinese()
+    local hideEnglish=records.englishOnly and not Locale.allowsEnglishSubtitle()
     c.directions,c.calls,c.rows=n,0,0
     for _,rec in ipairs(c.visible) do
         for _,row in ipairs(rec.rows) do

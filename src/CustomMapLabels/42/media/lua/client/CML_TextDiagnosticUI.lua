@@ -276,8 +276,9 @@ function UI.open(ui)
     local y=math.floor((ui.height-h)/2)
     -- The native pause toast paints above even always-on-top windows. Keep
     -- the tabs and title clear without changing global UIManager settings.
-    if w+12>ui.width/2-140 and isGamePaused and isGamePaused() then
-        local top=math.max(132,84+fh+16)
+    local _,top,half=Layout.pauseBand(ui,fh)
+    if top and w+12>ui.width/2-half then
+        top=math.max(132,top)
         if ui.height-top-16>=7*fh+116 then
             y=math.max(y,top)
             h=math.min(h,ui.height-y-16)

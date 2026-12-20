@@ -392,7 +392,9 @@ function Props.open(ui,c,onClose,draft)
     local rh=math.max(fh+13,Theme.density().controlHeight+4)
     local width,height=math.min(ui.width-16,math.max(440,fh*25)),math.min(ui.height-16,rh*16)
     if width<300 or height<rh*6 then return false,"UI_CML_CanvasProps_Unavailable" end
-    local w=ISPanel:new(math.floor((ui.width-width)*.5),math.floor((ui.height-height)*.5),width,height)
+    local y0
+    y0,height=Layout.mapPanelBounds(ui,fh,height,rh*6)
+    local w=ISPanel:new(math.floor((ui.width-width)/2),y0,width,height)
     w.map,w.controller,w.onClose=ui,c,onClose
     local batch=not draft and c:selectionCount()>1
     w.original,w.draft,w.revision=batch and {id=item.id} or Model.clone(item),draft~=nil,c.doc.revision

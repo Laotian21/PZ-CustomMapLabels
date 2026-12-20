@@ -91,7 +91,11 @@ local function search(q,n)
     assert(#p.matches==n and p.count==0 and p.page==1,q)
 end
 local function click(i) assert(p:onMouseDown(32,p.top+(i-1)*p.row+2)) end
+local oldPause=isGamePaused
+isGamePaused=function() return true end
 open()
+assert(p.y>=129 and p.pageSize>=2 and p.entry.y+p.entry.height<=p.top)
+isGamePaused=oldPause
 assert(p.pages>1 and not p.buttons.unlock.enable)
 click(1);assert(not p.buttons.locate.enable and not p.buttons.unlock.enable)
 p.buttons.unlock:press();assert(s.changes==0)

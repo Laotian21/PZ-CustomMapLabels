@@ -7,6 +7,9 @@ local Layout=require("CML_TextLayout")
 local Glyph=require("CML_GlyphFallback")
 local Renderer={}
 local maxOps,maxQuads=26000,36000
+-- Time the build, not the number of marks on screen. Small boards skip
+-- timing entirely. Large boards keep their existing motion safeguard.
+local timedItems,largeItems,buildMs=96,1000,12
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function bounded(n,d,lo,hi) return finite(n) and math.min(hi,math.max(lo,n)) or d end
 local function rgba(v,d)
@@ -376,7 +379,10 @@ local function frame(ui,doc,noCache,replay,slice)
         cache.shiftX,cache.shiftY=dx,dy
         return cache,dx,dy
     end
-    if far or (slice and compatible and not settled) then
+    -- A cheap view keeps its details while zooming. Once a build has
+    -- yielded, do not spend another full budget on each moving frame.
+    local defer=slice and compatible and (#doc.items>=largeItems or cache.overview or cache.slowBuild)
+    if far or (defer and not settled) then
         -- Compare against the last displayed camera, not the original anchor.
         -- A moving camera never starts a fresh detail job on alternate frames.
         if not translated or not cache.overview then
@@ -393,7 +399,7 @@ local function frame(ui,doc,noCache,replay,slice)
         if slice and compatible then preview=cache end
         local job=preview and preview.pending
         if job and fontsMatch(job) then
-            local ready=advance(ui,job,getTimestampMs()+12)
+            local ready=advance(ui,job,getTimestampMs()+buildMs)
             if not ready then return preview,dx,dy end
             ui._cmlCanvasCache=job
             return job,0,0
@@ -415,7 +421,11 @@ local function frame(ui,doc,noCache,replay,slice)
         -- Eraser previews share immutable items. Keep only objects in the new frame.
         if sameView and doc.previewSource and doc.previewSource==(cache.doc.previewSource or cache.doc)
             and cache.revision==doc.revision then previous=cache.objects end
-        cache={doc=doc,items=doc.items,revision=doc.revision,objects={}}
+        -- A completed detail view can donate its prepared geometry and
+        -- measured text. Projection still runs against the new camera.
+        local reuse=slice and compatible and cache and not cache.overview
+        cache={doc=doc,items=doc.items,revision=doc.revision,
+            objects=reuse and cache.objects or {},fonts=reuse and cache.fonts or nil}
     elseif sameView and cache.bleed==bleed and cache.visible then return cache end
     cache.batch,cache.shiftX,cache.shiftY,cache.bleed=nil,0,0,bleed
     cache.expensive=false
@@ -424,11 +434,12 @@ local function frame(ui,doc,noCache,replay,slice)
     cache.visible=nil
     if slice then
         cache.cloud=cloud
-        local ready=advance(ui,cache,getTimestampMs()+12)
+        local ready=advance(ui,cache,getTimestampMs()+buildMs)
         if ready then
             ui._cmlCanvasCache=cache
             return cache,0,0
         end
+        cache.slowBuild=true
         preview=preview or makeOverview(ui,doc,x,y,u,v,p,q,z,cloud)
         cache.cloud=preview.cloud
         preview.pending,preview.waiting=cache,nil
@@ -715,7 +726,7 @@ function Renderer.draw(ui,doc,opts)
     local stencil=ui and ui.setStencilRect and ui.clearStencilRect
     local boundedDraw=stencil and ui.drawPolygon and ui.drawRect and ui.drawRectBorder and ui.drawTextZoomed
     local retain=boundedDraw and not (opts.noCache or opts.outlineOnly or doc and doc.previewSource)
-    local slice=retain and not opts.synchronous and getTimestampMs and doc and doc.items and #doc.items>=1000
+    local slice=retain and not opts.synchronous and getTimestampMs and doc and doc.items and #doc.items>=timedItems
     -- Block input until both projection and painting succeed. A failed draw
     -- must not make an invisible stroke editable, even on an empty preview.
     local source=not opts.noCache and ui and doc and (doc.previewSource or doc)

@@ -150,13 +150,13 @@ function Controller:recordSnapshot(s)
     push(self,self.undo,s);self.redo={}
 end
 local function finishEdit(self,s)
-    local valid,err=Model.encode(self.doc)
+    local valid,err=Model.checkEdit(self.doc)
     if not valid then restore(self,s);return false,err end
     self:recordSnapshot(s)
     return true
 end
 function Controller.new(doc)
-    local ok,err=Model.encode(doc);if not ok then return nil,err end
+    local ok,err=Model.checkEdit(doc);if not ok then return nil,err end
     local first=Layers.find(doc,"default") or doc.layers[1]
     return setmetatable({doc=doc,activeLayerId=first.id,undo={},redo={},maxHistory=100,maxHistoryPoints=120000},Controller)
 end
@@ -197,7 +197,7 @@ local function change(self,fn,...)
     local ok,result=fn(self.doc,...)
     if not ok then restore(self,s);return false,result end
     if fn~=Model.add and fn~=Model.update then
-        local valid,err=Model.encode(self.doc)
+        local valid,err=Model.checkEdit(self.doc)
         if not valid then restore(self,s);return false,err end
     end
     if self.doc.revision~=s.revision then push(self,self.undo,s);self.redo={} end
@@ -587,7 +587,7 @@ local function history(self,src,dest)
         end
         self.doc.items[i]=v
     end
-    local valid,err=Model.encode(self.doc)
+    local valid,err=Model.checkEdit(self.doc)
     if not valid then restore(self,current);return false,err end
     table.remove(src);push(self,dest,current)
     if self.onHistory then self:onHistory(entry,current) end

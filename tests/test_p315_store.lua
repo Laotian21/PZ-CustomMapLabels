@@ -50,7 +50,12 @@ local lang
 Translator={getLanguage=function() return {name=function() return lang end} end}
 for _,v in ipairs({"CN","CH","ZH","cn"}) do lang=v;ok(Locale.isChinese(),"Chinese locale "..v) end
 for _,v in ipairs({"EN","FR","JP","DE","KO","ES","RU",""}) do lang=v;ok(not Locale.isChinese(),"other locale "..v) end
+for _,v in ipairs({"CN","cn","CH","ZH","EN",""}) do
+    lang=v
+    ok(Locale.allowsEnglishSubtitle()==(v:upper()=="CN"),"subtitle eligibility "..v)
+end
 Translator={getLanguage=function() error("translator offline") end}
+ok(not Locale.allowsEnglishSubtitle(),"unknown subtitle locale fails closed")
 ok(not Locale.isChinese(),"unknown locale fails closed")
 Translator=nil
 local p = Store.defaults()

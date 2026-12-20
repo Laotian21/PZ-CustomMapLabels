@@ -1688,8 +1688,8 @@
     "cn": "显示英文副标"
   },
   "UI_CML_BilingualSubtitle_Tooltip": {
-    "en": "In Chinese game language, show an optional English subtitle under modern vanilla and mod map names when available. Subtitles move above crowded labels or hide if space runs out.",
-    "cn": "仅中文游戏语言下，为有英文译名的原版和模组地名显示可选英文副标。下方拥挤时移到上方，空间不足时自动收起。"
+    "en": "When the game language is Simplified Chinese, show an optional English subtitle under modern vanilla and mod map names when available. Subtitles move above crowded labels or hide if space runs out.",
+    "cn": "仅在游戏语言为简体中文时，可为有英文译名的原版和模组地名显示英文副标。下方拥挤时移到上方，空间不足时自动收起。"
   },
   "UI_CML_ThemeWarn_LowPanelOpacity": {
     "en": "Map details may show through and obscure text.",

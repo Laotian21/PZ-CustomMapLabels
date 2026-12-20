@@ -45,6 +45,28 @@ function UIUtil.measureTextWidth(font, text)
     return #s * 8
 end
 
+-- B42 UIManager draws the native pause toast over all windows, at H/6.
+-- Measure in fullscreen map coordinates. Never change the global pause flag.
+function UIUtil.pauseVisible()
+    return type(isGamePaused)=="function" and isGamePaused()==true
+        and (not UIManager or not UIManager.isShowPausedMessage or UIManager.isShowPausedMessage()==true)
+end
+function UIUtil.pauseBand(ui,fh)
+    if not UIUtil.pauseVisible() then return nil end
+    local center=math.floor(ui.height/6)
+    local pad=math.ceil(fh*.75)+8
+    local caption=getText and getText("IGUI_GamePaused") or ""
+    return center-pad,center+pad,math.ceil(UIUtil.measureTextWidth(UIFont.Small,caption)/2)+24
+end
+function UIUtil.mapPanelBounds(ui,fh,height,minimum)
+    local y=math.floor((ui.height-height)/2)
+    local _,bottom=UIUtil.pauseBand(ui,fh)
+    if bottom and y<bottom and ui.height-bottom-8>=minimum then
+        return bottom,math.min(height,ui.height-bottom-8)
+    end
+    return y,height
+end
+
 -- Respects vanilla ISButton:new() invariant: width >= MeasureStringX(Small, title) + 10.
 function UIUtil.calcButtonWidth(text, minW, padX)
     local measured = math.ceil(UIUtil.measureTextWidth(UIFont and UIFont.Small, text))

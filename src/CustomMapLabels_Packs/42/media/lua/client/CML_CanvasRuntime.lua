@@ -89,6 +89,7 @@ end
 local function boundController(session)
     local c=session and Controller.new(session.doc)
     if c and Import.bind(c) then return c end
+    Store.releaseCurrent(session)
 end
 function State:reloadDisk(confirm)
     local pending=self.reload
@@ -99,17 +100,21 @@ function State:reloadDisk(confirm)
     -- openCurrent also creates a blank document when both files disappear.
     -- Only a validated, persisted snapshot is a safe replacement.
     if not fresh or not fresh.active or not raw or not Store.isCurrent(self.session) then
+        Store.releaseCurrent(fresh)
         self.statusKey="UI_CML_Canvas_ReloadFailed";return false,self.statusKey
     end
     if not confirm then
         self.reload={session=self.session,raw=raw,files=fresh.files}
+        Store.releaseCurrent(fresh)
         self.statusKey="UI_CML_Canvas_ConfirmReload";return true
     end
     if pending.session~=self.session or pending.raw~=raw or pending.files[1]~=fresh.files[1] or pending.files[2]~=fresh.files[2] then
+        Store.releaseCurrent(fresh)
         return false,self.statusKey
     end
     local c=boundController(fresh)
     if not c then self.statusKey="UI_CML_Canvas_ReloadFailed";return false,self.statusKey end
+    Store.releaseCurrent(self.session)
     self.session,self.controller,self.tool,self.multi=fresh,c,"select",false
     self.dirty,self.conflict,self.statusKey=false,nil,nil
     Renderer.invalidate(self.ui)
@@ -261,7 +266,8 @@ local function detach(u)
     local s=u._cmlCanvasRuntime
     if s then
         cancel(s)
-        if s.dirty then recovery[#recovery+1]=s end
+        if s.dirty then recovery[#recovery+1]=s
+        else Store.releaseCurrent(s.session) end
         s.ui=nil
     end
     u._cmlCanvasRuntime,u._cmlCanvasReadFailed=nil,nil
@@ -356,7 +362,11 @@ function Runtime.close(u,force)
     if not u then return false end
     local s=u._cmlCanvasRuntime
     ShareUI.close(u);Props.close(u)
-    if not s then restoreClose(u);Toolbar.close(u);u._cmlCanvasReadFailed=nil;return true end
+    if not s then
+        restoreClose(u);Toolbar.close(u);u._cmlCanvasReadFailed=nil
+        if force then maps[u]=nil end
+        return true
+    end
     s:cancelReload()
     cancel(s)
     local ok=not s.dirty or s:save()
@@ -368,6 +378,7 @@ end
 function Runtime.reset()
     local pending={};for u in pairs(maps) do pending[#pending+1]=u end
     for _,u in ipairs(pending) do Runtime.close(u,true) end
+    Store.clearReopenCache()
 end
 local function input(u)
     if not Runtime.isEditing(u) then return nil end

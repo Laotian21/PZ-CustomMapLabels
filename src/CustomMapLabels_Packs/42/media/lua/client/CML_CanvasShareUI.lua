@@ -614,7 +614,9 @@ function UI.open(ui,state,opts)
     local rh=math.max(fh+13,Theme.density().controlHeight+4)
     local width,height=math.min(ui.width-16,math.max(460,fh*26)),math.min(ui.height-16,rh*15)
     if width<260 or height<rh*5 then return false,"UI_CML_CanvasShareUI_Unavailable" end
-    local w=ISPanel:new(math.floor((ui.width-width)/2),math.floor((ui.height-height)/2),width,height)
+    local y0
+    y0,height=Layout.mapPanelBounds(ui,fh,height,rh*5)
+    local w=ISPanel:new(math.floor((ui.width-width)/2),y0,width,height)
     w.map,w.state,w.opts,w.importing=ui,state,opts,opts.import==true
     w.onClose=opts.onClose
     w.validatePack=opts.validatePack

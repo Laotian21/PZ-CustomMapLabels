@@ -2009,6 +2009,9 @@ runTest("P3.15b onboarding, layer shortcuts, persistence, cancellation and retry
     guide.themeButton.onclick(guide,guide.themeButton)
     guide:choose("classic")
     assertFalse(guide.themeButton.visible)
+    assertFalse(guide.labelButton.visible or guide.studioBtn.visible)
+    assertFalse(guide.subtitleButton and guide.subtitleButton.visible)
+    assertTrue(guide.body.height<=guide.settingsY+12,"no empty option rows in classic")
     fail=true
     assertFalse(guide:applyChoice())
     assertTrue(guide.failed and not Theme.isClassic(),"write failure rolls back")
@@ -2037,6 +2040,20 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     } end
     local base=Theme.getPreferences()
     assertTrue(Store.save(base))
+    local oldCombo=ISComboBox
+    ISComboBox=makeBaseWidget("ISComboBox")
+    function ISComboBox:new(x,y,w,h,target,fn)
+        local c=ISPanel.new(self,x,y,w,h)
+        c.options,c.target,c.onChange={},target,fn
+        return c
+    end
+    function ISComboBox:addOptionWithData(label,data,tooltip)
+        table.insert(self.options,{label=label,data=data,tooltip=tooltip})
+    end
+    function ISComboBox:pick(index)
+        self.selected=index
+        self.onChange(self.target,self)
+    end
     function ISPanel:addScrollBars() self.vscroll=true end
     function ISPanel:setScrollChildren(v) self.scrolling=v end
     function ISPanel:setScrollHeight(v) self.total=v end
@@ -2088,10 +2105,15 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     Translator=previousLanguage
     local g=Guide.open(ui,false)
     assertTrue(g.subtitleButton and not g.bilingual)
+    assertFalse(g.subtitleButton.visible,"print hides the subtitle toggle")
+    g.labelButton.onclick(g,g.labelButton)
+    assertTrue(g.subtitleButton.visible)
     g.subtitleButton.onclick(g,g.subtitleButton)
     assertTrue(g.bilingual)
     g.subtitleButton.onclick(g,g.subtitleButton)
-    g.themeButton.onclick(g,g.themeButton)
+    g.labelButton.onclick(g,g.labelButton)
+    assertFalse(g.subtitleButton.visible)
+    g.themeButton:pick(g.themeButton.selected%4+1)
     assertTrue(Theme.current().id~=base.modernTheme)
     assertEq(Store.load().modernTheme,base.modernTheme)
     local preview=Theme.current().id
@@ -2099,8 +2121,21 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     local w=ui._cmlThemeGuide
     assertTrue(w.wide and w.guide==g and w.samples.mod[2])
     w:prerender();w:render();w.picker:prerender();w.pages[1]:prerender()
-    local b=w.presetButtons.stealth
-    b.onclick(w,b)
+    local b=w.themeButton
+    assertTrue(#b.options>=4 and w.width>760 and w.height>560)
+    b:pick(4)
+    local active=w.draft
+    w.getMouseX=function() return 725 end
+    w.getMouseY=function() return 555 end
+    w:onMouseDown(w.width-5,w.height-5)
+    w:onMouseMove()
+    assertTrue(w.windowDrag and w.windowDrag.width==730 and w.wide,"drag uses a cheap outline")
+    w:onMouseUpOutside()
+    w.getMouseX,w.getMouseY=nil,nil
+    assertTrue(not w.wide and w.draft==active and w.tab==1 and w.themeButton.selected==4)
+    w:resizeStudio(980,660)
+    assertTrue(w.wide and w.draft==active and w.themeButton.selected==4)
+    w.picker:prerender()
     assertEq(Theme.current().id,"stealth")
     local z=w.picker.zones[3]
     w.picker:onMouseDown(z.x,z.y+1)
@@ -2199,7 +2234,7 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     getTextManager=function() return {getFontHeight=function() return 28 end,
         MeasureStringX=function(_,_,s) return #s*14 end} end
     g=Guide.open(ui,false)
-    assertTrue(g.body.vscroll and g.body.scrolling)
+    assertTrue(g.body.scrolling and (g.body.total<=g.body.height or g.body.vscroll),"scroll only overflowing settings")
     g.body:onMouseWheel(1);g.body:prerender()
     g.studioBtn.onclick(g)
     w=ui._cmlThemeGuide
@@ -2258,7 +2293,11 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     assertTrue(w.picker.model:stage({a=0}));w.picker:changed(true)
     assertTrue(w.draft.panelOpacity==0 and not w.draft.accent)
     assertEq(Theme.current().colors.accentFg.hex,"#222222")
-    w.presetButtons[ref.id].onclick(w)
+    w.themeButton:pick(1)
+    w.themeButton:pick(5)
+    assertEq(w.draft.panelOpacity,0,"switching back preserves unsaved edits")
+    w.draft.panelOpacity=nil
+    w:refresh(true)
     assertTrue(w.picker.model:stage({r=0}));w.picker:changed(true)
     assertTrue(w.draft.accent=="#00FFFF" and not w.draft.panelOpacity)
     -- A different installed version must not suppress the warning or replace
@@ -2279,7 +2318,7 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     ui:close()
     assertTrue(not ui._cmlThemeGuide and Theme.current().id=="stealth")
     ISPanel.addScrollBars,ISPanel.setScrollChildren,ISPanel.setScrollHeight,ISPanel.getYScroll,ISPanel.setYScroll=nil,nil,nil,nil,nil
-    getModStorage,getTextManager=old,tm
+    getModStorage,getTextManager,ISComboBox=old,tm,oldCombo
 end)
 
 

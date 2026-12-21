@@ -12,6 +12,7 @@ local Picker=require("CML_StyleControls")
 local Renderer=require("CML_LabelRenderer")
 local Studio={}
 local Choices=require("CML_ThemeChoices")
+local Presets=require("CML_ThemePicker")
 local Registry=require("CML_ThemeRegistry")
 local function tr(k,v)
     if v~=nil then return uiText("UI_CML_Studio_"..k,v) end
@@ -68,6 +69,7 @@ local function button(parent,w,x,y,width,title,fn,role)
     return b
 end
 local function release(w)
+    Presets.close(w.themeButton)
     Picker.release(w.picker)
     if w.labelPicker then Picker.release(w.labelPicker) end
 end
@@ -178,7 +180,7 @@ local function labelPage(w)
     w.toggles.vanillaFollow,w.toggles.modFollow,w.toggles.splitModAndVanilla=nil,nil,nil
     w.styleBtn=labels:action("",function(owner)
         release(owner)
-        owner.draft.bigLabelStyle=advance({"follow","modern_halo","vanilla_print"},owner.draft.bigLabelStyle)
+        owner.draft.bigLabelStyle=owner.draft.bigLabelStyle=="vanilla_print" and "modern_halo" or "vanilla_print"
         owner:refresh(false)
     end)
     w.toggles.showBilingualSubtitle,w.toggles.matchPerspective=nil,nil
@@ -243,9 +245,13 @@ local function labelPage(w)
         track("vanilla",d.splitModAndVanilla and tr("Vanilla") or tr("Labels"))
         if d.splitModAndVanilla then track("mod",tr("Mod")) end
     end
-    labels:note(tr("CategoryHelp"))
-    for _,meta in ipairs(Options.CATEGORY_ORDER) do labels:toggle(uiText(meta.uiKey),meta.key,true) end
-    labels:note(tr("Rotation"),nil,"fgMuted")
+    if d.bigLabelStyle~="vanilla_print" then
+        labels:note(tr("CategoryHelp"))
+        for _,meta in ipairs(Options.CATEGORY_ORDER) do labels:toggle(uiText(meta.uiKey),meta.key,true) end
+        labels:note(tr("Rotation"),nil,"fgMuted")
+    else
+        for _,meta in ipairs(Options.CATEGORY_ORDER) do w.toggles[meta.key]=nil end
+    end
     labels:contentHeight(labels.cursor+8)
     if labels.setYScroll then
         if w.labelPicker then scroll=-w.labelPicker.y end
@@ -255,24 +261,27 @@ end
 local function pages(w)
     local surface,share=newPage(w),newPage(w)
     w.pages={[1]=surface,[3]=share}
-    w.presetButtons={}
-    local cols=w.wide and 2 or 1
-    local choices=Choices.list()
-    w.choices=choices
-    for _,row in ipairs(choices) do
-        if Text.calcButtonWidth(Choices.label(row))>(surface.inner-6)/2 then cols=1 end
-    end
-    local bw=math.floor((surface.inner-6*(cols-1))/cols)
-    for i,value in ipairs(choices) do
-        local choice=value
-        w.presetButtons[choice.id]=button(surface,w,((i-1)%cols)*(bw+6),surface.cursor,bw,Choices.label(choice),function(owner)
-            local dto=Choices.applyDefaults(choice,Choices.dto(choice))
-            owner.draft=complete(dto,owner.draft)
-            owner:refresh(true)
-        end)
-        if i%cols==0 or i==#choices then surface.cursor=surface.cursor+w.bh+6 end
-    end
+    w.themeButton=Presets.new(surface,0,surface.cursor,surface.inner,w.bh,w,function(owner,choice)
+        local d=owner.draft
+        local old=Choices.current(d.basePreset,d.community,owner.choices)
+        if Choices.same(old,choice) then return end
+        -- Keep edits to each surface while browsing this open studio.
+        owner.surfaces[Choices.key(old)]=d
+        local prior=owner.surfaces[Choices.key(choice)]
+        local dto=Choices.applyDefaults(choice,Choices.dto(choice))
+        if prior then
+            for _,key in ipairs({"accent","panelOpacity","useNinePatch","useBgTexture","customFrame",
+                "frameFillColor","frameBorderColor","density","sourceProfiles","fontProfile","radiusPanel"}) do
+                dto[key]=prior[key]
+            end
+        end
+        owner.draft=complete(dto,d)
+        owner:refresh(true)
+    end)
+    w.choices=w.themeButton._cmlRows
+    surface.cursor=surface.cursor+w.bh+8
     colorPicker(w,surface)
+    surface.beforeScroll=function() release(w) end
     surface:toggle(tr("Frame"),"useNinePatch")
     surface:toggle(tr("Texture"),"useBgTexture")
     w.densityBtn=surface:action("",function(owner)
@@ -300,6 +309,40 @@ local function pages(w)
     w.copyBtn=share:action(tr("Copy"),function(owner) owner:copyCode() end)
     w.importBtn=share:action(tr("Import"),function(owner) owner:importCode() end)
     for _,p in ipairs({surface,share}) do p:contentHeight(p.cursor+8) end
+end
+local lastWidth,lastHeight
+local layout
+local function setBounds(w,x,y,width,height)
+    if w.setX then w:setX(x) else w.x=x end
+    if w.setY then w:setY(y) else w.y=y end
+    if width then
+        if w.setWidth then w:setWidth(width) else w.width=width end
+        if w.setHeight then w:setHeight(height) else w.height=height end
+    end
+end
+local function bound(v,lo,hi)
+    return math.min(hi,math.max(lo,math.floor(v)))
+end
+-- The native paused message is drawn above every ISUI window. Keep the
+-- initial tabs and resize target clear when the viewport has enough room.
+local function studioBounds(ui,fh,bh,height)
+    local minimum=math.max(420,bh*8+136)
+    local _,bottom=Text.pauseBand(ui,fh)
+    local top=bottom and ui.height-bottom-8>=minimum and bottom or 8
+    return top,bound(height,minimum,ui.height-top-8)
+end
+local function endDrag(w,cancel)
+    local drag=w.windowDrag
+    if not drag then return false end
+    w.windowDrag=nil
+    if w.setCapture then w:setCapture(false) end
+    if cancel then
+        setBounds(w,drag.left,drag.top)
+    elseif drag.resize and (drag.width~=w.width or drag.height~=w.height) then
+        lastWidth,lastHeight=drag.width,drag.height
+        w:resizeStudio(drag.width,drag.height)
+    end
+    return true
 end
 local function build()
     local Panel=ISPanel:derive("CMLThemeStudioPanel")
@@ -335,7 +378,7 @@ local function build()
             self.sampleColors[id]={ink=ink,halo=halo,ratio=ratio}
         end
         local choice=Choices.current(d.basePreset,d.community,self.choices)
-        local selectedId=not choice.unavailable and choice.id
+        Presets.select(self.themeButton,choice)
         local key=Choices.key(choice)
         self.unavailableText=choice.unavailable and (uiText("UI_CML_Theme_Missing").."  "..Choices.label(choice)) or nil
         if self.wide and self.previewPreset~=key then
@@ -362,7 +405,6 @@ local function build()
         local messages=self.unavailableText and {self.unavailableText} or {}
         for _,k in ipairs(self.warnings) do messages[#messages+1]=uiText(k) end
         self.warningText=table.concat(messages,"  ")
-        for id,b in pairs(self.presetButtons) do Controls.paint(b,id==selectedId and "selected" or "flat") end
         for key,item in pairs(self.toggles) do
             local data=item.source and d.sourceProfiles[item.source] or item.bucket and d[item.bucket] or item.group and d.haloCategories or d
             local selected=data[item.targetField or (item.source and "followMapColor" or key)]
@@ -371,9 +413,9 @@ local function build()
         if reset then self.picker:reset() end
         local color=tr("Accent",self.displayAccent)
         self.accentText=Text.truncateText(UIFont.Small,color,self.picker.width-66)
-        self.opacityText=Text.truncateText(UIFont.Small,tr("Opacity",tostring(math.floor(self.displayOpacity*100+.5))),self.opacityX-10)
+        self.opacityText=Text.truncateText(UIFont.Small,tr("Opacity",tostring(math.floor(self.displayOpacity*100+.5)).."%"),self.opacityX-10)
         caption(self.densityBtn,tr("Density",uiText("UI_CML_Density_"..d.density)))
-        caption(self.styleBtn,uiText("UI_CML_ThemeGuide_LabelChoice",uiText("UI_CML_BigLabel_"..d.bigLabelStyle)))
+        caption(self.styleBtn,uiText("UI_CML_ThemeGuide_LabelChoice",uiText("UI_CML_BigLabel_"..self.previewStyle.id)))
         caption(self.slotBtn,tr("Slot",tostring(self.slot)))
     end
     function Panel:switch(index)
@@ -447,6 +489,7 @@ local function build()
     end
     function Panel:close()
         if self.mapUI._cmlThemeGuide~=self then return end
+        endDrag(self,true)
         release(self)
         Theme.preview(nil)
         self:setVisible(false)
@@ -454,6 +497,7 @@ local function build()
         self.mapUI._cmlThemeGuide=nil
     end
     function Panel:escapeStudio()
+        if endDrag(self,true) or Presets.close(self.themeButton) then return end
         if self.pending then self:notice(nil);return end
         if self.picker.gesture or (self.labelPicker and self.labelPicker.gesture) then release(self);return end
         self:close()
@@ -480,11 +524,64 @@ local function build()
         self:close()
         return true
     end
-    function Panel:onMouseWheel(delta) return self.pages[self.tab]:onMouseWheel(delta) end
-    function Panel:onMouseDown() return true end
-    Panel.onMouseUp=Panel.onMouseDown
-    Panel.onRightMouseDown=Panel.onMouseDown
-    Panel.onRightMouseUp=Panel.onMouseDown
+    function Panel:resizeStudio(width,height)
+        local ui=self.mapUI
+        width=bound(width,560,ui.width-16)
+        local top
+        top,height=studioBounds(ui,self.fh,self.bh,height)
+        local x=bound(self.x,8,ui.width-width-8)
+        local y=bound(self.y,top,ui.height-height-8)
+        self.screenW,self.screenH=ui.width,ui.height
+        if width==self.width and height==self.height then setBounds(self,x,y);return end
+        release(self)
+        local scroll={}
+        for i,p in ipairs(self.pages) do scroll[i]=p.getYScroll and p:getYScroll() or 0 end
+        local pending,msg,bad=self.pending,self.noticeKey,self.bad
+        if self.clearChildren then self:clearChildren() else self.children={} end
+        setBounds(self,x,y,width,height)
+        layout(self)
+        for i,p in ipairs(self.pages) do
+            if p.setYScroll then p:setYScroll(math.min(0,math.max(scroll[i],p.height-p.cursor-8))) end
+        end
+        if msg then self:notice(msg,bad) end
+        if pending then
+            self.pending=pending
+            local b=pending.action=="load" and self.loadBtn or pending.action=="import" and self.importBtn or self.saveBtn
+            caption(b,pending.id and tr("Confirm",tostring(self.slot)) or tr("ConfirmDraft"))
+            Controls.paint(b,"danger")
+        end
+    end
+    function Panel:onMouseWheel(delta)
+        if self.windowDrag then return true end
+        return self.pages[self.tab]:onMouseWheel(delta)
+    end
+    function Panel:onMouseDown(x,y)
+        local resize=x>=self.width-26 and y>=self.height-26
+        if not resize and (y>=self.headerH or x>=self.closeBtn.x) then return true end
+        if self.picker.gesture or self.labelPicker and self.labelPicker.gesture then return true end
+        if Presets.close(self.themeButton) then return true end
+        self.windowDrag={resize=resize,left=self.x,top=self.y,x=x,y=y,width=self.width,height=self.height}
+        if self.setCapture then self:setCapture(true) end
+        return true
+    end
+    function Panel:onMouseMove()
+        local d=self.windowDrag
+        if not d then return true end
+        local dx,dy=self:getMouseX()-d.x,self:getMouseY()-d.y
+        if d.resize then
+            d.width=bound(self.width+dx,560,self.mapUI.width-self.x-8)
+            d.height=bound(self.height+dy,math.max(420,self.bh*8+136),self.mapUI.height-self.y-8)
+        else
+            setBounds(self,bound(self.x+dx,8,self.mapUI.width-self.width-8),
+                bound(self.y+dy,8,self.mapUI.height-self.height-8))
+        end
+        return true
+    end
+    Panel.onMouseMoveOutside=Panel.onMouseMove
+    function Panel:onMouseUp() endDrag(self,false);return true end
+    Panel.onMouseUpOutside=Panel.onMouseUp
+    function Panel:onRightMouseDown() endDrag(self,true);return true end
+    function Panel:onRightMouseUp() return true end
     function Panel:sampleLabel(x,y,width,height,source)
         local style=self.previewStyle
         local modern=style.id=="modern_halo" and self.draft.haloCategories.Town
@@ -528,8 +625,11 @@ local function build()
         end
         local bx=wide and x+10 or x+badge+18
         local by=y+frameH-(row+self.bh)/2
-        local bw=math.floor((x+left-bx-72)/2)
-        for i,name in ipairs(self.exampleActions) do
+        local room=x+left-bx-68
+        local count=room>=self.sampleButtonWidth*2+6 and 2 or 1
+        local bw=math.floor((room-6*(count-1))/count)
+        for i=1,count do
+            local name=self.exampleActions[i]
             local bg=i==1 and c.primaryBtnBg or c.content4
             local fg=i==1 and c.primaryBtnFg or c.fgPrimary
             Assets.drawNinePatch(self,"media/ui/cml/widgets/btn_round_b42_9patch.png",bx,by,bw,self.bh,bg,{fallbackColor=bg})
@@ -552,6 +652,10 @@ local function build()
         self.warningY=y+h+5
     end
     function Panel:prerender()
+        if self.mapUI.width~=self.screenW or self.mapUI.height~=self.screenH then
+            endDrag(self,true)
+            self:resizeStudio(self.width,self.height)
+        end
         Assets.drawPanel(self,0,0,self.width,self.height,{shadow=true,border=true})
         local c=Theme.current().colors
         label(self,self.heading,16,(self.headerH-self.mh)/2,c.fgPrimary,UIFont.Medium)
@@ -566,6 +670,25 @@ local function build()
     end
     function Panel:render()
         local c=Theme.current().colors
+        local ink=c.fgSecondary
+        for i=1,3 do
+            self:drawRect(self.width-i*5-6,self.height-9,3,3,1,ink.r,ink.g,ink.b)
+            for j=1,3-i do self:drawRect(self.width-i*5-6,self.height-9-j*5,3,3,1,ink.r,ink.g,ink.b) end
+        end
+        local d=self.windowDrag
+        if d and d.resize then
+            self:drawRectBorder(0,0,d.width,d.height,1,c.accent.r,c.accent.g,c.accent.b)
+        elseif not d and self.getMouseX and self.getMouseY then
+            local x,y=self:getMouseX(),self:getMouseY()
+            if x>=self.width-26 and x<self.width and y>=self.height-26 and y<self.height then
+                local text=tr("Resize")
+                local width=Text.calcButtonWidth(text)
+                local left=self.width-width-12
+                self:drawRect(left,self.footer-self.fh-8,width,self.fh+6,1,c.content1.r,c.content1.g,c.content1.b)
+                label(self,text,left+8,self.footer-self.fh-5,c.fgPrimary)
+                return
+            end
+        end
         local msg=self.noticeKey and tr(self.noticeKey) or self.warningText
         if msg=="" then return end
         local color=self.bad and c.danger or self.noticeKey and c.fgPrimary or c.warning
@@ -579,38 +702,18 @@ local function build()
     end
     return Panel
 end
-function Studio.open(guide)
-    local ui=guide.mapUI
-    if ui._cmlThemeGuide~=guide or guide.selected~="modern" then return end
-    local prefs=Theme.getPreferences()
-    local fh=Text.getFontHeight(UIFont.Small)+4
-    local mh=Text.getFontHeight(UIFont.Medium)+4
-    local bh=math.max(Theme.density().controlHeight,fh+8)
-    local wide=ui.width>=960 and ui.height>=680
-    local width,height=math.min(760,ui.width-48),math.min(560,ui.height-48)
-    local w=build():new(math.floor((ui.width-width)/2),math.floor((ui.height-height)/2),width,height)
-    w.wantMouseEvents=true
-    w.mapUI,w.guide,w.fh,w.bh,w.slot=ui,guide,fh,bh,1
-    w.wide,w.mh=wide,mh
+-- The outline follows the cursor. Rebuild once on release, keeping the
+-- same draft, tab, scroll offsets and any pending confirmation.
+layout=function(w)
+    local width,height,bh,mh=w.width,w.height,w.bh,w.mh
+    local wide=width>=900 and height>=610
+    w.wide=wide
     w.headerH=math.max(48,mh+8,bh+8)
     w.footer=height-math.max(48,bh+8)
     w.contentWidth=wide and math.floor((width-42)*.58) or width-32
-    w.opacityWidth=Text.measureTextWidth(UIFont.Small,tr("Opacity","100"))+20
+    w.opacityWidth=Text.measureTextWidth(UIFont.Small,tr("Opacity","100%"))+20
     w.tabs,w.toggles={},{}
-    local function draft(custom,id)
-        local d=complete(Theme.copy(custom or {basePreset=id}),prefs)
-        for _,key in ipairs({"haloCategories","density","bigLabelStyle","showBilingualSubtitle","matchPerspective","matchPerspectiveCategories","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
-            d[key]=Theme.copy(prefs[key])
-        end
-        return d
-    end
-    w.applied=Store.encodeTheme(draft(prefs.custom,prefs.modernTheme))
-    w.wasClassic=prefs.uiMode=="classic"
-    w.draft=draft(guide.custom,guide.modernTheme)
-    if guide.density then w.draft.density=guide.density end
-    if guide.sourceProfiles then w.draft.sourceProfiles=Theme.copy(guide.sourceProfiles) end
-    w.draft.bigLabelStyle,w.draft.showBilingualSubtitle=guide.labelStyle,guide.bilingual
-    w:initialise()
+    w.labelLayout,w.previewPreset,w.previewTitle,w.labelPicker=nil,nil,nil,nil
     local closeW=math.min(math.floor(width*.2),math.max(bh,Text.calcButtonWidth(tr("Close"))))
     w.closeBtn=button(w,w,width-16-closeW,(w.headerH-bh)/2,closeW,tr("Close"),w.close,"light")
     w.badgeW=math.min(math.floor(width*.34),Text.calcButtonWidth(tr("Dirty"),bh,20))
@@ -619,7 +722,7 @@ function Studio.open(guide)
     w.amber=Theme.data.color("#FBBF24")
     w.nativeInk=Theme.data.color("#000000")
     local tabs={"Surface","Labels","Share"}
-    local bw=math.floor((width-48)/3)
+    local bw=math.floor((width-64)/3)
     local stacked=false
     for _,key in ipairs(tabs) do if Text.calcButtonWidth(tr(key))>bw then stacked=true end end
     local step=math.max(36,bh+4)
@@ -642,17 +745,53 @@ function Studio.open(guide)
         release(owner)
         owner:escapeStudio()
     end,"light")
-    w.applyBtn=button(w,w,width-16-bw,y,bw,tr("Apply"),w.applyChoice,"primary")
+    w.applyBtn=button(w,w,width-32-bw,y,bw,tr("Apply"),w.applyChoice,"primary")
     pages(w)
     w.opacityX=math.min(w.picker.width-110,math.max(115,w.opacityWidth))
     w.sourceNames={tr("Vanilla"),tr("Mod")}
-    w.exampleActions={tr("Apply"),tr("Cancel")}
+    w.exampleActions={tr("ExampleApply"),tr("Cancel")}
+    w.sampleButtonWidth=math.max(Text.calcButtonWidth(w.exampleActions[1]),Text.calcButtonWidth(w.exampleActions[2]))
     w.samples={vanilla={tr("SampleTown")},mod={tr("SampleMod")}}
     if allowsEnglishSubtitle() then
         w.samples.vanilla[2],w.samples.mod[2]=tr("SampleSub"),tr("SampleModSub")
     end
-    w:refresh(true)
-    w:switch(1)
+    w:refresh(false)
+    w.picker:reset()
+    w:switch(w.tab or 1)
+end
+
+function Studio.open(guide)
+    local ui=guide.mapUI
+    if ui._cmlThemeGuide~=guide or guide.selected~="modern" then return end
+    local prefs=Theme.getPreferences()
+    local fh=Text.getFontHeight(UIFont.Small)+4
+    local mh=Text.getFontHeight(UIFont.Medium)+4
+    local bh=math.max(Theme.density().controlHeight,fh+8)
+    local width=bound(lastWidth or 980,560,ui.width-32)
+    local height=bound(lastHeight or 700,math.max(420,bh*8+136),ui.height-32)
+    local top
+    top,height=studioBounds(ui,fh,bh,height)
+    local w=build():new(math.floor((ui.width-width)/2),math.max(top,math.floor((ui.height-height)/2)),width,height)
+    w.wantMouseEvents=true
+    w.mapUI,w.guide,w.fh,w.bh,w.slot=ui,guide,fh,bh,1
+    w.mh=mh
+    local function draft(custom,id)
+        local d=complete(Theme.copy(custom or {basePreset=id}),prefs)
+        for _,key in ipairs({"haloCategories","density","bigLabelStyle","showBilingualSubtitle","matchPerspective","matchPerspectiveCategories","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
+            d[key]=Theme.copy(prefs[key])
+        end
+        return d
+    end
+    w.applied=Store.encodeTheme(draft(prefs.custom,prefs.modernTheme))
+    w.wasClassic=prefs.uiMode=="classic"
+    w.draft=draft(guide.custom,guide.modernTheme)
+    if guide.density then w.draft.density=guide.density end
+    if guide.sourceProfiles then w.draft.sourceProfiles=Theme.copy(guide.sourceProfiles) end
+    w.draft.bigLabelStyle,w.draft.showBilingualSubtitle=guide.labelStyle,guide.bilingual
+    w.surfaces={}
+    w:initialise()
+    w.screenW,w.screenH=ui.width,ui.height
+    layout(w)
     guide:setVisible(false)
     ui:removeChild(guide)
     ui:addChild(w)

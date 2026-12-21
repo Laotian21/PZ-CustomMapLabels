@@ -752,12 +752,12 @@
     "cn": "下一页"
   },
   "UI_CML_Coverage_Checked": {
-    "en": "Active anchors checked",
-    "cn": "已检查的标记锚点"
+    "cn": "已检查的标记",
+    "en": "Labels checked"
   },
   "UI_CML_Coverage_OpenGroup": {
-    "en": "Select a category, then a row to locate it.",
-    "cn": "点击分类看明细，再点带坐标的条目定位"
+    "cn": "点分类看明细，再点条目定位。也可复制报告。",
+    "en": "Open a category, then select a row to locate it or copy the report."
   },
   "UI_CML_Coverage_IndexIncomplete": {
     "en": "Map index incomplete. Ownership checks skipped.",
@@ -772,8 +772,8 @@
     "cn": "部分图标定义无法读取，已跳过"
   },
   "UI_CML_Coverage_NoAttribution": {
-    "en": "Unknown icon source",
-    "cn": "未注明图标来源"
+    "cn": "来源未知，请向标签包作者确认",
+    "en": "Unknown source. Ask the pack author."
   },
   "UI_CML_Coverage_NoTerrain": {
     "en": "Unverified terrain",
@@ -796,56 +796,56 @@
     "cn": "地图目录"
   },
   "UI_CML_Coverage_HintMaps": {
-    "en": "Save order, Mod ID, Workshop ID and lot count",
-    "cn": "按存档顺序列出模组、工坊 ID 和区块数"
+    "cn": "查看加载顺序、模组和工坊 ID。",
+    "en": "Check load order, mod IDs and Workshop IDs."
   },
   "UI_CML_Coverage_DiagUnknownMaps": {
-    "en": "Maps outside catalog",
-    "cn": "未收录地图"
+    "cn": "没有内置标签的地图",
+    "en": "Maps without built-in labels"
   },
   "UI_CML_Coverage_HintUnknownMaps": {
-    "en": "Terrain mods without a built-in label entry",
-    "cn": "有地形且未匹配内置大标签的模组"
+    "cn": "可能缺少地名。查看地图列表，核对标签包。",
+    "en": "Some names may be absent. Check maps and label packs."
   },
   "UI_CML_Coverage_DiagStacks": {
-    "en": "Overlapping grids",
-    "cn": "重叠范围"
+    "cn": "重叠地块",
+    "en": "Overlapping map areas"
   },
   "UI_CML_Coverage_HintStacks": {
-    "en": "Connected priority grids. Check exact points for ownership.",
-    "cn": "同一优先级顺序的连通格，具体归属看查询点"
+    "cn": "重叠通常正常。定位后查询该点，确认生效地图。",
+    "en": "Overlap is usually normal. Inspect a point to see which map takes priority."
   },
   "UI_CML_Coverage_DiagScopes": {
-    "en": "Pack regions to check",
-    "cn": "待复核的包地区"
+    "cn": "标记与地图范围不符",
+    "en": "Unverified label locations"
   },
   "UI_CML_Coverage_HintScopes": {
-    "en": "Mod regions outside declared lots or without verified terrain",
-    "cn": "标记超出声明的模组地形，或无法核对归属"
+    "cn": "标记可能出现在别处。定位后核对地图模组。",
+    "en": "Labels may be misplaced. Locate them and check the map mod."
   },
   "UI_CML_Coverage_DiagIcons": {
-    "en": "Missing icon IDs by pack",
-    "cn": "缺失图标及来源"
+    "cn": "缺失图标（按包和 ID）",
+    "en": "Missing icons by pack and ID"
   },
   "UI_CML_Coverage_HintIcons": {
-    "en": "Missing IDs per pack and declared Workshop dependencies",
-    "cn": "分包统计图标 ID，列出作者声明的工坊依赖"
+    "cn": "图标无法显示。查看明细，核对依赖模组。",
+    "en": "Icons cannot display. Open details to check required mods."
   },
   "UI_CML_Coverage_DiagDuplicates": {
     "en": "Possible duplicates",
     "cn": "疑似重复标记"
   },
   "UI_CML_Coverage_HintDuplicates": {
-    "en": "Same position and content with overlapping zoom ranges",
-    "cn": "同类、同点、同内容且缩放范围相交"
+    "cn": "同一位置可能显示多次。点明细核对来源。",
+    "en": "Labels may appear twice. Open details to compare sources."
   },
   "UI_CML_Coverage_DiagBounds": {
-    "en": "Unusual coordinates",
-    "cn": "异常坐标"
+    "cn": "无效或越界的坐标",
+    "en": "Invalid or off-map positions"
   },
   "UI_CML_Coverage_HintBounds": {
-    "en": "Invalid or outside the map. No jump.",
-    "cn": "坐标无效或超出地图边界，禁止跳转"
+    "cn": "无法定位。请复制报告给标签作者。",
+    "en": "Cannot locate these labels. Copy the report for the author."
   },
   "UI_CML_Coverage_Title": {
     "en": "Map coverage",
@@ -1660,12 +1660,12 @@
     "cn": "宽松"
   },
   "UI_CML_BigLabelStyle_Text": {
-    "en": "Large map label style",
-    "cn": "地图大标签样式"
+    "en": "Map lettering (modern interface)",
+    "cn": "大标签样式（现代界面）"
   },
   "UI_CML_BigLabelStyle_Tooltip": {
-    "en": "Follow the interface mode or choose a style directly.",
-    "cn": "跟随界面模式或独立选择样式。"
+    "en": "Classic always uses the original print. This choice is remembered for the modern interface.",
+    "cn": "纯原版固定使用原版印刷。切回现代界面后恢复此选择。"
   },
   "UI_CML_BigLabel_follow": {
     "en": "Follow interface mode",
@@ -1688,8 +1688,8 @@
     "cn": "重置此项可再次显示引导。"
   },
   "UI_CML_BilingualSubtitle_Text": {
-    "en": "Show English subtitles",
-    "cn": "显示英文副标"
+    "en": "English subtitles for outlined labels",
+    "cn": "现代描边地名显示英文副标"
   },
   "UI_CML_BilingualSubtitle_Tooltip": {
     "en": "When the game language is Simplified Chinese, show an optional English subtitle under modern vanilla and mod map names when available. Subtitles move above crowded labels or hide if space runs out.",
@@ -1732,8 +1732,8 @@
     "cn": "纯原版风格"
   },
   "UI_CML_ThemeGuide_ClassicDetail": {
-    "en": "Original square controls. Theme options are hidden. All core tools stay available.",
-    "cn": "保留黑灰直角界面，隐藏换肤选项。全部核心工具仍可使用。"
+    "en": "Square controls and original map lettering. All core tools are available.",
+    "cn": "黑灰直角界面与原版印刷地名，保留全部核心工具。"
   },
   "UI_CML_ThemeGuide_ModernButton": {
     "en": "Continue with modern",
@@ -1876,8 +1876,8 @@
     "cn": "强调色  %1"
   },
   "UI_CML_Studio_Opacity": {
-    "en": "Opacity %1%",
-    "cn": "不透明度 %1%"
+    "en": "Opacity %1",
+    "cn": "不透明度 %1"
   },
   "UI_CML_Studio_Slot": {
     "en": "Local slot %1",
@@ -2254,5 +2254,45 @@
   "UI_CML_TextDiag_vector_packs": {
     "en": "Label pack",
     "cn": "标签包"
+  },
+  "UI_CML_Studio_ExampleApply": {
+    "en": "Apply",
+    "cn": "应用"
+  },
+  "UI_CML_Studio_Resize": {
+    "en": "Drag this corner to resize",
+    "cn": "拖动右下角调整大小"
+  },
+  "UI_CML_Coverage_DataIncomplete": {
+    "cn": "检查未完成",
+    "en": "Incomplete check"
+  },
+  "UI_CML_Coverage_DataIncompleteHint": {
+    "cn": "部分结果可能缺失。查看原因，稍后刷新。",
+    "en": "Some results may be missing. Review the warnings and refresh."
+  },
+  "UI_CML_Coverage_NeedsAction": {
+    "cn": "需要处理",
+    "en": "Needs attention"
+  },
+  "UI_CML_Coverage_NeedsActionHint": {
+    "cn": "标记可能缺失。查看原因或复制报告反馈。",
+    "en": "Labels may be missing. Check the cause or copy the report."
+  },
+  "UI_CML_Coverage_Review": {
+    "cn": "建议检查",
+    "en": "Worth checking"
+  },
+  "UI_CML_Coverage_ReviewHint": {
+    "cn": "先定位核对，再决定是否调整。",
+    "en": "Locate the labels before changing anything."
+  },
+  "UI_CML_Coverage_MapData": {
+    "cn": "地图资料",
+    "en": "Map information"
+  },
+  "UI_CML_Coverage_MapDataHint": {
+    "cn": "只读资料，可查看详情或复制报告。",
+    "en": "Open details or copy the read-only report."
   }
 }

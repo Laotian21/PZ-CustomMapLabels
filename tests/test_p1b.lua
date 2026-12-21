@@ -1697,6 +1697,11 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     Translator={getLanguage=function() return {name=function() return "CN" end} end}
     assertTrue(Theme.setPreferences({uiMode="classic",bigLabelStyle="modern_halo",showBilingualSubtitle=true}))
     assertTrue(Engine.sync(ui))
+    assertTrue(Theme.getBigLabelStyle().id=="vanilla_print" and #Engine._activeLabelOverlay==0,
+        "legacy explicit style cannot override classic")
+    assertTrue(Theme.setPreferences({uiMode="modern"}))
+    assertTrue(Theme.getBigLabelStyle().showBilingualSubtitle,"modern preference survives classic")
+    assertTrue(Engine.sync(ui))
     assertTrue(native:isVisible(),"building uses native rendering by default")
     local cats=Theme.getPreferences().haloCategories
     cats.Building=true
@@ -1860,7 +1865,7 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     zoom,drawn=18,{}
     ui:prerender()
     assertFalse(drawn["New City"] or drawn["Muldraugh"],"outside town range")
-    assertTrue(Theme.setPreferences({bigLabelStyle="follow"}))
+    assertTrue(Theme.setPreferences({uiMode="classic",bigLabelStyle="follow"}))
     assertTrue(Engine.sync(ui))
     assertTrue(stock:isVisible() and secondStock:isVisible() and detailStock:isVisible()
         and native:isVisible() and #Engine._activeLabelOverlay==0,"print restored")

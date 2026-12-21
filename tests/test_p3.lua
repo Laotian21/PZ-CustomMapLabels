@@ -4317,6 +4317,17 @@ runTest("21. Whole-map diagnostics: inventory, ownership, zoom, dependencies and
     assertEq(mi.at(a.x,a.y).dir,"City","stack locator must hit a shared lot")
     assertTrue(win.switch.y>=win.areaButton.y+win.areaButton.height)
     assertTrue(r.Stacks[1].title:find("City > Low > Muldraugh",1,true)~=nil)
+    assertTrue(r.Icons[1].title:find("check",1,true)~=nil,"missing icons include the pack ID")
+    local headings={}
+    for i,v in ipairs(r.summary) do
+        if v.group then assertTrue(#r[v.group]>0,"show only nonempty categories") end
+        headings[v.title]=true
+        local item=win.list.items[i]
+        assertEq(item.height,(1+#item.item.lines)*win.fh+14,"row follows wrapped explanation")
+    end
+    for _,key in ipairs({"NeedsAction","Review","MapData"}) do
+        assertTrue(headings[getText("UI_CML_Coverage_"..key)])
+    end
     assertEq(#r.Icons,2,"disabled and covered icons skipped")
     assertTrue(r.Icons[2].title:find("123456789",1,true)~=nil)
     assertTrue(r.Icons[2].title:find("x2",1,true)~=nil)
@@ -4375,6 +4386,7 @@ runTest("21. Whole-map diagnostics: inventory, ownership, zoom, dependencies and
     local defs=MapSymbolDefinitions
     MapSymbolDefinitions={getInstance=function() error("registry unavailable") end}
     local fail=diag.inspect({})
+    assertTrue(fail.incomplete and fail.summary[1].title==getText("UI_CML_Coverage_DataIncomplete"))
     assertTrue(fail.warnings.NoBounds and fail.warnings.NoDefinitions)
     assertEq(#fail.Icons,0,"unavailable is not missing")
     MapSymbolDefinitions=defs
@@ -5697,6 +5709,17 @@ runTest("28. Logical source selection, translated diagnostics and outside-map co
         return previousText(k)
     end
     assertEq(names.directory("Quella's Castle","Quella's Castle",false),castle)
+    getTextOrNull=previousText
+    getTextOrNull=function(k)
+        if k=="UI_CML_MapName_"..b then return "Atlanta<br>Community" end
+        return previousText(k)
+    end
+    local choices=require("CML_PackExporter").getActivatedModMapChoices(mockActiveMods)
+    local seenB=false
+    for _,v in ipairs(choices) do
+        if v.id==b then seenB=true;assertEq(v.displayName,"Atlanta Community") end
+    end
+    assertTrue(seenB,"export uses the logical source even with a shared Workshop ID")
     getTextOrNull=previousText
     assertEq(names.directory("First",first.modIds[1],true),"First")
     assertEq(names.directory("First",nil,false),"First")

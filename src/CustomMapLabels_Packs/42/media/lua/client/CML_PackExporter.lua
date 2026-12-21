@@ -11,6 +11,7 @@ local Json = require("CML_Json")
 local Schema = require("CML_PackSchema")
 local ModIndex = require("CML_ModIndex")
 local Registry = require("CML_Registry")
+local MapNames = require("CML_MapNames")
 local Engine = require("CML_Engine")
 local SymbolTracker = require("CML_SymbolTracker")
 
@@ -1064,8 +1065,8 @@ function Exporter.getActivatedModMapChoices(activatedInput)
     local out = {}
     for _, modEntry in ipairs(Registry.mods or {}) do
         if ModIndex.isAnyActivated(modEntry.modIds, index) then
-            local firstLabel = modEntry.labels and modEntry.labels[1] or nil
-            local display = lookupLabelDisplayName(firstLabel and firstLabel.key or nil, modEntry.id)
+            -- Multi-town maps have one source name, independent of label text.
+            local display = Registry.singleLine(MapNames.logical(modEntry.id) or modEntry.displayName or modEntry.id)
             out[#out + 1] = {
                 id = modEntry.id,
                 workshopId = modEntry.workshopId or "",
@@ -1081,7 +1082,7 @@ function Exporter.getActivatedModMapChoices(activatedInput)
             if entry.lots and not seen[entry.modId] and not CML.MapIndex.catalog(entry) then
                 seen[entry.modId] = true
                 out[#out+1] = { id=localMapId(entry.modId),
-                    modIds={entry.modId}, workshopId=entry.workshopId or "", displayName=entry.title }
+                    modIds={entry.modId}, workshopId=entry.workshopId or "", displayName=Registry.singleLine(entry.title or entry.modId) }
             end
         end
     end

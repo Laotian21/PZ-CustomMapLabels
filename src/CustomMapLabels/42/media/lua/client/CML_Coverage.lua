@@ -158,13 +158,19 @@ local function windowClass()
             self.areaButton:setTitle(self.fit(UIFont.Small,label,self.areaButton.width-20))
             self.areaButton:setTooltip(raw and Names.caption(label,raw) or label)
         end
+        local overview=self.report and not self.group
+        self.list.itemheight=2*self.fh+14
         for _, row in ipairs(self.rows) do
             local w = self.list.width - 38
             local title,detail=self.fit(UIFont.Small,row.title,w),self.fit(UIFont.Small,row.detail,w)
             local tooltip
             if title~=row.title or detail~=row.detail then tooltip=Layout.itemHint(row.title,row.detail,math.min(w,500)) end
-            self.list:addItem(title,{detail=detail,style=row.style,anchor=row.anchor,
+            local lines=overview and Layout.wrapTextLines(UIFont.Small,row.detail,w,2) or {detail}
+            if overview and row.detail=="" then lines={} end
+            self.list:addItem(title,{detail=detail,lines=lines,style=row.style,anchor=row.anchor,
                 group=row.group,home=row.home,page=row.page},tooltip)
+            -- B42 uses item.height both for hit tests and smooth scrolling.
+            self.list.items[#self.list.items].height=(1+#lines)*self.fh+14
         end
     end
 
@@ -326,24 +332,26 @@ local function windowClass()
         list.drawBorder = true
         list:setOnMouseDownFunction(self,Window.locate)
         list.doDrawItem = function(box,y,item,alt)
-            local h = box.itemheight
+            local h = item.height or box.itemheight
             local pos = y+box:getYScroll()
             if pos+h<=0 or pos>=box.height then return y+h end
             local data = item.item
-            if item.index==box.selected and data.anchor then
-                box:drawRect(0,y,box.width,h-1,0.84,0.14,0.34,0.45)
-            elseif item.index==box.mouseoverselected and (data.group or data.home or data.page or data.anchor) then
-                box:drawRect(0,y,box.width,h-1,0.68,0.16,0.27,0.33)
-            elseif data.style=="header" then
-                box:drawRect(0,y,box.width,h-1,0.78,0.13,0.22,0.28)
-            elseif alt then
-                box:drawRect(0,y,box.width,h-1,0.05,1,1,1)
+            local c=Theme.current().colors
+            local link=data.group or data.home or data.page or data.anchor
+            local bg=alt and c.content2 or c.content1
+            if item.index==box.selected and data.anchor then bg=c.content4
+            elseif item.index==box.mouseoverselected and link then bg=c.content3
+            elseif not link and data.style then bg=c.content2 end
+            box:drawRect(0,y,box.width,h,1,bg.r,bg.g,bg.b)
+            local edge=data.style=="warn" and c.warning or data.style=="review" and c.info
+                or (data.style=="info" or data.style=="header" or link) and c.accent
+            if edge then box:drawRect(0,y+3,3,h-6,1,edge.r,edge.g,edge.b) end
+            local fg=c.fgPrimary
+            box:drawText(item.text,9,y+4,fg.r,fg.g,fg.b,1,UIFont.Small)
+            local note=bg==c.content4 and fg or c.fgSecondary
+            for i,text in ipairs(data.lines) do
+                box:drawText(text,9,y+i*fh+7,note.r,note.g,note.b,1,UIFont.Small)
             end
-            local r,g,b = 0.95,0.97,1
-            if data.style=="warn" then r,g,b=1,0.8,0.42 end
-            if data.style=="winner" then r,g,b=0.48,1,0.79 end
-            box:drawText(item.text,9,y+4,r,g,b,1,UIFont.Small)
-            box:drawText(data.detail,9,y+fh+7,0.78,0.86,0.9,1,UIFont.Small)
             return y+h
         end
         self:addChild(list)

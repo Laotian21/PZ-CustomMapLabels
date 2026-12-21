@@ -9,6 +9,13 @@ local Names=require("CML_MapNames")
 local Diagnostics={}
 local order={"Maps","UnknownMaps","Stacks","Scopes","Icons","Duplicates","Bounds"}
 local PAGE=40
+-- The home view uses plain-language groups while retaining category pages for
+-- exact rows and stable callers.
+local GROUPS={
+    {key="NeedsAction",categories={"Icons","Bounds"},style="warn"},
+    {key="Review",categories={"Scopes","Duplicates","UnknownMaps"},style="review"},
+    {key="MapData",categories={"Maps","Stacks"},style="info"},
+}
 
 local function tr(key)
     return uiText("UI_CML_Coverage_"..key)
@@ -24,7 +31,8 @@ end
 local function warn(report,key)
     if report.warnings[key] then return end
     report.warnings[key]=true
-    row(report.summary,tr(key),"",nil,"warn")
+    report.alerts=report.alerts or {}
+    row(report.alerts,tr(key),"",nil,"warn")
 end
 
 local function point(x,y)
@@ -134,7 +142,7 @@ local function missingIcons(r,missing)
         end
         for _,id in ipairs(ids) do
             local hit=hits[id]
-            row(r.Icons,id.."  x"..hit.n.."  /  "..(refs[id] or tr("NoAttribution")),
+            row(r.Icons,pid.."  /  "..id.."  x"..hit.n.."  /  "..(refs[id] or tr("NoAttribution")),
                 hit.source.."  "..point(hit.x,hit.y),hit,"warn")
         end
     end
@@ -238,29 +246,53 @@ local function scan(r,j,api,byId)
 end
 
 function Diagnostics.inspect(api,ui)
-    local r={summary={},warnings={},checked=0}
+    local r={summary={},alerts={},warnings={},checked=0}
     for _,key in ipairs(order) do r[key]={} end
     local j=Map.ensure()
-    if not j then warn(r,"Pending"); return r end
-    if Engine.isDirty() then warn(r,"NotReady") end
-    local byId=inventory(r,j)
-    scan(r,j,api,byId)
-    row(r.summary,tr("Checked").."  "..r.checked,tr("OpenGroup"),nil,"header")
-    for _,key in ipairs(order) do
-        local n=#r[key]
-        local head=row(r.summary,(n>0 and "> " or "")..tr("Diag"..key).."  "..n,
-            tr("Hint"..key),nil,n>0 and "winner" or nil)
-        if n>0 then head.group=key end
+    if not j then warn(r,"Pending") end
+    if j then
+        if Engine.isDirty() then warn(r,"NotReady") end
+        local byId=inventory(r,j)
+        scan(r,j,api,byId)
     end
-    -- An optional map overlay may contribute aggregate rows. It never joins
-    -- the managed label scan, duplicate detection or checked-label count.
+    -- The optional board provider is deliberately kept outside the label scan.
+    -- A missing provider simply omits this read-only section.
     local provider=CustomMapLabels and CustomMapLabels.canvasDiagnostics
     if ui and provider then
         local ok,extra=pcall(provider,ui)
         if ok and type(extra)=="table" and type(extra.rows)=="table" and #extra.rows>0 then
-            r.Canvas,r.canvasTitle={},extra.title
+            r.Canvas,r.canvasTitle,r.canvasHint={},extra.title,extra.hint
             for _,v in ipairs(extra.rows) do row(r.Canvas,v.title,v.detail) end
-            row(r.summary,"> "..extra.title,extra.hint,nil,"winner").group="Canvas"
+        elseif not ok then
+            warn(r,"Partial")
+        end
+    end
+    r.incomplete=#r.alerts>0
+    if r.incomplete then
+        row(r.summary,tr("DataIncomplete"),tr("DataIncompleteHint"),nil,"warn")
+    else
+        row(r.summary,tr("Checked").."  "..r.checked,tr("OpenGroup"),nil,"header")
+    end
+    for _,def in ipairs(GROUPS) do
+        local showAlerts=def.key=="NeedsAction" and #r.alerts>0
+        local showCanvas=def.key=="MapData" and r.Canvas
+        local show=showAlerts
+        for _,key in ipairs(def.categories) do if #r[key]>0 then show=true end end
+        if show then
+            row(r.summary,tr(def.key),tr(def.key.."Hint"),nil,def.style)
+            if showAlerts then
+                for _,item in ipairs(r.alerts) do r.summary[#r.summary+1]=item end
+            end
+            for _,key in ipairs(def.categories) do
+                local n=#r[key]
+                if n>0 then
+                    row(r.summary,"> "..tr("Diag"..key).."  "..n,tr("Hint"..key),nil,"winner").group=key
+                end
+            end
+        end
+        if showCanvas then
+            local prefix=show and "" or tr("MapData").." / "
+            row(r.summary,"> "..prefix..r.canvasTitle,r.canvasHint,nil,"winner").group="Canvas"
         end
     end
     return r

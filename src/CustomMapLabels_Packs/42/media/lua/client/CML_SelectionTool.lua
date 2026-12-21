@@ -52,12 +52,23 @@ local function nowMs()
     return math.floor((os.clock and os.clock() or 0) * 1000)
 end
 
+local singleLine = require("CML_Registry").singleLine
 local getFontHeight = UIUtil.getFontHeight
 local measureTextWidth = UIUtil.measureTextWidth
 local calcButtonWidth = UIUtil.calcButtonWidth
 local truncateText = UIUtil.truncateText
 local wrapTextLines = UIUtil.wrapTextLines
 local layoutButtonRows = UIUtil.layoutButtonRows
+
+-- Native combo rows have a fixed line height. Keep display formatting
+-- separate from selection identity and from the exported map annotations.
+local function mapCaption(ch, width)
+    local title = singleLine(ch.displayName or ch.id)
+    local id = singleLine(ch.id)
+    local full = title == id and id or (title .. " (" .. id .. ")")
+    local shown = truncateText(UIFont.Small, full, width)
+    return shown, shown ~= full and full or nil
+end
 
 local function ensureOptionalISUI()
     if type(require) == "function" then
@@ -1322,9 +1333,9 @@ local function buildExportModalClass()
             combo:initialise()
             if #self.activatedModChoices > 0 then
                 for i, ch in ipairs(self.activatedModChoices) do
-                    local optLabel = tostring(ch.displayName) .. " (" .. tostring(ch.id) .. ")"
+                    local optLabel, hint = mapCaption(ch, modCtrlW - 40)
                     if type(combo.addOptionWithData) == "function" then
-                        combo:addOptionWithData(optLabel, i)
+                        combo:addOptionWithData(optLabel, i, hint)
                     elseif type(combo.addOption) == "function" then
                         combo:addOption(optLabel)
                     end
@@ -1528,7 +1539,7 @@ local function buildExportModalClass()
                 else self.modCombo.selected=self.selectedModIdx end
             else
                 local alias=self.fallbackScopeModIds and self.fallbackScopeModIds[1]
-                self.modCombo.noSelectionText=alias or tr("UI_CML_Export_NoActiveModMaps")
+                self.modCombo.noSelectionText=truncateText(UIFont.Small,singleLine(alias or tr("UI_CML_Export_NoActiveModMaps")),self.modCombo.width-40)
                 if self.modCombo.setSelected then self.modCombo:setSelected(0)
                 else self.modCombo.selected=0 end
             end
@@ -1543,7 +1554,9 @@ local function buildExportModalClass()
                     self.modCycleBtn:setTitle(tostring(self.fallbackScopeModIds[1]))
                     self.modCycleBtn:setEnable(#self.activatedModChoices > 0)
                 elseif ch then
-                    self.modCycleBtn:setTitle(tostring(ch.displayName) .. " (" .. tostring(ch.id) .. ")")
+                    local title, hint = mapCaption(ch, self.modCycleBtn.width - 16)
+                    self.modCycleBtn:setTitle(title)
+                    if self.modCycleBtn.setTooltip then self.modCycleBtn:setTooltip(hint) end
                     self.modCycleBtn:setEnable(true)
                 else
                     self.modCycleBtn:setTitle(tr("UI_CML_Export_NoActiveModMaps"))

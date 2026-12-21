@@ -169,9 +169,10 @@ function Theme.getCanvasPalette()
     return copy(committedPalette)
 end
 function Theme.resolveBigLabelStyle(cfg)
-    local id=cfg.bigLabelStyle
-    if id=="follow" then id=cfg.uiMode=="classic" and "vanilla_print" or "modern_halo" end
-    if id~="modern_halo" then return Data.bigLabelStyles.vanilla_print end
+    -- Classic always prints. Keep the stored modern choice for the next switch.
+    if cfg.uiMode=="classic" or cfg.bigLabelStyle=="vanilla_print" then
+        return Data.bigLabelStyles.vanilla_print
+    end
     local style=copy(Data.bigLabelStyles.modern_halo)
     style.splitModAndVanilla=cfg.splitModAndVanilla~=false
     style.haloThicknessPreset=cfg.haloThicknessPreset or style.haloThicknessPreset

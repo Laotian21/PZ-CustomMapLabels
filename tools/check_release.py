@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = "CustomMapLabels"
 PACKS = CORE + "_Packs"
 MODULES = {
-    CORE: """AuthorExchange AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates ConstantLayers TextDiagnostics TextDiagnosticUI ThemeGuide ThemeStudioUI
+    CORE: """AuthorExchange AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates ConstantLayers TextDiagnostics TextDiagnosticUI ThemePicker ThemeGuide ThemeStudioUI
         Coverage DataReload DebugTool Diagnostics Engine GlyphFallback Hooks IdAudit JsonCodec LiveSample
         LocalSnapshots LabelLayout LabelRenderer MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
         PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility

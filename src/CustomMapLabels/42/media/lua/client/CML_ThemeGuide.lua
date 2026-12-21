@@ -2,6 +2,7 @@ local uiText=require("CML_GlyphFallback").translate
 -- One choice per player installation, independent of saves and servers.
 local Theme=require("CML_Theme")
 local Choices=require("CML_ThemeChoices")
+local Picker=require("CML_ThemePicker")
 local Assets=require("CML_ThemeAssets")
 local Controls=require("CML_ThemeControls")
 local Text=require("CML_TextLayout")
@@ -18,6 +19,20 @@ local function caption(b,value)
     b:setTitle(shown)
     b:setTooltip(shown~=value and value or nil)
 end
+local function reposition(widget,y)
+    if widget.setY then widget:setY(y) else widget.y=y end
+end
+local function resize(widget,height)
+    if widget.setHeight then widget:setHeight(height) else widget.height=height end
+end
+local function visible(widget,show)
+    if not widget then return end
+    if not show then
+        widget.mouseOver,widget.pressed=false,false
+        Picker.close(widget)
+    end
+    widget:setVisible(show)
+end
 local function makePanel()
     if not ISPanel then require("ISUI/ISPanel") end
     local Panel=ISPanel:derive("CMLThemeGuidePanel")
@@ -26,13 +41,17 @@ local function makePanel()
         self.failed=false
         Theme.preview({uiMode=id,modernTheme=self.modernTheme,custom=self.custom,
             density=self.density,sourceProfiles=self.sourceProfiles})
-        if self.studioBtn then self.studioBtn:setVisible(id=="modern") end
+        local modern=id=="modern"
+        visible(self.themeButton,modern)
+        visible(self.labelButton,modern)
+        visible(self.subtitleButton,modern and self.labelStyle~="vanilla_print")
+        visible(self.studioBtn,modern)
         if self.themeButton then
-            self.themeButton:setVisible(id=="modern")
             local row=choice(self)
             self.themeId=row.id
-            caption(self.themeButton,Choices.label(row))
+            Picker.select(self.themeButton,row)
         end
+        self:reflow()
         if self.applyBtn and self.firstRun then
             caption(self.applyBtn,tr(id=="modern" and "ModernButton" or "ClassicButton"))
         end
@@ -40,9 +59,32 @@ local function makePanel()
             Controls.paint(card.button,id==card.id and "primary" or "flat")
         end
     end
+    function Panel:reflow()
+        local n=0
+        if not self.firstRun and self.selected=="modern" then
+            n=self.subtitleButton and self.labelStyle~="vanilla_print" and 4 or 3
+            reposition(self.studioBtn,self.settingsY+(n-1)*(self.bh+6))
+        end
+        local content=self.settingsY+n*(self.bh+6)+4
+        local errorH=self.failed and #self.failure*self.fh+4 or 0
+        local h=math.min(self.mapUI.height-12,content+errorH+self.bh+24)
+        resize(self,h)
+        reposition(self,math.max(0,math.floor((self.mapUI.height-h)/2)))
+        local bottom=h-self.bh-12
+        reposition(self.applyBtn,bottom)
+        reposition(self.closeBtn,bottom)
+        self.errY=bottom-errorH-6
+        resize(self.body,self.errY-2)
+        self.body:contentHeight(content)
+        local scroll=self.body.getYScroll and self.body:getYScroll() or 0
+        if self.body.setYScroll then self.body:setYScroll(math.min(0,math.max(scroll,self.body.height-content))) end
+        local bar=self.body.vscroll
+        if type(bar)=="table" and bar.setVisible then bar:setVisible(content>self.body.height) end
+    end
     function Panel:close()
         local ui=self.mapUI
         if ui._cmlThemeGuide~=self then return end
+        Picker.close(self.themeButton)
         Theme.preview(nil)
         ui._cmlThemeGuide=nil
         self:setVisible(false)
@@ -54,6 +96,7 @@ local function makePanel()
             bigLabelStyle=self.labelStyle,showBilingualSubtitle=self.bilingual,
             density=self.density,sourceProfiles=self.sourceProfiles}) then
             self.failed=true
+            self:reflow()
             return false
         end
         self:close()
@@ -144,6 +187,8 @@ function Guide.open(ui,first)
     panel.fh,panel.mh,panel.bh,panel.failure,panel.errY=fh,mh,bh,failure,height-bh-16-#failure*fh
     panel.modernTheme,panel.labelStyle,panel.bilingual=preferences.modernTheme,preferences.bigLabelStyle,preferences.showBilingualSubtitle
     panel.custom=preferences.custom
+    panel.settingsY=settingsY
+    panel.savedPresets={}
     -- Manual previews remain available without storage. Reopen to edit
     -- recovered preferences instead of applying a draft based on defaults.
     panel.readFailed=not loaded
@@ -171,25 +216,31 @@ function Guide.open(ui,first)
         a.button=button(a.x+10,a.y+8,a.w-20,a.title,function() panel:choose(a.id) end)
     end
     if not first then
-        local function cycle(options,value)
-            for i,v in ipairs(options) do if value==v then return options[i%#options+1] end end
-            return options[1]
-        end
-        panel.themeButton=button(18,settingsY,inner,"",function(w,b)
-            local row=Choices.next(choice(w))
+        panel.themeButton=Picker.new(panel.body,18,settingsY,inner,bh,panel,function(w,row)
+            local old=choice(w)
+            if Choices.same(old,row) then return end
+            w.savedPresets[Choices.key(old)]={custom=w.custom,density=w.density,sourceProfiles=w.sourceProfiles}
+            local saved=w.savedPresets[Choices.key(row)]
             w.modernTheme=row.basePreset
-            w.custom=row.version and Choices.dto(row) or false
-            w.density,w.sourceProfiles=nil,nil
-            Choices.applyDefaults(row,w)
+            if saved then
+                w.custom,w.density,w.sourceProfiles=saved.custom,saved.density,saved.sourceProfiles
+                if not saved.density and not saved.sourceProfiles then Choices.applyDefaults(row,w) end
+            else
+                w.custom=row.version and Choices.dto(row) or false
+                w.density,w.sourceProfiles=nil,nil
+                Choices.applyDefaults(row,w)
+            end
             w:choose("modern")
         end)
-        Controls.paint(panel.themeButton,"flat")
+        panel.body.beforeScroll=function() Picker.close(panel.themeButton) end
         local function labelText()
-            return uiText("UI_CML_ThemeGuide_LabelChoice",uiText("UI_CML_BigLabel_"..panel.labelStyle))
+            return uiText("UI_CML_ThemeGuide_LabelChoice",uiText("UI_CML_BigLabel_"..(panel.labelStyle=="follow" and "modern_halo" or panel.labelStyle)))
         end
         panel.labelButton=button(18,settingsY+bh+6,inner,labelText(),function(w,b)
-            w.labelStyle=cycle({"follow","modern_halo","vanilla_print"},w.labelStyle)
+            if w.selected~="modern" then return end
+            w.labelStyle=w.labelStyle=="vanilla_print" and "modern_halo" or "vanilla_print"
             caption(b,labelText())
+            w:choose(w.selected)
         end)
         Controls.paint(panel.labelButton,"flat")
         if allowSubtitle then
@@ -197,12 +248,14 @@ function Guide.open(ui,first)
                 return tr(panel.bilingual and "SubOn" or "SubOff")
             end
             panel.subtitleButton=button(18,settingsY+(bh+6)*2,inner,subtitleText(),function(w,b)
+                if w.selected~="modern" or w.labelStyle=="vanilla_print" then return end
                 w.bilingual=not w.bilingual
                 caption(b,subtitleText())
             end)
             Controls.paint(panel.subtitleButton,"flat")
         end
         panel.studioBtn=button(18,settingsY+(bh+6)*(allowSubtitle and 3 or 2),inner,uiText("UI_CML_Studio_Title"),function(w)
+            Picker.close(w.themeButton)
             require("CML_ThemeStudioUI").open(w)
         end)
         Controls.paint(panel.studioBtn,"selected")
@@ -213,12 +266,12 @@ function Guide.open(ui,first)
     local bottom=height-bh-12
     panel.applyBtn=button(width-18-applyW,bottom,applyW,tr("Apply"),panel.applyChoice,true)
     Controls.paint(panel.applyBtn,"primary")
-    panel:choose(first and "modern" or preferences.uiMode)
     local close=button(18,bottom,math.min(inner-applyW-6,Text.calcButtonWidth(tr("Close"))),tr("Close"),function()
         if panel.failed then panel:close() else Guide.handleEscape(ui) end
     end,true)
     Controls.paint(close,"light")
-    panel.body:contentHeight(errY+4)
+    panel.closeBtn=close
+    panel:choose(first and "modern" or preferences.uiMode)
     ui:addChild(panel)
     ui._cmlThemeGuide=panel
     panel:bringToTop()
@@ -228,6 +281,7 @@ end
 function Guide.handleEscape(ui)
     local panel=ui and ui._cmlThemeGuide
     if not panel then return false end
+    if Picker.close(panel.themeButton) then return true end
     if panel.escapeStudio then panel:escapeStudio();return true end
     if panel.firstRun and not panel.failed then panel:choose("modern"); panel:applyChoice()
     else panel:close() end

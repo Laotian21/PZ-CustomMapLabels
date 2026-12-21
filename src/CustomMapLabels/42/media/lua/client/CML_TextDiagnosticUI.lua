@@ -1,11 +1,11 @@
 -- Manual read-only inspection. No global events, automatic retries or symbol edits.
 local Model=require("CML_TextDiagnostics")
 local Engine=require("CML_Engine")
-local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 local Layout=require("CML_TextLayout")
 local Glyph=require("CML_GlyphFallback")
 local Visibility=require("CML_MapVisibility")
+local Cards=require("CML_ResultCards")
 local UI={}
 local PAGE=12
 local function tr(k) return Glyph.translate("UI_CML_TextDiag_"..k) end
@@ -19,6 +19,7 @@ local fields={"scanned","total","publicRows","onScreen","overlaps","exact","list
     "readErrors","boundsErrors","nonText","hidden","offscreen","compared"}
 local function summary(s)
     local lines={tr(s.complete and "Complete" or "Partial")}
+    if s.viewChanged then lines[#lines+1]=Cards.tr("Snapshot") end
     if s.symbolsTruncated or s.pairsTruncated or s.listTruncated then lines[#lines+1]=tr("Limited") end
     for _,k in ipairs(fields) do
         if type(s[k])=="number" then lines[#lines+1]=tr(k).."  "..s[k] end
@@ -36,6 +37,7 @@ local function build()
 
     function Window:clearList()
         local l=self.list
+        Cards.dismiss(l)
         l:clear()
         l.selected,l.smoothScrollY,l.smoothScrollTargetY=0,nil,nil
         if l.setScrollHeight then l:setScrollHeight(0) end
@@ -69,8 +71,37 @@ local function build()
         action("right",detail and "JumpB" or "Next",paging and
             ((detail and self.group=="overlaps") or (not detail and self.page<self.pages)))
         action("refresh",self.state=="running" and "Cancel" or "Refresh",true)
+        if self.list.setHeight and not self.resultStrip then
+            local height=detail and self.selectedHeight or self.normalHeight
+            if height~=self.list.height then self.list:setHeight(height) end
+        end
+        local pair=self.group=="overlaps"
+        local pos=(self.page-1)*PAGE+(self.slot or 0)
+        local total=self.stats and (pair and self.stats.listed or self.stats.publicRows) or 0
+        for _,k in ipairs({"prev","next","fold"}) do self.btn[k]:setVisible(detail and not self.resultStrip) end
+        for _,k in ipairs({"prev","next"}) do
+            local b=self.btn[k]
+            local text=Cards.tr(k=="prev" and (pair and "PrevPair" or "Previous") or (pair and "NextPair" or "Next"))
+            b:setTooltip(text)
+            b:setTitle(fit(text,b.width-16))
+            b:setEnable(detail and (k=="prev" and pos>1 or k=="next" and pos<total))
+        end
+        if detail and not pair then
+            self.btn.left:setTitle(fit(Cards.tr("Locate"),self.btn.left.width-16))
+            self.btn.left:setTooltip(Cards.tr("Locate"))
+        end
+        if self.stats and self.stats.viewChanged then
+            self.btn.refresh:setTitle(fit(Cards.tr("Rescan"),self.btn.refresh.width-16))
+            self.btn.refresh:setTooltip(Cards.tr("Snapshot"))
+        end
+    end
+    function Window:clearTarget()
+        self.boxA,self.boxB,self.target,self.second=nil,nil,nil,nil
     end
     function Window:discard(state)
+        Cards.restore(self)
+        self:clearTarget()
+        self.title=self.baseTitle
         if self.job then self.job:cancel() end
         self.job,self.slot,self.stats=nil,nil,nil
         self.state,self.group,self.page,self.pages=state,"summary",1,1
@@ -81,6 +112,7 @@ local function build()
     function Window:close()
         if self.closed then return end
         self.closed=true
+        self:clearTarget()
         if self.job then self.job:cancel() end
         self.job,self.stats,self.slot=nil,nil,nil
         if self.list then self:clearList() end
@@ -102,17 +134,35 @@ local function build()
         self.pages=math.max(1,math.ceil(total/PAGE))
         return rows
     end
-    function Window:description(r,prefix)
-        self:paragraph(prefix.."  "..source(r).."  /  "..point(r),true)
-        self:paragraph(plain(r.text))
-        self:paragraph(tr("Layer").."  "..plain(r.layer))
-        self:paragraph(tr("Zoom").."  "..r.minZoom.." - "..r.maxZoom.."    "..tr("Scale").."  "..r.scale)
-        self:paragraph(tr("Rotation").."  "..r.rotation.."    "..tr(r.visible and "Visible" or "Hidden"))
-        if r.providerId then self:paragraph(tr(r.providerId).."  /  "..plain(r.uid)) end
+    local function details(r)
+        local s=plain(r.text).."  /  "..source(r).."  /  "..point(r).."  /  "..tr("Layer").." "..plain(r.layer)
+            .."  /  "..tr("Zoom").." "..r.minZoom.." - "..r.maxZoom.."  /  "..tr("Scale").." "..r.scale
+            .."  /  "..tr("Rotation").." "..r.rotation.."  /  "..tr(r.visible and "Visible" or "Hidden")
+        if r.providerId then s=s.."  /  "..tr(r.providerId).." "..plain(r.uid) end
+        return s
+    end
+    local function note(row,state)
+        if not row.b then return source(row).."  /  "..point(row) end
+        local key=row.a.x==row.b.x and row.a.y==row.b.y and Cards.tr("SamePoint") or tr("Estimate")
+        return (state and Cards.tr(state) or key).."  /  "..source(row.a).." + "..source(row.b)
+    end
+    function Window:select(slot)
+        self:clearTarget()
+        self.slot=slot
+        self.list.selected=slot and slot+1 or 0
+        if not self.resultStrip then
+            local row=slot and self.list.items[slot+1] and self.list.items[slot+1].item.row
+            if row then
+                local i=(self.page-1)*PAGE+slot
+                local total=row.b and self.stats.listed or self.stats.publicRows
+                self.title=fit(tr(self.group).."  "..i.." / "..total.."   "..point(row.a or row),self.width-108)
+            else self.title=self.baseTitle end
+        end
+        self:buttons()
     end
     function Window:show(group,n,slot)
         if self.closed or not self.job or self.state~="done" then return end
-        self.group,self.page,self.slot=group,n,slot
+        self.group,self.page=group,n
         self:clearList()
         if group=="summary" then
             self:paragraph(tr("Scope"),true)
@@ -120,42 +170,69 @@ local function build()
         else
             local rows=self:readPage()
             if not rows then return end
-            if slot then
-                local row=rows[slot]
-                if not row then self:discard("Stale");return end
-                if row.a then self:paragraph(tr(row.exact and "Duplicate" or "Estimate"),true) end
-                self:description(row.a or row,"A")
-                if row.b then self:description(row.b,"B") end
-            else
-                self:line(tr(group).."   "..n.." / "..self.pages.."   "..tr("Select"),nil,true)
-                if #rows==0 then self:paragraph(tr("Empty")) end
-                for i,row in ipairs(rows) do
-                    local a=row.a or row
-                    local id=(n-1)*PAGE+i
-                    self:line(id..".  "..plain(a.text),i,true)
-                    self:line(source(a).."  /  "..point(a),i)
-                    if row.b then
-                        self:line("B   "..plain(row.b.text),i,true)
-                        self:line(source(row.b).."  /  "..point(row.b),i)
-                    end
-                end
+            self:line(tr(group).."   "..n.." / "..self.pages,nil,true)
+            if #rows==0 then self:paragraph(tr("Empty")) end
+            for i,row in ipairs(rows) do
+                local a=row.a or row
+                local id=(n-1)*PAGE+i
+                local width=self.list.width-40
+                local item={slot=i,id=id,row=row,accent=true,note=fit(note(row,row.status),width)}
+                if row.b then item.second=fit(Cards.tr("MarkB").."   "..plain(row.b.text),width) end
+                local title=id..".  "..(row.b and Cards.tr("MarkA").."   " or "")..plain(a.text)
+                local tip=Layout.itemHint(details(a),row.b and details(row.b) or note(row),math.min(500,width))
+                self.list:addItem(fit(title,width),item,tip)
+                self.list.items[#self.list.items].height=(row.b and 3 or 2)*(self.fh+3)+10
             end
         end
-        self:buttons()
+        self:select(slot)
+    end
+    function Window:travel(dir)
+        if not self.slot then return end
+        local index=(self.page-1)*PAGE+self.slot+dir
+        local total=self.group=="overlaps" and self.stats.listed or self.stats.publicRows
+        if index<1 or index>total then return end
+        local n=math.ceil(index/PAGE)
+        local slot=index-(n-1)*PAGE
+        if n~=self.page then self:show(self.group,n,slot) else self:select(slot) end
+        if not self.slot then return end
+        if self.list.ensureVisible then self.list:ensureVisible(slot+1) end
+        if self.resultStrip then self:jump(false) end
+    end
+    function Window:fold()
+        if not self.slot or not self.stats or self.closed then return end
+        local i=(self.page-1)*PAGE+self.slot
+        local pair=self.group=="overlaps"
+        local total=pair and self.stats.listed or self.stats.publicRows
+        local title=tr(self.group).."  "..i.." / "..total
+        if pair then title=title.."   "..Cards.tr(self.second and "MarkB" or "MarkA") end
+        local r=self.target
+        if r then title=title.."   "..point(r.a and (self.second and r.b or r.a) or r) end
+        self.stripCaption=title
+        Cards.fold(self,self.ui,title,function(d) self:travel(d) end,i>1,i<total,pair,function(b) self:jump(b) end)
     end
     function Window:jump(second)
         if not self.slot or self.closed then return end
+        self:clearTarget()
         local rows=self:readPage()
         if not rows then return end
         local row=rows[self.slot]
         local target=row
         if row and row.a then target=second and row.b or row.a end
         if not target or target.userDefined~=false or target.isShared~=false then self:discard("Stale");return end
-        local ok=pcall(function() assert(self.ui.mapAPI:centerOn(target.x,target.y)~=false) end)
-        if ok then self:close() else self:discard("Unavailable") end
+        local ok,result=pcall(function() return self.ui.mapAPI:centerOn(target.x,target.y) end)
+        if not ok or result==false then
+            Cards.restore(self)
+            self.title=fit(Cards.tr("Failed"),self.width-108)
+            return
+        end
+        self.title=fit(tr(self.group).."  "..((self.page-1)*PAGE+self.slot).." / "..(row.b and self.stats.listed or self.stats.publicRows)
+            .."   "..point(target),self.width-108)
+        self.target,self.second=row,second
+        self.lastStatus=nil
+        self:fold()
     end
     function Window:middle()
-        if self.slot then self:show(self.group,self.page);return end
+        if self.slot then self:select(nil);return end
         if self.state~="done" or not self.job then return end
         local state,s=self.job:step()
         if state~="done" then self:discard("Stale");return end
@@ -169,11 +246,11 @@ local function build()
         if n>=1 and n<=self.pages then self:show(self.group,n) end
     end
     function Window:handleEscape()
-        if self.slot then self:show(self.group,self.page) else self:close() end
+        if self.resultStrip then Cards.restore(self) elseif self.slot then self:select(nil) else self:close() end
         return true
     end
     function Window:onMouseWheel(d)
-        if not self.closed and self.list and not self.isCollapsed then self.list:onMouseWheel(d) end
+        if not self.closed and self.list and not self.isCollapsed and not self.resultStrip then self.list:onMouseWheel(d) end
         return true
     end
     function Window:update()
@@ -184,7 +261,35 @@ local function build()
         end
         if not self.job then return end
         if self.state=="done" then
-            if not self.job:isCurrent(self.group,self.page,PAGE) then self:discard("Stale") end
+            if not self.job:isCurrent(self.group,self.page,PAGE) then self:discard("Stale");return end
+            local idx=self.slot and (self.page-1)*PAGE+self.slot
+            local a,b,changed,status,moved=self.job:review(self.group,idx)
+            if status=="Stale" then self:discard("Stale");return end
+            if self.target then
+                self.boxA,self.boxB=a,b
+                if self.resultStrip and self.lastStatus~=status then
+                    self.lastStatus=status
+                    self.title=fit(self.stripCaption..(status and "  /  "..Cards.tr(status) or ""),self.width-108)
+                end
+            end
+            if moved and not self.stats.viewChanged then
+                self.stats.viewChanged=true
+                self:buttons()
+                local title=fit(Cards.tr("Snapshot"),self.width-108)
+                if self.resultStrip then self.resultStrip.title=title else self.title=title end
+            end
+            if changed and self.group=="overlaps" then
+                for _,entry in ipairs(self.list.items) do
+                    local item=entry.item
+                    if item.row then
+                        local state=self.job:status(item.id)
+                        if state~=item.row.status then
+                            item.row.status=state
+                            item.note=fit(note(item.row,state),self.list.width-40)
+                        end
+                    end
+                end
+            end
             return
         end
         local status,s=self.job:step()
@@ -197,6 +302,55 @@ local function build()
             self:clearList()
             self:line(tr("running").."  "..s.scanned.." / "..s.total,nil,true)
             self:line(tr("compared").."  "..s.compared)
+        end
+    end
+    local function frame(ui,box,pad,dash,active)
+        if not box then return end
+        local x,y=math.max(0,box.x-pad),math.max(0,box.y-pad)
+        local right,bottom=math.min(ui.width-3,box.right+pad),math.min(ui.height-3,box.bottom+pad)
+        local r,g,b=.2,.64,1
+        if dash then r,g,b=1,.55,.12 end
+        local t=active and 3 or 2
+        local stride=dash and 11 or math.max(ui.width,ui.height)+1
+        local len=dash and 7 or stride
+        for i=x,right,stride do
+            local w=math.min(right-i+t,len)
+            ui:drawRect(i,y,w,t,1,r,g,b)
+            ui:drawRect(i,bottom,w,t,1,r,g,b)
+        end
+        for i=y,bottom,stride do
+            local h=math.min(bottom-i+t,len)
+            ui:drawRect(x,i,t,h,1,r,g,b)
+            ui:drawRect(right,i,t,h,1,r,g,b)
+        end
+    end
+    local function badge(ui,box,right,key)
+        if not box or not ui.drawText then return end
+        local label=Cards.tr(key)
+        local w=Layout.measureTextWidth(UIFont.Small,label)+8
+        local h=Layout.getFontHeight(UIFont.Small)+2
+        local x=math.max(0,math.min(ui.width-w,right and box.right+8 or box.x-w-4))
+        local y=math.max(0,math.min(ui.height-h,right and box.bottom+5 or box.y-h-4))
+        ui:drawRect(x,y,w,h,.97,right and .52 or .04,right and .21 or .25,right and .02 or .48)
+        ui:drawText(label,x+4,y+1,1,1,1,1,UIFont.Small)
+    end
+    function Window:drawLocator()
+        if self.closed or not self.target or not self:isVisible() or not self.ui.drawRect then return end
+        if not self.job or not self.job:isCurrent(self.group,self.page,PAGE) then self:discard("Stale");return end
+        if not self.job:canDraw() then return end
+        local row=self.target
+        local same=row.b and row.a.x==row.b.x and row.a.y==row.b.y
+        local a,b=self.boxA,self.boxB
+        if same and a and b then
+            -- Same anchor can still produce very different text dimensions.
+            -- Keep the dashed frame outside both measured rectangles.
+            b={x=math.min(a.x,b.x),y=math.min(a.y,b.y),right=math.max(a.right,b.right),bottom=math.max(a.bottom,b.bottom)}
+        end
+        frame(self.ui,a,3,false,not self.second)
+        frame(self.ui,b,same and 9 or 4,true,self.second)
+        if row.b then
+            badge(self.ui,a,false,"MarkA")
+            badge(self.ui,b,true,"MarkB")
         end
     end
     function Window:createChildren()
@@ -227,25 +381,37 @@ local function build()
         local half=math.floor((self.width-20-g)/2)
         button("refresh","Refresh",10,bottom,half,Window.refresh)
         button("close","Close",10+half+g,bottom,half,Window.close)
+        local extra=nav-h-g
+        self.btn.prev=Cards.button(self,10,extra,w,h,"",function(win) win:travel(-1) end)
+        self.btn.fold=Cards.button(self,10+w+g,extra,w,h,Cards.tr("Fold"),Window.fold)
+        self.btn.next=Cards.button(self,10+2*(w+g),extra,w,h,"",function(win) win:travel(1) end)
         local y=top+h+g
-        local l=ISScrollingListBox:new(10,y,self.width-20,nav-y-g)
+        self.selectedHeight,self.normalHeight=extra-y-g,nav-y-g
+        local l=ISScrollingListBox:new(10,y,self.width-20,self.selectedHeight)
         self.list=l
         l:initialise()
         l.itemheight=fh+8
         l.drawBorder=true
         l:setOnMouseDownFunction(self,function(win,item)
-            if item and item.slot then win:show(win.group,win.page,item.slot) end
+            if item and item.slot then win:select(item.slot) elseif win.slot then win:select(nil) end
         end)
         l.doDrawItem=function(box,py,item,alt)
             local pos=py+box:getYScroll()
-            local rh=box.itemheight
+            local rh=item.height or box.itemheight
             if pos+rh>0 and pos<box.height then
-                local p=Theme.current().colors
-                local hover=item.item.slot and item.index==box.mouseoverselected
-                local bg=hover and p.content4 or (alt and p.content2 or p.content1)
-                local fg=item.item.accent and p.fgPrimary or p.fgSecondary
-                box:drawRect(0,py,box.width,rh,1,bg.r,bg.g,bg.b)
+                local data=item.item
+                local p=Cards.background(box,item,py,rh,data.slot,alt)
+                local fg=data.accent and p.fgPrimary or p.fgSecondary
                 box:drawText(item.text,8,py+4,fg.r,fg.g,fg.b,1,UIFont.Small)
+                local yy=py+self.fh+7
+                if data.second then
+                    box:drawText(data.second,8,yy,fg.r,fg.g,fg.b,1,UIFont.Small)
+                    yy=yy+self.fh+3
+                end
+                if data.note then
+                    local c=data.row.status=="Separated" and p.warning or p.fgSecondary
+                    box:drawText(data.note,8,yy,c.r,c.g,c.b,1,UIFont.Small)
+                end
             end
             return py+rh
         end
@@ -268,7 +434,7 @@ function UI.open(ui)
     local cls=build()
     if not cls then return end
     local fh=Layout.getFontHeight(UIFont.Small)
-    local w=math.floor(math.min(ui.width-24,math.max(490,fh*30)))
+    local w=math.floor(math.min(ui.width-24,math.max(440,math.min(ui.width*.55,fh*30))))
     local h=math.floor(math.min(ui.height-32,fh*26+100))
     if w<340 or h<7*fh+116 then return end
     UI.close(ui)
@@ -284,10 +450,11 @@ function UI.open(ui)
             h=math.min(h,ui.height-y-16)
         end
     end
-    local win=ISCollapsableWindow:new(12,y,w,h)
+    local win=ISCollapsableWindow:new(ui.width-w-12,y,w,h)
     setmetatable(win,cls)
     cls.__index=cls
     win.ui,win.fh,win.title,win.resizable=ui,fh,fit(tr("Title"),w-108),false
+    win.baseTitle=win.title
     Controls.window(win)
     win:initialise()
     win:addToUIManager()

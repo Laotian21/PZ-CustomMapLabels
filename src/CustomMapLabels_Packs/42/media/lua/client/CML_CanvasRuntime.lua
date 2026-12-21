@@ -20,7 +20,8 @@ local maps=setmetatable({},{__mode="k"})
 local recovery={}
 local unavailable="UI_CML_Canvas_Unavailable"
 local errors={ ["too few units"]="FewUnits", ["hidden selection"]="HiddenSelection", ["no overlap"]="NoOverlap",["hidden group member"]="HiddenGroup",["incomplete group"]="IncompleteGroup", ["dense overview"]="Overview", ["unfinished"]="Unfinished",["layer unavailable"]="Layer",["point budget"]="Limit",["stale gesture"]="Cancelled",
-    ["projection changed"]="Cancelled",["projection unavailable"]="Cancelled",["number limit"]="NumberLimit" }
+    ["projection changed"]="Cancelled",["projection unavailable"]="Cancelled",["number limit"]="NumberLimit",
+    ["short path"]="PathShort",["invalid path"]="PathInvalid" }
 local function modal(u)
     return Props.isOpen(u) or ShareUI.isOpen(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup~=nil) or false
 end
@@ -471,10 +472,14 @@ function Runtime.wheel(u)
     return s~=nil and (modal(u) or Gestures.active(s) or s.middlePan~=nil or
         (u.getMouseX and u.getMouseY and blocked(s,u:getMouseX(),u:getMouseY())) or false)
 end
-function Runtime.right(u)
+function Runtime.right(u,x,y,down)
     local s=input(u)
-    if s then s:cancelReload() end
-    return s~=nil
+    if not s then return false end
+    s:cancelReload()
+    if down and s.pen and not modal(u) and not s.middlePan and s:validateContext() then
+        Gestures.rightDown(s,x,y,blocked(s,x,y))
+    end
+    return true
 end
 function Runtime.consumesKey(u,key) return input(u)~=nil end
 function Runtime.key(u,key,release)

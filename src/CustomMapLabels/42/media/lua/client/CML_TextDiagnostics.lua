@@ -32,7 +32,19 @@ local function view(m,e)
 end
 local function current(j)
     local v=view(j.map,j.engine)
-    for k,x in pairs(j.view) do if v[k]~=x then return false end end
+    local moved=false
+    for k,x in pairs(j.view) do
+        if v[k]~=x then
+            if not j.done or not (k=="cx" or k=="cy" or k=="zoom" or k=="width" or k=="height" or k=="iso") then return false end
+            moved=true
+        end
+    end
+    if moved then
+        j.view=v
+        j.epoch=(j.epoch or 0)+1
+        j.quiet,j.cursor,j.priority=0,1,nil
+        j.stats.viewChanged=true
+    end
     return true
 end
 local function protection(s)
@@ -215,14 +227,57 @@ local function advance(j)
     end
     return false
 end
-local function fresh(j,row)
+local function fresh(j,row,background)
     local now,_,wrapper=read(j,row.index)
     assert(now)
-    j.displayed[row.index]=wrapper
+    if not background then j.displayed[row.index]=wrapper end
     for k,v in pairs(row) do
         if k~="boundsQuality" then assert(now[k]==v) end
     end
-    return copy(row)
+    return copy(row),wrapper
+end
+-- Only inspect rows that passed the original public-text scan. Recheck
+-- protections before reading any text or geometry, including off-page pairs.
+local function geometry(j,row)
+    local _,s=fresh(j,row,true)
+    local ok,box=pcall(bounds,j.view,row,s)
+    if not ok then return nil,"NoBounds" end
+    if not box then return nil,"Outside" end
+    return box
+end
+local function checkPair(j,r)
+    local a,why=geometry(j,r.a)
+    local b,other=geometry(j,r.b)
+    local state=why or other
+    if a and b and (a.right<=b.x or b.right<=a.x or a.bottom<=b.y or b.bottom<=a.y) then state="Separated" end
+    r.epoch,r.state,r.boxA,r.boxB=j.epoch,state,a,b
+end
+local function review(j,group,index)
+    if j.quiet<3 then j.quiet=j.quiet+1;return nil,nil,true,"Checking" end
+    local row=group=="overlaps" and j.hits[index] or nil
+    local changed=false
+    if row and (row.epoch~=j.epoch or j.priority~=row) then
+        checkPair(j,row)
+        j.priority=row
+        changed=true
+    end
+    if j.cursor then
+        for n=1,4 do
+            local r=j.hits[j.cursor]
+            if not r then j.cursor=nil;break end
+            if r.epoch~=j.epoch then checkPair(j,r);changed=true end
+            j.cursor=j.cursor+1
+        end
+    end
+    if row then return row.boxA and copy(row.boxA),row.boxB and copy(row.boxB),changed,row.state end
+    if group=="symbols" and j.rows[index] then
+        if j.priority~=j.rows[index] then
+            j.priority=j.rows[index]
+            j.single=geometry(j,j.priority)
+        end
+        return j.single and copy(j.single),nil,changed
+    end
+    return nil,nil,changed
 end
 local function page(j,group,n,size)
     j.displayed,j.group,j.number,j.size={},group,n,size
@@ -231,7 +286,7 @@ local function page(j,group,n,size)
     for i=(n-1)*size+1,math.min(n*size,#list) do
         local r=list[i]
         if group=="symbols" then out[#out+1]=fresh(j,r)
-        else out[#out+1]={a=fresh(j,r.a),b=fresh(j,r.b),exact=r.exact} end
+        else out[#out+1]={a=fresh(j,r.a),b=fresh(j,r.b),exact=r.exact,status=(r.epoch~=j.epoch and "Checking" or r.state)} end
     end
     return out,#list
 end
@@ -247,7 +302,7 @@ end
 local function make(map,engine,opts)
     local v=view(map,engine)
     local count=math.min(v.count,limit(opts.maxSymbols,5000,10000))
-    local j={map=map,engine=engine,view=v,n=count,rows={},hits={},cells={},grid={},cell=1,i=1,k=2,
+    local j={quiet=3,map=map,engine=engine,view=v,n=count,rows={},hits={},cells={},grid={},cell=1,i=1,k=2,
         reads=limit(opts.readsPerStep,48,128),work=limit(opts.pairsPerStep,256,1024),
         maxPairs=limit(opts.maxPairs,20000,100000),maxOverlaps=limit(opts.maxOverlaps,200,1000),
         stats={total=v.count,scanned=0,personal=0,shared=0,unknownProtection=0,unverified=0,
@@ -274,6 +329,21 @@ local function make(map,engine,opts)
         local ok,freshPage=pcall(visiblePage,j,group,n,size)
         if not ok or not freshPage then stop("stale");return false end
         return true
+    end
+    -- A camera event can arrive after update but before map render.
+    function job:canDraw()
+        return j and j.quiet>=3 and (not j.epoch or j.reviewedEpoch==j.epoch)
+    end
+    function job:review(group,index)
+        if not valid() or not j.done then return nil,nil,false,"Stale" end
+        local ok,a,b,changed,state=pcall(review,j,group,index)
+        if not ok then stop("stale");return nil,nil,false,"Stale" end
+        if state~="Checking" then j.reviewedEpoch=j.epoch end
+        return a,b,changed,state,j.stats.viewChanged
+    end
+    function job:status(index)
+        local r=j and j.hits[index]
+        if r then return r.epoch~=j.epoch and "Checking" or r.state end
     end
     function job:cancel() return stop("cancelled") end
     function job:step()

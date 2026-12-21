@@ -756,8 +756,8 @@
     "en": "Labels checked"
   },
   "UI_CML_Coverage_OpenGroup": {
-    "cn": "点分类看明细，再点条目定位。也可复制报告。",
-    "en": "Open a category, then select a row to locate it or copy the report."
+    "cn": "打开分类，选中坐标卡后点击「定位」。也可复制报告。",
+    "en": "Open a category, select a coordinate card and choose Locate. You can also copy the report."
   },
   "UI_CML_Coverage_IndexIncomplete": {
     "en": "Map index incomplete. Ownership checks skipped.",
@@ -888,8 +888,8 @@
     "cn": "本格没有参与判定的标记"
   },
   "UI_CML_Coverage_Focus": {
-    "en": "Select a label to locate it. Zoom and icon filters are separate.",
-    "cn": "点击标记定位。缩放和缺失图标另行判断。"
+    "cn": "选中坐标卡后点击「定位」。缩放和缺失图标另行判断。",
+    "en": "Select a coordinate card, then choose Locate. Zoom and icon filters are separate."
   },
   "UI_CML_Coverage_Refresh": {
     "en": "Refresh",
@@ -2386,5 +2386,73 @@
   "UI_CML_Coverage_HideDetails": {
     "cn": "收起判定详情",
     "en": "Hide coverage details"
+  },
+  "UI_CML_Results_MarkA": {
+    "cn": "A",
+    "en": "A"
+  },
+  "UI_CML_Results_MarkB": {
+    "cn": "B",
+    "en": "B"
+  },
+  "UI_CML_Results_Expand": {
+    "cn": "展开列表",
+    "en": "Show list"
+  },
+  "UI_CML_Results_Fold": {
+    "cn": "收起",
+    "en": "Fold"
+  },
+  "UI_CML_Results_Previous": {
+    "cn": "上一项",
+    "en": "Previous result"
+  },
+  "UI_CML_Results_Next": {
+    "cn": "下一项",
+    "en": "Next result"
+  },
+  "UI_CML_Results_PrevPair": {
+    "cn": "上一组",
+    "en": "Previous pair"
+  },
+  "UI_CML_Results_NextPair": {
+    "cn": "下一组",
+    "en": "Next pair"
+  },
+  "UI_CML_Results_Separated": {
+    "cn": "已分开",
+    "en": "Separated"
+  },
+  "UI_CML_Results_Outside": {
+    "cn": "不在当前视野",
+    "en": "Outside view"
+  },
+  "UI_CML_Results_Checking": {
+    "cn": "正在复核",
+    "en": "Checking"
+  },
+  "UI_CML_Results_SamePoint": {
+    "cn": "同坐标",
+    "en": "Same point"
+  },
+  "UI_CML_Results_Rescan": {
+    "cn": "重扫当前视野",
+    "en": "Rescan view"
+  },
+  "UI_CML_Results_Snapshot": {
+    "cn": "原扫描结果 · 新区域请重扫",
+    "en": "Original scan · rescan for new areas"
+  },
+  "UI_CML_Results_Locate": {
+    "cn": "定位",
+    "en": "Locate"
+  },
+  "UI_CML_Results_Failed": {
+    "cn": "定位失败，请重试",
+    "en": "Could not locate. Try again."
+  },
+  "UI_CML_Results_NoBounds": {
+    "cn": "无法复核边框",
+    "en": "Bounds unavailable"
   }
 }

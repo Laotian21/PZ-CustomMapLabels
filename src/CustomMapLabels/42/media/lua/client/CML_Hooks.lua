@@ -181,6 +181,9 @@ function Hooks.install()
             local result = original(self, ...)
             Menu.sync(self)
             if self._cmlCoverage then self._cmlCoverage:drawLocator() end
+            if self._cmlTextDiagnostics then self._cmlTextDiagnostics:drawLocator() end
+            local draft=self._cmlDraftWindow
+            if draft and draft.resultStrip and draft.drawLocator then draft:drawLocator() end
             return result
         end
     end

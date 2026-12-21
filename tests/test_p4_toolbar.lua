@@ -316,5 +316,39 @@ now=1300;ready=true
 bar:render();undo:render()
 assert(draws==1 and texts==1 and undo==bar.history.undo and undo.x==ux and undo.width==uw)
 Toolbar.close(map)
+-- With all themed assets available the short row uses the same real
+-- actions as the overflow menu, with a gap before the destructive button.
+now=2000
+function getTexture(path) return {path=path} end
+local icons={}
+function ISButton:new(...)
+    local b=oldButton(self,...)
+    function b:render() end
+    function b:drawTextureScaled(texture) icons[self.key]=texture.path end
+    return b
+end
+map.width,map.height,height=800,600,28
+state.tool="select"
+assert(c:setSelection({doc.items[1].id}))
+bar=Toolbar.open(map,state)
+check(bar)
+local delete
+for _,b in ipairs(bar.buttons) do
+    b:render()
+    if b.key=="deleteSelected" then delete=b end
+end
+assert(delete and delete.x+delete.width==bar.width-8)
+for _,b in ipairs(bar.buttons) do
+    if b.y==delete.y and b~=delete then assert(b.x+b.width<=delete.x-12) end
+end
+for key,name in pairs({deleteSelected="trash",properties="edit",multi="multi",objects="objects",group="group",lockItems="lock"}) do
+    assert(icons[key] and icons[key]:find("/"..name..".png",1,true),key)
+end
+state.tool="regular";bar:render();check(bar)
+bar.sizeEntry:setText("37");bar.sizeEntry:onCommandEntered();assert(state.sides==37)
+bar.sizeEntry:setText("2");bar.sizeEntry:onLostFocus();assert(state.sides==37 and bar.sizeEntry:getText()=="37")
+state.tool="freehand";bar:render()
+bar.sizeEntry:setText("4.75");bar.sizeEntry:onLostFocus();assert(state.pencilWidth==4.75)
+Toolbar.close(map)
 ISButton.new,getTexture,getTimestampMs=oldButton,oldTexture,oldTime
 print("test_p4_toolbar: all assertions passed")

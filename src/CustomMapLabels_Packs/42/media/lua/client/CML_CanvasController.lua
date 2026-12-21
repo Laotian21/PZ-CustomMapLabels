@@ -195,7 +195,14 @@ end
 local function change(self,fn,...)
     if self.gesture then return false,"gesture active" end
     local s=snapshot(self)
-    local ok,result=fn(self.doc,...)
+    -- Model.add stages the candidate in the document before validating.
+    -- Roll that stage back even if validation raises during path completion.
+    local ok,result
+    if fn==Model.add then
+        local called
+        called,ok,result=pcall(fn,self.doc,...)
+        if not called then restore(self,s);return false,"invalid object" end
+    else ok,result=fn(self.doc,...) end
     if not ok then restore(self,s);return false,result end
     if fn~=Model.add and fn~=Model.update then
         local valid,err=Model.checkEdit(self.doc)
@@ -377,14 +384,19 @@ local function setColor(s,kind,value)
     s[key]=color
     return true
 end
--- A color-only preview shares immutable geometry and follows the exact
+-- A style preview shares immutable geometry and follows the exact
 -- commit rules, including freehand ink, per-line overrides and opacity.
-function Controller:previewColor(original,value)
+function Controller:previewColor(original,value,fields)
     local item,style={},{}
     for k,v in pairs(original) do item[k]=v end
     for k,v in pairs(original.style or {}) do style[k]=v end
     item.style=style
-    setColor(style,item.kind,value)
+    if value then setColor(style,item.kind,value) end
+    if fields then
+        if item.kind~="text" and item.kind~="note" and fields.width then style.width=fields.width end
+        local low,high=fields.minZoom or style.minZoom,fields.maxZoom or style.maxZoom
+        if (low or 0)<=(high or 24) then style.minZoom,style.maxZoom=low,high end
+    end
     return item
 end
 local editFields={dx=true,dy=true,scale=true,style=true,layerId=true,anchor=true}

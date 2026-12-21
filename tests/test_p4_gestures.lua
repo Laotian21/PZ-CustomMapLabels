@@ -456,4 +456,43 @@ do
     assert(not ctrl:selected().style.color and not ctrl:selected().style.fill)
     Theme.getCanvasPalette=previous
 end
+do
+    api.iso,api.scale,api.zoom,api.offset=false,1,8,0
+    for _,kind in ipairs({"line","arrow","polyline","freehand"}) do
+        local st,ctrl=state("select")
+        assert(ctrl:create({kind=kind,points={{x=40,y=40},{x=150,y=150}}}))
+        function st:editSelectedText() error("box must not open properties") end
+        click(st,65,110);click(st,65,110)
+        assert(not st.pick and #ctrl.undo==1)
+        drag(st,65,110,66,111);assert(#ctrl.undo==1)
+        drag(st,65,110,75,120);assert(ctrl:selected().points[1].x==50 and #ctrl.undo==2)
+        function isAltKeyDown() return true end
+        drag(st,65,110,75,120);isAltKeyDown=nil
+        assert(#ctrl.doc.items==2 and ctrl:selected().points[1].x==60)
+    end
+    local st,ctrl=state("select")
+    assert(ctrl:create({kind="line",points={{x=40,y=40},{x=150,y=40}}}))
+    local id=ctrl.selectedId
+    function ui:drawRectBorder(x,y,w,h) self.border={x,y,w,h} end
+    G.draw(st);assert(ui.border[2]==28 and ui.border[4]==24)
+    drag(st,100,51,110,61);assert(ctrl:selected().points[1].y==50)
+    click(st,100,63);assert(not ctrl:selected())
+    assert(ctrl:create({kind="line",points={{x=50,y=50},{x=80,y=110}}}))
+    local other=ctrl.selectedId
+    assert(ctrl:setSelection({id}));drag(st,50,50,45,45)
+    assert(ctrl.selectedId==id and ctrl:selected().points[1].x==45)
+    click(st,55,60);assert(ctrl.selectedId==other)
+    local ids={}
+    st,ctrl=state("select")
+    for i=1,129 do
+        local y=i<65 and 40 or 200
+        assert(M.add(ctrl.doc,{kind="line",points={{x=20,y=y},{x=160,y=y}}}))
+        ids[i]=ctrl.doc.items[i].id
+    end
+    assert(ctrl:setSelection(ids));G.draw(st)
+    drag(st,110,100,120,110)
+    assert(ctrl:selectionCount()==129 and ctrl.doc.items[1].points[1].x==30)
+    assert(ctrl.doc.items[129].points[1].y==210 and #ctrl.undo==1)
+    ui.drawRectBorder=nil
+end
 print("p4_gestures OK")

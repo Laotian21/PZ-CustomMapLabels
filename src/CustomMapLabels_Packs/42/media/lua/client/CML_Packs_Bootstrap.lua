@@ -414,7 +414,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onRightMouseDown) == "function" then
         local origOnRightMouseDown = ISWorldMap.onRightMouseDown
         function ISWorldMap:onRightMouseDown(x, y, ...)
-            if isInGameSession() and CanvasRuntime.right(self) then return true end
+            if isInGameSession() and CanvasRuntime.right(self,x,y,true) then return true end
             local w=self._cmlDesk or self._cmlStyle
             if isInGameSession() and ((w and not Visibility.editorPaused(self,w)) or SelectionTool.onWorldMapRightMouseDown(self)) then
                 return true
@@ -426,7 +426,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onRightMouseUp) == "function" then
         local origOnRightMouseUp = ISWorldMap.onRightMouseUp
         function ISWorldMap:onRightMouseUp(x, y, ...)
-            if isInGameSession() and CanvasRuntime.right(self) then return true end
+            if isInGameSession() and CanvasRuntime.right(self,x,y,false) then return true end
             local w=self._cmlDesk or self._cmlStyle
             if isInGameSession() and ((w and not Visibility.editorPaused(self,w)) or SelectionTool.onWorldMapRightMouseUp(self)) then
                 return true

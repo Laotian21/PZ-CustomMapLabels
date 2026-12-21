@@ -3627,7 +3627,11 @@ runTest("17. Spatial pack display and export resolution do not mutate source dat
             win.list._onFn(win.list._onTarget,item.item)
         end
     end
-    assertTrue(located,"locate selected anchor")
+    assertFalse(located,"selecting a card does not move the camera")
+    win.locateBtn.onclick(win)
+    assertTrue(located and win.resultStrip,"locate selected anchor")
+    win.resultStrip.actions[3].onclick(win)
+    assertTrue(win.list.visible and not win.resultStrip)
     local drawCount, before = 0, #mapSymbols
     ui.drawRect=function() drawCount=drawCount+1 end
     win:drawLocator()
@@ -3635,13 +3639,17 @@ runTest("17. Spatial pack display and export resolution do not mutate source dat
     assertEq(#mapSymbols,before,"locator never creates symbols")
     mapAPI.getCenterWorldX=function() return 14000 end
     mapAPI.getCenterWorldY=function() return 12000 end
-    mapAPI.centerOn=function(_,x,y) located=x<10180 and y==10191 end
+    mapAPI.centerOn=function(_,x,y) located=x==10180 and y==10191 end
     win:locate({anchor={x=10180,y=10191}})
-    assertTrue(located,"move target out from behind the narrow-screen window")
+    assertTrue(located,"center the target above the folded strip")
     mapAPI.centerOn,mapAPI.getCenterWorldX,mapAPI.getCenterWorldY=center,cx,cy
     local esc=mapClosedByEsc
     mapClosedByEsc=false
     assertTrue(ui:isKeyConsumed(Keyboard.KEY_ESCAPE))
+    ui:onKeyPress(Keyboard.KEY_ESCAPE)
+    ui:onKeyRelease(Keyboard.KEY_ESCAPE)
+    assertFalse(mapClosedByEsc)
+    assertTrue(ui._cmlCoverage==win and not win.resultStrip and win.list.visible,"Esc returns to coverage cards first")
     ui:onKeyPress(Keyboard.KEY_ESCAPE)
     ui:onKeyRelease(Keyboard.KEY_ESCAPE)
     assertFalse(mapClosedByEsc)
@@ -4373,6 +4381,8 @@ runTest("21. Whole-map diagnostics: inventory, ownership, zoom, dependencies and
         local target=r[category][1].anchor
         assertTrue(target~=nil)
         click("anchor",target)
+        win.locateBtn.onclick(win)
+        win.resultStrip.actions[3].onclick(win)
         assertEq(centered.x,target.x)
         assertEq(centered.y,target.y)
         click("home",true)
@@ -4397,6 +4407,8 @@ runTest("21. Whole-map diagnostics: inventory, ownership, zoom, dependencies and
     clipboardVal=clip
     click("group","Icons")
     click("anchor",r.Icons[2].anchor)
+    win.locateBtn.onclick(win)
+    win.resultStrip.actions[3].onclick(win)
     assertEq(centered.x,10482)
     win.switch.onclick(win)
     assertTrue(win.areaButton:isVisible())
@@ -5843,17 +5855,28 @@ runTest("28. Logical source selection, translated diagnostics and outside-map co
     assertEq(jumps,0,"empty space does not jump")
     list:onMouseDoubleClick(10,12)
     assertEq(jumps,1)
-    assertTrue(win.isCollapsed)
+    assertTrue(win.resultStrip and win.resultStrip.actions[3].visible)
     assertFalse(win.jumpBtn.visible)
     assertFalse(tip.visible)
     assertEq(win.boundRow.key,original,"navigation must not rebind the form")
-    local returnY=win.beforeJumpY
-    win:uncollapse()
-    assertTrue(win.isCollapsed and win.y==12 and win.beforeJumpY==returnY,"missed hover preserves collapsed position")
-    win.isCollapsed=false
-    win:uncollapse()
-    assertTrue(win.jumpBtn.visible)
+    local ui=win.mapUI
+    local oldRect,oldX,oldY=ui.drawRect,mapAPI.worldToUIX,mapAPI.worldToUIY
+    local marker=0
+    ui.drawRect=function() marker=marker+1 end
+    mapAPI.worldToUIX=function() return 50 end
+    mapAPI.worldToUIY=function() return 50 end
+    win:drawLocator()
+    assertEq(marker,4,"label list locator is a transient crosshair")
+    local returnY=win.resultStrip.y
+    win.resultStrip.actions[3].onclick(win)
+    win:drawLocator()
+    assertEq(marker,4,"returning to the list removes the locator")
+    ui.drawRect,mapAPI.worldToUIX,mapAPI.worldToUIY=oldRect,oldX,oldY
+    assertTrue(win.jumpBtn.visible and not win.resultStrip)
     assertEq(win.y,returnY)
+    mapAPI.transitionTo=function() return false end
+    win:jumpToSelected()
+    assertTrue(win.labelList.visible and not win.resultStrip,"failed transition keeps the list open")
     assertEq(win:readBox(win.listSearch),"TestSourceChoice")
     win.listSearch:setText("missing-label-316")
     assertFalse(win.jumpBtn.enabled)

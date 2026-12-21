@@ -55,6 +55,7 @@ end
 local function finish(w,changed)
     local ui=w.map
     if ui._cmlCanvasProps~=w then return end
+    if w.sliding then w.sliding:stop(false) end
     Picker.close(w)
     w.preview=nil
     w:releasePopup()
@@ -72,6 +73,10 @@ function Props.isOpen(ui) return ui~=nil and ui._cmlCanvasProps~=nil end
 function Props.key(ui,key,release)
     if not Props.isOpen(ui) then return false end
     local w=ui._cmlCanvasProps
+    if w.sliding then
+        if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then w.sliding:stop(false) end
+        return true
+    end
     local history=History.shortcut(key,release)
     if history and w.live and not w:focusedField() then
         if w.picker then w.picker:history(history) else w:history(history) end
@@ -126,6 +131,91 @@ local function formatField(key,value)
     end
     return tostring(value or "")
 end
+-- Bounds mirror the wire model. Step is only for dragging; typed values
+-- retain their precision, and an empty optional field remains automatic.
+local ranges={
+    fontSize={4,256,1},titleSize={4,256,1},columnGap={0,128,1},scale={.05,16,.05},
+    width={.1,128,.1},fillOpacity={0,100,1},stroke={0,12,.1},padding={0,64,1},
+    wrapWidth={1,4096,1},lineHeight={1,512,1},smoothing={0,1,.01},
+    minZoom={0,24,.1},maxZoom={0,24,.1},dashLength={.5,1024,.5},dashGap={.5,1024,.5},
+    dashPhase={-4096,4096,1}
+}
+local function sliderFor(w,box,key,x,y,width,h,range)
+    local s=ISPanel:new(x,y,width,h)
+    s:initialise()
+    s.background,s.border=false,false
+    w.body:addChild(s)
+    box.slider=s
+    local lo,hi,step=range[1],range[2],range[3]
+    local function valid()
+        if w.map._cmlCanvasProps~=w or w.picker or w.dragging or box.cmlInactive
+            or (box.cmlSection and not w.sections[box.cmlSection]) then return false end
+        if w.live then return w:current() end
+        return (not w.validate or w.validate()) and w.sourceDoc==w.controller.doc
+            and w.revision==w.controller.doc.revision and (not w.ids or w.selection==w.controller:selectionSet())
+    end
+    function s:stop(commit)
+        if w.sliding~=self then return true end
+        w.sliding=nil
+        if self.setCapture then self:setCapture(false) end
+        local accepted=commit and valid()
+        if accepted and w.live then accepted=w:commitField(key) end
+        if not accepted then
+            box:setText(self.before)
+            w.preview=self.previous
+        elseif not w.live then
+            w.confirm,w.status=nil,nil
+            w:previewColors({})
+        end
+        self.previous,self.before=nil,nil
+        return true
+    end
+    local function move(px)
+        if w.sliding~=s then return true end
+        if not valid() then return s:stop(false) end
+        local fraction=math.max(0,math.min(1,(px-6)/math.max(1,s.width-12)))
+        local n=lo+step*math.floor((hi-lo)*fraction/step+.5)
+        local text=string.format("%.2f",n):gsub("0+$",""):gsub("%.$","")
+        if text~=raw(box) then
+            box:setText(text)
+            w:previewColors({[key]=text})
+        end
+        return true
+    end
+    function s:onMouseDown(px)
+        if w.sliding or not valid() then return true end
+        local focused=w:focusedField()
+        if focused then w.boxes[focused]:unfocus() end
+        if not valid() then return true end
+        self.before,self.previous=raw(box),w.preview
+        w.sliding=self
+        if self.setCapture then self:setCapture(true) end
+        return move(px)
+    end
+    function s:onMouseMove()
+        if w.sliding==self then return move(self:getMouseX()) end
+        return true
+    end
+    function s:onMouseUp(px)
+        if type(px)=="number" then move(px) end
+        return self:stop(true)
+    end
+    s.onMouseMoveOutside,s.onMouseUpOutside=s.onMouseMove,s.onMouseUp
+    function s:onMouseWheel(d) return w.sliding~=nil or w.body:onMouseWheel(d) end
+    function s:render()
+        if w.sliding==self and isMouseButtonDown and not isMouseButtonDown(0) then self:stop(false) end
+        local colors=Theme.current().colors
+        local track,fill=colors.fgSecondary,colors.accent
+        local span,mid=self.width-12,math.floor(self.height*.5)
+        self:drawRect(6,mid-2,span,4,.55,track.r,track.g,track.b)
+        local n=tonumber(raw(box))
+        if n and n>=lo and n<=hi then
+            local offset=math.floor(span*(n-lo)/(hi-lo)+.5)
+            self:drawRect(6,mid-2,offset,4,1,fill.r,fill.g,fill.b)
+            self:drawRect(1+offset,mid-8,10,16,1,fill.r,fill.g,fill.b)
+        end
+    end
+end
 local function entry(w,key,title,value,rows)
     local y,x=w.nextY,w.split
     local stacked=Layout.measureTextWidth(UIFont.Small,title)>x-6
@@ -136,6 +226,14 @@ local function entry(w,key,title,value,rows)
     local h=(rows or 1)*w.rh-5
     local color=key=="color" or key=="lineColors" or key=="titleInk" or key=="halo" or key=="background" or key=="fill"
     local width=w.inner-x-(color and w.rh+6 or 0)
+    local range=ranges[key]
+    if w.ids and key=="scale" then range=nil end -- batch geometry multiplier has no upper bound
+    local sx,sw=x
+    if range then
+        local input=math.min(width-58,math.max(66,Layout.measureTextWidth(UIFont.Small,"-4096.00")+18))
+        sw=width-input-6
+        x,width=w.inner-input,input
+    end
     if w.boxes[key] then
         local existing=w.boxes[key]
         if w.syncFields then
@@ -147,10 +245,12 @@ local function entry(w,key,title,value,rows)
             existing.initial=shown
         else
             bounds(existing,x,y,width,h)
+            if existing.slider then bounds(existing.slider,sx,y,sw,h) end
             if color then bounds(w.buttons["pick_"..key],w.inner-w.rh,y,w.rh,w.rh-4) end
         end
         w.nextY=y+h+6
         fieldVisible(w,w.boxes[key])
+        fieldVisible(w,existing.slider)
         if color then fieldVisible(w,w.buttons["pick_"..key]) end
         return w.boxes[key]
     end
@@ -189,10 +289,10 @@ local function entry(w,key,title,value,rows)
     end
     if w.live then
         function box:onLostFocus()
-            if w.formReady and not w.reflowing and not w.syncFields and not w.picker and w.map._cmlCanvasProps==w then w:commitField(key) end
+            if w.formReady and not w.reflowing and not w.syncFields and not w.picker and not w.sliding and w.map._cmlCanvasProps==w then w:commitField(key) end
         end
         if not rows then box.onCommandEntered=box.onLostFocus end
-    elseif w.draft then
+    elseif w.draft or range then
         function box:onLostFocus()
             if w.formReady and not w.reflowing and not w.picker and w.map._cmlCanvasProps==w then w:previewColors({}) end
         end
@@ -203,6 +303,7 @@ local function entry(w,key,title,value,rows)
     w.boxes[key]=box
     w.fieldOrder[#w.fieldOrder+1]=key
     box.initial=raw(box)
+    if range then sliderFor(w,box,key,sx,y,sw,h,range);fieldVisible(w,box.slider) end
     if color then Picker.swatch(w,key,title,w.inner-w.rh,y,button,raw,parseColor,tr) end
     fieldVisible(w,box)
     if color then fieldVisible(w,w.buttons["pick_"..key]) end
@@ -456,7 +557,7 @@ local function submitBatch(w,action)
     if ok then finish(w,c.doc.revision~=w.revision) else w.status=tr("Invalid") end
 end
 local function submit(w,action)
-    if w.picker or w.map._cmlCanvasProps~=w or (w.validate and not w.validate()) then return end
+    if w.sliding or w.picker or w.map._cmlCanvasProps~=w or (w.validate and not w.validate()) then return end
     local c=w.controller
     if c.doc~=w.sourceDoc or c.doc.revision~=w.revision or
         (not w.draft and (c.selectedId~=w.original.id or (not w.ids and c:selectionCount()~=1))) then
@@ -779,7 +880,7 @@ local function installEditing(w)
         return true
     end
     function w:history(key)
-        if self.picker or not self:flushFields() then return false end
+        if self.sliding or self.picker or not self:flushFields() then return false end
         if not History.navigate(c,key) then return false end
         self:refresh(true,true)
         return true
@@ -833,7 +934,14 @@ function Props.open(ui,c,onClose,draft)
         end
         if self.ids then
             local color=parseColor(values.color or raw(self.boxes.color))
-            self.preview=color and {color=color,selection=self.selection} or nil
+            local style={}
+            for _,key in ipairs({"width","minZoom","maxZoom"}) do
+                local box=self.boxes[key]
+                local n=box and tonumber(values[key] or raw(box))
+                if n and n>=ranges[key][1] and n<=ranges[key][2] then style[key]=n end
+            end
+            self.preview=(color or style.width or style.minZoom or style.maxZoom)
+                and {color=color,style=style,selection=self.selection} or nil
             return
         end
         local candidate,changed=readChanges(self,values,self.live and values or nil)
@@ -862,12 +970,13 @@ function Props.open(ui,c,onClose,draft)
     ui:addChild(w)
     ui._cmlCanvasProps=w
     Layout.dragMapPanel(w,ui,function() return rh end,
-        function() return ui._cmlCanvasProps==w and not (w.picker and w.picker.gesture) end)
+        function() return ui._cmlCanvasProps==w and not w.sliding and not (w.picker and w.picker.gesture) end)
     local footerRows=batch and 2 or 1
     local body=Controls.viewport(w,14,rh+4,width-28,height-rh*(2+footerRows)-14)
     w.body=body
     w.sections={}
     function w:reflow()
+        if self.sliding then self.sliding:stop(false) end
         local scroll=body.getYScroll and body:getYScroll() or 0
         self.labels,self.nextY,self.reflowing={},2,true
         buildForm(self)
@@ -905,6 +1014,7 @@ function Props.open(ui,c,onClose,draft)
     end
     local mapW,mapH,paused,theme=ui.width,ui.height,Layout.pauseVisible(),Theme.revision()
     local function resize()
+        if w.sliding then w.sliding:stop(false) end
         -- Keep each native text box, its caret, and the uncommitted draft.
         mapW,mapH,paused,theme=ui.width,ui.height,Layout.pauseVisible(),Theme.revision()
         fh=Layout.getFontHeight(UIFont.Small)

@@ -7,6 +7,7 @@ local MapVisibility = require("CML_MapVisibility")
 local Options = require("CML_Options")
 local Engine = require("CML_Engine")
 local Coverage = require("CML_Coverage")
+local Cards=require("CML_ResultCards")
 local Registry = require("CML_Registry")
 local ModIndex = require("CML_ModIndex")
 local AuthorStyle = require("CML_AuthorStyle")
@@ -1220,6 +1221,7 @@ local function buildDraftWindowClass()
 
     function ModLabelDraftWindow:handleEscape(source)
         if self.mapUI then self.mapUI._cmlDraftEscCloseMs=nowCoreMs() end
+        if self.resultStrip then Cards.restore(self);return true end
         if self:closeOwnedCombo() then return true end
         if self.isCollapsed then self:close();return true end
         if Browse.escape(self,source) then return true end
@@ -1425,14 +1427,7 @@ local function buildDraftWindowClass()
             local h = box.itemheight
             local pos = y + box:getYScroll()
             if pos + h <= 0 or pos >= box.height then return y + h end
-            local c=Theme.current().colors
-            if item.index == box.selected then
-                Workbench.rect(box,0,y,width,h,c.content4)
-                Workbench.rect(box,0,y,3,h,c.accent)
-            elseif box.mouseoverselected == item.index then
-                Workbench.rect(box,0,y,width,h,c.content3)
-            end
-            Workbench.rect(box,0,y+h-1,width,1,c.borderSubtle)
+            local c=Cards.background(box,item,y,h,true,alt)
             Workbench.text(box,item.text,10,y+5,c.fgPrimary)
             local row = item.item
             if row.detail then Workbench.text(box,row.detail,10,y+fontH+9,c.fgSecondary) end
@@ -1473,6 +1468,7 @@ local function buildDraftWindowClass()
     end
 
     function ModLabelDraftWindow:setPage(browse)
+        Cards.restore(self)
         Browse.unfocus(self)
         self.batchPreview=nil
         self.templatePage=nil
@@ -1887,6 +1883,7 @@ local function buildDraftWindowClass()
     end
 
     function ModLabelDraftWindow:editSelected()
+        Cards.restore(self)
         local item = self.labelList.items[self.labelList.selected]
         local row=item and item.item
         if not row or not (row.key or row.dir) or self.preferencesOnly then return end
@@ -1902,33 +1899,48 @@ local function buildDraftWindowClass()
         end
     end
 
+    function ModLabelDraftWindow:neighbor(dir)
+        local i=self.labelList.selected+dir
+        while self.labelList.items[i] do
+            local row=self.labelList.items[i].item
+            if not row.paused and (row.key or row.dir) and isFinite(row.x) and isFinite(row.y) then return i end
+            i=i+dir
+        end
+    end
     function ModLabelDraftWindow:jumpToSelected()
         if not self.browsing or self.templatePage or self.removal or self.resetAction or self.listScope=="audit" then return end
         local item = self.labelList.items[self.labelList.selected]
         local row = item and item.item
         if not row or row.paused or not (row.key or row.dir) or not isFinite(row.x) or not isFinite(row.y) then return end
+        Cards.restore(self)
         if row.dir and row.scope~="mine" and not AuthorMaps.current(self.mapUI,row) then self.title=tr("UI_CML_Draft_Stale"); return end
         local zoom = math.max((row.minZoom or 0) + 0.25, math.min(13.5, (row.maxZoom or 24) - 0.25))
-        local ok = pcall(function() self.mapUI.mapAPI:transitionTo(row.x, row.y, zoom) end)
-        if not ok then self.title = tr("UI_CML_Draft_JumpFail"); return end
-        -- Leave the selection and form intact. Hover the title bar to reopen.
-        if self.setMaxDrawHeight then
-            self.beforeJumpY=self.y
-            self:setY(12)
-            self.isCollapsed = true
-            Workbench.syncCollapse(self)
-            self:setMaxDrawHeight(self:titleBarHeight())
-        end
+        local ok,result=pcall(function() return self.mapUI.mapAPI:transitionTo(row.x,row.y,zoom) end)
+        if not ok or result==false then self.title=tr("UI_CML_Draft_JumpFail");return end
+        Workbench.dismissInputs(self)
+        local list=self.labelList
+        Cards.fold(self,self.mapUI,list.selected.." / "..#list.items.."   "..item.text,function(dir)
+            local i=self:neighbor(dir)
+            if not i then return end
+            list.selected=i
+            if list.ensureVisible then list:ensureVisible(i) end
+            self:jumpToSelected()
+        end,self:neighbor(-1)~=nil,self:neighbor(1)~=nil)
+        self.resultStrip.anchor=row
+    end
+    function ModLabelDraftWindow:drawLocator()
+        local strip=self.resultStrip
+        if not strip or not self.browsing or not self:isVisible() then return end
+        local list=self.labelList
+        local selected=list.items[list.selected]
+        local a=strip.anchor
+        if a and selected and selected.item==a and not a.paused then Cards.drawPoint(self.mapUI,a) end
     end
 
     function ModLabelDraftWindow:uncollapse()
         if ISCollapsableWindow.uncollapse then ISCollapsableWindow.uncollapse(self) end
-        -- B42 ignores hover events that miss the title bar. Keep the
-        -- collapsed position and saved return point until it really opens.
         if self.isCollapsed then return end
         Workbench.syncCollapse(self)
-        if self.beforeJumpY and self.y==12 then self:setY(self.beforeJumpY) end
-        self.beforeJumpY=nil
     end
 
     function ModLabelDraftWindow:createChildren()
@@ -2347,6 +2359,7 @@ local function buildDraftWindowClass()
 
     function ModLabelDraftWindow:render()
         ISCollapsableWindow.render(self)
+        if self.resultStrip then return end
         local fontS = UIFont and UIFont.Small
         local fontH = getCoreFontHeight(fontS)
         local pad = self.layoutPad or 16
@@ -2446,7 +2459,7 @@ function DebugTool.openModLabelWorkbench(mapUI, worldX, worldY, preferencesOnly)
     local w = math.min(sw - 40, math.max(preferencesOnly and 610 or 690, fontH * 34))
     local h = math.min(sh - 40, math.max(410, math.max(24, fontH + 8) + 10 * rowGap + fontH * 2 + 86))
     if not preferencesOnly then h=math.min(sh-40,h+76) end
-    local x = math.max(16, math.floor((sw - w) / 2))
+    local x = math.max(16, sw-w-16)
     local y
     y,h=Layout.mapPanelBounds({height=sh},fontH,h,math.max(330,rowGap*6+fontH*4))
     y=math.max(16,y)
@@ -2667,7 +2680,7 @@ function DebugTool.install()
                     return true
                 end
                 if self._cmlCoverage then
-                    if not hasOnKeyRelease then self._cmlCoverage:close() end
+                    if not hasOnKeyRelease then self._cmlCoverage:handleEscape() end
                     return true
                 end
                 if DebugTool.hasOpenWorkbench(self) then
@@ -2699,7 +2712,7 @@ function DebugTool.install()
                 end
                 if self._cmlTextDiagnostics then return self._cmlTextDiagnostics:handleEscape() end
                 if self._cmlCoverage then
-                    self._cmlCoverage:close()
+                    self._cmlCoverage:handleEscape()
                     return true
                 end
                 if DebugTool.hasOpenWorkbench(self) then

@@ -436,8 +436,10 @@ local function confirmRestore(bar)
     end
     p:layout()
 end
-local glyphs={guideList="note",bracketNote="callout",verticalShop="text",freehand="pencil",properties="edit",deleteSelected="trash",tutorial="help",region="marquee",
-    share="export",styles="styles",smartSnap="smartSnap",guides="guides",measure="measure"}
+local glyphs={freehand="pencil",properties="edit",deleteSelected="trash",tutorial="help",region="marquee",
+    share="export",finish="check",lockItems="lock"}
+for _,key in ipairs({"styles","smartSnap","guides","measure","multi","objects","arrange","clearSelection",
+    "cycle","group","ungroup","back","closePath","save","tools","whole","selectedOnly","layers"}) do glyphs[key]=key end
 for _,family in ipairs(families) do
     for _,key in ipairs(family) do glyphs[key]=glyphs[key] or key end
 end
@@ -446,7 +448,7 @@ local function command(key,title,arg,role)
 end
 local function captionWidth(d,h)
     local plain=Util.calcButtonWidth(d.title,h,16)
-    if d.glyph and not Theme.isClassic() then
+    if d.glyph and not Theme.isClassic() and Assets.iconReady(d.glyph,h>=46 and 32 or (h>=32 and 24 or 16)) then
         d.glyphSize=h>=46 and 32 or (h>=32 and 24 or 16)
         return plain+d.glyphSize+5
     end
@@ -509,7 +511,7 @@ local function drawButton(p,d,x,y,w,h)
         if not history then Util.captionHint(b,"",d.title) end
         function b:render()
             local size=h>=32 and 24 or 16
-            if not Assets.drawIcon(self,d.key,math.floor((w-size)/2),math.floor((h-size)/2),size,self.enable==false and Theme.current().colors.fgSecondary or self.textColor) then
+            if not Assets.drawIcon(self,d.glyph or d.key,math.floor((w-size)/2),math.floor((h-size)/2),size,self.enable==false and Theme.current().colors.fgSecondary or self.textColor) then
                 renderText(self)
             end
         end
@@ -641,8 +643,11 @@ local function sizeControl(bar,y,width,h)
     if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
     local s=bar.state
     local pencil=s.tool=="freehand"
-    local key=pencil and "pencilWidth" or "eraserRadius"
+    local regular=s.tool=="regular"
+    local minimum=regular and 3 or 1
+    local key=regular and "sides" or (pencil and "pencilWidth" or "eraserRadius")
     local function value()
+        if regular then return s.sides or 6 end
         if pencil then return Styles.pencilWidth(s) end
         return s.radius or 8
     end
@@ -662,8 +667,9 @@ local function sizeControl(bar,y,width,h)
         slider.background,slider.border=false,false
         entry=ISTextEntryBox:new(shown(),8+width-inputW,y,inputW,h)
         entry:initialise();entry:instantiate();bar:addChild(entry);bar.sizeEntry=entry
-        if entry.setOnlyNumbers then entry:setOnlyNumbers(true) end
-        if entry.setMaxTextLength then entry:setMaxTextLength(pencil and 6 or 3) end
+        -- Let validation reject the complete value. A three-character
+        -- limit can silently turn a pasted "1000" into a valid "100".
+        if entry.setMaxTextLength then entry:setMaxTextLength(32) end
     end
     local caption=tr(key)
     local left=math.min(math.floor(slider.width*.50),Util.measureTextWidth(UIFont.Small,caption)+18)
@@ -675,18 +681,20 @@ local function sizeControl(bar,y,width,h)
     end
     local function apply(n)
         if not valid() then return end
-        if n and n>=1 and n<=128 and n==math.floor(n) and n~=value() then s:action(key,n) end
+        if n and n>=minimum and n<=128 and (pencil or n==math.floor(n)) and n~=value() then
+            s:action(key,regular and n-value() or n)
+        end
         entry:setText(shown())
     end
     function entry:onLostFocus()
         local text=self.getInternalText and self:getInternalText() or self:getText()
-        apply(text and text:match("^%d+$") and tonumber(text))
+        apply(text and text:match(pencil and "^%d+%.?%d?%d?$" or "^%d+$") and tonumber(text))
     end
     function entry:onCommandEntered() self:onLostFocus();self:unfocus() end
     function entry:onOtherKey(k)
         if k==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then self:setText(shown());self:unfocus() end
     end
-    local function move(x) apply(1+math.floor(127*math.max(0,math.min(1,(x-left)/span))+.5)) end
+    local function move(x) apply(minimum+math.floor((128-minimum)*math.max(0,math.min(1,(x-left)/span))+.5)) end
     function slider:stopDrag()
         if self.dragging and self.setCapture then self:setCapture(false) end
         self.dragging=nil
@@ -711,7 +719,7 @@ local function sizeControl(bar,y,width,h)
         local c=Theme.current().colors
         local mid=math.floor(h/2)
         line(self,caption,math.floor((h-bar.fontH)/2),left-16)
-        local offset=math.floor(span*math.max(0,value()-1)/127)
+        local offset=math.floor(span*math.max(0,value()-minimum)/(128-minimum))
         local track,fill=c.fgSecondary,c.accent
         self:drawRect(left,mid-2,span,4,.55,track.r,track.g,track.b)
         self:drawRect(left,mid-2,offset,4,1,fill.r,fill.g,fill.b)
@@ -748,7 +756,7 @@ local function layout(bar)
             -- square sized for an icon would show five identical ellipses.
             -- Keep the icon request alive when the texture is still queued.
             -- Drawing it later must not move controls under the pointer.
-            local compact=d.icon and Assets.iconReady(d.key,h>=32 and 24 or 16)
+            local compact=d.icon and Assets.iconReady(d.glyph or d.key,h>=32 and 24 or 16)
             d.w=compact and h or captionWidth(d,h)
             total=total+d.w+4
         end
@@ -773,6 +781,11 @@ local function layout(bar)
     end
     local total=assemble()
     if total>inner then
+        for _,d in ipairs(groups) do d.icon=true end
+        total=assemble()
+    end
+    if total>inner then
+        for _,d in ipairs(groups) do d.icon=nil end
         bar.tools=groups
         total=assemble()
         if total>inner then
@@ -795,19 +808,29 @@ local function layout(bar)
     local span=gap and math.floor(inner/2)-half or inner
     if span<h then y=bottom-barY;span=inner;gap=false end
     x=0
-    if state.tool=="freehand" or state.tool=="eraser" then
+    if state.tool=="freehand" or state.tool=="eraser" or state.tool=="regular" then
         if span<220 then y=bottom-barY;span=inner;gap=false end
         local width=math.min(span,math.max(260,math.min(380,math.floor(inner*.42))))
         sizeControl(bar,y,width,h)
         x=width+4
     end
+    -- Reserve the far edge for Delete. Keep it away from both editing
+    -- controls and the first button in the overflow menu.
+    local limit=inner
+    local compact=measure(context)+x+12>inner
     for _,d in ipairs(context) do
-        local size=math.min(span,captionWidth(d,h))
-        if gap and x+size>span and x<inner-span then x=inner-span end
-        if x+size<=inner then
-            drawButton(bar,d,8+x,y,size,h)
-            x=x+size+4
-        else bar.more[#bar.more+1]=d end
+        if compact and d.glyph and Assets.iconReady(d.glyph,h>=32 and 24 or 16) then d.icon=true end
+        local size=math.min(span,d.icon and h or d.w)
+        if d.key=="deleteSelected" then
+            drawButton(bar,d,8+inner-size,y,size,h)
+            limit=inner-size-12
+        else
+            if gap and x+size>span and x<inner-span then x=inner-span end
+            if x+size<=limit then
+                drawButton(bar,d,8+x,y,size,h)
+                x=x+size+4
+            else d.icon=nil;bar.more[#bar.more+1]=d end
+        end
     end
     bar.assistStart=#bar.more+1
     bar.more[#bar.more+1]=command("styles")

@@ -634,16 +634,28 @@ local function paintPath(ui,r,allowFill)
         for _,wing in ipairs(r.wings) do segment(ui,r,wing.tip,wing,0) end
     end
 end
+local movablePath={line=true,arrow=true,polyline=true,freehand=true}
+local function selectionBounds(ui,r,dx,dy)
+    local px,py=3,3
+    if r.pathGrip or (r.item and movablePath[r.item.kind]) then
+        -- Keep a 24 px grip even for a hairline at minimum zoom.
+        px=math.max(px,12-(r.x2-r.x1)*.5)
+        py=math.max(py,12-(r.y2-r.y1)*.5)
+    end
+    return math.max(0,r.x1+dx-px),math.max(0,r.y1+dy-py),
+        math.min(ui.width,r.x2+dx+px),math.min(ui.height,r.y2+dy+py)
+end
 local function outline(ui,r,dx,dy)
     if not r or not ui.drawRectBorder then return end
-    local x,y=math.max(0,r.x1+dx-3),math.max(0,r.y1+dy-3)
-    local w,h=math.min(ui.width,r.x2+dx+3)-x,math.min(ui.height,r.y2+dy+3)-y
+    local x,y,right,bottom=selectionBounds(ui,r,dx,dy)
+    local w,h=right-x,bottom-y
     if w>0 and h>0 then ui:drawRectBorder(x,y,w,h,1,.2,.85,1) end
 end
 -- Selection is local UI state. Never bake it into a retained display list.
 -- Above 128 members use one enclosing outline to bound B42 draw calls.
 local function collect(list,r)
     if not list then list={x1=r.x1,y1=r.y1,x2=r.x2,y2=r.y2} end
+    if not r.locked and movablePath[r.item.kind] then list.pathGrip=r.item end
     if #list<=128 then list[#list+1]=r end
     list.x1,list.y1=math.min(list.x1,r.x1),math.min(list.y1,r.y1)
     list.x2,list.y2=math.max(list.x2,r.x2),math.max(list.y2,r.y2)
@@ -672,7 +684,7 @@ local function replacement(ui,cache,r,dx,dy)
         p.frame,p.dx,p.dy,p.records=cache.visible,dx,dy,{}
     end
     if p.records[r] then return p.records[r] end
-    local item=p.item or ui._cmlCanvasProps.controller:previewColor(r.item,p.color)
+    local item=p.item or ui._cmlCanvasProps.controller:previewColor(r.item,p.color,p.style)
     local work={doc={items={item}},objects={},zoom=cache.zoom,worldScale=cache.worldScale,bleed=0}
     projectRange(ui,work)
     local record=work.visible[1] or {hidden=true}
@@ -937,16 +949,23 @@ local function hitRank(r,x,y,margin)
     end
 end
 -- Only explicit cycling enumerates all overlaps. Normal picks exit at the first painted hit.
-function Renderer.hitTest(ui,doc,x,y,margin,stack)
+function Renderer.hitTest(ui,doc,x,y,margin,stack,selection,selectionCount)
     if not ui or not doc or Renderer.isOverview(ui,doc) or x<0 or y<0 or x>ui.width or y>ui.height then return nil end
     local cache,dx,dy=frame(ui,doc,false,not doc.previewSource)
     if not cache or cache.overview or (cache.batch and cache.batch.overview) then return nil end
     dx,dy=dx or 0,dy or 0
     x,y=x-dx,y-dy
     margin=math.max(0,margin or 4)
-    local hollow
+    local hollow,grip,large
     for i=#cache.visible,1,-1 do
         local r=cache.visible[i]
+        if selection and selection[r.item.id] and intersects(ui,r,dx,dy) then
+            if selectionCount and selectionCount>128 then large=collect(large,r) end
+            if not grip and movablePath[r.item.kind] and not r.locked then
+                local l,t,a,b=selectionBounds(ui,r,dx,dy)
+                if x+dx>=l and x+dx<=a and y+dy>=t and y+dy<=b then grip=r.item end
+            end
+        end
         if not r.locked and intersects(ui,r,dx,dy) and x>=r.x1-margin and y>=r.y1-margin and x<=r.x2+margin and y<=r.y2+margin then
             local rank=hitRank(r,x,y,margin)
             if rank==1 then
@@ -961,7 +980,12 @@ function Renderer.hitTest(ui,doc,x,y,margin,stack)
             end
         end
     end
-    if not stack then return hollow end
+    if large and #large>128 and large.pathGrip then
+        local l,t,a,b=selectionBounds(ui,large,dx,dy)
+        grip=nil
+        if x+dx>=l and x+dx<=a and y+dy>=t and y+dy<=b then grip=large.pathGrip end
+    end
+    if not stack then return hollow,grip end
     if hollow then for _,v in ipairs(hollow) do stack[#stack+1]=v end end
     return stack[1]
 end

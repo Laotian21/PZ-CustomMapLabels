@@ -8,6 +8,8 @@ local Registry = require("CML_Registry")
 local Diagnostics = require("CML_Diagnostics")
 local Names = require("CML_MapNames")
 local Options = require("CML_Options")
+local Cards=require("CML_ResultCards")
+local Controls=require("CML_ThemeControls")
 local Coverage = {}
 
 local function tr(key,...)
@@ -158,14 +160,24 @@ local function windowClass()
     Window = ISCollapsableWindow:derive("CML_CoverageWindow")
 
     function Window:close()
+        Cards.dismiss(self.list)
+        self.focus,self.selectedRow=nil,nil
         if self.ui._cmlCoverage==self then self.ui._cmlCoverage=nil end
         self:setVisible(false)
         self:removeFromUIManager()
     end
+    function Window:handleEscape()
+        if self.resultStrip then Cards.restore(self) else self:close() end
+        return true
+    end
 
     function Window:showRows()
+        Cards.restore(self)
+        self.selectedRow=nil
+        self.locateBtn:setEnable(false)
         if self.report then self.rows=Diagnostics.page(self.report,self.group,self.page)
         else self.rows=Coverage.rows(self.snapshot,self.expanded) end
+        Cards.dismiss(self.list)
         self.list:clear()
         -- B42 clear() keeps scroll animation and the previous scroll height.
         self.list.smoothScrollY,self.list.smoothScrollTargetY=nil,nil
@@ -207,6 +219,7 @@ local function windowClass()
     end
 
     function Window:refresh()
+        Cards.restore(self)
         self.page=1
         if self.report then
             -- Direct diagnostics bypasses the point inspector. Sync the
@@ -217,11 +230,14 @@ local function windowClass()
             local label=not self.focus and uiText("UI_CML_Menu_PickInspectOnly")
                 or tr(self.focus.x==self.wx and self.focus.y==self.wy and "ReturnPoint" or "InspectPoint")
             self.switch:setTitle(self.fit(UIFont.Small,label,self.switch.width-16))
+            self.switch:setTooltip(label)
         else
+            self.hideMarker=nil
             self.focus={x=self.wx,y=self.wy}
             self.snapshot=Coverage.inspect(self.wx,self.wy)
             self.expanded=self.expanded or false
             self.switch:setTitle(self.fit(UIFont.Small,tr("Overview"),self.switch.width-16))
+            self.switch:setTooltip(tr("Overview"))
         end
         self.pins:setEnable(self.focus~=nil)
         self.repick:setVisible(self.focus~=nil)
@@ -235,6 +251,7 @@ local function windowClass()
     end
 
     function Window:switchView()
+        Cards.restore(self)
         if self.report then
             if not self.focus then return self:pickPoint() end
             self.wx,self.wy=self.focus.x,self.focus.y
@@ -247,7 +264,36 @@ local function windowClass()
         self:refresh()
     end
 
+    function Window:choose(item)
+        if item.anchor and not (item.group or item.home or item.page or item.toggle) then
+            self.selectedRow=item
+            self.hideMarker=true
+            self.locateBtn:setEnable(true)
+            return
+        end
+        self.selectedRow=nil
+        self.locateBtn:setEnable(false)
+        self:locate(item)
+    end
+    function Window:neighbor(dir)
+        local items=self.list.items
+        local i=self.list.selected+dir
+        while items[i] do
+            local item=items[i].item
+            if item.anchor and not (item.group or item.home or item.page or item.toggle) then return i end
+            i=i+dir
+        end
+    end
+    function Window:travel(dir)
+        local i=self:neighbor(dir)
+        if not i then return end
+        self.list.selected=i
+        if self.list.ensureVisible then self.list:ensureVisible(i) end
+        self:choose(self.list.items[i].item)
+        self:locate(self.selectedRow)
+    end
     function Window:locate(item)
+        if not item then return end
         if not self.report and item.toggle then
             self.expanded=not self.expanded
             self:showRows()
@@ -262,10 +308,19 @@ local function windowClass()
         end
         local a = item.anchor
         local api = self.ui.mapAPI
-        if not a or not api or not api.centerOn then return end
+        if not a then return end
+        Cards.restore(self)
+        local ok,result=pcall(function() return api:centerOn(a.x,a.y) end)
+        if not ok or result==false then
+            self.title=self.fit(UIFont.Small,Cards.tr("Failed"),self.width-108)
+            return
+        end
+        self.title=tr(self.report and "Overview" or "Title")
         self.focus=a
+        self.hideMarker=nil
         if self.report then
             self.switch:setTitle(self.fit(UIFont.Small,tr("InspectPoint"),self.switch.width-16))
+            self.switch:setTooltip(tr("InspectPoint"))
             self.pins:setEnable(true)
             self.repick:setVisible(true)
         elseif self.areaButton then
@@ -276,35 +331,21 @@ local function windowClass()
                 self.areaButton:setTooltip(tr("InspectPoint"))
                 self.areaButton:setEnable(true)
             else
-                self:refresh()
+                local target=self.areaTarget
+                self.areaButton:setEnable(target~=nil and not target.blocked)
+                local label=target and tr(target.blocked and "AreaBlocked" or "AreaEdit") or tr("AreaNone")
+                self.areaButton:setTitle(self.fit(UIFont.Small,label,self.areaButton.width-20))
+                self.areaButton:setTooltip(label)
             end
         end
-        -- Place the anchor in the larger unobstructed region on narrow
-        -- screens. Use the current projection for both flat and iso maps.
-        local dx,dy=0,0
-        if api.getCenterWorldX and api.getCenterWorldY and api.uiToWorldX and api.uiToWorldY then
-            local left,right=self.x,self.x+self.width
-            local tx=left > self.ui.width-right and left/2 or (right+self.ui.width)/2
-            local ty=self.ui.height/2
-            dx=api:getCenterWorldX()-api:uiToWorldX(tx,ty)
-            dy=api:getCenterWorldY()-api:uiToWorldY(tx,ty)
-        end
-        api:centerOn(a.x+dx,a.y+dy)
+        Cards.fold(self,self.ui,point(a.x,a.y),function(d) self:travel(d) end,
+            self:neighbor(-1)~=nil,self:neighbor(1)~=nil)
     end
 
     -- Draw a transient locator even for a filtered-out anchor. This is
     -- never a map symbol and must not enter the save, export or hit tests.
     function Window:drawLocator()
-        local ui,a=self.ui,self.focus
-        local api=ui.mapAPI
-        if not a or not api or not ui.drawRect or not self:isVisible() then return end
-        local x=math.floor(api:worldToUIX(a.x,a.y))
-        local y=math.floor(api:worldToUIY(a.x,a.y))
-        if x<10 or y<10 or x>=ui.width-10 or y>=ui.height-10 then return end
-        ui:drawRect(x-9,y-2,19,5,0.9,0.05,0.1,0.12)
-        ui:drawRect(x-2,y-9,5,19,0.9,0.05,0.1,0.12)
-        ui:drawRect(x-8,y-1,17,3,1,1,0.8,0.28)
-        ui:drawRect(x-1,y-8,3,17,1,1,0.8,0.28)
+        if not self.hideMarker and self:isVisible() then Cards.drawPoint(self.ui,self.focus) end
     end
 
     function Window:copyReport()
@@ -332,10 +373,12 @@ local function windowClass()
         self.switch=ISButton:new(10,toggleY,half,fh+14,self.fit(UIFont.Small,tr("Overview"),half-16),self,Window.switchView)
         self.switch:initialise()
         self:addChild(self.switch)
+        self.switch:setTooltip(tr("Overview"))
+        self.pins:setTooltip(tr("Pins"))
         local listBottom=toggleY
         if CustomMapLabels.startCoverageAreas then
             listBottom=toggleY-fh-20
-            self.areaButton=ISButton:new(10,listBottom,self.width-20,fh+14,tr("AreaEdit"),self,function(win)
+            self.areaButton=ISButton:new(10,listBottom,self.width-20,fh+14,self.fit(UIFont.Small,tr("AreaEdit"),self.width-40),self,function(win)
                 if win.report or not win.focus then return end
                 if win.focus.x~=win.wx or win.focus.y~=win.wy then
                     win.wx,win.wy=win.focus.x,win.focus.y
@@ -368,32 +411,27 @@ local function windowClass()
         list:initialise()
         list.itemheight = 2*fh+14
         list.drawBorder = true
-        list:setOnMouseDownFunction(self,Window.locate)
+        list:setOnMouseDownFunction(self,Window.choose)
         list.doDrawItem = function(box,y,item,alt)
             local h = item.height or box.itemheight
             local pos = y+box:getYScroll()
             if pos+h<=0 or pos>=box.height then return y+h end
             local data = item.item
-            local c=Theme.current().colors
             local link=data.group or data.home or data.page or data.anchor or data.toggle
-            local bg=alt and c.content2 or c.content1
-            if item.index==box.selected and data.anchor then bg=c.content4
-            elseif item.index==box.mouseoverselected and link then bg=c.content3
-            elseif not link and data.style then bg=c.content2 end
-            box:drawRect(0,y,box.width,h,1,bg.r,bg.g,bg.b)
+            local c,selected=Cards.background(box,item,y,h,link,alt)
             local edge=data.style=="warn" and c.warning or data.style=="review" and c.info
                 or (data.style=="info" or data.style=="header" or link) and c.accent
             if edge then box:drawRect(0,y+3,3,h-6,1,edge.r,edge.g,edge.b) end
             local fg=data.toggle and c.accent or c.fgPrimary
             box:drawText(item.text,9,y+4,fg.r,fg.g,fg.b,1,UIFont.Small)
-            local note=(bg==c.content4 or data.style=="winner") and c.fgPrimary or c.fgSecondary
+            local note=(selected or data.style=="winner") and c.fgPrimary or c.fgSecondary
             for i,text in ipairs(data.lines) do
                 box:drawText(text,9,y+i*fh+7,note.r,note.g,note.b,1,UIFont.Small)
             end
             return y+h
         end
         self:addChild(list)
-        local w = math.floor((self.width-36)/3)
+        local w = math.floor((self.width-44)/4)
         local function button(x,label,fn)
             local b=ISButton:new(x,bottom,w,fh+14,self.fit(UIFont.Small,tr(label),w-16),self,fn)
             Theme.paint(b)
@@ -402,6 +440,9 @@ local function windowClass()
             self:addChild(b)
             return b
         end
+        self.locateBtn=Cards.button(self,10+3*(w+8),bottom,w,fh+14,Cards.tr("Locate"),function(win)
+            win:locate(win.selectedRow)
+        end,"primary")
         button(10,"Refresh",Window.refresh)
         self.repick=button(w+18,"Repick",Window.pickPoint)
         self.copy=button(2*w+26,"Copy",Window.copyReport)
@@ -428,12 +469,13 @@ function Coverage.open(ui,x,y,fit,overview)
     if ui._cmlCoverage then ui._cmlCoverage:close() end
     local panelY=math.floor((sh-h)/2)
     if ui.height then panelY,h=Layout.mapPanelBounds(ui,fh,h,fh*8+130) end
-    local o=ISCollapsableWindow:new(12,panelY,math.floor(w),h)
+    local o=ISCollapsableWindow:new(sw-math.floor(w)-12,panelY,math.floor(w),h)
     setmetatable(o,cls)
     cls.__index=cls
     o.title,o.ui,o.wx,o.wy,o.fit,o.fh=tr("Title"),ui,x,y,fit,fh
     if overview then o.title,o.report=tr("Overview"),{} end
     o.resizable=false
+    Controls.window(o)
     o:initialise()
     o:addToUIManager()
     if o.setAlwaysOnTop then o:setAlwaysOnTop(true) end

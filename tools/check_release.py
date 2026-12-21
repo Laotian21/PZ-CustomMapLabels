@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = "CustomMapLabels"
 PACKS = CORE + "_Packs"
 MODULES = {
-    CORE: """AuthorExchange AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates LabelSearch PinyinData WorkbenchSearch ThemePicker ConstantLayers TextDiagnostics TextDiagnosticUI ThemeGuide ThemeStudioUI
+    CORE: """AuthorExchange AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates LabelSearch PinyinData WorkbenchSearch ThemePicker ConstantLayers ResultCards TextDiagnostics TextDiagnosticUI ThemeGuide ThemeStudioUI
         Coverage DataReload DebugTool Diagnostics Engine GlyphFallback Hooks IdAudit JsonCodec LiveSample
         LocalSnapshots LabelLayout LabelRenderer MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
         PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
@@ -85,7 +85,8 @@ def expected_files() -> set[str]:
         if mod == CORE:
             root = base + "media/ui/cml/"
             icons = """arrow check chevron_down chevron_right close copy edit eraser export eye eye_off filter help info layers lock more palette pencil pin plus rect redo refresh search select tag text trash undo unlock warning
-                line polyline polygon ellipse circle triangle regular square note number callout marquee styles smartSnap guides measure""".split()
+                line polyline polygon ellipse circle triangle regular square note number callout marquee styles smartSnap guides measure
+                guideList bracketNote verticalShop multi objects arrange clearSelection cycle group ungroup back closePath save tools whole selectedOnly""".split()
             names.update(root + f"icons/{size}/{icon}.png" for icon in icons for size in (16, 24, 32))
             names.update(root + path for path in """emblems/compass.png
                 emblems/obsidian_mark.png

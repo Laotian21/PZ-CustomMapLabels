@@ -370,6 +370,13 @@ def validate_all() -> tuple[list[str], dict[str, Any]]:
                     or not v["cn"].strip()
                 ):
                     errors.append(f"{fname}[{k}]: missing or empty en/cn translation")
+                    continue
+                for language in ("en", "cn"):
+                    # B42 sends even plain labels through Formatter. A literal
+                    # percent before a closing bracket or at end of text logs
+                    # UnknownFormatConversionException on every UI refresh.
+                    if re.search(r"%(?=$|[\s)）\]])", v[language].replace("%%", "")):
+                        errors.append(f"{fname}[{k}].{language}: unescaped percent in UI text")
 
     return errors, data
 

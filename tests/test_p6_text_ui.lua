@@ -127,9 +127,27 @@ layout(w)
 assert(UI.handleEscape(m) and w.page==2 and not w.slot and not w.closed)
 click(w,"left");assert(w.page==1)
 click(w,"overlaps");assert(w.pages==17)
-selectRow(w,4);assert(w.slot==1 and w.btn.right.enable)
+w.list:setYScroll(-34)
+selectRow(w,2);assert(w.slot==1 and w.btn.right.enable and not a.focus)
+local center=a.centerOn
+a.centerOn=function() return false end
+click(w,"right");assert(not w.resultStrip and w.list.visible and w.slot==1)
+a.centerOn=center
 click(w,"right")
-assert(w.closed and w.removed and not m._cmlTextDiagnostics and a.focus.x==502 and a.focus.y==420)
+assert(w.resultStrip and not w.list.visible and m._cmlTextDiagnostics==w and a.focus.x==502 and a.focus.y==420)
+local blue,orange=0,0
+m.drawRect=function(_,x,y,width,height,alpha,r,g,b) if r>b then orange=orange+1 else blue=blue+1 end end
+w:update();w:drawLocator();assert(blue==4 and orange>4)
+a.zoom=12.5
+w:drawLocator();assert(blue==4 and orange>4,"skip old frames after a camera event")
+for i=1,4 do w:update() end
+w:drawLocator();assert(blue==8 and w.resultStrip and w.stats.viewChanged)
+w.resultStrip.actions[3].onclick(w);assert(a.focus.x==501 and w.resultStrip)
+w.resultStrip.actions[5].onclick(w);assert(w.list.visible and w.list.scroll==-34 and w.slot==1)
+selectRow(w,13);assert(not w.boxA and not w.target)
+click(w,"next");assert(w.page==2 and w.slot==1)
+click(w,"prev");assert(w.page==1 and w.slot==12)
+w:close()
 local doneReads=reads
 w:update();assert(reads==doneReads)
 w=assert(UI.open(m));finish(w)
@@ -147,14 +165,32 @@ for _,item in ipairs(w.list.items) do assert(not item.text:find("PUBLIC_",1,true
 data[2]=mark(1)
 click(w,"refresh");finish(w)
 a.zoom=13
-clip=nil;click(w,"middle");assert(not clip and w.state=="Stale")
+clip=nil;click(w,"middle");assert(clip and w.state=="done")
 pending=true;click(w,"refresh");assert(w.state=="Unavailable" and not w.job)
 pending=false;click(w,"refresh")
 assert(UI.handleEscape(m) and w.closed and not UI.handleEscape(m))
 fh=18;m.width=1280;m.height=720
 w=assert(UI.open(m));finish(w);layout(w)
 click(w,"symbols");selectRow(w,2);click(w,"left")
-assert(w.closed and a.focus.x==501)
+assert(w.resultStrip and a.focus.x==501)
+data[2].isShared=function() return true end
+w:update();assert(w.state=="Stale" and not w.resultStrip and not w.target and w.list.visible)
+data[2]=mark(1)
+data[3].getWorldX=data[2].getWorldX
+data[3].getDisplayWidth=function() return 15 end
+click(w,"refresh");finish(w);click(w,"overlaps");selectRow(w,2);click(w,"right");w:update()
+local outer,inner=0,0
+m.drawRect=function(_,x,y,width,height,alpha,r,g,b)
+    if r>b then outer=math.max(outer,x+width) else inner=math.max(inner,x+width) end
+end
+w:drawLocator();assert(outer>inner and inner>70,"same point keeps orange outside a wider blue label")
+local badges={}
+m.drawText=function(_,label,x,y)
+    assert(x>=0 and y>=0 and x<m.width and y<m.height)
+    badges[#badges+1]=label
+end
+w:drawLocator()
+assert(#badges==2 and badges[1]~=badges[2],"both targets have distinct corner badges")
 w=assert(UI.open(m));ISWorldMap_instance=nil;w:update()
 assert(w.closed and not m._cmlTextDiagnostics and protected>0 and leaks==0)
 Engine.isDirty,Engine._resolveMapSymbolsAPI=oldDirty,oldResolver

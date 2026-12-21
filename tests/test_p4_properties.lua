@@ -12,7 +12,7 @@ local function movable(b)
 end
 ISPanel={}
 function ISPanel:new(x,y,w,h)
-    return setmetatable({width=w,height=h,children={},initialise=noop,instantiate=noop,setVisible=noop,drawText=noop}, {__index=self})
+    return movable(setmetatable({x=x,y=y,width=w,height=h,children={},initialise=noop,instantiate=noop,drawText=noop}, {__index=self}))
 end
 function ISPanel:addChild(b) self.children[b]=true end
 function ISPanel:removeChild(b) self.children[b]=nil end
@@ -24,7 +24,7 @@ function ISButton:new(x,y,w,h,title,target,fn)
 end
 ISTextEntryBox={}
 function ISTextEntryBox:new(title,x,y,w,h)
-    return movable({value=title,initialise=noop,instantiate=noop,setMultipleLine=noop,setMaxLines=noop,setMaxTextLength=noop,
+    return movable({x=x,y=y,width=w,height=h,value=title,initialise=noop,instantiate=noop,setMultipleLine=noop,setMaxLines=noop,setMaxTextLength=noop,
         setText=function(self,v) self.value=v end,getInternalText=function(self) return self.value end,
         focus=function(self) self.focused=true end,unfocus=function(self) self.focused=false end})
 end
@@ -497,5 +497,49 @@ do
     assert(c:selected().style.fontVersion==9 and w.fontHint:find("FontMissing"))
     P.close(ui)
     fonts.resolve,fonts.poll=resolve,poll
+end
+do
+    local doc=M.new("slider")
+    c=assert(C.new(doc))
+    assert(c:create({kind="text",x=10,y=50,text="A",style={fontSize=20}}))
+    w=open()
+    local box=w.boxes.fontSize
+    local slider=box.slider
+    assert(slider.x+slider.width<box.x and box.x+box.width==w.inner and not w.boxes.x.slider)
+    function slider:setCapture(active) self.captured=active end
+    function slider:getMouseX() return self.width end
+    slider:onMouseDown(0)
+    assert(w.preview.item.style.fontSize==4 and slider.captured and c:selected().style.fontSize==20)
+    slider:onMouseMoveOutside()
+    assert(w.preview.item.style.fontSize==256 and #c.undo==1)
+    slider:onMouseUpOutside();slider:onMouseUp()
+    assert(not slider.captured and not w.preview and c:selected().style.fontSize==256 and #c.undo==2)
+    w.buttons.undo:click();assert(box.value=="20" and c:selected().style.fontSize==20)
+    slider:onMouseDown(0);assert(P.key(ui,1,false) and box.value=="20" and not w.preview and #c.undo==1)
+    box:setText("300");box:onCommandEntered();assert(w.status and c:selected().style.fontSize==20)
+    box:setText("21.25");box:onLostFocus();assert(c:selected().style.fontSize==21.25)
+    w.buttons.foldTextStyle:click()
+    local wrap=w.boxes.wrapWidth
+    assert(wrap.value=="" and wrap.slider.visible)
+    wrap.slider:onMouseDown(0);wrap.slider:onMouseUp()
+    assert(c:selected().style.wrapWidth==1)
+    wrap:setText("");wrap:onCommandEntered();assert(not c:selected().style.wrapWidth)
+    w.buttons.foldTextStyle:click();assert(not wrap.slider.visible)
+    P.close(ui)
+    assert(c:create({kind="rect",x1=10,y1=10,x2=40,y2=40,style={fill={r=1,g=0,b=0,a=.5}}}))
+    w=open()
+    slider=w.boxes.fillOpacity.slider
+    slider:onMouseDown(slider.width)
+    assert(w.preview.item.style.fill.a==1 and c:selected().style.fill.a==.5)
+    slider:onMouseUp()
+    assert(c:selected().style.fill.a==1)
+    P.close(ui)
+    assert(c:setSelection({doc.items[1].id,doc.items[2].id}))
+    w=open()
+    slider=w.boxes.width.slider
+    slider:onMouseDown(0);slider:onMouseUp()
+    assert(w.preview.style.width==.1 and not doc.items[2].style.width)
+    w.buttons.Apply:click();assert(w.confirm and not doc.items[2].style.width)
+    w.buttons.Apply:click();assert(doc.items[2].style.width==.1 and not doc.items[1].style.width)
 end
 print("P4 PROPERTIES PASS")

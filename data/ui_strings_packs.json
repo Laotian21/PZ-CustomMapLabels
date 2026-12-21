@@ -628,8 +628,8 @@
     "cn": "新包 ID 不能与来源包相同。"
   },
   "UI_CML_Style_RGBHint": {
-    "en": "#RRGGBB or R,G,B (0-255)  /  Alpha %",
-    "cn": "#RRGGBB 或 R,G,B（0～255） / 右侧为透明度 %"
+    "en": "#RRGGBB or R,G,B (0-255)  /  Alpha 0-100",
+    "cn": "#RRGGBB 或 R,G,B（0～255） / 右侧为透明度 0-100"
   },
   "UI_CML_Style_Theme": {
     "en": "Map layer colors override saved text colors.",
@@ -732,7 +732,7 @@
     "cn": "应用输入"
   },
   "UI_CML_Style_Enter": {
-    "en": "RGB / %",
+    "en": "Apply",
     "cn": "应用"
   },
   "UI_CML_Style_Star": {
@@ -3188,8 +3188,8 @@
     "en": "Off"
   },
   "UI_CML_CanvasProps_FillOpacity": {
-    "cn": "填充不透明度（%）",
-    "en": "Fill opacity (%)"
+    "cn": "填充不透明度 (0-100)",
+    "en": "Fill opacity (0-100)"
   },
   "UI_CML_BoardBar_pencilWidth": {
     "cn": "下一笔 (px)",
@@ -3396,16 +3396,16 @@
     "en": "Hold Shift to constrain lines, arrows and new polyline or polygon edges to 45-degree steps. Hold Shift with a rectangle or ellipse to draw a square or circle."
   },
   "UI_CML_CanvasTutorial_ShapeB": {
-    "cn": "画折线时依次点击转弯处，双击最后一点收笔。也可以点「完成路径」或「闭合为多边形」。画多边形时，开启智能吸附后点击起点即可闭合。",
-    "en": "Click each turn, then double-click the last point to finish a polyline. You can also use Finish or Close as polygon. With Smart snap on, click the first point of a polygon to close it."
+    "cn": "折线和多边形用左键落点，右键收笔，只保留已落下的点。也可双击终点，或在顶栏完成路径。启用智能吸附后，点回多边形的起点即可闭合。按 Esc 取消草稿。",
+    "en": "Left-click to place vertices. Right-click to finish with only those points, double-click the last point or use the toolbar. With Smart snap on, click the first vertex to close a polygon. Esc cancels the draft."
   },
   "UI_CML_CanvasTutorial_Properties": {
     "cn": "双击修改颜色、线宽和填充",
     "en": "Edit color, line width and fill"
   },
   "UI_CML_CanvasTutorial_PropertiesA": {
-    "cn": "切到「选择」，双击矩形，输入线宽后按回车或点到别处。拖动色板预览颜色，松手确定。打开区域填充，再调整填充不透明度。",
-    "en": "Switch to Select and double-click a rectangle. Enter a line width and press Enter or click elsewhere. Drag in the color picker to preview a color and release to keep it. Turn on Area fill and adjust its opacity."
+    "cn": "切到「选择」，双击对象打开属性。拖动滑块预览，松手确定。也可在右侧输入数值，按回车或点到别处生效。双击矩形可打开填充、调整透明度。",
+    "en": "Switch to Select and double-click an item. Drag a slider to preview and release to apply, or type a value on the right and press Enter or click away. For rectangles, try turning on fill and adjusting opacity."
   },
   "UI_CML_CanvasTutorial_PropertiesB": {
     "cn": "每次修改都可单独撤销。点面板或顶栏的「撤销」和「重做」即可逐步回退或恢复。按 Esc 取消尚未完成的输入，已生效的修改会保留。",
@@ -3416,8 +3416,8 @@
     "en": "Set the pencil width and erase part of a stroke"
   },
   "UI_CML_CanvasTutorial_InkA": {
-    "cn": "选择铅笔或橡皮，拖动滑块，或输入 1 到 128 之间的整数后按回车或点到别处。铅笔调笔宽，橡皮调半径。沿路线拖动橡皮，松手后整次擦除可一步撤销。",
-    "en": "Set pencil width or eraser radius with the slider, or enter a whole number from 1 to 128 and press Enter or click elsewhere. Drag along a route to erase it. One Undo restores the entire drag."
+    "cn": "拖动滑块或输入 1 到 128 之间的数值，按回车或点到别处生效。铅笔宽度可精确到两位小数，橡皮半径取整数。沿路线拖动橡皮，一次撤销即可还原整次擦除。",
+    "en": "Drag the slider or enter a value from 1 to 128. Press Enter or click away to apply. Pencil width accepts two decimal places. Eraser radius takes whole numbers. One Undo restores the entire eraser drag."
   },
   "UI_CML_CanvasTutorial_InkB": {
     "cn": "局部擦除可切开手绘、直线和折线。箭头、文字、便签和封闭图形会整件擦除，封闭图形要擦到轮廓。按住 Shift 临时整笔擦除，松开恢复。",
@@ -3440,8 +3440,8 @@
     "en": "Select, copy and organize"
   },
   "UI_CML_CanvasTutorial_SelectA": {
-    "cn": "用「选择」点对象，或用「框选对象」一次选中多项。按住 Alt 再拖动选中对象的主体可复制，单击不会生成副本。",
-    "en": "Click an object with Select or drag a selection box around several objects. Hold Alt before dragging a selected body to copy it. A click alone creates no copy."
+    "cn": "选中线条后，拖节点改形，拖选框里的空白移动整条线。直接拖框内其他标记会移动该标记。用「框选对象」多选，按住 Alt 拖动主体可复制。",
+    "en": "Select a line and drag a handle to reshape it. Drag empty space inside its box to move the line. Drag another item in the box to move that item. Marquee selects several items. Alt-drag a body to copy it."
   },
   "UI_CML_CanvasTutorial_SelectB": {
     "cn": "找不到对象时打开「对象列表」定位。用「图层」整理路线和便签。改不动时，检查对象或图层有没有锁定。",
@@ -3698,5 +3698,13 @@
   "UI_CML_CanvasProps_FontMissing": {
     "cn": "字体或版本不可用，已保留设置并用原版显示。",
     "en": "Font unavailable. Settings kept, game font shown."
+  },
+  "UI_CML_Canvas_PathInvalid": {
+    "cn": "无法收笔，草稿已保留。请检查落点或按 Esc 取消。",
+    "en": "Cannot finish. Draft kept. Check the vertices or press Esc to cancel."
+  },
+  "UI_CML_Canvas_PathShort": {
+    "cn": "落点不足。折线至少 2 点，多边形至少 3 点。",
+    "en": "Place at least 2 points for a polyline or 3 for a polygon."
   }
 }

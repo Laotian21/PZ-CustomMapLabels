@@ -235,7 +235,7 @@ end
 local function selectDown(s,d,x,y)
     local c=s.controller;local best=37
     -- Refresh projected text bounds even if input arrives before the next draw.
-    local v=R.hitTest(s.ui,c.doc,x,y,4)
+    local v,grip=R.hitTest(s.ui,c.doc,x,y,4,nil,c:selectionSet(),c:selectionCount())
     s.pick=nil
     if v and v.groupId and not c:isSelected(v.id) then
         local skip=blockedGroups(c,d.frame[1])
@@ -264,6 +264,8 @@ local function selectDown(s,d,x,y)
         if h.index then return c:beginVertex(h.index) end
         return c:beginTransform(d.a.x,d.a.y,h.anchor)
     end
+    -- A box is only a move target. It never seeds cycling or double-click.
+    v=v or grip
     if not v then c:clearSelection();d.empty=true;return true end
     if not c:isSelected(v.id) then
         local ok,err=c:selectObjects({v.id},v.id,d.frame[1])
@@ -554,6 +556,13 @@ function G.cycle(s)
     end
     return s:fail("no overlap")
 end
+function G.rightDown(s,x,y,blocked)
+    if not s.pen or (s.tool~="polygon" and s.tool~="polyline") or not inside(s,x,y,blocked) then return end
+    if s.drag then return s:fail("unfinished") end
+    -- Never pass the right-click coordinates through endpoint() or penClick().
+    s.pen.lastClick=nil
+    return G.finish(s)
+end
 function G.finish(s,closePath)
     if s.drag or not s.pen or not G.validate(s) or not allowEdit(s) then return false end
     local d=s.pen
@@ -567,8 +576,11 @@ function G.finish(s,closePath)
             for i=1,#d.points-1 do ps[i]=d.points[i] end
         end
     end
-    local ok,err=s.controller:create({kind=kind,points=ps,layerId=d.layer,style=d.style})
+    if #ps<(kind=="polygon" and 3 or 2) then return s:fail("short path") end
+    local called,ok,err=pcall(s.controller.create,s.controller,{kind=kind,points=ps,layerId=d.layer,style=d.style})
+    if not called then return s:fail("invalid path") end
     if ok then s.pen=nil;Assist.clear(s) end
+    if not ok and err~="point budget" and err~="layer unavailable" then err="invalid path" end
     return result(s,ok,err)
 end
 function G.back(s)

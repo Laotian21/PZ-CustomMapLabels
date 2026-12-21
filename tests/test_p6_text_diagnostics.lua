@@ -217,6 +217,34 @@ assert(not D.start(m,e))
 m,e,api=setup({})
 r=finish(assert(D.start(m,e)));assert(r.complete and r.scanned==0)
 
+-- Finished results survive changes of camera. The selected pair is checked
+-- first, then at most four more per step. Never add newly visible pairs.
+do
+    local data={}
+    for i=1,10 do data[i]=sym("name"..i) end
+    data[10].sx=1000
+    m,e,api=setup(data)
+    j=assert(D.start(m,e));r=finish(j);assert(r.listed==36)
+    local original=j:page("overlaps",3,12)[12]
+    m.mapAPI.x=11;m.mapAPI.zoom=13;m.isometric=true
+    data[9].sx=270;data[10].sx=100
+    assert(j:isCurrent("overlaps",3,12))
+    local oldReads=reads
+    for i=1,3 do assert(not j:review("overlaps",36)) end
+    assert(reads==oldReads)
+    local x,y,changed,status,moved=j:review("overlaps",36)
+    assert(x and y and changed and moved and status=="Separated" and reads-oldReads<=10)
+    assert(j:status(30)=="Checking")
+    for i=1,12 do j:review("overlaps",36) end
+    local page,total=j:page("overlaps",3,12)
+    assert(total==36 and page[12].a.text==original.a.text and page[12].b.text==original.b.text)
+    assert(page[12].status=="Separated" and j:status(30)~="Checking")
+    m.mapAPI.y=42
+    data[1]=guard(false,true)
+    for i=1,4 do j:review("overlaps",36) end
+    assert(not j:isCurrent() and leaks==0 and writes==0)
+end
+
 local dense={}
 for i=1,5000 do dense[i]=sym("Dense",8,8) end
 m,e,api=setup(dense)

@@ -4,7 +4,9 @@ if package and package.path then package.path="src/CustomMapLabels/42/media/lua/
 local Assets=require("CML_ThemeAssets")
 local Theme=require("CML_Theme")
 local names={"line","polyline","polygon","ellipse","circle","triangle","regular","square",
-    "note","number","callout","marquee","styles","smartSnap","guides","measure"}
+    "note","number","callout","marquee","styles","smartSnap","guides","measure",
+    "guideList","bracketNote","verticalShop","multi","objects","arrange","clearSelection","cycle",
+    "group","ungroup","back","closePath","save","tools","whole","selectedOnly"}
 local expected,draws=nil,0
 function getTexture(path)
     if path==expected then return {path=path} end
@@ -31,7 +33,7 @@ for _,size in ipairs({16,24,32}) do
         assert(Assets.drawIcon(ui,name,5,7,size,{r=.2,g=.3,b=.4,a=.8}))
     end
 end
-assert(draws==48 and not Assets.iconReady("missing",24))
+assert(draws==3*#names and not Assets.iconReady("missing",24))
 assert(Theme.setPreset("classic_vanilla"))
 assert(not Assets.iconReady("measure",32) and not Assets.drawIcon(ui,"measure",5,7,32))
-print("48 canvas icons, tinting, exact paths and classic fallback passed")
+print(draws.." canvas icons, tinting, exact paths and classic fallback passed")

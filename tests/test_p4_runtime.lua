@@ -409,6 +409,29 @@ assert(s:action("finish") and c:selected().kind=="polyline" and #c:selected().po
 assert(R.close(ui) and persisted().items[1].kind=="polyline")
 R.reset();detached()
 world="pen-nav";ui=map();s,c=open()
+for _,tool in ipairs({"polyline","polygon"}) do
+    assert(s:action(tool));click(300,400)
+    assert(R.right(ui,600,500,true) and s.statusKey=="UI_CML_Canvas_PathShort" and #s.pen.points==1)
+    click(350,400)
+    if tool=="polygon" then click(350,450) end
+    local n=#s.pen.points
+    assert(R.right(ui,600,500,false) and s.pen and #s.pen.points==n)
+    assert(R.right(ui,-5,500,true) and s.pen)
+    local create=c.create
+    c.create=function() error("creation unavailable") end
+    assert(R.right(ui,600,500,true) and s.pen and #s.pen.points==n and s.statusKey=="UI_CML_Canvas_PathInvalid")
+    c.create=create
+    assert(R.right(ui,600,500,false) and s.pen and #c.doc.items==0)
+    local model=require("CML_CanvasModel")
+    local check,revision=model.checkEdit,c.doc.revision
+    model.checkEdit=function() error("validation unavailable") end
+    assert(R.right(ui,600,500,true) and s.pen and #c.doc.items==0 and c.doc.revision==revision)
+    model.checkEdit=check
+    assert(R.right(ui,600,500,false) and s.pen and #c.undo==0)
+    assert(R.right(ui,600,500,true) and not s.pen and #c:selected().points==n)
+    assert(R.right(ui,600,500,false) and #c.undo==1 and c:selected().kind==tool)
+    assert(s:action("undo") and #c.doc.items==0)
+end
 assert(s:action("polygon"));click(300,400);down(350,450);esc();held=false
 assert(s.pen and not s.drag and not ui.capture)
 esc();assert(not s.pen and R.isEditing(ui))

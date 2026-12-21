@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOLS_DIR = REPO_ROOT / "tools"
@@ -22,6 +23,21 @@ import check_release  # noqa: E402
 
 
 class PipelineTests(unittest.TestCase):
+    def test_b42_ui_rejects_bare_percent(self) -> None:
+        load = validate.load_json
+
+        def with_bad_labels(name):
+            result = load(name)
+            if name == "ui_strings_packs.json":
+                result["UI_CML_Test_Literal"] = {"en": "Shadow (%)", "cn": "填充（%）"}
+                result["UI_CML_Test_Alpha"] = {"en": "Alpha %", "cn": "透明度 %1"}
+            return result
+
+        with patch.object(validate, "load_json", side_effect=with_bad_labels):
+            errors, _ = validate.validate_all()
+        self.assertEqual(len(errors), 3, errors)
+        self.assertTrue(all("unescaped percent" in message for message in errors))
+
     def test_release_inventory(self) -> None:
         check_release.check_tree(REPO_ROOT / "src")
         names = check_release.expected_files()
@@ -29,7 +45,7 @@ class PipelineTests(unittest.TestCase):
         icons = {name for name in assets if "/icons/" in name}
         self.assertEqual(len(assets - icons), 17)
         filenames = {name.rsplit("/", 1)[-1] for name in icons}
-        self.assertEqual(len(filenames), 48)
+        self.assertEqual(len(filenames), 64)
         self.assertEqual(len(icons), len(filenames) * 3)
         for size in (16, 24, 32):
             variants = {name.rsplit("/", 1)[-1] for name in icons if f"/icons/{size}/" in name}

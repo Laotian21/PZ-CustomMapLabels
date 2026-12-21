@@ -76,7 +76,7 @@ end
 local function deleteButton()
     bar:render();check(bar)
     local b=button(bar,"deleteSelected")
-    assert(bar.page==1 and b._cmlRole=="danger")
+    assert(b._cmlRole=="danger")
     return b
 end
 assert(not find(bar,"deleteSelected"))
@@ -87,7 +87,8 @@ local a,b,d=doc.items[1].id,doc.items[2].id,doc.items[3].id
 s:changed();assert(s:save())
 local saved=writes
 local old=deleteButton()
-button(bar,"page",1):click()
+button(bar,"more"):click()
+assert(R.key(ui,1,false) and R.key(ui,1,true) and not bar.popup)
 assert(c:setSelection({a}))
 old:click();assert(#doc.items==3)
 local single=deleteButton()

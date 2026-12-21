@@ -1988,8 +1988,8 @@
     "en": "Click again to delete selection"
   },
   "UI_CML_CanvasProps_BatchApplyConfirm": {
-    "cn": "再次点击应用批量修改",
-    "en": "Click again to apply changes"
+    "en": "Click Done again to edit the selection.",
+    "cn": "再次点击「完成」确认批量修改。"
   },
   "UI_CML_BoardBar_select": {
     "cn": "选择",
@@ -2392,16 +2392,16 @@
     "cn": "请检查输入值和图形是否有效。"
   },
   "UI_CML_CanvasProps_Pending": {
-    "en": "Apply or cancel your edits first.",
-    "cn": "请先应用或取消当前修改。"
+    "en": "Choose Done or Cancel first.",
+    "cn": "请先点击「完成」或「取消」。"
   },
   "UI_CML_CanvasProps_Unavailable": {
     "en": "Object unavailable or locked.",
     "cn": "对象不可用或已锁定。"
   },
   "UI_CML_CanvasProps_Hint": {
-    "en": "Click a swatch or enter #RRGGBB or #RRGGBBAA.",
-    "cn": "点击色块拖动选色，也可填写 #RRGGBB 或 #RRGGBBAA。"
+    "en": "Drag to preview. Enter #RRGGBB or #RRGGBBAA.",
+    "cn": "拖动色板预览，支持 #RRGGBB 和 #RRGGBBAA。"
   },
   "UI_CML_CanvasProps_X": {
     "en": "X",
@@ -3070,5 +3070,77 @@
   "UI_CML_Canvas_PreviousHelp": {
     "cn": "旧联机画板无法确认归属，已原样保留。请仅用旧版导出自己的画板，再在这里导入。",
     "en": "The old multiplayer board has no verified owner. Its files are unchanged. Export only your own board in the old version, then import it here."
+  },
+  "UI_CML_BoardBar_more": {
+    "cn": "更多",
+    "en": "More"
+  },
+  "UI_CML_BoardBar_tools": {
+    "cn": "工具",
+    "en": "Tools"
+  },
+  "UI_CML_BoardBar_lines": {
+    "cn": "线条",
+    "en": "Lines"
+  },
+  "UI_CML_BoardBar_shapes": {
+    "cn": "形状",
+    "en": "Shapes"
+  },
+  "UI_CML_BoardBar_deleteShort": {
+    "cn": "删除",
+    "en": "Delete"
+  },
+  "UI_CML_BoardBar_editShort": {
+    "cn": "属性",
+    "en": "Edit"
+  },
+  "UI_CML_CanvasProps_MoreTextStyle": {
+    "en": "+   Alignment, outline and background",
+    "cn": "+   排版、描边与底色"
+  },
+  "UI_CML_CanvasProps_LessTextStyle": {
+    "en": "-   Alignment, outline and background",
+    "cn": "-   排版、描边与底色"
+  },
+  "UI_CML_CanvasProps_MoreRange": {
+    "en": "+   Visibility and zoom range",
+    "cn": "+   显隐与缩放范围"
+  },
+  "UI_CML_CanvasProps_LessRange": {
+    "en": "-   Visibility and zoom range",
+    "cn": "-   显隐与缩放范围"
+  },
+  "UI_CML_CanvasProps_MorePosition": {
+    "en": "+   Position and geometry",
+    "cn": "+   位置与几何参数"
+  },
+  "UI_CML_CanvasProps_LessPosition": {
+    "en": "-   Position and geometry",
+    "cn": "-   位置与几何参数"
+  },
+  "UI_CML_CanvasProps_WholeText": {
+    "cn": "整段统一色",
+    "en": "Recolor all lines"
+  },
+  "UI_CML_CanvasProps_FollowAll": {
+    "cn": "全部跟随",
+    "en": "Reset all lines"
+  },
+  "UI_CML_CanvasProps_LineOverride": {
+    "en": "Custom color",
+    "cn": "独立颜色"
+  },
+  "UI_CML_CanvasProps_LineInherited": {
+    "en": "Uses text color",
+    "cn": "跟随整段颜色"
+  },
+  "UI_CML_CanvasProps_KeepColor": {
+    "cn": "保留颜色",
+    "en": "Keep color"
+  },
+  "UI_CML_CanvasProps_Done": {
+    "cn": "完成",
+    "en": "Done"
   }
 }

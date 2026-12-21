@@ -52,6 +52,7 @@ local function finish(w,changed)
     local ui=w.map
     if ui._cmlCanvasProps~=w then return end
     Picker.close(w)
+    w.preview=nil
     w:releasePopup()
     Layout.dismissButtonHints(w.buttons)
     ui._cmlCanvasProps=nil
@@ -95,6 +96,18 @@ end
 local function label(w,value,y,maxWidth)
     w.labels[#w.labels+1]={text=Layout.truncateText(UIFont.Small,value,maxWidth),y=y}
 end
+-- Reuse the native entries when toggling a section. Hidden controls keep
+-- their initial value and their edited text, but cannot receive focus.
+local function fieldVisible(w,control)
+    if not control or not w.section then return end
+    local open=w.sections[w.section]==true
+    if not open then
+        if control.unfocus then control:unfocus() end
+        -- B42 may still include hidden children in content measurements.
+        if control.setY then control:setY(0) end
+    end
+    if control.setVisible then control:setVisible(open) end
+end
 local function entry(w,key,title,value,rows)
     local y,x=w.nextY,w.split
     local stacked=Layout.measureTextWidth(UIFont.Small,title)>x-6
@@ -109,6 +122,8 @@ local function entry(w,key,title,value,rows)
         bounds(w.boxes[key],x,y,width,h)
         if color then bounds(w.buttons["pick_"..key],w.inner-w.rh,y,w.rh,w.rh-4) end
         w.nextY=y+h+6
+        fieldVisible(w,w.boxes[key])
+        if color then fieldVisible(w,w.buttons["pick_"..key]) end
         return w.boxes[key]
     end
     local shown=tostring(value or "")
@@ -147,6 +162,8 @@ local function entry(w,key,title,value,rows)
     w.boxes[key]=box
     box.initial=raw(box)
     if color then Picker.swatch(w,key,title,w.inner-w.rh,y,button,raw,parseColor,tr) end
+    fieldVisible(w,box)
+    if color then fieldVisible(w,w.buttons["pick_"..key]) end
     return box
 end
 local function cycle(w,key,title,initial,values)
@@ -162,6 +179,7 @@ local function cycle(w,key,title,initial,values)
         b:setTitle(shown)
         Layout.captionHint(b,shown,full)
     end)
+    fieldVisible(w,w.buttons[key])
     w.nextY=w.nextY+w.rh+1
 end
 local function readPoints(input)
@@ -210,14 +228,16 @@ local function alignColors(before,after,style)
     style.lineColors=last>0 and result or nil
     return true
 end
-local function readChanges(w)
-    local item=Model.clone(w.original)
+local function readChanges(w,preview)
+    local item={}
+    for k,v in pairs(w.original) do item[k]=v end
+    item.style=Model.clone(item.style)
     local style=item.style or {}
     local changed=false
     local coord={x=true,y=true,x1=true,y1=true,x2=true,y2=true,cx=true,cy=true,r=true,rx=true,ry=true}
     local anchor={}
     for k,box in pairs(w.boxes) do
-        local v=raw(box)
+        local v=preview and preview[k] or raw(box)
         if v~=box.initial then
             changed=true
             if k=="text" then item.text=v
@@ -259,11 +279,13 @@ local function readChanges(w)
         end
     end
     if w.isText and style.lineColors and item.text~=w.original.text
-        and raw(w.boxes.lineColors)==w.boxes.lineColors.initial then
+        and not (preview and preview.lineColors) and raw(w.boxes.lineColors)==w.boxes.lineColors.initial then
         if not alignColors(w.original.text,item.text,style) then return nil end
     end
     if anchor.anchorX or anchor.anchorY then
+        item.points=Model.clone(item.points)
         local p=item.points[1]
+        if not p then return nil end
         Geometry.translate(item,(anchor.anchorX or p.x)-p.x,(anchor.anchorY or p.y)-p.y)
     end
     for k,v in pairs(w.choices) do
@@ -328,8 +350,8 @@ end
 local function submit(w,action)
     if w.picker or w.map._cmlCanvasProps~=w or (w.validate and not w.validate()) then return end
     local c=w.controller
-    if not w.draft and (c.selectedId~=w.original.id or c.doc.revision~=w.revision or
-        (not w.ids and c:selectionCount()~=1)) then
+    if c.doc~=w.sourceDoc or c.doc.revision~=w.revision or
+        (not w.draft and (c.selectedId~=w.original.id or (not w.ids and c:selectionCount()~=1))) then
         w.confirm=nil
         w.status=tr("Unavailable")
         return
@@ -351,26 +373,43 @@ local function submit(w,action)
     elseif action=="Front" or action=="Back" then ok=c:reorder(action=="Front") end
     if ok then finish(w,true) else w.status=tr("Invalid") end
 end
+local function startSection(w,key)
+    local open=w.sections[key]==true
+    local b=button(w,w.body,"fold"..key,(open and "Less" or "More")..key,
+        0,w.nextY,w.inner,"flat",function() w:toggleSection(key) end)
+    Controls.paint(b,open and "selected" or "flat")
+    w.nextY=w.nextY+w.rh+1
+    w.section,w.sectionY,w.sectionLabels=key,w.nextY,#w.labels
+end
+local function endSection(w)
+    if not w.sections[w.section] then
+        w.nextY=w.sectionY
+        for i=#w.labels,w.sectionLabels+1,-1 do w.labels[i]=nil end
+    end
+    w.section=nil
+end
 local function buildSingle(w)
     local item=w.original
     local s=item.style or {}
     local function field(key,title,v,rows) entry(w,key,tr(title),v,rows) end
     if w.isText then field("text","Text",item.text,3) end
     local ink,alpha=primary(s,w.isText)
-    field("color","Color",hex(ink,alpha))
+    field("color",w.isText and "WholeText" or "Color",hex(ink,alpha))
     if w.isText then
         cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
         local list={}
         for i,c in ipairs(s.lineColors or {}) do list[i]=hex(c) end
-        field("lineColors","LineColors",table.concat(list," "),2)
         field("fontSize","FontSize",s.fontSize or w.fh)
         field("scale","Scale",s.scale or 1)
+        field("lineColors","LineColors",table.concat(list," "),2)
+        startSection(w,"TextStyle")
         cycle(w,"align","Align",s.align or "left",{"left","center","right"})
         field("wrapWidth","Wrap",s.wrapWidth)
         field("stroke","Stroke",s.stroke or 0)
         field("halo","Halo",hex(s.halo or "#000000",.9))
         field("background","Background",hex(s.background or (item.kind=="note" and "#1A1A1A"),.8))
         field("padding","Padding",s.padding or 4)
+        endSection(w)
     else
         field("width","Width",s.width or 2)
         local d=type(s.dash)=="table" and "custom" or s.dash or "solid"
@@ -384,9 +423,12 @@ local function buildSingle(w)
             field("fill","Fill",hex(s.fill,s.fillAlpha or (alpha or 1)*.25))
         end
     end
+    startSection(w,"Range")
     cycle(w,"visible","Visibility",s.visible==false and "hidden" or "shown",{"shown","hidden"})
     field("minZoom","MinZoom",s.minZoom or 0)
     field("maxZoom","MaxZoom",s.maxZoom or 24)
+    endSection(w)
+    startSection(w,"Position")
     if item.points then
         if item.kind=="freehand" or #item.points>256 then
             entry(w,"anchorX",tr("X"),item.points[1].x)
@@ -406,6 +448,7 @@ local function buildSingle(w)
             if item[k] then field(k,string.upper(k),item[k]) end
         end
     end
+    endSection(w)
 end
 local function buildForm(w)
     if w.ids then
@@ -427,6 +470,20 @@ local function buildForm(w)
     end
     w.body:contentHeight(w.nextY+4)
 end
+-- Keep a centered mark clear of the form where there is space. Never pan
+-- the map on the player's behalf, or chase a mark while it is being edited.
+local function panelX(ui,item,width)
+    local center=math.floor((ui.width-width)/2)
+    if not ui.mapAPI or not ui.mapAPI.worldToUIX then return center end
+    local a,b,x,y=Geometry.bounds(item)
+    if not a then return center end
+    local ok,px=pcall(function() return ui.mapAPI:worldToUIX((a+x)*.5,(b+y)*.5) end)
+    if not ok or type(px)~="number" or px<0 or px>ui.width then return center end
+    local gap=12
+    if px>=ui.width*.5 and width+gap*2<=px then return gap end
+    if ui.width-width-gap*2>=px then return ui.width-width-gap end
+    return center
+end
 function Props.open(ui,c,onClose,draft)
     if not ui or not c or Props.isOpen(ui) or c.gesture then return false,"UI_CML_CanvasProps_Unavailable" end
     local item=draft or c:selected()
@@ -439,6 +496,7 @@ function Props.open(ui,c,onClose,draft)
     local function dimensions()
         local maxW,preferred=Layout.canvasPanelRoom(ui,fh)
         local width=math.min(maxW,math.max(440,fh*25))
+        if ui.width>=1000 then width=math.min(width,math.floor(ui.width*.5)-24) end
         local height=math.min(ui.height-16,rh*16)
         local _,h=Layout.mapPanelBounds(ui,fh,height,rh*6)
         h=math.min(h,math.max(8*rh,preferred))
@@ -446,12 +504,28 @@ function Props.open(ui,c,onClose,draft)
     end
     local width,height,y0=dimensions()
     if width<300 or height<rh*6 then return false,"UI_CML_CanvasProps_Unavailable" end
-    local w=ISPanel:new(math.floor((ui.width-width)/2),y0,width,height)
+    local w=ISPanel:new(panelX(ui,item,width),y0,width,height)
     w.map,w.controller,w.onClose=ui,c,onClose
     local batch=not draft and c:selectionCount()>1
     w.original,w.draft,w.revision=batch and {id=item.id} or Model.clone(item),draft~=nil,c.doc.revision
+    w.source,w.sourceDoc=item,c.doc
+    function w:previewColors(values)
+        if ui._cmlCanvasProps~=self or self.sourceDoc~=c.doc or self.revision~=c.doc.revision then
+            self.preview=nil
+            return
+        end
+        if self.ids then
+            local color=parseColor(values.color or raw(self.boxes.color))
+            self.preview=color and {color=color,selection=self.selection} or nil
+            return
+        end
+        local candidate,changed=readChanges(self,values)
+        if not candidate or (not changed and not self.draft) then self.preview=nil;return end
+        if self.draft then candidate.id="draft";candidate.layerId=candidate.layerId or c.activeLayerId end
+        self.preview=Model.validateItem(candidate) and {item=candidate,source=self.source,draft=self.draft} or nil
+    end
     if batch then
-        w.ids=c:selectionIds()
+        w.ids,w.selection=c:selectionIds(),c:selectionSet()
         local checked={}
         for _,other in ipairs(c.doc.items) do
             if c:isSelected(other.id) then
@@ -471,10 +545,20 @@ function Props.open(ui,c,onClose,draft)
     ui:addChild(w)
     ui._cmlCanvasProps=w
     Layout.dragMapPanel(w,ui,function() return rh end,
-        function() return ui._cmlCanvasProps==w and not w.picker end)
+        function() return ui._cmlCanvasProps==w and not (w.picker and w.picker.gesture) end)
     local footerRows=batch and 2 or 1
     local body=Controls.viewport(w,14,rh+4,width-28,height-rh*(2+footerRows)-14)
     w.body=body
+    w.sections={}
+    function w:toggleSection(key)
+        if self.picker or ui._cmlCanvasProps~=self then return end
+        Layout.dismissButtonHints(self.buttons)
+        local scroll=body.getYScroll and body:getYScroll() or 0
+        self.sections[key]=not self.sections[key]
+        self.labels,self.nextY={},2
+        buildForm(self)
+        if body.setYScroll then body:setYScroll(math.min(0,math.max(scroll,body.height-self.nextY-4))) end
+    end
     function body:paintContent()
         local fg=Theme.current().colors.fgSecondary
         for _,l in ipairs(w.labels) do self:drawText(l.text,0,l.y,fg.r,fg.g,fg.b,1,UIFont.Small) end
@@ -483,7 +567,7 @@ function Props.open(ui,c,onClose,draft)
         buildForm(w)
         local half=math.floor((width-34)/2)
         button(w,w,"Cancel","Cancel",14,height-rh-5,half,"flat",function() finish(w,false) end)
-        button(w,w,"Apply","Apply",20+half,height-rh-5,half,"primary",function() submit(w,"Apply") end)
+        button(w,w,"Apply","Done",20+half,height-rh-5,half,"primary",function() submit(w,"Apply") end)
     end
     local mapW,mapH,paused,theme=ui.width,ui.height,Layout.pauseVisible(),Theme.revision()
     local function resize()
@@ -496,7 +580,7 @@ function Props.open(ui,c,onClose,draft)
         w:releasePopup()
         Layout.dismissButtonHints(w.buttons)
         w:setWidth(width);w:setHeight(height)
-        Layout.placeMapPanel(w,ui,fh,w.moved and w.x or math.floor((mapW-width)/2),w.moved and w.y or y0)
+        Layout.placeMapPanel(w,ui,fh,w.moved and w.x or panelX(ui,item,width),w.moved and w.y or y0)
         w.rh,w.fh,w.inner,w.split,w.nextY=rh,fh,width-46,math.floor((width-46)*.4),2
         w.labels={}
         local scroll=body.getYScroll and body:getYScroll() or 0
@@ -520,8 +604,8 @@ function Props.open(ui,c,onClose,draft)
         drawWindow(self)
     end
     function w:render()
-        if self.picker then return end
         self:checkDrag()
+        if self.picker then return end
         if self.confirm then
             for k,v in pairs(self.confirm.values) do
                 if raw(self.boxes[k])~=v then self.confirm=nil;self.status=nil;break end

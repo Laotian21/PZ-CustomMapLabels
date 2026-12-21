@@ -1,7 +1,8 @@
 if package and package.path then package.path="src/CustomMapLabels/42/media/lua/client/?.lua;src/CustomMapLabels_Packs/42/media/lua/client/?.lua;"..package.path end
 UIFont={Small="Small"}
 function getText(k)
-    if k=="UI_CML_CanvasProps_Apply" then return "Apply changes" end
+    if k=="UI_CML_CanvasProps_KeepColor" then return "Keep color" end
+    if k=="UI_CML_CanvasProps_Done" then return "Done" end
     return k
 end
 local fh=28
@@ -59,11 +60,12 @@ function ISPanel:onMouseWheel(d)
     return true
 end
 local ui=ISPanel:new(0,0,1920,1080)
+ui.mapAPI={worldToUIX=function() return ui.width*.5 end}
 local c=assert(Controller.new(Model.new("resize")))
 assert(c:create({kind="note",text="One\nTwo",x=10,y=11,style={scale=1.99988,fontSize=109.88183659689399,referenceScale=.625}}))
 local id=c:selected().id
 local ok,w=Props.open(ui,c)
-assert(ok)
+assert(ok and w.x+w.width<ui.width*.5,"properties cover the selected label")
 local function fits(parent,child)
     assert(child.x>=0 and child.y>=0 and child.x+child.width<=parent.width and child.y+child.height<=parent.height)
 end
@@ -104,11 +106,15 @@ w.buttons.pick_lineColors:click()
 local p=w.picker
 assert(not p.buttons.Apply.tooltip)
 p:render();p.buttons.Next:click()
+local left=w.x
+assert(p:onMouseDown(p.width*.5,5) and w.dragging and w.captured and not p.gesture)
+w:onMouseMove(-15,0);p:onMouseUpOutside()
+assert(not w.dragging and not w.captured and w.x<left and p.index==2)
 local z=p.zones[1]
 assert(p:onMouseDown(z.x+z.w-1,z.y) and p.captured)
 local color=p.values[2]
 resize(360,390,28)
-assert(p.buttons.Apply.tooltip==getText("UI_CML_CanvasProps_Apply"))
+assert(p.buttons.Apply.tooltip==getText("UI_CML_CanvasProps_KeepColor"))
 assert(w.buttons.sizeMode.tooltip==getText("UI_CML_CanvasProps_screenSize"))
 assert(w.picker==p and not p.captured and not p.gesture and p.index==2 and p.values[2]==color)
 local scroll=w.body:getYScroll()

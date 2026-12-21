@@ -595,13 +595,43 @@ local function drawSelection(ui,selected,list,dx,dy)
         for _,r in ipairs(list) do outline(ui,r,dx,dy) end
     else outline(ui,list or selected,dx,dy) end
 end
+-- The modal owns these projections. Never mutate the source display list,
+-- document or hit-test records while a color picker has the mouse captured.
+local function livePreview(ui,cache)
+    local w=ui._cmlCanvasProps
+    if not w or not w.preview or w.sourceDoc~=cache.doc or w.controller.doc~=cache.doc
+        or w.revision~=cache.revision or cache.overview then return end
+    local p=w.preview
+    if p.selection and w.controller:selectionSet()~=p.selection then return end
+    return p
+end
+local function replacement(ui,cache,r,dx,dy)
+    local p=cache.preview
+    if not p or p.draft then return end
+    if p.source~=r.item and not (p.selection and p.selection[r.item.id]) then return end
+    if p.frame~=cache.visible or p.dx~=dx or p.dy~=dy then
+        p.frame,p.dx,p.dy,p.records=cache.visible,dx,dy,{}
+    end
+    if p.records[r] then return p.records[r] end
+    local item=p.item or ui._cmlCanvasProps.controller:previewColor(r.item,p.color)
+    local work={doc={items={item}},objects={},zoom=cache.zoom,worldScale=cache.worldScale,bleed=0}
+    projectRange(ui,work)
+    local record=work.visible[1] or {hidden=true}
+    p.records[r]=record
+    return record
+end
+local function paintOne(ui,r,zoom,stencil,outlineOnly)
+    if r.hidden then return end
+    local inside=stencil or (r.x1>=0 and r.y1>=0 and r.x2<=ui.width and r.y2<=ui.height)
+    if r.text then
+        if inside then r.text:draw(ui,zoom) end
+    elseif inside or #r.points>1 then paintPath(ui,r,inside and not outlineOnly) end
+end
 local function paint(ui,cache,opts,stencil)
     local selected,list
     for _,r in ipairs(cache.visible) do
-        local inside=stencil or (r.x1>=0 and r.y1>=0 and r.x2<=ui.width and r.y2<=ui.height)
-        if r.text then
-            if inside then r.text:draw(ui,cache.zoom) end
-        elseif inside or #r.points>1 then paintPath(ui,r,inside and not opts.outlineOnly) end
+        local draft=cache.preview and replacement(ui,cache,r,0,0)
+        paintOne(ui,draft or r,cache.zoom,stencil,opts.outlineOnly)
         if opts.selectedIds and opts.selectedIds[r.item.id] then list=collect(list,r)
         elseif opts.selectedId and r.item.id==opts.selectedId then selected=r end
     end
@@ -684,7 +714,9 @@ local function replay(ui,cache,dx,dy,opts)
             count=count+1
             if opts.selectedIds and opts.selectedIds[r.item.id] then list=collect(list,r)
             elseif opts.selectedId and r.item.id==opts.selectedId then selected=r end
-            for i=first,last do
+            local draft=cache.preview and replacement(ui,cache,r,dx,dy)
+            if draft then paintOne(ui,draft,cache.zoom,true,opts.outlineOnly) end
+            for i=draft and last+1 or first,last do
                 local op=batch[i]
                 if op[1]==1 then
                     polygon(ui,nil,op[2]+dx,op[3]+dy,op[4]+dx,op[5]+dy,op[6]+dx,op[7]+dy,op[8]+dx,op[9]+dy,op[10],op[11],op[12],op[13])
@@ -733,6 +765,22 @@ local function paintBatch(ui,cache,opts,stencil,dx,dy)
     recordBatch(ui,cache,opts.outlineOnly)
     return replay(ui,cache,0,0,opts)
 end
+local function paintWithDraft(draw,ui,cache,opts,stencil,dx,dy)
+    local count=draw(ui,cache,opts,stencil,dx,dy)
+    local p=cache.preview
+    if p and p.draft and not (cache.batch and cache.batch.overview) then
+        -- New text has no display-list slot yet. Draw it in the same clip,
+        -- without making the preview selectable or caching it as a real item.
+        if p.frame~=cache.visible or p.dx~=dx or p.dy~=dy then
+            local work={doc={items={p.item},layers=cache.doc.layers},objects={},
+                zoom=cache.zoom,worldScale=cache.worldScale,bleed=0}
+            projectRange(ui,work)
+            p.frame,p.dx,p.dy,p.record=cache.visible,dx,dy,work.visible[1]
+        end
+        if p.record then paintOne(ui,p.record,cache.zoom,stencil,opts.outlineOnly) end
+    end
+    return count
+end
 function Renderer.draw(ui,doc,opts)
     opts=opts or {}
     local stencil=ui and ui.setStencilRect and ui.clearStencilRect
@@ -749,12 +797,19 @@ function Renderer.draw(ui,doc,opts)
         error(cache)
     end
     if not cache then return 0 end
-    if #cache.visible==0 and not cache.overview then
+    local preview=not opts.noCache and livePreview(ui,cache)
+    if #cache.visible==0 and not cache.overview and not (preview and preview.draft) then
         if source then ui._cmlOverviewDoc=nil end
         return 0
     end
     if stencil then ui:setStencilRect(0,0,ui.width,ui.height) end
-    local ok,count=pcall(boundedDraw and paintBatch or paint,ui,cache,opts,stencil,dx,dy)
+    local draw=boundedDraw and paintBatch or paint
+    local ok,count
+    if preview then
+        cache.preview=preview
+        ok,count=pcall(paintWithDraft,draw,ui,cache,opts,stencil,dx,dy)
+        cache.preview=nil
+    else ok,count=pcall(draw,ui,cache,opts,stencil,dx,dy) end
     local readOnly=cache.overview or (cache.batch and cache.batch.overview)
     if not retain then cache.batch=nil end
     if stencil then ui:clearStencilRect() end

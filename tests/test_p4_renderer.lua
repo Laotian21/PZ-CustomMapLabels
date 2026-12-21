@@ -418,4 +418,51 @@ do
     api.worldToUIX=project
     getTimestampMs=nil
 end
+do
+    -- The picker substitutes a single draw, even on a panned display list.
+    -- Cancel, revision changes and other boards must show unmodified ink.
+    offset,iso,zoom=0,false,12
+    local shape=S.line(10,20,50,20,{stroke="#0000FF"})
+    shape.id="line"
+    local original={kind="text",id="label",x=20,y=40,text="A",style={ink="#0000FF"}}
+    local edited={kind="text",id="label",x=20,y=40,text="A",style={ink="#FF0000"}}
+    local board={items={shape},revision=7}
+    local w={controller={doc=board},sourceDoc=board,revision=7}
+    ui._cmlCanvasProps=w
+    local red,blue,calls,left
+    local function record(x,r,b)
+        red,blue,calls,left=r,b,(calls or 0)+1,x
+    end
+    function ui:drawPolygon(_,x,y,u,v,p,q,s,t,r,g,b) record(x,r,b) end
+    w.preview={source=shape,item=S.line(10,20,50,20,{stroke="#FF0000"})}
+    assert(R.draw(ui,board)==1 and calls==1 and red==1 and blue==0 and depth==0)
+    assert(R.hitTest(ui,board,20,20)==shape and shape.style.stroke=="#0000FF")
+    w.preview=nil
+    assert(R.draw(ui,board)==1 and calls==2 and red==0 and blue==1)
+    board.items={original}
+    for i=2,48 do board.items[i]=S.line(10,80,40,80) end
+    function ui:drawPolygon() end
+    function ui:drawTextZoomed(_,x,y,scale,r,g,b) record(x,r,b) end
+    assert(R.draw(ui,board)==48 and calls==3 and blue==1)
+    local batch=assert(ui._cmlCanvasCache.batch)
+    w.preview={source=original,item=edited}
+    offset=15
+    assert(R.draw(ui,board)==48 and calls==4 and red==1 and blue==0 and left==35)
+    assert(ui._cmlCanvasCache.batch==batch and R.hitTest(ui,board,37,42)==original)
+    offset=18
+    assert(R.draw(ui,board)==48 and calls==5 and red==1 and left==38)
+    w.revision=6
+    assert(R.draw(ui,board)==48 and calls==6 and blue==1 and ui._cmlCanvasCache.batch==batch)
+    w.revision=7
+    assert(R.draw(ui,{items=board.items,revision=7})==48 and calls==7 and blue==1)
+    ui._cmlCanvasProps=nil
+    assert(R.draw(ui,board)==48 and calls==8 and blue==1 and depth==0)
+    assert(board.revision==7 and board.items[1]==original and original.style.ink=="#0000FF")
+    local blank={items={},revision=0}
+    ui._cmlCanvasProps={sourceDoc=blank,controller={doc=blank},revision=0,preview={draft=true,item=edited}}
+    assert(R.draw(ui,blank)==0 and calls==9 and red==1 and depth==0)
+    assert(#blank.items==0 and not R.hitTest(ui,blank,39,42))
+    ui._cmlCanvasProps=nil
+    assert(R.draw(ui,blank)==0 and calls==9 and depth==0)
+end
 print("P4 RENDERER PASS")

@@ -61,7 +61,7 @@ function state:action(k,arg)
     elseif k=="multi" then self.multi=not self.multi
     elseif k=="marquee" then self.tool=k
     elseif k=="clearSelection" then c:clearSelection()
-    elseif k=="regular" or k=="eraser" or k=="select" or k=="polyline" or k=="polygon" then self.tool=k end
+    elseif k=="text" or k=="line" or k=="rect" or k=="regular" or k=="eraser" or k=="select" or k=="polyline" or k=="polygon" then self.tool=k end
 end
 local map=widget(120,50,360,480)
 local bar=Toolbar.open(map,state)
@@ -83,23 +83,38 @@ local function press(p,k,arg)
     local b=assert(find(p,k,arg),"missing "..k);b.onclick(p,b)
 end
 local function reach(k,arg)
-    for i=1,bar.pages do
-        if find(bar,k,arg) then press(bar,k,arg);return end
-        press(bar,"page",1)
+    if find(bar,k,arg) then press(bar,k,arg);return end
+    for _,menu in ipairs({"more","tools"}) do
+        if find(bar,menu) then
+            press(bar,menu);check(bar.popup)
+            if find(bar.popup,k,arg) then press(bar.popup,k,arg);return end
+            press(bar.popup,"dismiss")
+        end
     end
     error("inaccessible "..k)
 end
 assert(not Toolbar.key(map,1,false) and Toolbar.contains(map,bar.x,bar.y) and not Toolbar.contains(map,0,0))
-local seen={}
-assert(bar.pages>1)
-for i=1,bar.pages do
+local function available()
+    local seen={}
     check(bar)
     for _,b in ipairs(bar.buttons) do seen[b.key]=true end
-    press(bar,"page",1)
+    for _,key in ipairs({"more","tools"}) do
+        if seen[key] then
+            press(bar,key);check(bar.popup)
+            for _,b in ipairs(bar.popup.buttons) do seen[b.key]=true end
+            assert(Toolbar.key(map,1,false) and Toolbar.key(map,1,true) and not bar.popup)
+        end
+    end
+    return seen
 end
-for _,k in ipairs({"select","text","note","line","arrow","polyline","polygon","rect","square","circle","ellipse","triangle","regular","freehand","eraser","undo","redo","properties","back","region","close","save","share","import"}) do assert(seen[k],k) end
-assert(not seen.closePath and not seen.finish)
-assert(seen.multi and seen.marquee and seen.clearSelection and seen.arrange)
+local seen=available()
+assert(not seen.page and not seen.closePath and not seen.finish)
+for _,k in ipairs({"select","text","line","rect","freehand","eraser","undo","redo","properties","back","region","close","save","share","import","multi","marquee","clearSelection","arrange"}) do assert(seen[k],k) end
+reach("text");assert(available().note)
+reach("line");assert(available().arrow);reach("polyline");reach("select");assert(available().polyline)
+reach("rect")
+for _,k in ipairs({"square","circle","ellipse","triangle","regular","polygon"}) do assert(available()[k],k) end
+reach("select")
 state.pending=true;reach("arrange");assert(not bar.popup)
 state.pending=false;reach("arrange")
 local arrange=bar.popup;check(arrange)
@@ -123,15 +138,15 @@ state.reload={};bar:render();check(bar)
 local discard=assert(find(bar,"discard"))
 assert(discard.x+discard.width<=reload.x and not find(bar,"reload"))
 state.conflict,state.reload=nil,nil;bar:render();assert(not find(bar,"discard"))
-reach("polyline");assert(bar.page==1);check(bar)
+reach("polyline");check(bar)
 reach("closePath");assert(state.last=="closePath");reach("back");reach("finish")
-reach("polygon");assert(bar.page==1 and not find(bar,"closePath"));check(bar);reach("finish")
-reach("regular");assert(bar.page==1);reach("sides",1);assert(state.sides==7);check(bar)
+reach("rect");reach("polygon");assert(not find(bar,"closePath"));check(bar);reach("finish")
+reach("regular");reach("sides",1);assert(state.sides==7);check(bar)
 reach("sides",-1);assert(state.sides==6)
 reach("eraser");reach("whole");reach("selectedOnly");reach("radius",1)
 assert(state.tool=="eraser" and state.whole and state.selectedOnly and state.radius==5)
 reach("radius",-1);assert(state.radius==4)
-press(bar,"layers")
+reach("layers")
 local p=bar.popup;check(p)
 assert(Toolbar.contains(map,0,0) and Toolbar.key(map,211,false))
 local previous=state.last;press(bar,"close");assert(state.last==previous)
@@ -145,7 +160,7 @@ local oldId=doc.layers[2].id
 press(p,"remove");assert(#doc.layers==1 and c.activeLayerId=="default")
 press(p,"object",1);press(p,"locate");assert(not bar.popup and state.last=="locate" and state.arg==doc.items[2].id)
 assert(c:addLayer("target","Target"));assert(c:setActiveLayer("default"));assert(c:setSelection({doc.items[1].id}))
-press(bar,"layers");p=bar.popup;press(p,"browse",1);press(p,"assign")
+reach("layers");p=bar.popup;press(p,"browse",1);press(p,"assign")
 assert(doc.items[1].layerId=="target" and not find(p,"remove"))
 press(p,"browse",-1);press(p,"use");assert(c.activeLayerId=="default" and state.changes==10)
 assert(Toolbar.key(map,1,false) and not bar.popup and p.entry.blurred)
@@ -159,24 +174,27 @@ press(arrange,"arrange","left");assert(state.lastMode=="left" and doc.items[2].x
 assert(c:undoOnce() and doc.items[2].x==2)
 press(arrange,"arrange","right");assert(arrange.message and doc.items[1].x==1,"stale dialog must refresh")
 press(arrange,"dismiss");assert(not bar.popup)
-press(bar,"layers");p=bar.popup
+reach("layers");p=bar.popup
 if p.layerId~="target" then press(p,"browse",1) end
 press(p,"assign");assert(doc.items[1].layerId=="target" and doc.items[2].layerId=="target")
 assert(not find(p,"assign") and state.changes==11)
 press(p,"dismiss");assert(c:undoOnce() and doc.items[2].layerId=="default")
 local source=doc.items[1].id
 assert(c:setItemsLocked({source},true) and c:setSelection({source}))
-press(bar,"layers");p=bar.popup;press(p,"browse",-1)
+reach("layers");p=bar.popup;press(p,"browse",-1)
 assert(p.layerId=="default" and not find(p,"assign"),"a locked item cannot move to an editable layer")
 press(p,"dismiss")
 assert(c:setItemsLocked({source},false) and c:updateLayer("target",{locked=true}) and c:setSelection({source}))
-press(bar,"layers");p=bar.popup;press(p,"browse",-1)
+reach("layers");p=bar.popup;press(p,"browse",-1)
 assert(p.layerId=="default" and not find(p,"assign"),"read-only source layer prevents assigning a located item")
 press(p,"dismiss")
 assert(c:updateLayer("target",{locked=false}))
 map.width=1440;map.height=900;height=16;assert(Theme.setPreset("classic_vanilla"));bar:render();check(bar)
 assert(bar.mapW==1440 and bar.fontH==16)
-press(bar,"layers");check(bar.popup);p=bar.popup
+for _,key in ipairs({"undo","redo","layers","more","close"}) do
+    assert(find(bar,key).title==key,"classic text fallback "..key)
+end
+reach("layers");check(bar.popup);p=bar.popup
 p.entry:setText("Travel");press(p,"add");assert(c.activeLayerId~=oldId)
 map.onKeyRelease=function() end
 p.entry:onOtherKey(1);assert(not map._cmlCanvasEsc and not bar.consume and not bar.popup)
@@ -203,18 +221,13 @@ for _,dims in ipairs({{800,600,34},{1280,800,28},{1920,1080,26}}) do
     bar:render()
     local top,bottom,half=Layout.pauseBand(map,height)
     assert(bar.paused and bottom>map.height/6 and top<map.height/6)
-    local all={}
-    for i=1,bar.pages do
-        check(bar)
-        for _,b in ipairs(bar.buttons) do
-            all[b.key]=true
-            local x,y=bar.x+b.x,bar.y+b.y
-            assert(y+b.height<=top or y>=bottom or x+b.width<=map.width/2-half or x>=map.width/2+half,"pause overlap "..b.key)
-        end
-        press(bar,"page",1)
+    local all=available()
+    for _,b in ipairs(bar.buttons) do
+        local x,y=bar.x+b.x,bar.y+b.y
+        assert(y+b.height<=top or y>=bottom or x+b.width<=map.width/2-half or x>=map.width/2+half,"pause overlap "..b.key)
     end
     assert(all.select and all.arrange and all.share and all.eraser)
-    press(bar,"layers");assert(bar.popup.y>=bottom);press(bar.popup,"dismiss")
+    reach("layers");assert(bar.popup.y>=bottom);press(bar.popup,"dismiss")
     reach("arrange");assert(bar.popup.y>=bottom);press(bar.popup,"dismiss")
 end
 UIManager.isShowPausedMessage=function() return false end

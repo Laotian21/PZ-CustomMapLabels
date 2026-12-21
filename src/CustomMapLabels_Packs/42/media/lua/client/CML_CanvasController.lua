@@ -377,6 +377,16 @@ local function setColor(s,kind,value)
     s[key]=color
     return true
 end
+-- A color-only preview shares immutable geometry and follows the exact
+-- commit rules, including freehand ink, per-line overrides and opacity.
+function Controller:previewColor(original,value)
+    local item,style={},{}
+    for k,v in pairs(original) do item[k]=v end
+    for k,v in pairs(original.style or {}) do style[k]=v end
+    item.style=style
+    setColor(style,item.kind,value)
+    return item
+end
 local editFields={dx=true,dy=true,scale=true,style=true,layerId=true,anchor=true}
 local styleFields={color=true,width=true,minZoom=true,maxZoom=true,visible=true}
 function Controller:batchEdit(patch)

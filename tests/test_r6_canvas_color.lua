@@ -136,4 +136,63 @@ p:onMouseDown(16,w.rh+9)
 assert(p.captured)
 Props.close(ui)
 assert(not p.captured and not p.visible and not Props.isOpen(ui))
+-- Real picker + form + renderer. Deliberately put two custom line colors
+-- over a different base ink, as found in older player notes.
+local Renderer=require("CML_CanvasRenderer")
+ui.mapAPI={worldToUIX=function(_,x,y) return x end,worldToUIY=function(_,x,y) return y end,getZoomF=function() return 8 end}
+function ui:setStencilRect() end
+function ui:clearStencilRect() end
+function ui:drawPolygon() end
+function ui:drawTextZoomed(text,x,y,scale,r,g,b,a,font)
+    self.inks[#self.inks+1]={r=r,g=g,b=b,a=a}
+end
+local function drawn()
+    ui.inks={}
+    Renderer.draw(ui,c.doc)
+    assert(#ui.inks==2,"extra or missing glyph run")
+    return ui.inks[1],ui.inks[2]
+end
+c=assert(Controller.new(Model.new("liveInk")))
+assert(c:create({kind="note",text="A\nB",x=120,y=100,style={
+    ink={r=.1,g=.3,b=.4,a=a},lineColors={"#0000FF","#00FF00"}}}))
+local old=c:selected()
+rev=c.doc.revision
+local top,second=drawn()
+assert(top.b==1 and second.g==1)
+form()
+p=pick("color")
+assert(p.rgb.b==1 and p.rgb.r==0,"open on the actual first-line color")
+local zone=p.zones[2]
+assert(p:onMouseDown(zone.x,zone.y))
+top,second=drawn()
+assert(top.r==1 and second.r==1 and top.a==a and c:selected()==old and c.doc.revision==rev)
+p.mx,p.my=zone.x,zone.y
+p:onMouseUpOutside()
+top,second=drawn()
+assert(top.r==1 and second.r==1 and w.preview)
+p.buttons.Cancel:click()
+top,second=drawn()
+assert(not w.preview and top.b==1 and second.g==1 and old.style.lineColors[2]=="#00FF00")
+red(pick("color"))
+assert(w.boxes.lineColors.value=="" and c:selected()==old)
+local saved=w.preview
+p=pick("lineColors")
+p.buttons.Next:click()
+drag(p,2,.5,0)
+top,second=drawn()
+assert(top.r==1 and second.g==1 and second.b==1)
+assert(Props.key(ui,1,false) and w.preview==saved)
+top,second=drawn()
+assert(top.r==1 and second.r==1 and c.doc.revision==rev)
+w.buttons.Cancel:click()
+top,second=drawn()
+assert(top.b==1 and second.g==1 and c.doc.revision==rev)
+form()
+red(pick("color"))
+w.buttons.Apply:click()
+assert(c.doc.revision==rev+1 and not c:selected().style.lineColors)
+top,second=drawn()
+assert(top.r==1 and second.r==1 and c:undoOnce())
+top,second=drawn()
+assert(top.b==1 and second.g==1 and c:selected().style.ink.a==a)
 print("R6 CANVAS COLOR PASS")

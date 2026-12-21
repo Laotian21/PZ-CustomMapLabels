@@ -2,19 +2,26 @@ local uiText=require("CML_GlyphFallback").translate
 -- Map-local controls. The controller owns all document and history changes.
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
+local Assets=require("CML_ThemeAssets")
 local Util=require("CML_Packs_UIUtil")
 local Layers=require("CML_CanvasLayers")
 local Toolbar={}
-local tools={"select","text","note","line","arrow","polyline","polygon","rect","square","circle","ellipse","triangle","regular","freehand","eraser"}
-local actions={"undo","redo","properties","region","share","import"}
+local families={
+    {name="select", "select","marquee"},
+    {name="text", "text","note"},
+    {name="lines", "line","arrow","polyline"},
+    {name="shapes", "rect","square","circle","ellipse","triangle","polygon","regular"},
+    {name="freehand", "freehand"},
+    {name="eraser", "eraser"}
+}
 local function tr(k) return uiText("UI_CML_BoardBar_"..k) end
 local function layerName(l) return l.name or (l.nameKey and uiText(l.nameKey)) or l.id end
 local function bounds(w,x,y,width,height)
     w:setX(x);w:setY(y);w:setWidth(width);w:setHeight(height)
 end
-local function line(panel,text,y)
+local function line(panel,text,y,limit)
     local c=Theme.current().colors.fgPrimary
-    local shown=Util.truncateText(UIFont.Small,text,panel.width-16)
+    local shown=Util.truncateText(UIFont.Small,text,limit or panel.width-16)
     panel:drawText(shown,8,y,c.r,c.g,c.b,1,UIFont.Small)
 end
 local function swallow() return true end
@@ -359,46 +366,98 @@ local function confirmDelete(bar,t)
     end
     p:layout()
 end
-local function commands(state,selection)
-    local list={}
-    local function add(key,title,arg,selected)
-        list[#list+1]={key=key,title=title or tr(key),arg=arg,role=selected and "selected" or "flat"}
-    end
-    if state.tool=="polyline" or state.tool=="polygon" then
-        add("finish")
-        if state.tool=="polyline" then add("closePath") end
-        add("back")
-    elseif state.tool=="select" or state.tool=="marquee" then
-        if selection then
-            local c=state.controller
-            add("deleteSelected",nil,{controller=c,selection=selection,revision=c.doc.revision,
-                tool=state.tool,count=c:selectionCount()})
-            list[#list].role="danger"
+local function command(key,title,arg,role)
+    return {key=key,title=title or tr(key),arg=arg,role=role or "flat"}
+end
+local function commands(bar,selection)
+    local s=bar.state
+    local active,groups,list=nil,{},{}
+    for _,family in ipairs(families) do
+        for _,key in ipairs(family) do
+            if s.tool==key then active=family;bar.memory[family.name]=key end
         end
-        add("multi",nil,nil,state.multi)
-        add("marquee",nil,nil,state.tool=="marquee")
-        add("properties")
-        add("arrange")
-        add("clearSelection")
-        add("objects")
-        add("cycle")
-        add("group")
-        add("ungroup")
-        add("lockItems")
-        if state.tool=="select" then add("back") end
-    elseif state.tool=="eraser" then
-        add("whole",tr(state.whole and "whole" or "partial"),nil,state.whole)
-        add("selectedOnly",tr(state.selectedOnly and "selectedOnly" or "all"),nil,state.selectedOnly)
-        add("radius","-",-1);add("radius","+",1)
-    elseif state.tool=="regular" then
-        add("sides",tr("sides").." -",-1);add("sides",tr("sides").." +",1)
+        local choice=bar.memory[family.name] or family[1]
+        groups[#groups+1]=command(choice,tr(family.name),nil,active==family and "selected" or "flat")
     end
-    for _,key in ipairs(tools) do add(key,nil,nil,key==state.tool) end
-    if state.tool~="select" and state.tool~="marquee" then add("arrange") end
-    for _,key in ipairs(actions) do
-        if key~="properties" or (state.tool~="select" and state.tool~="marquee") then add(key) end
+    local function add(key,title,arg,role)
+        list[#list+1]=command(key,title,arg,role)
     end
-    return list
+    if active==families[1] then
+        if selection then
+            local c=s.controller
+            add("deleteSelected",tr("deleteShort"),{controller=c,selection=selection,revision=c.doc.revision,
+                tool=s.tool,count=c:selectionCount()},"danger")
+        end
+        add("properties",tr("editShort"))
+        add("multi",nil,nil,s.multi and "selected" or "flat")
+        add(s.tool=="select" and "marquee" or "select")
+        add("objects");add("arrange");add("clearSelection");add("cycle")
+        add("group");add("ungroup");add("lockItems")
+        if s.tool=="select" then add("back") end
+    else
+        if s.tool=="polyline" or s.tool=="polygon" then
+            add("finish",nil,nil,"primary")
+            if s.tool=="polyline" then add("closePath") end
+            add("back")
+        elseif s.tool=="eraser" then
+            add("whole",tr(s.whole and "whole" or "partial"),nil,s.whole and "selected" or "flat")
+            add("selectedOnly",tr(s.selectedOnly and "selectedOnly" or "all"),nil,s.selectedOnly and "selected" or "flat")
+            add("radius","-",-1);add("radius","+",1)
+        elseif s.tool=="regular" then
+            add("sides",tr("sides").." -",-1);add("sides",tr("sides").." +",1)
+        end
+        if active and #active>1 then
+            for _,key in ipairs(active) do add(key,nil,nil,key==s.tool and "selected" or "flat") end
+        end
+        add("properties",tr("editShort"));add("arrange")
+    end
+    return groups,list
+end
+local function drawButton(p,d,x,y,w,h)
+    local b=button(p,d.key,d.title,x,y,w,h,d.role,d.arg)
+    if d.icon and b.render then
+        local renderText=b.render
+        Util.captionHint(b,"",d.title)
+        function b:render()
+            local size=h>=32 and 24 or 16
+            if not Assets.drawIcon(self,d.key,math.floor((w-size)/2),math.floor((h-size)/2),size,self.textColor) then
+                renderText(self)
+            end
+        end
+    end
+end
+local function showMenu(bar,key)
+    local p=panel(bar.map)
+    bar.popup=p;p.bar=bar
+    movable(p,key)
+    function p:layout()
+        clear(self)
+        local items=bar[key]
+        if #items==0 then dismiss(bar);return end
+        local maxW,room=Util.canvasPanelRoom(bar.map,bar.fontH)
+        local h,start=bar.row,bar.fontH+12
+        local width=math.min(maxW,720)
+        local widest=h
+        for _,d in ipairs(items) do widest=math.max(widest,Util.calcButtonWidth(d.title,h,16)) end
+        local rows=math.max(1,math.floor((room-start-8)/(h+4))-1)
+        local cols=math.max(math.ceil(#items/rows),math.min(4,math.floor((width-12)/(widest+4))))
+        width=math.min(width,math.max(240,cols*(widest+4)+12))
+        local span=(width-12)/cols
+        local y=start+math.ceil(#items/cols)*(h+4)
+        popupBounds(self,width,y+h+8)
+        for i,d in ipairs(items) do
+            local col=(i-1)%cols
+            local x=math.floor(col*span)
+            drawButton(self,d,8+x,start+math.floor((i-1)/cols)*(h+4),math.floor((col+1)*span)-x-4,h)
+        end
+        button(self,"dismiss",tr("done"),8,y,width-16,h)
+    end
+    function p:render() self:drawGrip() end
+    function p:dispatch(action,arg)
+        dismiss(bar)
+        if action~="dismiss" then bar:dispatch(action,arg) end
+    end
+    p:layout()
 end
 local function layout(bar)
     clear(bar)
@@ -406,9 +465,7 @@ local function layout(bar)
     local fontH=Util.getFontHeight(UIFont.Small)
     local h=math.max(32,fontH+12,Theme.density().controlHeight)
     local w=math.min(1200,map.width-16)
-    local inner=w-16
-    local rows=map.height<350 and 1 or 2
-    local step=h+4
+    local inner,step=w-16,h+4
     bar.row,bar.fontH,bar.mapW,bar.mapH,bar.theme=h,fontH,map.width,map.height,Theme.revision()
     bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
     bar.multi=state.multi
@@ -420,54 +477,90 @@ local function layout(bar)
     local function overlaps(y,height)
         return top and barY+y<bottom and barY+y+height>top
     end
-    -- Split only intersecting command rows around the toast. Preserve two
-    -- rows and the usable drawing area even at 800x600 with large fonts.
-    local pages={{}}
-    local x,row=0,1
     local selection=selected(state)
-    if selection and selection~=bar.selection then bar.page=1 end
     bar.selection,bar.selectionRevision=selection,selection and state.controller.doc.revision
-    for _,def in ipairs(commands(state,selection)) do
-        local size=math.min(inner,Util.calcButtonWidth(def.title,h,20))
-        while true do
-            local gap=overlaps(8+row*step,h)
-            if gap then
-                local span=math.floor(inner/2)-half
-                if span>=h then
-                    local fit=math.min(size,span)
-                    if x+fit>span and x<inner-span then x=inner-span end
-                    if x+fit<=inner then size=fit;break end
-                else
-                    -- A very long translation needs a full-width clear band.
-                    barY=bottom
-                    gap=false
+    local groups,context=commands(bar,selection)
+    local function measure(row)
+        local total=-4
+        for _,d in ipairs(row) do
+            -- Classic and unavailable icons must get real text widths. A
+            -- square sized for an icon would show five identical ellipses.
+            d.icon=d.icon and Assets.iconReady(d.key,h>=32 and 24 or 16)
+            d.w=d.icon and h or Util.calcButtonWidth(d.title,h,16)
+            total=total+d.w+4
+        end
+        return total
+    end
+    bar.tools,bar.more={},{}
+    local main={}
+    local actions={command("undo"),command("redo"),command("layers")}
+    for _,d in ipairs(actions) do d.icon=true end
+    local function assemble()
+        main={}
+        if #bar.tools>0 then main[1]=command("tools")
+        else for _,d in ipairs(groups) do main[#main+1]=d end end
+        for _,d in ipairs(actions) do main[#main+1]=d end
+        main[#main+1]=command("more")
+        main[#main+1]=command("save",nil,nil,"primary")
+        main[#main+1]=command("close")
+        for _,d in ipairs(main) do
+            if d.key=="more" or d.key=="close" then d.icon=true end
+        end
+        return measure(main)
+    end
+    local total=assemble()
+    if total>inner then
+        -- Keep the tool strip intact when folding secondary commands suffices.
+        bar.more=actions;actions={}
+        total=assemble()
+        if total>inner then
+            bar.tools=groups
+            actions=bar.more;bar.more={}
+            total=assemble()
+            if total>inner then
+                bar.more={actions[1],actions[2]};actions={actions[3]}
+                total=assemble()
+                if total>inner then
+                    bar.more[#bar.more+1]=actions[1];actions={}
+                    total=assemble()
                 end
             end
-            if not gap and x+size<=inner then break end
-            x=0;row=row+1
-            if row>rows then pages[#pages+1]={};row=1 end
         end
-        def.x,def.row,def.w=x,row,size
-        local page=pages[#pages];page[#page+1]=def
+    end
+    for _,d in ipairs(bar.more) do d.icon=nil end
+    local x=0
+    for i,d in ipairs(main) do
+        local size=d.w
+        if total>inner then size=math.floor((inner+4)/#main)-4
+        elseif i==#main-#actions-2 then x=x+inner-total end
+        drawButton(bar,d,8+x,8,size,h)
         x=x+size+4
     end
-    bar.pages=#pages;bar.page=math.min(bar.page,#pages)
-    local page=pages[bar.page]
-    local visibleRows=page[#page].row
-    bar.statusY=8+(visibleRows+1)*step
-    if overlaps(bar.statusY,fontH+(state.conflict and step or 0)) then bar.statusY=bottom-barY end
+    local y=8+step
+    local gap=overlaps(y,h)
+    local span=gap and math.floor(inner/2)-half or inner
+    if span<h then y=bottom-barY;span=inner;gap=false end
+    x=0
+    for _,d in ipairs(context) do
+        local size=math.min(span,Util.calcButtonWidth(d.title,h,16))
+        if gap and x+size>span and x<inner-span then x=inner-span end
+        if x+size<=inner then
+            drawButton(bar,d,8+x,y,size,h)
+            x=x+size+4
+        else bar.more[#bar.more+1]=d end
+    end
+    for _,key in ipairs({"region","share","import"}) do bar.more[#bar.more+1]=command(key) end
+    bar.statusY=y+step
+    bar.statusWidth=nil
+    if overlaps(bar.statusY,fontH+(state.conflict and step or 0)) then
+        -- Short status text fits alongside the paused message. Only reserve
+        -- a full extra row for critical actions and very narrow maps.
+        local room=math.floor(inner*.5)-half-6
+        if not state.conflict and room>=fontH*9 then bar.statusWidth=room
+        else bar.statusY=bottom-barY end
+    end
     if state.conflict then bar.statusY=bar.statusY+step end
     bounds(bar,math.floor((map.width-w)/2),barY,w,bar.statusY+fontH+8)
-    local arrow=math.min(h,math.floor(inner/6))
-    button(bar,"page","<",8,8,arrow,h,nil,-1,#pages>1)
-    button(bar,"page",">",12+arrow,8,arrow,h,nil,1,#pages>1)
-    local left=2*(arrow+4)
-    local size=(inner-left+4)/3
-    for i,key in ipairs({"layers","save","close"}) do
-        local a,b=math.floor((i-1)*size),math.floor(i*size)
-        button(bar,key,tr(key),8+left+a,8,b-a-4,h,key=="save" and "primary" or "flat")
-    end
-    for _,d in ipairs(page) do button(bar,d.key,d.title,8+d.x,8+d.row*step,d.w,h,d.role,d.arg) end
     if state.conflict then
         local half=math.floor((inner-4)/2)
         local y=bar.statusY-step
@@ -499,16 +592,14 @@ local function dispatch(bar,key,arg)
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         showLayers(bar);return
     end
-    if key=="page" then
+    if key=="more" or key=="tools" then
         if bar.state.cancelReload then bar.state:cancelReload() end
-        bar.page=wrap(bar.page+arg,bar.pages)
-    else
-        local old=bar.state.tool
-        bar.state:action(key,arg)
-        if bar.map._cmlCanvasToolbar~=bar then return end
-        if old~=bar.state.tool then bar.page=1 end
+        layout(bar)
+        showMenu(bar,key)
+        return
     end
-    layout(bar)
+    bar.state:action(key,arg)
+    if bar.map._cmlCanvasToolbar==bar then layout(bar) end
 end
 function Toolbar.open(map,state)
     Toolbar.close(map)
@@ -516,7 +607,7 @@ function Toolbar.open(map,state)
     if not ISButton then require("ISUI/ISButton") end
     local bar=panel(map)
     map._cmlCanvasToolbar=bar
-    bar.map,bar.state,bar.page,bar.dispatch=map,state,1,dispatch
+    bar.map,bar.state,bar.memory,bar.dispatch=map,state,{},dispatch
     bar.makeMovable=movable
     layout(bar)
     function bar:render()
@@ -527,7 +618,7 @@ function Toolbar.open(map,state)
             or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly or self.multi~=s.multi
             or self.conflict~=s.conflict or self.reload~=s.reload then layout(self) end
         local layer=Layers.find(s.controller.doc,s.controller.activeLayerId)
-        local status=self.page.."/"..self.pages.."  "..(s.dirty and "* " or "")..tr(s.tool or "select")
+        local status=(s.dirty and "* " or "")..tr(s.tool or "select")
         local count=s.controller:selectionCount()
         if count>1 or s.multi or s.tool=="marquee" then status=status.."  "..tr("selectedCount").." "..count end
         if s.tool=="eraser" then status=status.."  "..tostring(s.radius).." "..tr("pixels") end
@@ -538,7 +629,7 @@ function Toolbar.open(map,state)
             status=uiText("UI_CML_Canvas_PreviousBoard")
         end
         if s.conflict then status=uiText(s.statusKey or "UI_CML_Canvas_Conflict") end
-        line(self,status,self.statusY)
+        line(self,status,self.statusY,self.statusWidth)
     end
     return bar
 end

@@ -15,6 +15,8 @@ function Picker.close(w)
     local p=w.picker
     if not p then return end
     w.picker=nil
+    w:releasePopup()
+    w.preview=p.before
     p.gesture=nil
     if p.setCapture then p:setCapture(false) end
     Layout.dismissButtonHints(p.buttons)
@@ -57,6 +59,8 @@ local function open(w,key,title,raw,parse,tr)
     p.owner,p.box,p.parse,p.rh,p.buttons=w,box,parse,w.rh,{}
     p.index,p.values=1,{}
     local lines=key=="lineColors"
+    local whole=key=="color" and w.isText and not w.ids
+    p.before=w.preview
     local ink=parse(raw(w.boxes.color)) or {r=1,g=1,b=1}
     p.default={r=ink.r,g=ink.g,b=ink.b,a=ink.a or 1}
     p.restore=key=="halo" or key=="background"
@@ -65,7 +69,10 @@ local function open(w,key,title,raw,parse,tr)
     if lines then
         for v in raw(box):gmatch("%S+") do p.values[#p.values+1]=v end
         p.count=math.min(256,math.max(#p.values,#Text.parse(raw(w.boxes.text))))
-    else p.values[1]=raw(box) end
+    else
+        local effective=whole and raw(w.boxes.lineColors):match("%S+")
+        p.values[1]=effective or raw(box)
+    end
     Drag.init(p)
     loadColor(p)
     w:releasePopup()
@@ -81,20 +88,36 @@ local function open(w,key,title,raw,parse,tr)
             p.suffix=string.format("%02X",math.floor(p.alpha*255+.5))
         else p.rgb=change end
         for i=#p.values+1,p.index-1 do p.values[i]=Style.hex(ink) end
-        p.values[p.index]=Style.hex(p.rgb)..p.suffix
+        local token=Style.hex(p.rgb)..p.suffix
+        if self.lastIndex==p.index and self.lastToken==token then return false end
+        self.lastIndex,self.lastToken=p.index,token
+        p.values[p.index]=token
         p.dirty=true
         return true
     end
     function p.model:commit() end
     function p:flush() return true end
-    function p:changed() end
-    function p:onMouseDown(x,y) return Drag.down(self,x,y) end
+    local function values(value)
+        local edits={[key]=value}
+        if whole then edits.lineColors="" end
+        return edits
+    end
+    function p:changed(released)
+        if not released and self.dirty and w.picker==self then
+            w:previewColors(values(table.concat(self.values," ")))
+        end
+    end
+    function p:onMouseDown(x,y)
+        if not self.gesture and y>=0 and y<self.rh then return w:onMouseDown(x,y) end
+        return Drag.down(self,x,y)
+    end
     function p:onMouseMove()
         if self.gesture then Drag.move(self,self:getMouseX(),self:getMouseY()) end
         return true
     end
     p.onMouseMoveOutside=p.onMouseMove
     function p:onMouseUp()
+        if w.dragging then return w:releasePopup() end
         self:onMouseMove()
         Drag.release(self)
         return true
@@ -108,12 +131,17 @@ local function open(w,key,title,raw,parse,tr)
     local clear=key~="color" or w.ids
     local bw=math.floor((width+6)/(clear and 3 or 2))-6
     local function accept(value)
-        if value~=nil then box:setText(value);w.confirm,w.status=nil,nil end
         Picker.close(w)
+        if value~=nil then
+            local edits=values(value)
+            for k,v in pairs(edits) do w.boxes[k]:setText(v) end
+            w.confirm,w.status=nil,nil
+            w:previewColors(edits)
+        end
     end
     control(p,"Cancel",tr("Cancel"),14,bottom,bw,function() accept(nil) end)
-    if clear then control(p,"Clear",tr("Clear"),20+bw,bottom,bw,function() accept("") end) end
-    control(p,"Apply",tr("Apply"),14+width-bw,bottom,bw,function()
+    if clear then control(p,"Clear",tr(lines and "FollowAll" or "Clear"),20+bw,bottom,bw,function() accept("") end) end
+    control(p,"Apply",tr("KeepColor"),14+width-bw,bottom,bw,function()
         accept(p.dirty and table.concat(p.values," ") or nil)
     end)
     if lines then
@@ -138,7 +166,7 @@ local function open(w,key,title,raw,parse,tr)
             local b=self.buttons[name]
             b:setX(x);b:setY(y);b:setWidth(size);b:setHeight(rh-4)
             if name~="Prev" and name~="Next" then
-                local full=tr(name)
+                local full=tr(lines and name=="Clear" and "FollowAll" or (name=="Apply" and "KeepColor" or name))
                 local shown=Layout.truncateText(UIFont.Small,full,size-10)
                 b:setTitle(shown)
                 Layout.captionHint(b,shown,full)
@@ -156,7 +184,7 @@ local function open(w,key,title,raw,parse,tr)
         local function caption(text,x,y,limit)
             self:drawText(Layout.truncateText(UIFont.Small,text,limit),x,y+math.floor((rh-w.fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
         end
-        local heading=lines and (tr("Line").." "..self.index.."/"..self.count) or title
+        local heading=lines and (self.index.."/"..self.count.." "..tr(self.values[self.index] and "LineOverride" or "LineInherited")) or title
         local inset=lines and rh+6 or 0
         local preview=Style.hex(self.rgb)..self.suffix
         local right=14+width-inset
@@ -184,7 +212,10 @@ function Picker.swatch(w,key,title,x,y,button,raw,parse,tr)
     function b:render()
         if render then render(self) end
         local text=raw(w.boxes[key])
-        local c=parse(key=="lineColors" and (text:match("%S+") or "") or text)
+        if w.isText and not w.ids and (key=="color" or key=="lineColors") then
+            text=raw(w.boxes.lineColors):match("%S+") or raw(w.boxes.color)
+        end
+        local c=parse(text)
         local fg=Theme.current().colors.fgPrimary
         if c then self:drawRect(5,5,self.width-10,self.height-10,1,c.r,c.g,c.b)
         else

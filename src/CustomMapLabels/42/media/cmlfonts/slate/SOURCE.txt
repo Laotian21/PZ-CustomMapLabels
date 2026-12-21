@@ -1,0 +1,14 @@
+Custom Map Labels / CML Slate
+LXGW Neo XiHei v1.309
+https://github.com/lxgw/LxgwNeoXiHei/releases/download/v1.309/LXGWNeoXiHei.ttf
+Source SHA-256 2e938517d1bb2d23c452829bac6c2830a4577d9eebbad22445c5c4191eb4308f
+IPA Font License 1.0. See IPA_Font_License_Agreement_v1.0.txt.
+Original IPAex Gothic by Information-technology Promotion Agency, Japan.
+https://moji.or.jp/ipafont/ipaex00401/
+See RESTORE.txt and build_fonts.py.txt to use the original source.
+Modified version: selected characters, renamed and rasterized to white RGBA
+bitmap pages with coverage in alpha and BMFont text metrics. The same
+upstream font license applies to these derived font files. No endorsement.
+TTF SHA-256 2e938517d1bb2d23c452829bac6c2830a4577d9eebbad22445c5c4191eb4308f
+Copyright(c) 2021-2026 LXGW; Information-technology Promotion Agency, Japan (IPA), 2003-2019. You must accept "https://opensource.org/licenses/IPA/" to use this product.
+Version 1.309;November 10, 2026

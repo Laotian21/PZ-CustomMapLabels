@@ -1,0 +1,13 @@
+Custom Map Labels / CML Reed
+LXGW WenKai Regular v1.530
+https://raw.githubusercontent.com/lxgw/LxgwWenKai/v1.530/fonts/TTF/LXGWWenKai-Regular.ttf
+Source SHA-256 2d73eea94ad808999d90c0000c239a84a33b09d4bc6ab6c5b8bbf1eda8a7fc8b
+SIL Open Font License 1.1. See OFL.txt.
+https://raw.githubusercontent.com/lxgw/LxgwWenKai/v1.530/OFL.txt
+Modified version: selected characters, renamed and rasterized to white RGBA
+bitmap pages with coverage in alpha and BMFont text metrics. The same
+upstream font license applies to these derived font files. No endorsement.
+TTF SHA-256 2d73eea94ad808999d90c0000c239a84a33b09d4bc6ab6c5b8bbf1eda8a7fc8b
+Copyright 2021-2026 LXGW (https://github.com/lxgw/LxgwWenKai), with Reserved Font Name '霞鹜', '霞鶩', '落霞孤鹜', '落霞孤鶩' and 'LXGW'.
+Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee)
+Version 1.530; October 18, 2026

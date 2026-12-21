@@ -911,5 +911,17 @@
     "UI_CML_CanvasTutorial_LeadersB": "用左括号、右括号或双侧括号标出一组说明。拖箭头尖端可改指向，拖文字起点可挪动说明，拖引线中段可整体移动。",
     "UI_CML_BoardBar_guideList": "攻略清单",
     "UI_CML_BoardBar_bracketNote": "括号说明",
-    "UI_CML_BoardBar_verticalShop": "竖排店招"
+    "UI_CML_BoardBar_verticalShop": "竖排店招",
+    "UI_CML_CanvasProps_MoreFonts": "展开字体",
+    "UI_CML_CanvasProps_LessFonts": "收起字体",
+    "UI_CML_CanvasProps_FontDefault": "游戏原版",
+    "UI_CML_CanvasProps_FontReed": "霞鹜文楷",
+    "UI_CML_CanvasProps_FontRice": "糯楷",
+    "UI_CML_CanvasProps_FontSlate": "霞鹜新晰黑",
+    "UI_CML_CanvasProps_FontInk": "鸿蒙黑体",
+    "UI_CML_CanvasProps_FontUnknown": "未知字体或版本",
+    "UI_CML_CanvasProps_FontNotice": "本软件使用 HarmonyOS Sans Fonts。",
+    "UI_CML_CanvasProps_FontLoading": "字体加载中，暂用原版字体。",
+    "UI_CML_CanvasProps_FontGlyph": "所选字体缺字，整条标注使用原版字体。",
+    "UI_CML_CanvasProps_FontMissing": "字体或版本不可用，已保留设置并用原版显示。"
 }

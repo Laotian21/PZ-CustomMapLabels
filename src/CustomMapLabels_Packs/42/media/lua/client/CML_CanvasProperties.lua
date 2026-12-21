@@ -7,6 +7,7 @@ local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 local Layout=require("CML_Packs_UIUtil")
 local CanvasText=require("CML_CanvasText")
+local Fonts=require("CML_CanvasFonts")
 local Style=require("CML_Style")
 local Picker=require("CML_CanvasColor")
 local Props={}
@@ -369,6 +370,9 @@ local function readChanges(w,preview,only)
         if (not only or only[k]) and v~=w.initial[k] then
             changed=true
             if k=="visible" then style.visible=v=="shown"
+            elseif k=="fontId" then
+                if v=="default" then style.fontId,style.fontVersion=nil,nil
+                else style.fontId,style.fontVersion=v,1 end
             elseif k=="leaderRoute" then item.leaderRoute=v~="direct" and v or nil
             elseif k=="bracket" then style.bracket=bracketValues[v]
             elseif k=="arrow" then style.arrow=v~="none" and v or nil
@@ -491,6 +495,68 @@ local function endSection(w)
     end
     w.section=nil
 end
+local fontOrder={"default","reed","rice","slate","ink"}
+local fontNames={default="FontDefault",reed="FontReed",rice="FontRice",slate="FontSlate",ink="FontInk",unknown="FontUnknown"}
+local function fontChoices(w,s)
+    if not w.choices.fontId or w.syncFields then
+        local id=s.fontId
+        if not id then id="default"
+        elseif s.fontVersion~=1 or not fontNames[id] or id=="default" then id="unknown" end
+        w.choices.fontId,w.initial.fontId=id,id
+    end
+    startSection(w,"Fonts")
+    local fold=w.buttons.foldFonts
+    local full=tr(w.sections.Fonts and "LessFonts" or "MoreFonts").."  /  "..tr(fontNames[w.choices.fontId])
+    local shown=Layout.truncateText(UIFont.Small,full,w.inner-14)
+    fold:setTitle(shown)
+    Layout.captionHint(fold,shown,full)
+    local specs={}
+    for i,id in ipairs(fontOrder) do
+        specs[i]={w=math.min(w.inner,Layout.measureTextWidth(UIFont.Small,tr(fontNames[id]))+24)}
+    end
+    local cells,h=Layout.layoutButtonRows(specs,0,w.nextY,w.inner,w.rh-4,6,5)
+    for i,choice in ipairs(fontOrder) do
+        local id,p=choice,cells[i]
+        local name=fontNames[id]
+        local b=button(w,w.body,"font"..name:sub(5),name,p.x,p.y,p.w,"flat",function()
+            if w.map._cmlCanvasProps~=w or w.picker or not w.sections.Fonts or w.choices.fontId==id then return end
+            if w.live and not w:flushFields() then return end
+            local previous=w.choices.fontId
+            w.choices.fontId=id
+            if w.live then
+                if not w:commitField("fontId") then w.choices.fontId=previous end
+            else
+                w:reflow()
+                w:previewColors({})
+            end
+        end)
+        Controls.paint(b,w.choices.fontId==id and "selected" or "flat")
+        fieldVisible(w,b)
+    end
+    w.nextY=w.nextY+h+5
+    if w.sections.Fonts then
+        for _,line in ipairs(Layout.wrapTextLines(UIFont.Small,tr("FontNotice"),w.inner,8)) do
+            label(w,line,w.nextY,w.inner)
+            w.nextY=w.nextY+w.fh+3
+        end
+    end
+    endSection(w)
+end
+local fontIssues={loading="FontLoading",glyph="FontGlyph",missing="FontMissing"}
+local function fontHint(w)
+    local id=w.choices.fontId
+    if not id or id=="default" then w.fontCheck=nil;return end
+    if id=="unknown" then w.fontCheck=nil;return tr("FontMissing") end
+    local check,text=w.fontCheck,raw(w.boxes.text)
+    local revision=Fonts.poll()
+    if not check or check.id~=id or check.text~=text or check.revision~=revision then
+        local _,issue=Fonts.resolve({fontId=id,fontVersion=1},text)
+        check={id=id,text=text,revision=revision,issue=issue}
+        w.fontCheck=check
+    end
+    if check.issue then return tr(fontIssues[check.issue]) end
+    if id=="ink" then return tr("FontNotice") end
+end
 local function usesAnchor(item)
     return item.points and (item.kind=="freehand" or #item.points>256)
 end
@@ -514,6 +580,7 @@ local function buildSingle(w)
     local ink,alpha=primary(s,w.isText)
     field("color",w.isText and "WholeText" or "Color",hex(ink,alpha))
     if w.isText then
+        fontChoices(w,s)
         if not item.numbered then
             cycle(w,"layout","Layout",s.layout or "plain",{"plain","list","vertical","columns"})
             local mode=w.choices.layout
@@ -886,9 +953,14 @@ function Props.open(ui,c,onClose,draft)
         local fg=palette.fgPrimary
         local title=self.ids and (tr("BatchTitle").." "..#self.ids) or tr("Title")
         title=title.."  /  "..uiText("UI_CML_BoardBar_drag")
-        self:drawText(Layout.truncateText(UIFont.Small,title,width-28),14,math.floor((rh-fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
+        if self.lastTitle~=title or self.titleWidth~=width or self.titleHeight~=fh then
+            self.lastTitle,self.titleWidth,self.titleHeight=title,width,fh
+            self.shortTitle=Layout.truncateText(UIFont.Small,title,width-28)
+        end
+        self:drawText(self.shortTitle,14,math.floor((rh-fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
         local col=self.status and palette.danger or palette.fgSecondary
-        Layout.footer(self,self.status or tr(self.ids and "BatchHint" or (self.live and "LiveHint" or "Hint")),14,height-rh*(1+footerRows),
+        self.fontHint=fontHint(self)
+        Layout.footer(self,self.status or self.fontHint or tr(self.ids and "BatchHint" or (self.live and "LiveHint" or "Hint")),14,height-rh*(1+footerRows),
             width-28,rh*footerRows-5,footerRows,col.r,col.g,col.b)
     end
     function w:onMouseWheel(d) return self.picker~=nil or self.body:onMouseWheel(d) end

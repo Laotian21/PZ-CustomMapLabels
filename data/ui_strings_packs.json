@@ -3650,5 +3650,53 @@
   "UI_CML_BoardBar_verticalShop": {
     "cn": "竖排店招",
     "en": "Vertical sign"
+  },
+  "UI_CML_CanvasProps_MoreFonts": {
+    "cn": "展开字体",
+    "en": "Show fonts"
+  },
+  "UI_CML_CanvasProps_LessFonts": {
+    "cn": "收起字体",
+    "en": "Hide fonts"
+  },
+  "UI_CML_CanvasProps_FontDefault": {
+    "cn": "游戏原版",
+    "en": "Game default"
+  },
+  "UI_CML_CanvasProps_FontReed": {
+    "cn": "霞鹜文楷",
+    "en": "LXGW WenKai"
+  },
+  "UI_CML_CanvasProps_FontRice": {
+    "cn": "糯楷",
+    "en": "Nuokai"
+  },
+  "UI_CML_CanvasProps_FontSlate": {
+    "cn": "霞鹜新晰黑",
+    "en": "LXGW Neo XiHei"
+  },
+  "UI_CML_CanvasProps_FontInk": {
+    "cn": "鸿蒙黑体",
+    "en": "HarmonyOS Sans SC"
+  },
+  "UI_CML_CanvasProps_FontUnknown": {
+    "cn": "未知字体或版本",
+    "en": "Unknown font or version"
+  },
+  "UI_CML_CanvasProps_FontNotice": {
+    "cn": "本软件使用 HarmonyOS Sans Fonts。",
+    "en": "This software uses HarmonyOS Sans Fonts."
+  },
+  "UI_CML_CanvasProps_FontLoading": {
+    "cn": "字体加载中，暂用原版字体。",
+    "en": "Font loading. Using the game font for now."
+  },
+  "UI_CML_CanvasProps_FontGlyph": {
+    "cn": "所选字体缺字，整条标注使用原版字体。",
+    "en": "Missing glyphs. This label uses the game font."
+  },
+  "UI_CML_CanvasProps_FontMissing": {
+    "cn": "字体或版本不可用，已保留设置并用原版显示。",
+    "en": "Font unavailable. Settings kept, game font shown."
   }
 }

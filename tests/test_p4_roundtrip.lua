@@ -295,5 +295,61 @@ do
     assert(not Import.apply(editor,first,"merge"))
     checkMerged()
 end
+-- A shop can be edited locally while a remote change to its neighbour's
+-- guide arrives. Art, local paths and transient font metrics never travel.
+do
+    world="MallCreator"
+    local sender,pen=open()
+    local list={kind="note",x=80,y=40,text="Mill\n10L\n2F",leader=point(120,90),leaderRoute="hv",
+        style={layout="list",fontId="ink",fontVersion=1,titleSize=29,titleInk="#e0cb82",
+            fontSize=18,bracket="both",lineColors={"#AABBCC","#88CCDD","#CCBBAA"}}}
+    assert(pen:create(list))
+    local sourceId=pen.selectedId
+    assert(pen:create({kind="text",x=170,y=45,text="Shop 1\n-1F",style={layout="vertical",
+        fontId="rice",fontVersion=1,columnGap=8}}))
+    assert(pen:create({kind="note",x=200,y=40,text="A<br>2F\nB<br>1F",style={layout="columns",
+        fontId="slate",fontVersion=1,columnGap=20,bracket="right"}}))
+    local function bundle()
+        local out,report=assert(Export.makeDocument(sender.doc,{kind="rect",x1=0,y1=0,x2=300,y2=200}))
+        local wire=assert(Share.encode(out,report.source))
+        assert(#out.items==3 and not wire:find("cmlfonts",1,true) and not wire:find("adapter",1,true))
+        local decoded=assert(Share.decode(wire))
+        assert(decoded.doc.version==2 and decoded.doc.items[1].style.fontId=="ink")
+        return decoded
+    end
+    sender,pen=reopen(sender)
+    local first=bundle()
+    world="MallReader"
+    local reader,pencil=open()
+    assert(Import.apply(pencil,first,"copy"))
+    Store.clearReopenCache();reader,pencil=open()
+    assert(Import.preview(pencil,first,"merge").unchanged==3)
+    local shop=reader.doc.items[2]
+    local style=Model.clone(shop.style)
+    style.fontId="reed"
+    edit(pencil,shop.id,{text="Shop 2\n-1F",style=style})
+    reader,pencil=reopen(reader)
+    local mine=content(reader.doc.items[2])
+    world="MallCreator"
+    Store.clearReopenCache();sender,pen=open()
+    edit(pen,sourceId,{text="Mill\n20L\n2F"})
+    sender,pen=reopen(sender)
+    local second=bundle()
+    world="MallReader"
+    Store.clearReopenCache();reader,pencil=open()
+    local ok,delta=Import.apply(pencil,second,"merge")
+    assert(ok and delta.updated==1 and delta.conflicts==1 and delta.unchanged==1)
+    assert(pencil:undoOnce() and reader.doc.items[1].text==list.text)
+    assert(pencil:redoOnce())
+    reader,pencil=reopen(reader)
+    Store.clearReopenCache();reader,pencil=open()
+    local updated=reader.doc.items[1]
+    assert(updated.text=="Mill\n20L\n2F" and updated.leaderRoute=="hv" and updated.leader.x==120)
+    assert(updated.style.titleSize==29 and updated.style.fontId=="ink" and updated.style.lineColors[3]=="#CCBBAA")
+    assert(content(reader.doc.items[2])==mine and reader.doc.items[2].style.fontId=="reed")
+    assert(reader.doc.items[3].style.fontId=="slate" and reader.doc.items[3].style.columnGap==20)
+    local replay=assert(Import.preview(pencil,second,"merge"))
+    assert(replay.updated==0 and replay.added==0 and replay.unchanged==2 and replay.conflicts==1)
+end
 getModStorage,getCurrentSaveName,isClient,getTimestampMs=oldStorage,oldName,oldClient,oldClock
-print("P4 M3-5 roundtrip passed: 10 object types, 2 editable eraser fragments, numbered notes and callouts")
+print("P4 roundtrip passed: editable strokes, numbers, callouts and four built-in guide faces")

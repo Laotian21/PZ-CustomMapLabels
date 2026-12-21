@@ -5,6 +5,7 @@ local Stroke=require("CML_CanvasStroke")
 local Scale=require("CML_CanvasScale")
 local Shapes=require("CML_CanvasShapes")
 local CanvasText=require("CML_CanvasText")
+local Fonts=require("CML_CanvasFonts")
 local Layout=require("CML_TextLayout")
 local Glyph=require("CML_GlyphFallback")
 local Renderer={}
@@ -119,17 +120,24 @@ local function prepare(item,r)
     if item.kind=="text" or item.kind=="note" then
         local font=UIFont and (UIFont[s.font or "Small"] or UIFont.Small)
         local scale=bounded(s.scale,1,.01,32)
-        if finite(s.fontSize) then scale=scale*bounded(s.fontSize,16,1,256)/Layout.getFontHeight(font) end
+        local nativeHeight=Layout.getFontHeight(font)
+        local size=bounded(s.fontSize,nativeHeight,1,256)
+        local adapter,issue=Fonts.resolve(s,item.text)
+        r.fontIssue=issue
+        local height=adapter and adapter:height(font) or nativeHeight
+        scale=scale*size/height
+        -- Authored spacing uses game-font units, even for a 32 px atlas.
+        local units=height/nativeHeight
         local bg=s.background
         if bg==nil and item.kind=="note" then bg=true end
         local colors={}
         ink=rgba(s.ink,ink)
         r.ink=ink
         if type(s.lineColors)=="table" then for k,v in pairs(s.lineColors) do colors[k]=rgba(v,ink) end end
-        r.text=CanvasText.new{text=item.text,style={font=font,scale=scale,ink=ink,align=s.align,
-            layout=s.layout,fontSize=s.fontSize or Layout.getFontHeight(font),titleSize=s.titleSize,
-            titleInk=s.titleInk and rgba(s.titleInk,ink),columnGap=s.columnGap,
-            lineColors=colors,wrapWidth=s.wrapWidth,padding=s.padding,lineHeight=s.lineHeight,
+        r.text=CanvasText.new{text=item.text,adapter=adapter,style={font=font,scale=scale,ink=ink,align=s.align,
+            layout=s.layout,fontSize=size,titleSize=s.titleSize,
+            titleInk=s.titleInk and rgba(s.titleInk,ink),columnGap=s.columnGap and s.columnGap*units,
+            lineColors=colors,wrapWidth=s.wrapWidth,padding=s.padding,lineHeight=(s.lineHeight or nativeHeight+2)*units,
             stroke=bounded(s.stroke,0,0,16),halo=rgba(s.halo,{r=0,g=0,b=0,a=.9}),
             background=bg and rgba(bg,{r=.1,g=.1,b=.1,a=.8}),backgroundBorder=s.backgroundBorder and rgba(s.backgroundBorder,ink),
             minZoom=s.minZoom,maxZoom=s.maxZoom}}
@@ -190,13 +198,45 @@ local function ellipse(ui,r)
     r.x1,r.y1,r.x2,r.y2=cx-hx,cy-hy,cx+hx,cy+hy
     return true
 end
+-- A wider substitute must not swallow the entrance. Work relative to the
+-- authored anchor, never the edges of the viewport: panning a cached batch
+-- must produce the same result as projecting the annotation again.
+local function fitFallback(ui,r,x,y,pad)
+    local tip=r.item.leader
+    local u,v=Renderer.project(ui,tip.x,tip.y)
+    local ratio=r.ratio
+    if not u then return x,y,ratio end
+    local w,h=r.text.width*ratio,r.text.height*ratio
+    local gap=pad+math.max(r.width,5*ratio)
+    if u<x-gap or v<y-gap or u>x+w+gap or v>y+h+gap then return x,y,ratio end
+    -- Extend the nearest edge away from the tip first. Use up to half an
+    -- em of local clearance before fitting an overrun on the trailing edge.
+    -- A leading edge cannot be cleared by shrinking away from the anchor.
+    local dx,dy=u-x,v-y
+    local left,right,up,down=w+gap-dx,dx+gap,h+gap-dy,dy+gap
+    local distance=math.min(left,right,up,down)
+    local clearance=math.max(pad,r.text.fontHeight*r.text.style.scale*ratio*.5)
+    local factor=1
+    if distance==left then
+        if left>clearance and w>0 then factor=math.max(.85,1-(left-clearance)/w) end
+        x=x-left+w*(1-factor)
+    elseif distance==right then x=x+right
+    elseif distance==up then
+        if up>clearance and h>0 then factor=math.max(.85,1-(up-clearance)/h) end
+        y=y-up+h*(1-factor)
+    else y=y+down end
+    return x,y,ratio*factor
+end
 local function projectItem(ui,r)
     local item=r.item
     if r.text then
         local x,y=Renderer.project(ui,item.x,item.y)
         if not x then return false end
-        local t=r.text:setPosition(x,y,r.ratio)
-        local pad=math.max(t.style.background and t.style.padding or 0,t.style.stroke)*r.ratio
+        local t,ratio=r.text,r.ratio
+        local padding=math.max(t.style.background and t.style.padding or 0,t.style.stroke)
+        if r.fontIssue and item.leader then x,y,ratio=fitFallback(ui,r,x,y,padding*ratio) end
+        t:setPosition(x,y,ratio)
+        local pad=padding*ratio
         r.x1,r.y1,r.x2,r.y2=x-pad,y-pad,t.bounds.right+pad,t.bounds.bottom+pad
         return Annotations.decorate(ui,r,Renderer.project,arrowWings)
     end
@@ -370,6 +410,13 @@ local function advance(ui,work,deadline)
 end
 local function frame(ui,doc,noCache,replay,slice)
     if not ui or not ui.mapAPI or not doc or not doc.items then return nil end
+    -- Discard both pending batches and cached preview projections on a
+    -- resource transition, even if two fonts happen to have the same height.
+    local revision=Fonts.poll()
+    if ui._cmlCanvasFontRevision~=revision then
+        ui._cmlCanvasFontRevision=revision
+        Renderer.invalidate(ui)
+    end
     local x,y=Renderer.project(ui,0,0)
     local u,v=Renderer.project(ui,16384,0)
     local p,q=Renderer.project(ui,0,16384)
@@ -654,7 +701,7 @@ local function paint(ui,cache,opts,stencil)
 end
 -- A bounded display list saves per-segment clipping, dash splitting and
 -- repeated label layout on dense boards. Never persist UI or camera data.
-local Batch={}
+local Batch={_cmlFontBatch=true}
 Batch.__index=Batch
 function Batch:drawPolygon(_,a,b,c,d,e,f,g,h,r,s,t,u)
     if self.count>=maxOps or self.count+self.glyphs>=maxQuads then self._cmlFull=true;return end
@@ -676,6 +723,12 @@ function Batch:drawTextZoomed(text,x,y,scale,r,g,b,a,font)
     if self.count>=maxOps or self.count+self.glyphs>=maxQuads then self._cmlFull=true;return end
     self.count=self.count+1
     self[self.count]={4,x,y,text,scale,r,g,b,a,font}
+end
+function Batch:drawCanvasFont(adapter,font,text,x,y,scale,ink)
+    self.glyphs=self.glyphs+#text
+    if self.count>=maxOps or self.count+self.glyphs>=maxQuads then self._cmlFull=true;return end
+    self.count=self.count+1
+    self[self.count]={5,x,y,text,scale,adapter,font,ink}
 end
 local function intersects(ui,r,dx,dy)
     return r.x2+dx>=0 and r.y2+dy>=0 and r.x1+dx<=ui.width and r.y1+dy<=ui.height
@@ -736,7 +789,8 @@ local function replay(ui,cache,dx,dy,opts)
                     polygon(ui,nil,op[2]+dx,op[3]+dy,op[4]+dx,op[5]+dy,op[6]+dx,op[7]+dy,op[8]+dx,op[9]+dy,op[10],op[11],op[12],op[13])
                 elseif op[1]==2 then rect(ui,op[2]+dx,op[3]+dy,op[4],op[5],op[6],op[7],op[8],op[9])
                 elseif op[1]==3 then ui:drawRectBorder(op[2]+dx,op[3]+dy,op[4],op[5],op[6],op[7],op[8],op[9])
-                else text(ui,op[4],op[2]+dx,op[3]+dy,op[5],op[6],op[7],op[8],op[9],op[10]) end
+                elseif op[1]==4 then text(ui,op[4],op[2]+dx,op[3]+dy,op[5],op[6],op[7],op[8],op[9],op[10])
+                else op[6]:draw(ui,op[7],op[4],op[2]+dx,op[3]+dy,op[5],op[8]) end
             end
         end
         first=last+1

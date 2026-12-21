@@ -1,0 +1,11 @@
+Custom Map Labels / HarmonyOS Sans SC Regular
+HarmonyOS Sans SC Regular
+https://developer.huawei.com/images/download/general/HarmonyOS-Sans.zip
+Source SHA-256 fb02c86e358cd9aad8d4dfa957ee502381e7ee2e94499a9133add4324b6ce69a
+This software uses HarmonyOS Sans Fonts. Copyright 2021 Huawei Device Co., Ltd.
+See LICENSE.txt for the HarmonyOS Sans Fonts License Agreement.
+Original SC Regular TTF included unchanged with Custom Map Labels.
+The application draws text from cached 32px renderings. Do not distribute separately.
+TTF SHA-256 297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1
+Copyright 2021 Huawei Device Co., Ltd. All Rights Reserved.
+Version 1.0

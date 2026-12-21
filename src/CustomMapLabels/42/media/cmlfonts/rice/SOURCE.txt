@@ -1,0 +1,12 @@
+Custom Map Labels / CML Rice
+Nuokai Regular v0.4
+https://raw.githubusercontent.com/Euphrosina/nuokai/v0.4/fonts/Nuokai-Regular.ttf
+Source SHA-256 845aa262b03d95cdab5a6093128d45a2299faecb84b2d3ccbf3c9479f74560a7
+SIL Open Font License 1.1. See OFL.txt.
+https://raw.githubusercontent.com/Euphrosina/nuokai/v0.4/OFL.txt
+Modified version: selected characters, renamed and rasterized to white RGBA
+bitmap pages with coverage in alpha and BMFont text metrics. The same
+upstream font license applies to these derived font files. No endorsement.
+TTF SHA-256 845aa262b03d95cdab5a6093128d45a2299faecb84b2d3ccbf3c9479f74560a7
+Copyright 2021-2026 LXGW (LXGW WenKai, OFL 1.1). Modified subset: renamed to Nuokai, all-Han coverage, center tightened. Portions Copyright 2020 The Klee Project Authors (Klee One, OFL 1.1). Hangul portions Copyright 2018 The Gaegu Project Authors (OFL 1.1). Not affiliated with or endorsed by the original authors.
+Nuokai v0.4; derived from LXGW WenKai v1.510 with Klee One kana and Gaegu Hangul; center-tightened; OFL 1.1

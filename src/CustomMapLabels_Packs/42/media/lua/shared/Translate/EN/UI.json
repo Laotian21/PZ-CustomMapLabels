@@ -911,5 +911,17 @@
     "UI_CML_CanvasTutorial_LeadersB": "Add a bracket on the left, right or both sides to group instructions. Drag the arrow tip to change its target, the text anchor to move the note, or the middle of the line to move both.",
     "UI_CML_BoardBar_guideList": "Guide list",
     "UI_CML_BoardBar_bracketNote": "Bracketed note",
-    "UI_CML_BoardBar_verticalShop": "Vertical sign"
+    "UI_CML_BoardBar_verticalShop": "Vertical sign",
+    "UI_CML_CanvasProps_MoreFonts": "Show fonts",
+    "UI_CML_CanvasProps_LessFonts": "Hide fonts",
+    "UI_CML_CanvasProps_FontDefault": "Game default",
+    "UI_CML_CanvasProps_FontReed": "LXGW WenKai",
+    "UI_CML_CanvasProps_FontRice": "Nuokai",
+    "UI_CML_CanvasProps_FontSlate": "LXGW Neo XiHei",
+    "UI_CML_CanvasProps_FontInk": "HarmonyOS Sans SC",
+    "UI_CML_CanvasProps_FontUnknown": "Unknown font or version",
+    "UI_CML_CanvasProps_FontNotice": "This software uses HarmonyOS Sans Fonts.",
+    "UI_CML_CanvasProps_FontLoading": "Font loading. Using the game font for now.",
+    "UI_CML_CanvasProps_FontGlyph": "Missing glyphs. This label uses the game font.",
+    "UI_CML_CanvasProps_FontMissing": "Font unavailable. Settings kept, game font shown."
 }

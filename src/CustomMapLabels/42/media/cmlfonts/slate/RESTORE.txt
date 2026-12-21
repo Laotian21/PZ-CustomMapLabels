@@ -1,0 +1,28 @@
+CML Slate | Restore the original source / 恢复原版字体
+IPA Font License 1.0 https://moji.or.jp/ipafont/license/
+https://github.com/lxgw/lxgw/blob/main/documents/xizhi_embedding_instructions.md
+
+退出游戏，备份整个模组并在一个可写副本中操作。将本目录的 build_fonts.py.txt 复制为
+工作目录下的 build_fonts.py。在该工作目录用 Python 3.13 执行下方命令，将 MOD42 替换为
+该副本 42 目录的绝对路径。脚本读取现有 CML 清单，只在新建的 replacement 目录输出。
+从 https://moji.or.jp/ipafont/ipaex00401/ 获取 IPAex Gothic Ver.004.01，
+将原始 ipaexg00401.zip 保存为 sources/Slate-ipaexg00401.zip。可改用 --fetch 自动下载。
+
+Quit the game and back up the mod. Work in a writable local copy. Copy build_fonts.py.txt
+as build_fonts.py in a working directory. Download the official IPAex Gothic 004.01 archive
+from the URL above as sources/Slate-ipaexg00401.zip, or append --fetch to the second command.
+Replace MOD42 with the absolute path to the local copy's 42 directory. Use Python 3.13.
+
+python -m pip install Pillow==11.3.0 fonttools==4.60.1
+python build_fonts.py --restore "MOD42" --sources sources --out replacement
+
+将 replacement/42/media 下的 cmlfonts/slate 目录和 lua/client/generated/CML_CanvasFontsData.lua
+同时复制覆盖到 MOD42/media 下的相同位置。启动游戏并选择原先对应 Slate 的选项。原版缺少
+若干简体字，覆盖表会同步收窄。B42 无法直接读取 TTF，工具使用未修改的官方 ipaexg.ttf 进行
+等效的离线渲染。若需恢复新晰黑，退出游戏后同时还原上述两项备份。模组更新可能重置本地替换。
+
+Copy BOTH replacement/42/media/cmlfonts/slate and the generated file
+replacement/42/media/lua/client/generated/CML_CanvasFontsData.lua into the matching paths
+under MOD42/media. Restart and select the Slate option. B42 cannot load a TTF directly.
+This rebuilds the display resources from the unmodified original ipaexg.ttf. Some simplified
+characters are unavailable. Restore both backed-up paths to undo. Updates may reset the change.

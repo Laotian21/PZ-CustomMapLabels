@@ -433,4 +433,69 @@ do
     w.buttons.arrow:click();w.buttons.arrow:click();assert(not c:selected().style.arrow)
     P.close(ui)
 end
+do
+    local fonts=require("CML_CanvasFonts")
+    local resolve,poll=fonts.resolve,fonts.poll
+    local calls,revision,issue={},0,"loading"
+    fonts.poll=function() return revision end
+    fonts.resolve=function(s,text)
+        assert(s.fontVersion==1)
+        calls[#calls+1]=s.fontId
+        if text=="unsupported" then return nil,"glyph" end
+        return nil,issue
+    end
+    ui.height=600
+    local draft={kind="text",text="Mall",x=20,y=30}
+    w=open(draft)
+    local compact=w.body.total
+    assert(not w.buttons.fontInk.visible and #calls==0)
+    w.buttons.foldFonts:click()
+    assert(w.body.total>compact and #calls==0)
+    local prev
+    for _,name in ipairs({"fontDefault","fontReed","fontRice","fontSlate","fontInk"}) do
+        local b=w.buttons[name]
+        assert(b.visible and b.x>=0 and b.x+b.width<=w.inner)
+        assert(not prev or b.y>=prev.y+prev.height or b.x>=prev.x+prev.width)
+        prev=b
+    end
+    w.buttons.fontInk:click()
+    w.buttons.foldFonts:click()
+    w:render();w:render()
+    assert(w.body.total==compact and #calls==1 and calls[1]=="ink" and w.fontHint:find("FontLoading"))
+    assert(not draft.style and w.preview.item.style.fontId=="ink" and w.preview.item.style.fontVersion==1)
+    issue,revision=nil,1
+    w:render();w:render()
+    assert(#calls==2 and w.fontHint:find("FontNotice"))
+    issue,revision="missing",2
+    w:render();w:render()
+    assert(#calls==3 and w.fontHint:find("FontMissing"))
+    w.boxes.text:setText("unsupported");w:render();w:render()
+    assert(#calls==4 and w.fontHint:find("FontGlyph"))
+    w.buttons.Apply:click()
+    assert(c:selected().style.fontId=="ink")
+    w=open()
+    w.buttons.foldFonts:click()
+    local undo=#c.undo
+    w.buttons.fontInk:click()
+    assert(#c.undo==undo)
+    w.buttons.fontDefault:click()
+    assert(not c:selected().style.fontId and not c:selected().style.fontVersion)
+    w.buttons.undo:click()
+    assert(w.choices.fontId=="ink" and c:selected().style.fontVersion==1)
+    w.buttons.redo:click()
+    assert(w.choices.fontId=="default" and not c:selected().style.fontVersion)
+    P.close(ui)
+    assert(c:create({kind="note",text="Old",x=20,y=20,style={fontId="rice",fontVersion=9}}))
+    local count=#calls
+    w=open()
+    assert(w.fontHint:find("FontMissing") and #calls==count)
+    w.boxes.fontSize:setText("21");w.boxes.fontSize:onLostFocus()
+    assert(c:selected().style.fontId=="rice" and c:selected().style.fontVersion==9)
+    w.buttons.foldFonts:click();w.buttons.fontRice:click();w:render()
+    assert(c:selected().style.fontVersion==1 and calls[count+1]=="rice")
+    w.buttons.undo:click();w:render()
+    assert(c:selected().style.fontVersion==9 and w.fontHint:find("FontMissing"))
+    P.close(ui)
+    fonts.resolve,fonts.poll=resolve,poll
+end
 print("P4 PROPERTIES PASS")

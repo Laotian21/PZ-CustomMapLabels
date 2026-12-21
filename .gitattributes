@@ -1,0 +1,6 @@
+# Preserve the reviewed upstream licenses, atlas files and metrics byte-for-byte.
+src/CustomMapLabels/42/media/cmlfonts/** -text
+src/CustomMapLabels/42/media/cmlfonts/*/OFL.txt -diff
+src/CustomMapLabels/42/media/cmlfonts/*/LICENSE.txt -diff
+src/CustomMapLabels/42/media/cmlfonts/slate/IPA_Font_License_Agreement_v1.0.txt -diff
+src/CustomMapLabels/42/media/lua/client/generated/CML_CanvasFontsData.lua text eol=lf

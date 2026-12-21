@@ -17,7 +17,7 @@ MODULES = {
         Coverage DataReload DebugTool Diagnostics Engine GlyphFallback Hooks IdAudit JsonCodec LiveSample
         LocalSnapshots LabelLayout LabelRenderer MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
         PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
-        WorkbenchUI CanvasText generated/ModLabelsData generated/TemplatesData generated/VanillaData
+        WorkbenchUI CanvasText CanvasFonts generated/ModLabelsData generated/TemplatesData generated/VanillaData
         generated/VanillaRewritesData generated/VanillaSites Locale""",
     PACKS: """CoverageAreas CoverageStore CanvasAnnotations CanvasArrange CanvasAssist CanvasColor CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasHistory CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasOverview CanvasSources CanvasRenderer CanvasProperties CanvasScale CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasStyles CanvasToolbar CanvasTutorial Json NoteOverlap PackChanges PackMaintenance PackDesk PackEditor
         PackExporter PackGuide PackManager PackManagerUI PackSchema PackTools Packs_Bootstrap
@@ -25,8 +25,51 @@ MODULES = {
 }
 
 
+# Pin the reviewed four-face distribution as a unit. This also protects the
+# page paths and glyph metrics inside the generated Lua and BMFont manifests.
+# The original TTF and license bytes (including padding) must survive archiving.
+FONT_MEDIA = CORE + "/42/media/"
+FONT_SHA256 = {
+    "cmlfonts/ink/face_0.png": "95a5d4a7ced8b61dc252921ab8aab6de5a21f841f7c7908e5b50f818fbde20ec",
+    "cmlfonts/ink/face_1.png": "6ecb13816942399b30898b7878cd52671067f09ca2690af533ce708a522d9a29",
+    "cmlfonts/ink/HarmonyOS_Sans_SC_Regular.ttf": "297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1",
+    "cmlfonts/ink/LICENSE.txt": "b2ffec0e6269ee41c3b5fc0345ab37600b46d66ebea6c9c58ff37f517bdfa164",
+    "cmlfonts/ink/SOURCE.txt": "d0c13c6bd28cbc5e86a821dfdde637b884b30369cff87f466ca65cc1df7b6ab0",
+    "cmlfonts/reed/face.fnt": "df609338ab155937e583ef01da5f66798ac404757d2ce2037b351e9b9bbca8da",
+    "cmlfonts/reed/face_0.png": "331b8a67b5538a233906610500d7be6bb71c8bcc5ff26729b3173e557e4be0c5",
+    "cmlfonts/reed/face_1.png": "e56602bf3066e4c25155738697f5aa3d4cd2a0f8e391446f9a7cf07d27e03acf",
+    "cmlfonts/reed/OFL.txt": "1a25e35da1031c6c3436fde545bb9cb5aca954e9873afe510c834b8b79bd21a0",
+    "cmlfonts/reed/SOURCE.txt": "25c0957186d69954c8a121738769843cf25151c63e6f5cf2c534dc438cc70783",
+    "cmlfonts/rice/face.fnt": "3c71af12d06cf2fabb786f2901c4c05e368bbc11c3bfe101e703272e9f1d34a4",
+    "cmlfonts/rice/face_0.png": "cd7bd227990da6fe846c8ae30abb35d491674764b76d48db21218fa4760667e5",
+    "cmlfonts/rice/face_1.png": "23e52d97e74472b4138e870b207a0817e4bf5b3d930bc44c69e09c13cbdad98d",
+    "cmlfonts/rice/OFL.txt": "60a474c0652d9a01c62ce09177344fa7c5a54c90ae17d878cd1dd19c660b1534",
+    "cmlfonts/rice/SOURCE.txt": "3170f7cd644f567490c8ff4750ae688815c4c5595ddb6fbe12ef2febe5860ff9",
+    "cmlfonts/slate/build_fonts.py.txt": "29a42d06920a4a718ba3cfc4d0f6497c8ca5185ae3786eb1fe592009a6dd7589",
+    "cmlfonts/slate/face.fnt": "6999243c6635b5b95446b6fedb30f5fa6963897920715b063fb5f91dbd7a9722",
+    "cmlfonts/slate/face_0.png": "193cb599daccb2a7947f599550ca086e0a1b31a03d6ab604031adfcffabf2cf3",
+    "cmlfonts/slate/face_1.png": "0e8253a885a5a6ea62ec26b86ab2da327b6f15c5c10bd6797ad3dbbe60c1ad42",
+    "cmlfonts/slate/IPA_Font_License_Agreement_v1.0.txt": "4c84dd528ec3044638ec346fc1ee27cd1eb95dfc04cbc6a881b3ca7a7f517e54",
+    "cmlfonts/slate/RESTORE.txt": "ae85a2f5be9a58de44278155a886a9665775da3856ff742f51050517e6e20afd",
+    "cmlfonts/slate/SOURCE.txt": "2607b8c07cdb52ed7ec9e60b40a783b872077f6fc2f63b36258c9bc197af0f08",
+    "lua/client/generated/CML_CanvasFontsData.lua": "c786a13273f37185f8d46a31a300328e4583039e5f3ae15d1deb9d373865ddb4",
+}
+
+
+def check_font_file(name: str, content: bytes) -> None:
+    relative = name.removeprefix(FONT_MEDIA)
+    if relative not in FONT_SHA256 or not name.startswith(FONT_MEDIA):
+        raise ValueError(f"Unexpected built-in font file: {name}")
+    if relative.endswith(".lua"):
+        # The generated Lua follows the checkout's line-ending policy.
+        content = content.replace(b"\r\n", b"\n")
+    if hashlib.sha256(content).hexdigest() != FONT_SHA256[relative]:
+        raise ValueError(f"Built-in font integrity check failed: {name}")
+
+
 def expected_files() -> set[str]:
     names = {"preview.png"}
+    names.update(FONT_MEDIA + path for path in FONT_SHA256)
     for mod, modules in MODULES.items():
         base = mod + "/42/"
         names.update({base + "mod.info", base + "icon.png"})
@@ -90,6 +133,9 @@ def check_tree(root: Path) -> None:
         else:
             raise ValueError(f"Unexpected file type: {entry}")
     validate_names(names)
+    for relative in FONT_SHA256:
+        name = FONT_MEDIA + relative
+        check_font_file(name, (root / name).read_bytes())
 
 
 def snapshot(out: Path) -> None:
@@ -106,11 +152,18 @@ def snapshot(out: Path) -> None:
         files = [f for f in archive.infolist() if not f.is_dir()]
         if archive.comment.decode() != commit or any(not f.filename.startswith("src/") for f in files):
             raise ValueError("Unexpected archive origin")
-        validate_names({f.filename[4:] for f in files})
+        names = {f.filename[4:] for f in files}
+        if len(names) != len(files):
+            raise ValueError("Duplicate archive entries")
+        validate_names(names)
         for f in files:
             if stat.S_ISLNK(f.external_attr >> 16):
                 raise ValueError("Refusing linked content")
-            rows.append(f"{hashlib.sha256(archive.read(f)).hexdigest()}  {f.filename}")
+            content = archive.read(f)
+            name = f.filename[4:]
+            if name.removeprefix(FONT_MEDIA) in FONT_SHA256:
+                check_font_file(name, content)
+            rows.append(f"{hashlib.sha256(content).hexdigest()}  {f.filename}")
     out.mkdir(parents=True, exist_ok=False)
     name = f"CML-{commit[:12]}-src.zip"
     (out / name).write_bytes(data)

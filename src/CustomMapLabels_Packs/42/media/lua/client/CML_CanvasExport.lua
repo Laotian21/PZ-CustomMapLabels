@@ -4,7 +4,7 @@ local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
 local Stroke=require("CML_CanvasStroke")
 local Pack=require("CML_PackExporter")
-local Export={FORMAT="CML_CANVAS_SHARE_V1",FORMAT_V2="CML_CANVAS_SHARE_V2",MAX_CHARS=2*1024*1024,MAX_DEPTH=14}
+local Export={FORMAT="CML_CANVAS_SHARE_V1",FORMAT_V2="CML_CANVAS_SHARE_V2",FORMAT_V3="CML_CANVAS_SHARE_V3",MAX_CHARS=2*1024*1024,MAX_DEPTH=14}
 -- Selection classification can compare every boundary edge with every other
 -- edge for closed objects. Keep the operation bounded so malformed or
 -- adversarial 64-op selections fail closed instead of freezing the UI.
@@ -234,6 +234,63 @@ local function membership(ids)
     end
     return set
 end
+-- A completion can relax only the geometric region. An unapproved
+-- crossing blocks the group even if every other member is eligible.
+local function completeSelection(doc,report,choices)
+    local byId,picked,ordered={},{},{}
+    report.groups={}
+    for _,item in ipairs(report.selected) do
+        local id=item.groupId
+        if id then picked[item.id]=true end
+        if id and not byId[id] then
+            local group={id=id,selected=0,total=0,outside=0,reasons={},anchor=item.id}
+            byId[id]=group;ordered[#ordered+1]=group
+        end
+    end
+    if #ordered==0 then return end
+    for _,item in ipairs(doc.items) do
+        local group=byId[item.groupId]
+        if group then
+            group.total=group.total+1
+            if picked[item.id] then group.selected=group.selected+1
+            else
+                local reason=report.reasonById[item.id] or "crossing"
+                if reason=="region" then group.outside=group.outside+1
+                else group.blocked=true;group.reasons[reason]=true end
+            end
+        end
+    end
+    local added=false
+    for _,group in ipairs(ordered) do
+        if group.total>1 then
+            report.groups[#report.groups+1]=group
+            group.canComplete=group.outside>0 and not group.blocked
+            if group.canComplete and type(choices)=="table" and choices[group.id]==true then
+                group.completed=true;group.selected=group.total;added=true
+            end
+        end
+    end
+    if not added then return end
+    -- Preserve drawing order, including members earlier than their anchor.
+    for _,item in ipairs(report.selected) do picked[item.id]=true end
+    report.selected={}
+    local excluded={}
+    for _,item in ipairs(doc.items) do
+        local group=byId[item.groupId]
+        if report.reasonById[item.id]=="region" and group and group.completed then
+            report.reasonById[item.id]=nil
+            report.excludedReasons.region=report.excludedReasons.region-1
+            local counts=report.layers[item.layerId or "default"]
+            counts.excluded=counts.excluded-1;counts.selected=counts.selected+1
+            counts.included=counts.included+1
+            report.included[#report.included+1]=item
+            picked[item.id]=true
+        end
+        if picked[item.id] then report.selected[#report.selected+1]=item end
+        if report.reasonById[item.id] then excluded[#excluded+1]=item end
+    end
+    report.excluded=excluded
+end
 -- The three geometric groups are disjoint. selected is the ordered write list.
 function Export.inspect(doc,region,opts)
     opts=opts or {}
@@ -275,6 +332,7 @@ function Export.inspect(doc,region,opts)
             counts.selected=counts.selected+1
         end
     end
+    completeSelection(doc,report,opts.completeGroups)
     return report
 end
 local function remapId(id,seed,used)
@@ -292,6 +350,31 @@ local function remapId(id,seed,used)
     end
     used[candidate]=true
     return candidate
+end
+-- Group identity is local. A manifest references only portable IDs and
+-- includes a group only if all its members survived every export filter.
+function Export.completeGroups(doc,selected,mappings)
+    local counts,byId,ordered={},{},{}
+    for _,item in ipairs(doc.items) do
+        local id=item.groupId
+        if id then counts[id]=(counts[id] or 0)+1 end
+    end
+    for i,item in ipairs(selected) do
+        local id=item.groupId
+        if id then
+            if not byId[id] then byId[id]=Json.array();ordered[#ordered+1]=id end
+            local members=byId[id]
+            members[#members+1]=mappings[i].id
+        end
+    end
+    local groups=Json.array()
+    for _,id in ipairs(ordered) do
+        local members=byId[id]
+        if #members>=2 and #members==counts[id] then
+            groups[#groups+1]={id="g"..tostring(#groups+1),members=members}
+        end
+    end
+    if #groups>0 then return groups end
 end
 -- Returns a standalone editable board and its preview. Pass report.source to
 -- encode to keep incremental identity in the envelope, outside the board.
@@ -320,6 +403,7 @@ function Export.makeDocument(doc,region,opts)
     if needed.default or #layers==0 then table.insert(layers,1,out.layers[1]) end
     out.layers=layers
     out.revision=#out.items
+    source.groups=Export.completeGroups(doc,report.selected,source.items)
     report.source=source
     local valid,why=Model.validate(out)
     if not valid then return nil,why end
@@ -327,10 +411,50 @@ function Export.makeDocument(doc,region,opts)
 end
 local function revision(n) return type(n)=="number" and n>=0 and n<=9007199254740990 and n==math.floor(n) end
 local function validId(id) return type(id)=="string" and #id<=96 and id:match("^[A-Za-z0-9_.:%-]+$") end
-local function provenance(source,doc)
+local function dense(v,limit)
+    if type(v)~="table" or v==Json.null or Json.getContainerType(v)=="object" or #v>limit then return false end
+    local n=0
+    for k in pairs(v) do
+        if type(k)~="number" or k<1 or k>#v or k~=math.floor(k) then return false end
+        n=n+1
+    end
+    return n==#v
+end
+local function validGroups(groups,doc)
+    if not dense(groups,math.floor(#doc.items/2)) or #groups==0 then return false end
+    local positions,seen,first={},{},0
+    for i,item in ipairs(doc.items) do positions[item.id]=i end
+    for i,g in ipairs(groups) do
+        if type(g)~="table" or g.id~="g"..tostring(i) or not dense(g.members,#doc.items) or #g.members<2 then return false end
+        for key in pairs(g) do if key~="id" and key~="members" then return false end end
+        local last=0
+        for j,id in ipairs(g.members) do
+            local pos=positions[id]
+            if not pos or seen[id] or pos<=last then return false end
+            if j==1 then
+                if pos<=first then return false end
+                first=pos
+            end
+            seen[id]=true;last=pos
+        end
+    end
+    return true
+end
+function Export.formatFor(version)
+    if version==1 then return Export.FORMAT end
+    if version==2 then return Export.FORMAT_V2 end
+    if version==3 then return Export.FORMAT_V3 end
+end
+local function provenance(source,doc,strict)
     if source==nil then return nil end
     if type(source)~="table" or not validId(source.boardId) or not revision(source.revision)
         or type(source.items)~="table" or #source.items~=#doc.items then return nil,"invalid canvas source" end
+    if strict then
+        for k in pairs(source) do
+            if k~="boardId" and k~="revision" and k~="items" then return nil,"invalid canvas source field" end
+        end
+        if not dense(source.items,Model.MAX_ITEMS) then return nil,"invalid canvas source list" end
+    end
     local out={boardId=source.boardId,revision=source.revision,items=Json.array()}
     local seen={}
     for i,item in ipairs(doc.items) do
@@ -339,6 +463,11 @@ local function provenance(source,doc)
             or v.revision>source.revision or (v.generation~=nil and
                 (not revision(v.generation) or v.generation<1 or v.generation>v.revision)) then
             return nil,"invalid canvas source mapping"
+        end
+        if strict then
+            for k in pairs(v) do
+                if k~="id" and k~="sourceId" and k~="generation" and k~="revision" then return nil,"invalid mapping field" end
+            end
         end
         seen[v.sourceId]=true
         out.items[i]={id=v.id,sourceId=v.sourceId,revision=v.revision,generation=v.generation}
@@ -363,7 +492,10 @@ function Export.serialize(doc,source)
     local valid,dto=Model.serialize(doc);if not valid then return nil,dto end
     local info,why=provenance(source,doc);if why then return nil,why end
     local canvas=portable(dto)
-    local envelope={format=dto.version==2 and Export.FORMAT_V2 or Export.FORMAT,version=dto.version,canvas=canvas,source=info}
+    local groups=source and source.groups
+    if groups~=nil and not validGroups(groups,canvas) then return nil,"invalid canvas groups" end
+    local version=groups and 3 or dto.version
+    local envelope={format=Export.formatFor(version),version=version,canvas=canvas,source=info,groups=groups}
     local ok,raw=pcall(Json.encode,envelope)
     if not ok or type(raw)~="string" or #raw>Export.MAX_CHARS then return nil,"cannot encode canvas share" end
     return raw,envelope
@@ -377,14 +509,25 @@ end
 -- standalone canvas envelope is checked even when a v1 pack travels with it.
 function Export.validateEnvelope(doc,raw)
     if type(raw)~="string" or #raw>Export.MAX_CHARS or type(doc)~="table"
-        or not ((doc.format==Export.FORMAT and doc.version==1) or (doc.format==Export.FORMAT_V2 and doc.version==2))
-        or type(doc.canvas)~="table" or doc.canvas.version~=doc.version then return nil,"invalid canvas share" end
+        or not doc.format or doc.format~=Export.formatFor(doc.version)
+        or type(doc.canvas)~="table" then return nil,"invalid canvas share" end
     for key in pairs(doc) do
-        if key~="format" and key~="version" and key~="canvas" and key~="source" then return nil,"invalid canvas share" end
+        if key~="format" and key~="version" and key~="canvas" and key~="source" and key~="groups" then return nil,"invalid canvas share" end
     end
     local valid,err=Model.checkEdit(doc.canvas);if not valid then return nil,err end
-    if doc.version~=Model.wireVersion(doc.canvas) then return nil,"canvas version mismatch" end
-    local info,why=provenance(doc.source,doc.canvas);if why then return nil,why end
+    if doc.canvas.version~=Model.wireVersion(doc.canvas) or doc.version~=(doc.groups and 3 or doc.canvas.version) then
+        return nil,"canvas version mismatch"
+    end
+    local info,why=provenance(doc.source,doc.canvas,doc.version==3);if why then return nil,why end
+    if doc.version==3 then
+        for _,item in ipairs(doc.canvas.items) do
+            if item.groupId~=nil or item.locked~=nil then return nil,"private canvas fields" end
+        end
+    end
+    if doc.groups~=nil then
+        if not info or not validGroups(doc.groups,doc.canvas) then return nil,"invalid canvas groups" end
+        info.groups=doc.groups
+    end
     return portable(doc.canvas),info
 end
 -- Returns canvas, source on success and nil, reason on failure.

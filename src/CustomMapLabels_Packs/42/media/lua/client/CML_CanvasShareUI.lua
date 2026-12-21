@@ -141,6 +141,7 @@ local function focus(w,item)
 end
 local function resetEdges(w)
     w.crossing,w.page,w.excludedPage,w.exportCache=false,1,1,nil
+    w.completeGroups,w.groupPage={},1
 end
 local function edges(w,items)
     local size,n,checked=8,#items,0
@@ -148,6 +149,9 @@ local function edges(w,items)
     local all=checked==n
     row(w,"Crossing",(all and "[x] " or checked>0 and "[-] " or "[ ] ")..tr("AllEdges").." "..checked.."/"..n,all,function()
         w.crossing=false
+        for _,item in ipairs(items) do
+            if item.groupId then w.completeGroups[item.groupId]=nil end
+        end
         w.exportCache=nil
         if not all then
             w.crossing={}
@@ -173,6 +177,7 @@ local function edges(w,items)
         local label=(picked and "[x] " or "[ ] ")..uiText("UI_CML_BoardBar_"..item.kind).." / "..id.." / "..(item.layerId or "default")
         button(w,w.body,"cross:"..id,label,0,w.cursorY,w.inner-width-4,picked and "selected" or "flat",function()
             w.exportCache=nil
+            if item.groupId then w.completeGroups[item.groupId]=nil end
             w.crossing=w.crossing or {}
             if picked then
                 w.crossing[id]=nil
@@ -275,12 +280,17 @@ local function previewImport(w)
     if not cache or cache.decoded~=d or cache.mode~=w.mode then
         local report,why=w.state:previewShare(d,w.mode,w.opts.region)
         cache={decoded=d,mode=w.mode,report=report,err=why}
+        if d.groups then cache.destination=Model.encode(w.doc) end
         w.importCache=cache
     end
     local r,err=cache.report,cache.err
     w.report=r
     if r then
         if r.independentCopy then line(w,tr("IndependentCopy"),true) end
+        if (r.groupsCreated or 0)+(r.groupsSkipped or 0)>0 then
+            line(w,tr("GroupsCreated").." "..r.groupsCreated.." / "..tr("GroupsSkipped").." "..r.groupsSkipped)
+            if r.groupsSkipped>0 then line(w,tr("GroupsSkippedHint"),true) end
+        end
         line(w,tr("Added").." "..r.added.."   "..tr("Updated").." "..r.updated.."   "..tr("Unchanged").." "..r.unchanged)
         line(w,tr("Conflicts").." "..r.conflicts.."   "..tr("Outside").." "..r.outside,r.conflicts+r.outside>0)
         if (r.crossing or 0)>0 then line(w,tr("CrossingExcluded").." "..r.crossing,true) end
@@ -298,6 +308,14 @@ local function originName(group)
     if group.key=="unknown" then return tr("UnknownItems") end
     return tr("FromBoard").." "..group.boardId
 end
+local function selectedLayers(w)
+    local layers={}
+    for _,v in ipairs(w.doc.items) do
+        if w.selectedIds[v.id] then layers[v.layerId or "default"]=true end
+    end
+    for _,layer in ipairs(w.doc.layers or {}) do if layer.visible==false then layers[layer.id]=nil end end
+    w.layers=layers
+end
 local function sourceFilters(w)
     -- Receipt baselines are potentially large. Opening the modal, importing
     -- and filtering by selection alone never need to parse them.
@@ -305,6 +323,12 @@ local function sourceFilters(w)
     local index=w.sourceIndex
     line(w,tr("CanvasItems"))
     if w.selectionSize>0 then
+        row(w,"ExportSelected",uiText("UI_CML_CanvasShareUI_ExportSelected",tostring(w.selectionSize)),w.selectedOnly,function()
+            w.selectedOnly=true
+            selectedLayers(w);resetEdges(w);refresh(w)
+        end)
+    elseif w.selectedOnly then line(w,tr("SelectionLost"),true) end
+    if w.selectionSize>0 or w.selectedOnly then
         row(w,"SelectionOnly",(w.selectedOnly and "[x] " or "[ ] ")..tr("SelectionOnly").." ("..w.selectionSize..")",
             w.selectedOnly,function()
                 w.selectedOnly=not w.selectedOnly;resetEdges(w);refresh(w)
@@ -376,6 +400,29 @@ local function exclusionSummary(w,r)
         line(w,tr("Ex_"..r.reasonById[v.id]).." / "..uiText("UI_CML_BoardBar_"..v.kind).." / "..v.id.." / "..(v.layerId or "default"))
     end
 end
+local function previewGroups(w,groups)
+    if not groups or #groups==0 then return end
+    line(w,tr("Groups"))
+    local first,last=pagination(w,"groupPage",#groups,5)
+    for i=first,last do
+        local group=groups[i]
+        local label=group.selected.."/"..group.total.." / "..group.anchor
+        if group.canComplete then
+            local title=(group.completed and "[x] " or "[ ] ")..group.selected.."/"..group.total.." / "
+                ..tr(group.completed and "UndoComplete" or "Complete").." / "..group.anchor
+            row(w,"group:"..group.id,title,group.completed,function()
+                w.completeGroups[group.id]=not group.completed
+                w.exportCache=nil;refresh(w)
+            end)
+        elseif group.blocked then
+            local reasons={}
+            for _,key in ipairs({"hidden","layer","item","area","crossing"}) do
+                if group.reasons[key] then reasons[#reasons+1]=tr(key=="crossing" and "ConfirmCrossing" or "Ex_"..key) end
+            end
+            line(w,label.." / "..tr("CannotComplete").." / "..table.concat(reasons," / "),true)
+        else line(w,label) end
+    end
+end
 local function previewExport(w,reflow)
     local opts=w.opts
     local sources=opts.sources
@@ -406,7 +453,7 @@ local function previewExport(w,reflow)
         local ids=w.selectedOnly and w.selectedIds or nil
         if w.origin~="all" then ids=Sources.filter(w.sourceIndex,w.origin,ids) end
         local out,r=Export.makeDocument(w.doc,opts.region,{fullMap=w.full,layerIds=w.layers,itemIds=ids,
-            areaIds=w.area and w.area.ids,includeCrossing=w.crossing})
+            areaIds=w.area and w.area.ids,includeCrossing=w.crossing,completeGroups=w.completeGroups})
         cache={output=out,report=r}
         if out then w.exportCache=cache end
     end
@@ -426,7 +473,7 @@ local function previewExport(w,reflow)
         if text then
             packLabel(w,text)
             if sources.shareId then line(w,tr("SeparateId"),true) end
-            if out and #out.items==0 then line(w,tr("V1Only"),true) end
+            if out and #out.items==0 and not w.selectedOnly then line(w,tr("V1Only"),true) end
         elseif w.pack then
             w.report=nil w.error=true w.status=err or tr("Empty")
             line(w,w.status,true)
@@ -446,12 +493,15 @@ local function previewExport(w,reflow)
     end
     if out and w.report then
         w.status=tr("Selected").." "..#r.selected.."   "..tr("Crossing").." "..#r.crossed
-        if Model.wireVersion(out)==2 then line(w,tr("RequiresV2"),true) end
+        local version=r.source.groups and 3 or Model.wireVersion(out)
+        if version==3 then line(w,tr("RequiresV3"),true)
+        elseif version==2 then line(w,tr("RequiresV2"),true) end
+        previewGroups(w,r.groups)
         exclusionSummary(w,r)
         if #r.crossed>0 then edges(w,r.crossed) end
     end
     for _,v in ipairs(out and r.selected or {}) do
-        if v.groupId or v.locked then line(w,tr("LocalTools"),true);break end
+        if v.groupId or v.locked then line(w,tr("GroupPolicy"),true);break end
     end
     line(w,tr("Choose"))
     for _,layer in ipairs(w.doc.layers or {{id="default"}}) do
@@ -543,7 +593,8 @@ refresh=function(w,resetScroll,invalidated,reflow)
                 end
             end
         end
-        w.origin,w.originPage,w.selectedOnly,w.showOrigins="all",1,false,false
+        w.origin,w.originPage,w.showOrigins="all",1,false
+        if not invalidated and w.selectedOnly then selectedLayers(w) end
     end
     w.report,w.status,w.error=nil,nil,false
     w.cursorY,w.lines,w.buttons=2,{},{Cancel=w.buttons.Cancel,Apply=w.buttons.Apply}
@@ -576,6 +627,7 @@ local function stillVisible(w)
         if styles[l.id] and not same(l,styles[l.id]) then return false end
     end
     for _,v in ipairs(w.doc.items) do live[v.id]=v end
+    if not same(w.report.source.groups,Export.completeGroups(w.doc,w.report.selected,w.report.source.items)) then return false end
     for i,v in ipairs(w.report.selected) do
         local layer=v.layerId or "default"
         if live[v.id]~=v or not layers[layer] or not w.layers[layer]
@@ -599,16 +651,22 @@ local function apply(w)
     if stale(w) then refresh(w,true,true) return end
     if not w.report then return end
     if w.importing then
+        -- In-place edits to a layer or local lock can change whether all
+        -- members would be added, even before a new revision is assigned.
+        if w.decoded.groups and w.importCache.destination~=Model.encode(w.doc) then
+            refresh(w,true,true);return
+        end
         local ok,reason=w.state:importShare(w.decoded,w.mode,w.opts.region)
         if ok then UI.close(w.map) else
             w.error=true
             w.status=(reason=="canvas backup failed" or reason=="canvas backup unavailable")
                 and uiText("UI_CML_Canvas_BackupFailed") or tr("Failed")
         end
+    elseif w.selectedOnly and w.selectionSize==0 then w.error=true w.status=tr("SelectionLost")
     elseif not stillVisible(w) then
         refresh(w,true,true)
         return
-    elseif #w.output.items==0 and not (w.opts.sources and w.previewPackJson) then w.error=true w.status=tr("Empty")
+    elseif #w.output.items==0 and (w.selectedOnly or not (w.opts.sources and w.previewPackJson)) then w.error=true w.status=tr("Empty")
     else
         if w.previewPackJson and w.validatePack then
             local ok,current=pcall(w.validatePack,w.previewPackJson,w.opts.region,w.native,w.regionPack)
@@ -636,6 +694,8 @@ function UI.open(ui,state,opts)
     if not width then return false,"UI_CML_CanvasShareUI_Unavailable" end
     local w=ISPanel:new(math.floor((ui.width-width)/2),y0,width,height)
     w.map,w.state,w.opts,w.importing=ui,state,opts,opts.import==true
+    w.selectedOnly=opts.selectedOnly==true
+    w.completeGroups={}
     w.onClose=opts.onClose
     w.validatePack=opts.validatePack
     if opts.sources then w.native,w.regionPack=opts.sources.native,opts.sources.pack end

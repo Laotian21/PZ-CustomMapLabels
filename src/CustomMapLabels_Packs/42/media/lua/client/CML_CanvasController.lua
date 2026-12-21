@@ -580,6 +580,7 @@ local function preview(self,kind,x,y)
                 if kind=="scale" and v.style then
                     local original=src.style or {}
                     v.style.fontSize,v.style.titleSize,v.style.wrapWidth=original.fontSize,original.titleSize,original.wrapWidth
+                    for i,row in ipairs(original.lineStyles or {}) do v.style.lineStyles[i].fontSize=row.fontSize end
                 end
             end
             if kind=="move" then Geometry.translate(v,dx,dy) else Geometry.scale(v,g.anchor,x,y) end

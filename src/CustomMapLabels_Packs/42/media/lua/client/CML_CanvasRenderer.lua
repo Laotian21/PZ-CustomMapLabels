@@ -122,7 +122,10 @@ local function prepare(item,r)
         local scale=bounded(s.scale,1,.01,32)
         local nativeHeight=Layout.getFontHeight(font)
         local size=bounded(s.fontSize,nativeHeight,1,256)
-        local adapter,issue=Fonts.resolve(s,item.text)
+        local adapter,issue
+        -- Mixed faces resolve per authored row. A glyph absent on one row
+        -- must not change the font or line breaks of the rest of a guide.
+        if not s.lineStyles then adapter,issue=Fonts.resolve(s,item.text) end
         r.fontIssue=issue
         local height=adapter and adapter:height(font) or nativeHeight
         scale=scale*size/height
@@ -136,11 +139,13 @@ local function prepare(item,r)
         if type(s.lineColors)=="table" then for k,v in pairs(s.lineColors) do colors[k]=rgba(v,ink) end end
         r.text=CanvasText.new{text=item.text,adapter=adapter,style={font=font,scale=scale,ink=ink,align=s.align,
             layout=s.layout,fontSize=size,titleSize=s.titleSize,
+            fontId=s.fontId,fontVersion=s.fontVersion,lineStyles=s.lineStyles,shadow=s.shadow,glow=s.glow,
             titleInk=s.titleInk and rgba(s.titleInk,ink),columnGap=s.columnGap and s.columnGap*units,
             lineColors=colors,wrapWidth=s.wrapWidth,padding=s.padding,lineHeight=(s.lineHeight or nativeHeight+2)*units,
             stroke=bounded(s.stroke,0,0,16),halo=rgba(s.halo,{r=0,g=0,b=0,a=.9}),
             background=bg and rgba(bg,{r=.1,g=.1,b=.1,a=.8}),backgroundBorder=s.backgroundBorder and rgba(s.backgroundBorder,ink),
             minZoom=s.minZoom,maxZoom=s.maxZoom}}
+        r.fontIssue=r.text.fontIssue or issue
         return r
     end
     r.world,r.closed=path(item)

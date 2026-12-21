@@ -1,6 +1,7 @@
 local Glyph=require("CML_GlyphFallback")
 -- Pure layout. Keep the source line number when a soft wrap splits one color run.
 local Text=require("CML_TextLayout")
+local Fonts=require("CML_CanvasFonts")
 local CanvasText={}
 CanvasText.__index=CanvasText
 local offsets={{-1,-1},{-1,1},{1,-1},{1,1},{-1,0},{1,0},{0,-1},{0,1}}
@@ -11,8 +12,19 @@ local function number(v,d)
     return type(v)=="number" and v==v and math.abs(v)<math.huge and v or d
 end
 local function color(v,d)
+    if type(v)=="string" and v:match("^#%x%x%x%x%x%x$") then
+        return {r=tonumber(v:sub(2,3),16)/255,g=tonumber(v:sub(4,5),16)/255,
+            b=tonumber(v:sub(6,7),16)/255,a=d.a}
+    end
     if type(v)~="table" then v=d end
-    return {r=number(v.r,d.r),g=number(v.g,d.g),b=number(v.b,d.b),a=number(v.a,d.a)}
+    return {r=number(v.r or v[1],d.r),g=number(v.g or v[2],d.g),
+        b=number(v.b or v[3],d.b),a=number(v.a or v[4],d.a)}
+end
+local function effect(v,factor)
+    if type(v)~="table" or number(v.strength,0)<=0 then return end
+    local c=color(v.color,white)
+    c.a=c.a*math.min(1,v.strength)*factor
+    if c.a>0 then return c end
 end
 -- Resolve sparse JSON string keys and partial RGBA overrides once per source
 -- line. All soft-wrapped fragments of that line share the same resolved ink.
@@ -37,7 +49,17 @@ local function prepareColors(self)
         inks=inks or {}
         inks[1]=color(s.titleInk,inks[1] or s.ink)
     end
+    if self.runs then
+        for i,run in ipairs(self.runs) do
+            if run.ink then
+                inks=inks or {}
+                inks[i]=color(run.ink,inks[i] or s.ink)
+            end
+        end
+    end
     self.inks=inks
+    self.shadow=effect(s.shadow,1)
+    self.glow,self.glowFar=effect(s.glow,.22),effect(s.glow,.08)
 end
 local function copy(v)
     if type(v)~="table" then return v end
@@ -56,6 +78,18 @@ end
 local function markers(text)
     local result=text:gsub("<%s*[Bb][Rr]%s*/?%s*>","\n"):gsub("<%s*[Ll][Ii][Nn][Ee]%s*>","\n")
     return result
+end
+-- Authored breaks own styles. Inline markers and automatic wraps are
+-- display fragments, including within a multi-line column.
+function CanvasText.hardLines(text)
+    local s=tostring(text or ""):gsub("\\r\\n","\n"):gsub("\\[rn]","\n"):gsub("\r\n","\n"):gsub("\r","\n")
+    local lines,first={},1
+    while first<=#s+1 do
+        local stop=s:find("\n",first,true) or #s+1
+        lines[#lines+1]=s:sub(first,stop-1)
+        first=stop+1
+    end
+    return lines
 end
 local function cells(line,push)
     local chars=Text.splitChars(line)
@@ -85,33 +119,59 @@ local function parse(text,style,adapter,fontHeight,measureRows)
         local size=math.max(.01,number(style.fontSize,fontHeight))
         titleScale=scale*math.max(.01,number(style.titleSize,size*1.25))/size
     end
-    local s=tostring(text or "")
-    s=s:gsub("\\r\\n","\n"):gsub("\\[rn]","\n"):gsub("\r\n","\n"):gsub("\r","\n")
-    if mode~="columns" then s=markers(s) end
     local lines,source,columns,widths,scales={},{},{},{},{}
-    local measured={}
+    local overrides,runs,issue
+    if style.lineStyles then
+        overrides,runs={},{}
+        for _,v in ipairs(style.lineStyles) do overrides[v.line]=v end
+        fontHeight=fontHeight or heightOf(font,adapter)
+    end
+    local caches,measured={},{}
+    local face=adapter
     local function width(line,temporary)
         local w=measured[line]
         if w==nil then
-            if adapter and adapter.measure then w=number(adapter:measure(font,line),nil) end
-            if not w or w<0 then w=Text.measureTextWidth(font,line) end
+            if face and face.measure then w=number(face:measure(font,line),nil) end
+            if not w or w<0 then w=(Text.measureNativeWidth or Text.measureTextWidth)(font,line) end
             -- Do not hold every intermediate prefix of a long wrapped line.
             if not temporary then measured[line]=w end
         end
         return w
     end
-    local index,column,lineScale=1,1,scale
+    local index,column,lineScale,bold=1,1,scale,0
     local function push(line)
         local i=#lines+1
         lines[i],source[i]=line,index
         if measureRows then
-            columns[i],widths[i],scales[i]=column,width(line)*lineScale,lineScale
+            columns[i],widths[i],scales[i]=column,width(line)*lineScale+(line~="" and bold or 0),lineScale
         end
     end
-    local function row(raw)
-        local line=adapter and adapter.display and adapter:display(font,raw) or Glyph.display(raw,font)
+    local function row(raw,hard)
         lineScale=index==1 and titleScale or scale
-        local limit=number(style.wrapWidth,0)/lineScale
+        if overrides then
+            local v=overrides[hard]
+            local ref=v and v.fontId and v or style
+            face=adapter
+            if ref.fontId=="native" then face=nil
+            elseif ref.fontId then
+                local why
+                face,why=Fonts.resolve(ref,raw)
+                issue=issue or why
+            end
+            local key=face or false
+            if not caches[key] then caches[key]={} end
+            measured=caches[key]
+            if v and v.fontSize then lineScale=scale*v.fontSize/math.max(.01,number(style.fontSize,fontHeight)) end
+            -- Leading and column widths stay in authored units. The atlas's
+            -- own pixels per em affect only its drawing and width multiplier.
+            local pixels=fontHeight*lineScale
+            bold=v and v.bold and math.min(2,math.max(.45,pixels*.045)) or 0
+            runs[index]={hard=hard,face=face,leading=lineScale,ink=v and v.ink,bold=bold}
+            lineScale=pixels/heightOf(font,face)
+        end
+        local line=face and face.display and face:display(font,raw) or Glyph.display(raw,font)
+        local wrap=number(style.wrapWidth,0)
+        local limit=wrap>0 and math.max(.01,wrap-bold)/lineScale or 0
         if mode=="vertical" then cells(line,push)
         elseif limit>0 and width(line)>limit then
             local part=""
@@ -127,23 +187,18 @@ local function parse(text,style,adapter,fontHeight,measureRows)
         index=index+1
     end
     -- Pasted newlines separate columns. Inline breaks stay in their column.
-    local first=1
-    while first<=#s+1 do
-        local stop=s:find("\n",first,true) or #s+1
-        local line=s:sub(first,stop-1)
-        if mode=="columns" then
-            line=markers(line)
-            local start=1
-            while start<=#line+1 do
-                local last=line:find("\n",start,true) or #line+1
-                row(line:sub(start,last-1))
-                start=last+1
-            end
-        else row(line) end
-        if mode=="vertical" or mode=="columns" then column=column+1 end
-        first=stop+1
+    for hard,raw in ipairs(CanvasText.hardLines(text)) do
+        local line=markers(raw)
+        local start=1
+        while start<=#line+1 do
+            local last=line:find("\n",start,true) or #line+1
+            row(line:sub(start,last-1),hard)
+            if mode=="vertical" then column=column+1 end
+            start=last+1
+        end
+        if mode=="columns" then column=column+1 end
     end
-    return lines,source,columns,widths,scales
+    return lines,source,columns,widths,scales,runs,issue
 end
 function CanvasText.parse(text,style,adapter)
     style=style or {}
@@ -209,12 +264,15 @@ function CanvasText:_rebuild(fontHeight)
     if not self.lines or self.input~=self.text or self.font~=s.font or self.scale~=s.scale
         or self.wrapWidth~=s.wrapWidth or self.fontHeight~=fontHeight or self.manager~=manager
         or self.layout~=s.layout or self.titleSize~=s.titleSize or self.fontSize~=s.fontSize
+        or self.lineStyles~=s.lineStyles or self.fontId~=s.fontId or self.fontVersion~=s.fontVersion
         or self.measuredAdapter~=self.adapter or self.revision~=revision or (not manager and not self.adapter) then
         self.input,self.font,self.scale,self.wrapWidth=self.text,s.font,s.scale,s.wrapWidth
         self.fontHeight,self.manager=fontHeight,manager
         self.layout,self.titleSize,self.fontSize=s.layout,s.titleSize,s.fontSize
         self.measuredAdapter,self.revision=self.adapter,revision
-        self.lines,self.sourceLines,self.columns,self.widths,self.scales=parse(self.text,s,self.adapter,fontHeight,true)
+        self.lineStyles,self.fontId,self.fontVersion=s.lineStyles,s.fontId,s.fontVersion
+        self.lines,self.sourceLines,self.columns,self.widths,self.scales,self.runs,self.fontIssue=
+            parse(self.text,s,self.adapter,fontHeight,true)
     end
     prepareColors(self)
     local gap=math.max(0,number(s.columnGap,fontHeight))*s.scale
@@ -231,8 +289,10 @@ function CanvasText:_rebuild(fontHeight)
         end
         widths[c]=math.max(widths[c],self.widths[i])
         ys[i]=y
-        if s.layout then height=math.max(height,y+fontHeight*self.scales[i]) end
-        y=y+s.lineHeight*self.scales[i]
+        local run=self.runs and self.runs[self.sourceLines[i]]
+        local step=run and run.leading or self.scales[i]
+        if s.layout or run then height=math.max(height,y+fontHeight*step) end
+        y=y+s.lineHeight*step
         height=math.max(height,y)
     end
     local align=s.align=="center" and .5 or (s.align=="right" and 1 or 0)
@@ -257,6 +317,17 @@ end
 function CanvasText:visibleAt(z)
     z=number(z,0)
     return self.style.visible~=false and z>=self.style.minZoom and z<=self.style.maxZoom
+end
+local function paint(ui,face,font,text,x,y,scale,ink)
+    if face and face.draw then face:draw(ui,font,text,x,y,scale,ink)
+    else ui:drawTextZoomed(text,x,y,scale,ink.r,ink.g,ink.b,ink.a,font) end
+end
+local function ring(ui,face,font,line,x,y,scale,ink,radius,first,last)
+    for j=first,last do
+        local d=offsets[j]
+        paint(ui,face,font,line,x+d[1]*radius,y+d[2]*radius,scale,ink)
+    end
+    return last-first+1
 end
 function CanvasText:draw(ui,z)
     if not ui or not self:visibleAt(z) then return 0 end
@@ -284,29 +355,35 @@ function CanvasText:draw(ui,z)
     local halo,stroke=s.halo,s.stroke*ratio
     local outlined=stroke>0 and halo.a>0
     for i=1,#lines do
+        if ui._cmlFull then break end
         local line=lines[i]
         local left,top=self.x+self.xs[i]*ratio,self.y+self.ys[i]*ratio
         local scale=self.scales[i]*ratio
         local ink=inks and inks[self.sourceLines[i]] or s.ink
-        if self.adapter and self.adapter.draw then
-            if outlined then
-                for j=1,#offsets do
-                    local d=offsets[j]
-                    self.adapter:draw(ui,s.font,line,left+d[1]*stroke,top+d[2]*stroke,scale,halo)
-                end
-                drawn=drawn+#offsets
+        local face=self.adapter
+        local run=self.runs and self.runs[self.sourceLines[i]]
+        if run then face=run.face end
+        if (face and face.draw) or zoomed then
+            local pixels=self.fontHeight*(run and run.leading or self.scales[i])*ratio
+            if self.shadow and line~="" then
+                local off=math.max(1,math.min(5,pixels*.07))+stroke
+                paint(ui,face,s.font,line,left+off*.7,top+off,scale,self.shadow)
+                drawn=drawn+1
             end
-            self.adapter:draw(ui,s.font,line,left,top,scale,ink)
-            drawn=drawn+1
-        elseif zoomed then
-            if outlined then
-                for j=1,#offsets do
-                    local d=offsets[j]
-                    zoomed(ui,line,left+d[1]*stroke,top+d[2]*stroke,scale,halo.r,halo.g,halo.b,halo.a,s.font)
+            if self.glow and line~="" then
+                local reach=math.max(1,math.min(6,pixels*.09))
+                if pixels>=12 then
+                    drawn=drawn+ring(ui,face,s.font,line,left,top,scale,self.glowFar,stroke+reach*1.85,1,8)
                 end
-                drawn=drawn+#offsets
+                drawn=drawn+ring(ui,face,s.font,line,left,top,scale,self.glow,stroke+reach,pixels>=12 and 1 or 5,8)
             end
-            zoomed(ui,line,left,top,scale,ink.r,ink.g,ink.b,ink.a,s.font)
+            if outlined then drawn=drawn+ring(ui,face,s.font,line,left,top,scale,halo,stroke,1,8) end
+            -- Below 8 px a second rasterized fill closes small CJK counters.
+            if run and run.bold>0 and pixels>=8 and line~="" then
+                paint(ui,face,s.font,line,left+math.min(2,run.bold*ratio),top,scale,ink)
+                drawn=drawn+1
+            end
+            paint(ui,face,s.font,line,left,top,scale,ink)
             drawn=drawn+1
         elseif plain then
             plain(ui,line,left,top,ink.r,ink.g,ink.b,ink.a,s.font)

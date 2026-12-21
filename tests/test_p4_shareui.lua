@@ -294,7 +294,7 @@ assert(chosenOnly.source.boardId==dest.boardId,"filters must not replace local s
 clip="untouched"
 assert(controller:setSelection({"local",other.id}))
 w.buttons.Apply:click()
-assert(clip=="untouched" and w.error and not w.selectedOnly and #w.report.selected==0 and w.origin=="all")
+assert(clip=="untouched" and w.error and w.selectedOnly and #w.report.selected==0 and w.origin=="all")
 w.buttons["layer:default"]:click()
 local receipt=state.receipts.src
 local mapping=receipt.items.a
@@ -304,6 +304,7 @@ w.buttons.Apply:click()
 assert(clip=="untouched" and w.error and #w.report.selected==0)
 w.buttons.Origins:click();assert(w.buttons["origin:unknown"])
 w.buttons["origin:unknown"]:click();w.buttons["layer:default"]:click()
+assert(w.selectedOnly and #w.report.selected==0);w.buttons.SelectionOnly:click()
 assert(#w.report.selected==1 and w.report.selected[1].id==imported.id)
 mapping.baseline=saved
 w.buttons.Apply:click();assert(clip=="untouched" and w.error)
@@ -485,6 +486,40 @@ do
     assert(w.buttons["layer:default"].tooltip:find("<LINE>",1,true))
     w.buttons.Cancel:click()
     getText,tm.MeasureStringX=oldText,oldWidth
+end
+-- The selected-only entry enables the selected layers but never widens a
+-- region, bypasses edge approval or drops the filter when selection is lost.
+do
+    local board=Model.new("group_preview")
+    local picked={p1=true,p2=true,p3=true}
+    for i=1,4 do
+        assert(Model.add(board,{id="p"..i,kind="text",text="label",x=i==3 and 16 or i,y=1,groupId=i<4 and "family" or nil}))
+    end
+    state.controller={doc=board,selectionSet=function() return picked end}
+    state.session={receipts={}}
+    w=open({region=opts.region})
+    assert(w.buttons.ExportSelected and #w.output.items==0)
+    w.buttons.ExportSelected:click()
+    assert(w.selectedOnly and #w.output.items==2 and w.report.groups[1].selected==2)
+    w.buttons["group:family"]:click();assert(#w.output.items==3 and w.report.groups[1].completed)
+    w.buttons.Apply:click();local saved=clip
+    local sent=assert(Share.decode(clip));assert(#sent.groups==1 and #sent.doc.items==3)
+    w.buttons["group:family"]:click();assert(#w.output.items==2 and not w.report.source.groups)
+    w.buttons.ImportSelection:click();assert(w.report.groupsSkipped==1 and w.report.groupsCreated==0)
+    w.buttons.ReturnExport:click();assert(w.selectedOnly and #w.output.items==2)
+    picked={};w.buttons.Apply:click();assert(w.error and w.selectedOnly and clip==saved and not w.buttons.ExportSelected)
+    w.buttons["layer:default"]:click();w.buttons.Apply:click()
+    assert(w.error and clip==saved and #w.output.items==0)
+    w.buttons.Cancel:click()
+    local calls=state.writes
+    w=open({import=true});assert(w.report.groupsCreated==1)
+    board.items[1].locked=true;w.buttons.Apply:click()
+    assert(w.error and state.writes==calls and UI.isOpen(ui));w.buttons.Cancel:click()
+    board.items[1].locked=nil
+    picked={p1=true,p2=true}
+    w=open({region=opts.region,selectedOnly=true})
+    assert(w.selectedOnly and #w.output.items==2 and not w.buttons["group:family"] and w.report.groups[1].reasons.item)
+    w.buttons.Cancel:click()
 end
 Clipboard=nil w=open({import=true}) assert(w.error and not w.report)
 w.buttons.Cancel:click() assert(not UI.isOpen(ui))

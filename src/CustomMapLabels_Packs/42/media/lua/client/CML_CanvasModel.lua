@@ -2,7 +2,7 @@
 local Json=require("CML_Json")
 local Shapes=require("CML_CanvasShapes")
 local Scale=require("CML_CanvasScale")
-local Model={FORMAT="CML_CANVAS_V1",FORMAT_V2="CML_CANVAS_V2",MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
+local Model={FORMAT="CML_CANVAS_V1",FORMAT_V2="CML_CANVAS_V2",FORMAT_V3="CML_CANVAS_V3",MAX_LINE_STYLES=256,MAX_LINE_INDEX=4096,MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
 local function range(v,a,b) return type(v)=="number" and v>=a and v<=b end
 local function integer(v) return range(v,0,Model.MAX_REVISION) and v==math.floor(v) end
 local function coord(v) return range(v,-10000000,10000000) end
@@ -44,15 +44,50 @@ local limits={width={.1,128},alpha={0,1},scale={.05,16},fontSize={4,256},minZoom
 local colors=keys("ink halo background backgroundBorder fill color")
 -- Wire format is a property of the selected content, not the editor or the
 -- local font installation. An old selection in a new board stays portable.
+function Model.formatFor(version)
+    if version==1 then return Model.FORMAT end
+    if version==2 then return Model.FORMAT_V2 end
+    if version==3 then return Model.FORMAT_V3 end
+end
 function Model.itemVersion(item)
     local s=item.style
+    if s and (s.lineStyles or s.shadow or s.glow) then return 3 end
     if item.leaderRoute or (s and (s.layout or s.titleSize or s.titleInk or s.columnGap
         or s.bracket or s.fontId or s.fontVersion)) then return 2 end
     return 1
 end
 function Model.wireVersion(doc)
-    for _,v in ipairs(doc.items) do if Model.itemVersion(v)==2 then return 2 end end
-    return 1
+    local version=1
+    for _,v in ipairs(doc.items) do
+        version=math.max(version,Model.itemVersion(v))
+        if version==3 then break end
+    end
+    return version
+end
+local rowKeys=keys("line ink fontSize fontId fontVersion bold")
+local effectKeys=keys("color strength")
+local function fontPair(s)
+    return type(s.fontId)=="string" and #s.fontId<=40 and s.fontId:match("^[a-z][a-z0-9_%-]*$")
+        and integer(s.fontVersion) and range(s.fontVersion,1,65535)
+end
+local function rowFont(row)
+    if row.fontId==nil or row.fontId=="native" then return row.fontVersion==nil end
+    return fontPair(row)
+end
+-- Presets can be applied to shorter text. Keep inactive row references so
+-- that adding the missing manual lines reactivates their original styles.
+local function lineStyles(rows)
+    if not list(rows,Model.MAX_LINE_STYLES) or #rows==0 then return false end
+    local last=0
+    for _,row in ipairs(rows) do
+        if not object(row,rowKeys) or not integer(row.line) or row.line<=last or row.line>Model.MAX_LINE_INDEX
+            or (row.ink==nil and row.fontSize==nil and row.bold==nil and row.fontId==nil)
+            or (row.ink~=nil and not color(row.ink)) or (row.fontSize~=nil and not range(row.fontSize,4,256))
+            or (row.bold~=nil and type(row.bold)~="boolean")
+            or not rowFont(row) then return false end
+        last=row.line
+    end
+    return true
 end
 local function validStyle(s,isText)
     if s==nil then return true end
@@ -62,6 +97,10 @@ local function validStyle(s,isText)
         if lim then if not range(v,lim[1],lim[2]) then return false end
         elseif channels[k] then if not range(v,0,1) then return false end
         elseif colors[k] then if not color(v) then return false end
+        elseif isText and k=="lineStyles" then
+            if not lineStyles(v) then return false end
+        elseif isText and (k=="shadow" or k=="glow") then
+            if not object(v,effectKeys) or not color(v.color) or not range(v.strength,0,1) then return false end
         elseif isText and k=="layout" then
             if v~="list" and v~="vertical" and v~="columns" then return false end
         elseif isText and k=="titleSize" then
@@ -72,11 +111,8 @@ local function validStyle(s,isText)
             if (s.layout~="columns" and s.layout~="vertical") or not range(v,0,128) then return false end
         elseif isText and k=="bracket" then
             if v~="left" and v~="right" and v~="both" then return false end
-        elseif isText and k=="fontId" then
-            -- Opaque reference only. Never accept paths, texture names or Lua modules.
-            if type(v)~="string" or #v>40 or not v:match("^[a-z][a-z0-9_%-]*$") or s.fontVersion==nil then return false end
-        elseif isText and k=="fontVersion" then
-            if not s.fontId or not integer(v) or v<1 or v>65535 then return false end
+        elseif isText and (k=="fontId" or k=="fontVersion") then
+            if not fontPair(s) then return false end
         elseif k=="stroke" then
             if isText then if not range(v,0,12) then return false end
             elseif not color(v) then return false end
@@ -146,8 +182,7 @@ end
 local docKeys=keys("format version boardId revision layers items")
 local layerKeys=keys("id name nameKey visible locked")
 function Model.validate(doc)
-    if not object(doc,docKeys) or not ((doc.format==Model.FORMAT and doc.version==1)
-        or (doc.format==Model.FORMAT_V2 and doc.version==2)) or not idOk(doc.boardId)
+    if not object(doc,docKeys) or not doc.format or doc.format~=Model.formatFor(doc.version) or not idOk(doc.boardId)
         or not integer(doc.revision) or not list(doc.items,Model.MAX_ITEMS) then return false,"invalid canvas document" end
     local layerIds={}
     if doc.layers==nil then layerIds.default=true
@@ -251,7 +286,7 @@ function Model.serializationDocument(doc)
         dto={};for k,v in pairs(doc) do dto[k]=v end
         if #doc.items==0 then dto.items=Json.array({}) end
         dto.version=version
-        dto.format=version==2 and Model.FORMAT_V2 or Model.FORMAT
+        dto.format=Model.formatFor(version)
     end
     return dto
 end
@@ -330,8 +365,8 @@ function Model.checkEdit(doc)
     if not ok then return nil,err end
     -- Use the canonical encoder for unusual depth limits and to preserve
     -- its exact error ordering whenever measurement encounters an error.
-    -- The deepest valid table is an RGBA entry in style.lineColors.
-    local size=Json.DEFAULT_MAX_DEPTH>=6 and editLength(doc)
+    -- The deepest valid table is the ink in a line style override.
+    local size=Json.DEFAULT_MAX_DEPTH>=7 and editLength(doc)
     if not size then
         local raw,e=Model.encode(doc)
         if not raw then return nil,e end

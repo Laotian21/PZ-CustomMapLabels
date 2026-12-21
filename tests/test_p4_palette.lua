@@ -2,23 +2,31 @@ if package and package.path then package.path="src/CustomMapLabels/42/media/lua/
 UIFont={Small="Small"}
 function getText(k) return k end
 local function noop() end
+local function movable(w)
+    function w:setX(x) self.x=x end
+    function w:setY(y) self.y=y end
+    function w:setWidth(width) self.width=width end
+    function w:setHeight(height) self.height=height end
+    function w:setVisible(value) self.visible=value end
+    return w
+end
 ISPanel={}
 function ISPanel:new(x,y,w,h)
-    return setmetatable({width=w,height=h,children={},initialise=noop,instantiate=noop,setVisible=noop,drawText=noop}, {__index=self})
+    return movable(setmetatable({width=w,height=h,children={},initialise=noop,instantiate=noop,drawText=noop}, {__index=self}))
 end
 function ISPanel:addChild(b) self.children[b]=true end
 function ISPanel:removeChild(b) self.children[b]=nil end
 function ISPanel:setScrollHeight(n) self.total=n end
 ISButton={}
 function ISButton:new(x,y,w,h,title,target,fn)
-    return {width=w,height=h,title=title,initialise=noop,setTitle=function(self,v) self.title=v end,
-        click=function(self) fn(target,self) end}
+    return movable({width=w,height=h,title=title,initialise=noop,setTitle=function(self,v) self.title=v end,
+        click=function(self) fn(target,self) end})
 end
 ISTextEntryBox={}
 function ISTextEntryBox:new(title,x,y,w,h)
-    return {value=title,initialise=noop,instantiate=noop,setMultipleLine=noop,setMaxLines=noop,setMaxTextLength=noop,
+    return movable({value=title,initialise=noop,instantiate=noop,setMultipleLine=noop,setMaxLines=noop,setMaxTextLength=noop,
         setText=function(self,v) self.value=v end,getInternalText=function(self) return self.value end,
-        focus=function(self) self.focused=true end,unfocus=function(self) self.focused=false end}
+        focus=function(self) self.focused=true end,unfocus=function(self) self.focused=false end})
 end
 local P=require("CML_CanvasProperties")
 local C=require("CML_CanvasController")

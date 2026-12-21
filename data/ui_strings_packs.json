@@ -1876,7 +1876,7 @@
     "en": "Object locked. Unlock it in Objects."
   },
   "UI_CML_CanvasShareUI_LocalTools": {
-    "cn": "编组和对象锁只在本地生效，分享后各对象均可单独编辑。",
+    "cn": "仅分享完整编组，锁定状态不随分享传递。",
     "en": "Groups and object locks stay on this board. Shared objects are individually editable."
   },
   "UI_CML_BoardBar_arrange": {
@@ -3480,8 +3480,8 @@
     "en": "Save your work. Select a single rectangle or closed polygon, then choose Use as selection under More. Circles and ellipses cannot be used as selection boundaries."
   },
   "UI_CML_CanvasTutorial_ShareB": {
-    "cn": "进入框选导出后核对范围和来源。要分享画板对象，打开「分享」，核对图层、排除项和跨界对象，再点「复制分享」。",
-    "en": "Check the export area and sources. To share canvas objects, open Share, review layers, exclusions and objects crossing the boundary, then copy the share data."
+    "cn": "点「分享」核对图层、来源和跨界对象。框内只选到部分成员时，可逐组补全框外成员。接收时只有一次新增全组才恢复编组，已有对象保留本地设置。",
+    "en": "Open Share to check layers, sources and crossing objects. You can include members outside the frame for each partial group. Only groups added in full are restored. Existing items keep their local settings."
   },
   "UI_CML_Guide_Keys4Title": {
     "cn": "地图画板与撤销",
@@ -3608,8 +3608,8 @@
     "en": "Choose a text template"
   },
   "UI_CML_CanvasTutorial_LayoutsA": {
-    "cn": "在「文字」中选「攻略清单」或「括号说明」。点空白处直接输入，或从入口拖到正文位置，添加直角引线。清单第一行是标题，正文可逐行选色。",
-    "en": "Under Text, choose Guide list or Bracketed note. Click a blank spot to type, or drag from an entrance to the note position to add an elbow arrow. A list uses the first line as its title. Each line can have its own color."
+    "cn": "在「文字」中选「攻略清单」，首行写标题，按回车添加正文。点行末的「样式」可改颜色、字号、字体和加粗。自动折行沿用该行设置。",
+    "en": "Choose Guide list under Text. Type a title and press Enter to add a line. Use Style beside a line to set color, size, font and bold. Wrapped text keeps its line style."
   },
   "UI_CML_CanvasTutorial_LayoutsB": {
     "cn": "「括号说明」每行另起一列，同列内用 <br> 换行。「竖排店招」从左到右逐列竖写，10L、-1F 会连在一起。三种模板都可以直接粘贴多行文字。",
@@ -3620,8 +3620,8 @@
     "en": "Check fonts before sharing"
   },
   "UI_CML_CanvasTutorial_FontsA": {
-    "cn": "在预览中试用四款内置字体：霞鹜文楷、糯楷、霞鹜新晰黑、鸿蒙黑体。若所选字体缺少某个字，整条标注会临时换用回退字体。",
-    "en": "Preview the four built-in fonts, LXGW WenKai, Nuokai, LXGW Neo XiHei and HarmonyOS Sans SC. If a character is missing, the entire annotation temporarily uses a fallback font."
+    "cn": "双击文字或便签选择字体，也可以设置描边、轻投影和柔光。使用行样式时，缺字只会让受影响的行暂用游戏字体。",
+    "en": "Double-click text or a note to choose a font, outline, shadow or glow. With per-line styles, only lines with missing characters fall back to the game font."
   },
   "UI_CML_CanvasTutorial_FontsB": {
     "cn": "内置字体不可用时，画板会暂用原版字体，保留原文、分列和引线目标。更新或修复模组后可恢复原样，无需重新导入。",
@@ -3706,5 +3706,145 @@
   "UI_CML_Canvas_PathShort": {
     "cn": "落点不足。折线至少 2 点，多边形至少 3 点。",
     "en": "Place at least 2 points for a polyline or 3 for a polygon."
+  },
+  "UI_CML_CanvasShareUI_RequiresV3": {
+    "cn": "接收方需要支持 V3 分享格式的 CML。",
+    "en": "Recipients need a version of CML that supports V3 shares."
+  },
+  "UI_CML_CanvasShareUI_GroupPolicy": {
+    "cn": "只分享成员齐全的编组。对象锁定状态仅保留在本地。",
+    "en": "Only complete groups are shared. Object locks stay on this board."
+  },
+  "UI_CML_CanvasProps_RowStyle": {
+    "cn": "样式",
+    "en": "Style"
+  },
+  "UI_CML_CanvasProps_RowEdit": {
+    "cn": "定位正文",
+    "en": "Edit line"
+  },
+  "UI_CML_CanvasProps_RowReset": {
+    "cn": "恢复继承",
+    "en": "Reset line"
+  },
+  "UI_CML_CanvasProps_RowAdd": {
+    "cn": "下方插行",
+    "en": "Insert below"
+  },
+  "UI_CML_CanvasProps_RowUp": {
+    "cn": "上移",
+    "en": "Move up"
+  },
+  "UI_CML_CanvasProps_RowDown": {
+    "cn": "下移",
+    "en": "Move down"
+  },
+  "UI_CML_CanvasProps_RowDelete": {
+    "cn": "删行",
+    "en": "Delete line"
+  },
+  "UI_CML_CanvasProps_RowEmpty": {
+    "cn": "（空行）",
+    "en": "(empty)"
+  },
+  "UI_CML_CanvasProps_RowFont": {
+    "cn": "本行字体",
+    "en": "Line font"
+  },
+  "UI_CML_CanvasProps_RowBold": {
+    "cn": "本行加粗",
+    "en": "Bold"
+  },
+  "UI_CML_CanvasProps_RowInk": {
+    "cn": "本行颜色（留空继承）",
+    "en": "Line color (blank to inherit)"
+  },
+  "UI_CML_CanvasProps_RowSize": {
+    "cn": "本行字号（留空继承）",
+    "en": "Line size (blank to inherit)"
+  },
+  "UI_CML_CanvasProps_RowInherit": {
+    "cn": "继承",
+    "en": "Inherit"
+  },
+  "UI_CML_CanvasProps_RowPagePrev": {
+    "cn": "上一页",
+    "en": "Previous"
+  },
+  "UI_CML_CanvasProps_RowPageNext": {
+    "cn": "下一页",
+    "en": "Next"
+  },
+  "UI_CML_CanvasProps_RowCursor": {
+    "cn": "光标所在行",
+    "en": "At cursor"
+  },
+  "UI_CML_CanvasProps_RowLimit": {
+    "cn": "最多自定义 256 行，请先清除部分行样式。",
+    "en": "Up to 256 lines can have custom styles. Reset a line first."
+  },
+  "UI_CML_CanvasProps_Shadow": {
+    "cn": "文字阴影",
+    "en": "Text shadow"
+  },
+  "UI_CML_CanvasProps_ShadowColor": {
+    "cn": "阴影颜色",
+    "en": "Shadow color"
+  },
+  "UI_CML_CanvasProps_ShadowStrength": {
+    "cn": "阴影强度 (0-100)",
+    "en": "Shadow strength (0-100)"
+  },
+  "UI_CML_CanvasProps_Glow": {
+    "cn": "文字柔光",
+    "en": "Text glow"
+  },
+  "UI_CML_CanvasProps_GlowColor": {
+    "cn": "柔光颜色",
+    "en": "Glow color"
+  },
+  "UI_CML_CanvasProps_GlowStrength": {
+    "cn": "柔光强度 (0-100)",
+    "en": "Glow strength (0-100)"
+  },
+  "UI_CML_CanvasShareUI_ExportSelected": {
+    "cn": "导出所选 %1 项",
+    "en": "Export %1 selected items"
+  },
+  "UI_CML_CanvasShareUI_SelectionLost": {
+    "cn": "选区已失效。请重新选择对象，或关闭“仅所选”。",
+    "en": "Selection lost. Select objects again or turn off Selected only."
+  },
+  "UI_CML_CanvasShareUI_Groups": {
+    "cn": "编组成员（已选 / 全部）",
+    "en": "Group members (selected / total)"
+  },
+  "UI_CML_CanvasShareUI_Complete": {
+    "cn": "补全框外成员",
+    "en": "Include members outside the frame"
+  },
+  "UI_CML_CanvasShareUI_UndoComplete": {
+    "cn": "取消补全",
+    "en": "Undo completion"
+  },
+  "UI_CML_CanvasShareUI_CannotComplete": {
+    "cn": "无法补全",
+    "en": "Cannot complete group"
+  },
+  "UI_CML_CanvasShareUI_ConfirmCrossing": {
+    "cn": "需先确认跨界对象",
+    "en": "Confirm crossing objects first"
+  },
+  "UI_CML_CanvasShareUI_GroupsCreated": {
+    "cn": "新建编组",
+    "en": "New groups"
+  },
+  "UI_CML_CanvasShareUI_GroupsSkipped": {
+    "cn": "未新建编组",
+    "en": "Groups skipped"
+  },
+  "UI_CML_CanvasShareUI_GroupsSkippedHint": {
+    "cn": "仅当本次新增了全部成员时才会编组。已有对象保留本地编组和锁定状态。",
+    "en": "A group is created only when all members are added together. Existing items keep their local groups and locks."
   }
 }

@@ -51,9 +51,10 @@ local function loadColor(p)
 end
 
 local function open(w,key,title,raw,parse,tr,index)
-    if w.picker or w.map._cmlCanvasProps~=w then return end
+    if w.picker or w.sliding or w.map._cmlCanvasProps~=w then return end
     if w.live and not w:flushFields() then return end
     local box=w.boxes[key]
+    if not box or box.cmlInactive then return end
     local p=ISPanel:new(0,0,w.width,w.height)
     p:initialise()
     p.background=false
@@ -153,7 +154,7 @@ local function open(w,key,title,raw,parse,tr,index)
 
     local rh,width=w.rh,w.width-28
     local bottom=w.height-rh-5
-    local clear=key~="color" or w.ids
+    local clear=(key~="color" and key~="shadowColor" and key~="glowColor") or w.ids
     local columns=(clear and 3 or 2)+(w.live and 1 or 0)
     local bw=math.floor((width+6)/columns)-6
     local function accept(value)

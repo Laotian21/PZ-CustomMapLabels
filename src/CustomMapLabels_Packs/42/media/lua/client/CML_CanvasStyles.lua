@@ -2,12 +2,13 @@
 local Model=require("CML_CanvasModel")
 local Style=require("CML_Style")
 local Json=require("CML_Json")
-local Styles={}
+-- Room for 256 rows with full precision RGBA channels and font references.
+local Styles={MAX_CHARS=128*1024}
 local text={text=true,note=true}
 local closed={rect=true,polygon=true,circle=true,ellipse=true,square=true,triangle=true,regular=true}
 local paths={freehand=true,arrow=true,line=true,polyline=true}
 local function fields(kind)
-    if text[kind] then return "ink fontSize scale align stroke halo background backgroundBorder padding lineHeight wrapWidth fixedSize layout titleSize titleInk columnGap bracket fontId fontVersion" end
+    if text[kind] then return "ink fontSize scale align stroke halo background backgroundBorder padding lineHeight wrapWidth fixedSize layout titleSize titleInk columnGap bracket fontId fontVersion lineStyles shadow glow" end
     local list="color width dash dashPhase"
     if closed[kind] then return list.." fill fillAlpha" end
     if kind=="arrow" or kind=="line" or kind=="polyline" then return list.." arrow" end
@@ -127,7 +128,7 @@ local function read(store,name)
     local r=store:reader(name)
     local ok,line,tail=pcall(function() return r:readLine(),r:readLine() end)
     if r:close()==false or not ok then error("read") end
-    if tail or type(line)~="string" or #line>65536 then return "" end
+    if tail or type(line)~="string" or #line>Styles.MAX_CHARS then return "" end
     return line
 end
 local function inspect(i)
@@ -139,14 +140,19 @@ local function inspect(i)
         local raw=read(store,path(i,j))
         if raw then
             present=true
-            local t=Json.decode(raw,{maxDepth=8,maxLength=65536})
-            if type(t)=="table" and t.version~=nil and t.version~=1 and t.version~=2 then error("unsupported slot") end
+            local t=Json.decode(raw,{maxDepth=8,maxLength=Styles.MAX_CHARS})
+            if type(t)=="table" then
+                if not Model.formatFor(t.version) then error("unsupported slot") end
+                for k in pairs(t) do
+                    if k~="version" and k~="generation" and k~="sample" then error("unsupported slot field") end
+                end
+            end
             if type(t)=="table" and type(t.generation)=="number" and t.generation>=1 and
                 t.generation<=Model.MAX_REVISION and t.generation==math.floor(t.generation) and valid(t.sample)
                 and t.version==Model.itemVersion(t.sample) then
                 if t.generation==best.generation then error("ambiguous") end
                 if t.generation>best.generation then best={generation=t.generation,side=j,sample=t.sample,raw=raw} end
-            end
+            elseif type(t)=="table" then error("invalid slot") end
         end
     end
     if present and not best.sample then error("invalid") end
@@ -163,7 +169,7 @@ local function save(i,v,expected)
     local slot,store=inspect(i)
     if slot.raw~=expected or slot.generation>=Model.MAX_REVISION then return false end
     local raw=Json.encode({version=Model.itemVersion(v),generation=slot.generation+1,sample=v})
-    if not raw or #raw>65536 then return false end
+    if not raw or #raw>Styles.MAX_CHARS then return false end
     local name=path(i,3-slot.side)
     local w=store:writer(name)
     local wrote,res=pcall(w.write,w,raw)

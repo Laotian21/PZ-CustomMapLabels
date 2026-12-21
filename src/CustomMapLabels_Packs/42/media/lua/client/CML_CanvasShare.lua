@@ -4,7 +4,7 @@ local Json=require("CML_Json")
 local Model=require("CML_CanvasModel")
 local Export=require("CML_CanvasExport")
 local Schema=require("CML_PackSchema")
-local Share={FORMAT="CML_COMBINED_SHARE_V1",FORMAT_V2="CML_COMBINED_SHARE_V2",MAX_CHARS=4*1024*1024}
+local Share={FORMAT="CML_COMBINED_SHARE_V1",FORMAT_V2="CML_COMBINED_SHARE_V2",FORMAT_V3="CML_COMBINED_SHARE_V3",MAX_CHARS=4*1024*1024}
 local function keys(names)
     local set={}
     for k in names:gmatch("%S+") do set[k]=true end
@@ -47,27 +47,32 @@ local function checkPack(raw)
     end
     return true
 end
+local function combinedFormat(version)
+    if version==3 then return Share.FORMAT_V3 end
+    if version==2 then return Share.FORMAT_V2 end
+    return Share.FORMAT
+end
 function Share.encode(doc,source,packJson)
     if packJson==nil then return Export.encode(doc,source) end
     local raw,envelope=Export.serialize(doc,source)
     if not raw then return nil,envelope end
     local valid,why=checkPack(packJson)
     if not valid then return nil,why end
-    envelope.format=envelope.version==2 and Share.FORMAT_V2 or Share.FORMAT
+    envelope.format=combinedFormat(envelope.version)
     envelope.packJson=packJson
     local data,e=Json.encode(envelope)
     if not data or #data>Share.MAX_CHARS then return nil,e or "combined share too large" end
     return data
 end
-local envelopeKeys=keys("format version canvas source packJson")
+local envelopeKeys=keys("format version canvas source groups packJson")
 function Share.decode(raw)
     if type(raw)~="string" or #raw>Share.MAX_CHARS then return nil,"invalid share text" end
     -- The pack is a string. It does not increase the canvas nesting depth.
     local v,err=Json.decode(raw,{maxLength=Share.MAX_CHARS,maxDepth=Export.MAX_DEPTH})
-    if not only(v,envelopeKeys) or (v.version~=1 and v.version~=2) then return nil,err or "invalid share envelope" end
+    if not only(v,envelopeKeys) or not Export.formatFor(v.version) then return nil,err or "invalid share envelope" end
     local packJson=v.packJson
-    local canvasFormat=v.version==2 and Export.FORMAT_V2 or Export.FORMAT
-    if v.format==(v.version==2 and Share.FORMAT_V2 or Share.FORMAT) then
+    local canvasFormat=Export.formatFor(v.version)
+    if v.format==combinedFormat(v.version) then
         local valid,why=checkPack(packJson)
         if not valid then return nil,why end
         v.format=canvasFormat;v.packJson=nil
@@ -75,7 +80,7 @@ function Share.decode(raw)
     elseif v.format~=canvasFormat or packJson~=nil then return nil,"invalid share format" end
     local doc,source=Export.validateEnvelope(v,raw)
     if not doc then return nil,source end
-    return {doc=doc,source=source,packJson=packJson}
+    return {doc=doc,source=source,groups=source and source.groups,packJson=packJson}
 end
 local function allocate(used,prefix,original,limit)
     local base=(prefix..original):sub(1,limit)
@@ -230,6 +235,30 @@ local function applyOrder(out,nextReceipt,groups)
         end
     end
 end
+-- A group is created only from successful additions in this transaction.
+-- Existing objects keep their local group and lock state during every merge.
+local function restoreGroups(dest,manifest,added,receipt,report)
+    report.groupsCreated,report.groupsSkipped=0,0
+    if not manifest then return end
+    local used,index={},1
+    for _,item in ipairs(dest.items) do if item.groupId then used[item.groupId]=true end end
+    for _,group in ipairs(manifest) do
+        local complete=true
+        for _,id in ipairs(group.members) do
+            if not added[id] then complete=false;break end
+        end
+        if complete then
+            while used["group_"..index] do index=index+1 end
+            local localId="group_"..index;index=index+1
+            for _,id in ipairs(group.members) do
+                local entry=added[id]
+                entry.item.groupId=localId
+                receipt.items[entry.key].baseline=Json.encode(entry.item)
+            end
+            report.groupsCreated=report.groupsCreated+1
+        else report.groupsSkipped=report.groupsSkipped+1 end
+    end
+end
 -- Never infer a deletion from absence. A partial share may omit other layers,
 -- crossing objects or hidden content. Compare exact local snapshots as edits
 -- can also occur through tools which advance only the board revision.
@@ -276,6 +305,7 @@ local function apply(dest,decoded,receipt,region,receipts)
         report[action]=report[action]+1
         report.details[#report.details+1]={action=action,sourceId=id,reason=reason}
     end
+    local added={}
     local function importItem(i,item)
         local meta=source and source.items[i]
         local id=meta and meta.sourceId or item.id
@@ -336,6 +366,7 @@ local function apply(dest,decoded,receipt,region,receipts)
         out.revision=out.revision+1;copy.revision=out.revision
         out.items[pos or (#out.items+1)]=copy
         if meta then
+            if not old and source.groups then added[item.id]={item=copy,key=key} end
             local order=old and old.order
             if not old then counts[mapped]=(counts[mapped] or 0)+1;order=counts[mapped]
             elseif current.layerId~=mapped then order=nil end
@@ -344,6 +375,7 @@ local function apply(dest,decoded,receipt,region,receipts)
         record(old and "updated" or "added",id)
     end
     for i,v in ipairs(incoming.items) do importItem(i,v) end
+    restoreGroups(dest,source and source.groups,added,nextReceipt,report)
     if reorder then applyOrder(out,nextReceipt,groups) end
     -- Item insertion order is independent of z-order. Preserve existing
     -- local layers and append only populated new layers in source order.

@@ -264,5 +264,23 @@ do
     assert(Import.apply(c,bundle(),"merge"))
     assert(c:selectionCount()==0 and not c.selectedId)
 end
+do
+    world="group_history";s,c=open();src=assert(Model.new("group_author"))
+    for i=1,3 do assert(Model.add(src,{kind="text",id="g"..i,x=i,y=1,text="label",groupId="local"})) end
+    local incoming=bundle(pack)
+    assert(Import.preview(c,incoming,"copy").groupsCreated==1 and #s.doc.items==0)
+    fault="partial";assert(not Import.apply(c,incoming,"copy"));fault=nil
+    assert(#s.doc.items==0 and not s.receipts.group_author and #c.undo==0)
+    local ok,r=Import.apply(c,incoming,"copy");assert(ok and r.groupsCreated==1 and #c.undo==1)
+    local id=s.doc.items[1].groupId
+    assert(id and id~="local" and id==s.doc.items[3].groupId)
+    assert(c:undoOnce() and #s.doc.items==0 and not s.receipts.group_author)
+    assert(c:redoOnce() and s.doc.items[1].groupId==id)
+    for i,item in ipairs(s.doc.items) do
+        assert(Json.encode(item)==s.receipts.group_author.items["g"..i].baseline)
+    end
+    assert(Store.saveCurrent(s));s,c=open()
+    assert(s.doc.items[3].groupId==id and Import.preview(c,incoming,"merge").unchanged==3)
+end
 getModStorage,getCurrentSaveName,isClient,getTimestampMs=savedStorage,savedName,savedClient,savedClock
 print("P4 import transaction and history tests passed")

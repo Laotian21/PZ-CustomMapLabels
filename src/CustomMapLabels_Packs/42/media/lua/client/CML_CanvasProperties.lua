@@ -10,6 +10,7 @@ local CanvasText=require("CML_CanvasText")
 local Fonts=require("CML_CanvasFonts")
 local Style=require("CML_Style")
 local Picker=require("CML_CanvasColor")
+local Rows=require("CML_CanvasRows")
 local Props={}
 local bracketKeys={left="bracketLeft",right="bracketRight",both="bracketBoth"}
 local bracketValues={bracketLeft="left",bracketRight="right",bracketBoth="both"}
@@ -125,7 +126,8 @@ local function fieldVisible(w,control)
     if control.setVisible then control:setVisible(open) end
 end
 local function formatField(key,value)
-    if type(value)=="number" and (key=="fontSize" or key=="titleSize" or key=="columnGap"
+    if type(value)=="number" and (key=="fontSize" or key=="titleSize" or key=="columnGap" or key=="rowSize"
+        or key=="shadowStrength" or key=="glowStrength"
         or key=="scale" or key=="width" or key=="fillOpacity") then
         return string.format("%.2f",value):gsub("0+$",""):gsub("%.$","")
     end
@@ -134,6 +136,7 @@ end
 -- Bounds mirror the wire model. Step is only for dragging; typed values
 -- retain their precision, and an empty optional field remains automatic.
 local ranges={
+    rowSize={4,256,1},shadowStrength={0,100,1},glowStrength={0,100,1},
     fontSize={4,256,1},titleSize={4,256,1},columnGap={0,128,1},scale={.05,16,.05},
     width={.1,128,.1},fillOpacity={0,100,1},stroke={0,12,.1},padding={0,64,1},
     wrapWidth={1,4096,1},lineHeight={1,512,1},smoothing={0,1,.01},
@@ -225,6 +228,7 @@ local function entry(w,key,title,value,rows)
     else label(w,title,y+4,x-6) end
     local h=(rows or 1)*w.rh-5
     local color=key=="color" or key=="lineColors" or key=="titleInk" or key=="halo" or key=="background" or key=="fill"
+        or key=="rowInk" or key=="glowColor" or key=="shadowColor"
     local width=w.inner-x-(color and w.rh+6 or 0)
     local range=ranges[key]
     if w.ids and key=="scale" then range=nil end -- batch geometry multiplier has no upper bound
@@ -236,6 +240,9 @@ local function entry(w,key,title,value,rows)
     end
     if w.boxes[key] then
         local existing=w.boxes[key]
+        if w.rowReload and (key=="rowSize" or key=="rowInk") then
+            existing.initial=formatField(key,value);existing:setText(existing.initial)
+        end
         if w.syncFields then
             local shown=formatField(key,value)
             local current=raw(existing)
@@ -319,17 +326,20 @@ local function cycle(w,key,title,initial,values)
         label(w,name,w.nextY,w.inner)
         x,w.nextY=0,w.nextY+w.fh+5
     else label(w,name,w.nextY+4,x-6) end
-    if not w.buttons[key] or w.syncFields then w.choices[key],w.initial[key]=initial,initial end
+    if not w.buttons[key] or w.syncFields or (w.rowReload and (key=="rowFont" or key=="rowBold")) then
+        w.choices[key],w.initial[key]=initial,initial
+    end
     button(w,w.body,key,w.choices[key],x,w.nextY,w.inner-x,"flat",function(_,b)
         if w.map._cmlCanvasProps~=w or w.picker then return end
-        if key=="layout" and w.live and not w:flushFields() then return end
+        local reflow=key=="layout" or key=="shadow" or key=="glow"
+        if reflow and w.live and not w:flushFields() then return end
         local i=1
         for j,v in ipairs(values) do if v==w.choices[key] then i=j%#values+1 end end
         local previous=w.choices[key]
         w.choices[key]=values[i]
         if w.live and not w:commitField(key) then w.choices[key]=previous end
         if w.draft then
-            if key=="layout" then w:reflow() end
+            if reflow then w:reflow() end
             w:previewColors({})
         end
         local full=tr(w.choices[key])
@@ -351,30 +361,26 @@ local function readPoints(input)
 end
 -- Match hard lines only, taking duplicate lines in their original order.
 -- Pair remaining edits in sequence so renaming a line retains its color.
-local function alignColors(before,after,style)
+local function alignColors(before,after,style,order)
     local old=CanvasText.parse(before)
     local new=CanvasText.parse(after)
-    local queues,used,source={},{},{}
-    for i,line in ipairs(old) do
-        local q=queues[line] or {next=1}
-        queues[line]=q
-        q[#q+1]=i
-    end
-    for i,line in ipairs(new) do
-        local q=queues[line]
-        if q and q[q.next] then
-            source[i]=q[q.next]
-            used[source[i]]=true
-            q.next=q.next+1
+    local source=Rows.match(old,new)
+    if order then
+        local offsets,offset={},1
+        for i,line in ipairs(CanvasText.hardLines(before)) do
+            offsets[i]=offset;offset=offset+#CanvasText.parse(line)
+        end
+        offset=1
+        for i,line in ipairs(CanvasText.hardLines(after)) do
+            local first=offsets[order[i]]
+            for j=1,#CanvasText.parse(line) do
+                source[offset]=first and first+j-1 or nil;offset=offset+1
+            end
         end
     end
-    local result,nextOld,last={},1,0
+    local result,last={},0
     local ink=primary(style,true)
     for i=1,#new do
-        if not source[i] then
-            while used[nextOld] do nextOld=nextOld+1 end
-            if nextOld<=#old then source[i]=nextOld;nextOld=nextOld+1 end
-        end
         local c=source[i] and style.lineColors[source[i]]
         if c then
             if i>256 then return false end
@@ -386,7 +392,38 @@ local function alignColors(before,after,style)
     style.lineColors=last>0 and result or nil
     return true
 end
+local special={rowInk=true,rowSize=true,rowFont=true,rowBold=true,glow=true,glowColor=true,glowStrength=true,
+    shadow=true,shadowColor=true,shadowStrength=true}
+local function effectChanges(w,style,preview,only)
+    local changed=false
+    for _,key in ipairs({"shadow","glow"}) do
+        local color,strength=key.."Color",key.."Strength"
+        local cb,sb=w.boxes[color],w.boxes[strength]
+        local old=style[key]
+        if w.choices[key]=="fillOff" then
+            if old and (not only or only[key]) then style[key]=nil;changed=true end
+        else
+            local rgb=(preview and preview[color]) or raw(cb)
+            local number=(preview and preview[strength]) or raw(sb)
+            local editColor=not old or ((not only or only[color]) and rgb~=cb.initial)
+            local editStrength=not old or ((not only or only[strength]) and number~=sb.initial)
+            if editColor or editStrength then
+                local fx=old or {}
+                if editColor then fx.color=parseColor(rgb,fx.color) end
+                if editStrength then
+                    local n=tonumber(number)
+                    if not n or not (n>=0 and n<=100) then return false end
+                    fx.strength=n/100
+                end
+                if not fx.color then return false end
+                style[key]=fx;changed=true
+            end
+        end
+    end
+    return true,changed
+end
 local function readChanges(w,preview,only)
+    w.rowLimit=nil
     local item={}
     for k,v in pairs(w.original) do item[k]=v end
     item.style=Model.clone(item.style)
@@ -396,7 +433,7 @@ local function readChanges(w,preview,only)
     local anchor,dash,fillOpacity={},{},nil
     for k,box in pairs(w.boxes) do
         local v=preview and preview[k] or raw(box)
-        local edited=not box.cmlInactive and (not only or only[k]) and v~=box.initial
+        local edited=not special[k] and not box.cmlInactive and (not only or only[k]) and v~=box.initial
         if edited and box.numeric and tonumber(v) and tonumber(v)==tonumber(box.initial) then edited=false end
         if edited and box.hexColor then
             local function normalized(value) return value:match("^%s*#?(%x+)%s*$") end
@@ -453,9 +490,23 @@ local function readChanges(w,preview,only)
             end
         end
     end
-    if w.isText and style.lineColors and item.text~=w.original.text
+    local legacyText=w.rowBase and w.rowBase.text or w.original.text
+    if w.rowBase and raw(w.boxes.lineColors)==w.boxes.lineColors.initial and not (preview and preview.lineColors) then
+        style.lineColors=Model.clone(w.rowBase.style.lineColors)
+    end
+    if w.isText and style.lineColors and (item.text~=legacyText or w.rowOrder)
         and not (preview and preview.lineColors) and ((only and not only.lineColors) or raw(w.boxes.lineColors)==w.boxes.lineColors.initial) then
-        if not alignColors(w.original.text,item.text,style) then return nil end
+        if not alignColors(legacyText,item.text,style,w.rowOrder) then return nil end
+    end
+    if w.isText then
+        local valid,applied=effectChanges(w,style,preview,only)
+        if not valid then return nil end
+        changed=changed or applied
+        if not item.numbered then
+            valid,applied=Rows.apply(w,item,style,preview,only,parseColor)
+            if not valid then return nil end
+            changed=changed or applied
+        end
     end
     if anchor.anchorX or anchor.anchorY then
         item.points=Model.clone(item.points)
@@ -468,7 +519,7 @@ local function readChanges(w,preview,only)
         style.dash={dash[1] or original[1] or tonumber(w.boxes.dashLength.initial),dash[2] or original[2] or tonumber(w.boxes.dashGap.initial)}
     end
     for k,v in pairs(w.choices) do
-        if (not only or only[k]) and v~=w.initial[k] then
+        if not special[k] and (not only or only[k]) and v~=w.initial[k] then
             changed=true
             if k=="visible" then style.visible=v=="shown"
             elseif k=="fontId" then
@@ -571,7 +622,7 @@ local function submit(w,action)
         return
     end
     local item,changed=readChanges(w)
-    if not item then w.status=tr("Invalid") return end
+    if not item then w.status=tr(w.rowLimit and "RowLimit" or "Invalid") return end
     local ok
     if action=="Apply" then
         ok=c:create(item)
@@ -677,7 +728,10 @@ local function buildSingle(w)
         w.conditional=nil
     end
     if item.numbered then field("text","Number",item.text)
-    elseif w.isText then field("text","Text",item.text,3) end
+    elseif w.isText then
+        field("text","Text",item.text,3)
+        Rows.layout(w,button,field,cycle,hex,tr)
+    end
     local ink,alpha=primary(s,w.isText)
     field("color",w.isText and "WholeText" or "Color",hex(ink,alpha))
     if w.isText then
@@ -703,6 +757,14 @@ local function buildSingle(w)
         field("lineHeight","LineHeight",s.lineHeight)
         field("stroke","Stroke",s.stroke or 0)
         field("halo","Halo",hex(s.halo or "#000000",.9))
+        for _,key in ipairs({"shadow","glow"}) do
+            local title=key=="shadow" and "Shadow" or "Glow"
+            local fx=s[key]
+            cycle(w,key,title,fx and "fillOn" or "fillOff",{"fillOff","fillOn"})
+            local enabled=w.choices[key]=="fillOn"
+            conditional(enabled,key.."Color",title.."Color",hex(fx and fx.color or (key=="shadow" and "#000000" or "#FFFFFF")))
+            conditional(enabled,key.."Strength",title.."Strength",fx and fx.strength*100 or 50)
+        end
         field("background","Background",hex(s.background or (item.kind=="note" and "#1A1A1A"),.8))
         field("padding","Padding",s.padding or 4)
         endSection(w)
@@ -830,7 +892,9 @@ local function installEditing(w)
             finish(self,false)
             return
         end
-        local relayout=(item.style or {}).layout~=(self.original.style or {}).layout
+        local new,old=item.style or {},self.original.style or {}
+        local relayout=new.layout~=old.layout or item.text~=self.original.text
+            or (new.shadow~=nil)~=(old.shadow~=nil) or (new.glow~=nil)~=(old.glow~=nil)
         self.source,self.original,self.revision=item,Model.clone(item),c.doc.revision
         self.syncFields,self.preview,self.status=fields,nil,nil
         self.labels,self.nextY={},2
@@ -845,7 +909,7 @@ local function installEditing(w)
         if box and (box.cmlInactive or (not values and raw(box)==box.initial)) then return true end
         local fields=values or {[key]=true}
         local item,changed=readChanges(self,values,fields)
-        if not item then self.status=tr("Invalid");return false end
+        if not item then self.status=tr(self.rowLimit and "RowLimit" or "Invalid");return false end
         changed=changed and not same(item,self.original)
         if changed then
             item.id,item.kind,item.layerId,item.revision=nil,nil,nil,nil
@@ -854,6 +918,24 @@ local function installEditing(w)
             if not c:updateSelected(item,clearRoute) then self.status=tr("Invalid");return false end
         end
         self:refresh(fields,changed)
+        return true
+    end
+    function w:saveRows(force)
+        if self.live then
+            if force then return self:commitField("rows",{text=raw(self.boxes.text)}) end
+            return self:flushFields()
+        end
+        if not self.draft or self.map._cmlCanvasProps~=self or (self.validate and not self.validate()) then return false end
+        local item=readChanges(self)
+        if not item then self.status=tr(self.rowLimit and "RowLimit" or "Invalid");return false end
+        local style=item.style or {}
+        self.rowBase={text=item.text,style={lineStyles=style.lineStyles,lineColors=style.lineColors}}
+        local tokens={}
+        for i,ink in ipairs(style.lineColors or {}) do tokens[i]=hex(ink) end
+        local legacy=self.boxes.lineColors
+        legacy.initial=table.concat(tokens," ")
+        if raw(legacy)~=legacy.initial then legacy:setText(legacy.initial) end
+        self.preview=nil
         return true
     end
     function w:flushFields(section)
@@ -870,7 +952,9 @@ local function installEditing(w)
         end
         -- A pasted interval can require the upper limit to be committed first.
         local candidate,changed=readChanges(self,nil,only)
-        if not candidate or (changed and not Model.validateItem(candidate)) then self.status=tr("Invalid");return false end
+        if not candidate or (changed and not Model.validateItem(candidate)) then
+            self.status=tr(self.rowLimit and "RowLimit" or "Invalid");return false
+        end
         local delayed={}
         for _,k in ipairs(self.fieldOrder) do
             local box=self.boxes[k]
@@ -1050,6 +1134,13 @@ function Props.open(ui,c,onClose,draft)
     function w:render()
         self:checkDrag()
         if self.picker then return end
+        if self.rowText and not self.sliding and self.rowText~=raw(self.boxes.text)
+            and not Rows.refresh(self,raw(self.boxes.text),tr) then
+            if not self.rowOpen then self:reflow()
+            elseif self.draft and self:saveRows() then
+                self.rowReload=true;self:reflow();self.rowReload=nil
+            end
+        end
         if self.draft and self.boxes.text then
             local text=raw(self.boxes.text)
             if self.lastText~=text then self.lastText=text;self:previewColors({}) end

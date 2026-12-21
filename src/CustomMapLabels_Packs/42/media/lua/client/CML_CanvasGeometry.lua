@@ -130,6 +130,9 @@ function G.scale(item,anchor,sx,sy)
         item.style=item.style or {}
         item.style.fontSize=(item.style.fontSize or 16)*math.abs(sx)
         if item.style.titleSize then item.style.titleSize=math.max(4,math.min(256,item.style.titleSize*math.abs(sx))) end
+        for _,row in ipairs(item.style.lineStyles or {}) do
+            if row.fontSize then row.fontSize=math.max(4,math.min(256,row.fontSize*math.abs(sx))) end
+        end
         if item.style.layout and item.style.wrapWidth then
             item.style.wrapWidth=math.max(1,math.min(4096,item.style.wrapWidth*math.abs(sx)))
         end

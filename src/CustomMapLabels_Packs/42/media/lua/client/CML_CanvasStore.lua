@@ -158,7 +158,7 @@ local function validReceipts(receipts,doc,prior)
                 local item=Json.decode(v.baseline,{maxDepth=8,maxLength=MAX})
                 if not Model.validateItem(item) or item.id~=v.localId or claimedLayers[item.layerId]~=source
                     or not revision(item.revision,doc.revision) then return false end
-                if Model.itemVersion(item)==2 then version=2 end
+                version=math.max(version,Model.itemVersion(item))
             end
             claimedItems[v.localId]=true
         end
@@ -183,6 +183,11 @@ local function cutOff(raw,err)
     return reason=="incomplete fractional number" or reason=="incomplete exponent in number"
         or (reason=="invalid number" and pos==#raw and raw:sub(pos)=="-")
 end
+local function backupVersion(key)
+    if type(key)~="string" or #key>35 then return nil end
+    if key:match("^v2_%d+_%d+_%d+$") then return 2 end
+    if #key<=32 and key:match("^%d+_%d+_%d+$") then return 1 end
+end
 local function unpackSlot(raw,route)
     local rec,err=Json.decode(raw,{maxDepth=6,maxLength=LIMIT})
     -- A truncated write can fall back to the other slot. A complete but
@@ -198,14 +203,14 @@ local function unpackSlot(raw,route)
         end
         return nil,"unreadable canvas snapshot"
     end
-    if (rec.version~=nil and rec.version~=1 and rec.version~=2) or (rec.scope~=nil and rec.scope~=route.key) then
+    if (rec.version~=nil and rec.version~=1 and rec.version~=2 and rec.version~=3) or (rec.scope~=nil and rec.scope~=route.key) then
         return nil,"foreign or unsupported canvas snapshot"
     end
     local empty=true
     for k in pairs(rec) do
         empty=false
         if k~="version" and k~="scope" and k~="generation" and k~="payload" and k~="receipts"
-            and not (rec.version==2 and k=="backup") then
+            and not ((rec.version==2 or rec.version==3) and k=="backup") then
             return nil,"unsupported canvas snapshot fields"
         end
     end
@@ -217,8 +222,8 @@ local function unpackSlot(raw,route)
     if doc then
         local ok,rv=true,1
         if rec.receipts~=nil then ok,rv=validReceipts(rec.receipts,doc) end
-        if ok and rec.version==math.max(Model.wireVersion(doc),rv,rec.backup and 2 or 1) and (rec.backup==nil or
-            (type(rec.backup)=="string" and #rec.backup<=32 and rec.backup:match("^%d+_%d+_%d+$"))) then
+        local old=backupVersion(rec.backup)
+        if ok and (rec.backup==nil or old) and rec.version==math.max(Model.wireVersion(doc),rv,(old or 0)+1) then
             return {doc=doc,generation=n,receipts=rec.receipts or {},receiptVersion=rv,
                 version=rec.version,backup=rec.backup}
         end
@@ -336,13 +341,13 @@ local function packSlot(session,n,payload,receipts)
     end
     local seq,body,scope=Json.encode(n),Json.encode(payload),Json.encode(session.route.key)
     if not seq or not body or not scope then return nil end
-    -- A backup reference is itself a v2 local feature. Keep it across both
+    -- A reference requires a newer reader. Keep it across both
     -- slot rotations even when the payload and all receipts return to v1.
-    slot.version=math.max(Model.wireVersion(doc),slot.receiptVersion,session.backup and 2 or 1)
+    slot.version=math.max(Model.wireVersion(doc),slot.receiptVersion,(backupVersion(session.backup) or 0)+1)
     local raw='{"generation":'..seq..',"payload":'..body..extra..',"scope":'..scope..',"version":'..tostring(slot.version)..'}'
     if #raw<=LIMIT then return raw,slot end
 end
--- A backup is the complete original v1 slot, including the private receipt
+-- A backup is the complete original winning slot, including the private receipt
 -- tree. Never truncate a prior file, even one left by an interrupted write.
 local function writeClosed(s,p,raw)
     local opened,w=pcall(s.writer,s,p)
@@ -351,9 +356,11 @@ local function writeClosed(s,p,raw)
     local closed,closeRes=pcall(w.close,w)
     return wrote and res~=false and closed and closeRes~=false
 end
-local function backupPath(route,key) return route.base..".v1_"..key end
-local function protectV1(s,route,raw)
-    local fingerprint=Coverage.scopeFile(raw).."_"
+local function backupPath(route,key)
+    return route.base..(backupVersion(key)==2 and "." or ".v1_")..key
+end
+local function protectSlot(s,route,raw,version)
+    local fingerprint=(version==2 and "v2_" or "")..Coverage.scopeFile(raw).."_"
     for i=1,64 do
         local key=fingerprint..string.format("%d",i)
         local p=backupPath(route,key)
@@ -367,7 +374,8 @@ local function protectV1(s,route,raw)
     end
 end
 local function readBackup(s,route,key,boardId,generation)
-    if type(key)~="string" or #key>32 or not key:match("^%d+_%d+_%d+$") then return nil end
+    local version=backupVersion(key)
+    if not version then return nil end
     local raw=readFile(s,backupPath(route,key))
     if not raw then return nil end
     -- Read disk on every save. Reuse validation only for the identical string,
@@ -375,9 +383,9 @@ local function readBackup(s,route,key,boardId,generation)
     local proof=backupProof
     if proof and proof.raw==raw and proof.scope==route.key and proof.key==key
         and proof.boardId==boardId and proof.generation<generation then return raw end
-    if Coverage.scopeFile(raw)~=key:match("^(%d+_%d+)_") then return nil end
+    if Coverage.scopeFile(raw)~=key:match("(%d+_%d+)_%d+$") then return nil end
     local old=unpackSlot(raw,route)
-    if old and old.version==1 and old.doc.boardId==boardId and old.generation<generation then
+    if old and old.version==version and old.doc.boardId==boardId and old.generation<generation then
         backupProof={raw=raw,key=key,scope=route.key,boardId=boardId,generation=old.generation}
         return raw
     end
@@ -394,7 +402,7 @@ local function commit(session,doc,importReceipts)
     local before,why=stableFiles(s,route)
     if not same(before,session.files) then return false,why or "canvas changed on disk" end
     if not route.legacy and not Store.isCurrent(session) then return false,"canvas context changed" end
-    if verified.version==2 and session.active then
+    if verified.version>=2 and session.active then
         if not before[session.active] or (matches(route,before) and cached.active~=session.active) then
             return false,"canvas changed on disk"
         end
@@ -415,8 +423,11 @@ local function commit(session,doc,importReceipts)
         if key then
             verified.backup=key
             if not readBackup(s,route,key,doc.boardId,n) then return false,"canvas backup unavailable" end
-        elseif prior.version==1 then
-            verified.backup=protectV1(s,route,before[session.active])
+        end
+        -- Retain the complete v2 snapshot, including its own v1 reference.
+        -- A restored v2 board can subsequently restore its earlier backup.
+        if prior.version<verified.version and (not key or (prior.version==2 and backupVersion(key)==1)) then
+            verified.backup=protectSlot(s,route,before[session.active],prior.version)
             if not verified.backup then return false,"canvas backup failed" end
             backupProof={raw=before[session.active],key=verified.backup,scope=route.key,
                 boardId=doc.boardId,generation=prior.generation}
@@ -440,7 +451,7 @@ local function commit(session,doc,importReceipts)
     end
     before[target]=raw
     if not same(before,after) or not wrote or res==false or not closed or closeRes==false then
-        if verified.version==2 or importReceipts or after[target]==raw or not session.active then
+        if verified.version>=2 or importReceipts or after[target]==raw or not session.active then
             after=rollback(s,session,target,raw)
             if not after then return false,"canvas recovery failed" end
         end
@@ -505,12 +516,12 @@ function Store.forDocument(doc) return sessions[doc] end
 function Store.releaseCurrent(session)
     if session and sessions[session.doc]==session then sessions[session.doc]=nil end
 end
-function Store.hasV1Backup(session)
+function Store.hasBackup(session)
     return type(session)=="table" and session.backup~=nil and sessions[session.doc]==session
 end
-function Store.restoreV1(session,confirmed)
+function Store.restoreBackup(session,confirmed)
     if confirmed~=true then return false,"canvas restore confirmation required" end
-    if not Store.hasV1Backup(session) or not Store.isCurrent(session) then return false,"canvas backup unavailable" end
+    if not Store.hasBackup(session) or not Store.isCurrent(session) then return false,"canvas backup unavailable" end
     local route=session.route
     local s,err=backend();if not s then return false,err end
     local currentSlot,why=load(route)
@@ -519,8 +530,8 @@ function Store.restoreV1(session,confirmed)
     end
     local raw=readBackup(s,route,currentSlot.backup,currentSlot.boardId,currentSlot.generation)
     if not raw then return false,"canvas backup unavailable" end
-    -- Stage the old generation first. The active v2 snapshot stays authoritative
-    -- until the second write. An interrupted second write leaves a readable v1.
+    -- Stage the old generation first. The active snapshot stays authoritative
+    -- until the second write. An interrupted second write leaves the staged snapshot readable.
     local expected=currentSlot.files
     cached=nil
     for _,i in ipairs({3-currentSlot.active,currentSlot.active}) do
@@ -545,6 +556,9 @@ function Store.restoreV1(session,confirmed)
     Store.releaseCurrent(session)
     return true
 end
+-- Keep the existing toolbar and integrations compatible.
+Store.hasV1Backup=Store.hasBackup
+Store.restoreV1=Store.restoreBackup
 function Store.commitImport(session,doc,receipts)
     if not Store.isCurrent(session) or sessions[session.doc]~=session or not map(receipts) then
         return false,"invalid canvas session"

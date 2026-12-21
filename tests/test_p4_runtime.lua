@@ -412,6 +412,16 @@ function api:worldToUIX(x,y) return x-self.cx end
 function api:worldToUIY(x,y) return y-self.cy end
 function api:uiToWorldX(x,y,z,cx,cy) return x+(cx or self.cx) end
 function api:uiToWorldY(x,y,z,cx,cy) return y+(cy or self.cy) end
+-- Do not turn an earlier tool's middle press into a new map gesture.
+ui.mx,ui.my=300,400
+middle=true;R.render(ui);assert(s.middlePan)
+assert(R.open(ui) and s.middlePan,"repeated open must not cancel a live pan")
+assert(R.close(ui) and not s.middlePan)
+s,c=open();R.render(ui);ui.mx=350;R.render(ui)
+assert(not s.middlePan and s.middleHeld and api.cx==0,"reopened toolbar inherited a held middle button")
+assert(R.close(ui,true));s,c=open();R.render(ui)
+assert(not s.middlePan and s.middleHeld,"new map session inherited a held middle button")
+middle=false;R.render(ui);ui.mx,ui.my=nil,nil
 assert(s:action("polyline"))
 down(300,400);middle=true;R.render(ui)
 assert(R.wheel(ui) and not s.middlePan)

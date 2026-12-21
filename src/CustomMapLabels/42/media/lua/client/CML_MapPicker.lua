@@ -1,6 +1,7 @@
 local uiText=require("CML_GlyphFallback").translate
 -- Use the existing exclusive map interaction slot, without creating a sample
 -- or validating unrelated draft fields. Only a completed click edits the form.
+local Pan=require("CML_MapPan")
 local Picker={}
 Picker.__index=Picker
 
@@ -22,6 +23,7 @@ local function begin(ui,owner,fh,fit,measure,inspect)
     local hint=fit(UIFont.Small,tr(inspect and "InspectHint" or "PickHint"),ui.width-44)
     ui._cmlAuthorStyle=setmetatable({map=ui,owner=owner,onInspect=inspect,pickOnly=true,fh=fh,hint=hint,
         hintW=measure(UIFont.Small,hint)+24,measure=measure},Picker)
+    Pan.reset(ui._cmlAuthorStyle)
     return true
 end
 

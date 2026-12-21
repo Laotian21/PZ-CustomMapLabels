@@ -137,6 +137,11 @@ CML.PacksOptions = PacksOptions
 
 if Events and Events.OnGameBoot and not CML._packsOptionsEventsRegistered then
     Events.OnGameBoot.Add(PacksOptions.init)
+    if Events.OnMainMenuEnter then
+        Events.OnMainMenuEnter.Add(function()
+            require("CML_Locale").refreshModListing(PacksOptions.MOD_OPTIONS_ID)
+        end)
+    end
     CML._packsOptionsEventsRegistered = true
 end
 

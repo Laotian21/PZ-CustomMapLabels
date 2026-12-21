@@ -3,6 +3,7 @@ local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 local Assets=require("CML_ThemeAssets")
 local Visibility = require("CML_MapVisibility")
+local Pan = require("CML_MapPan")
 -- CustomMapLabels P2 -- In-Game Vector Label Pack Manager UI, Clipboard Import Preview & Map Quick-Toggle Pins
 -- Pure ASCII source code. All user-facing Chinese/English labels come from Translate/{CN,EN}/UI.json via getText().
 
@@ -521,7 +522,7 @@ local function buildImportPreviewClass()
                 return
             end
             local w=self.parentManager.worldMap and self.parentManager.worldMap._cmlStyle
-            if w then w:setVisible(true); w:bringToTop() end
+            if w then Pan.reset(w); w:setVisible(true); w:bringToTop() end
         end
     end
 
@@ -550,6 +551,73 @@ end
 -- =========================================================================
 
 local PackManagerWindow = nil
+
+-- Keep the original toolbar height. A centered pause caption can cross
+-- both rows at 800x600, so give each half its own group of controls.
+local function pauseToolbar(win,buttons,keys,top,height,btnH,pad)
+    local rows=math.floor((height+6)/(btnH+6))
+    local original={}
+    local function required(title)
+        return math.max(36,math.ceil(measureTextWidth(UIFont.Small,title))+10)
+    end
+    local function place(b,x,y,w,title,hint)
+        b:setX(x)
+        b:setY(y)
+        if b.setWidth then b:setWidth(w) else b.width=w end
+        b:setTitle(title)
+        if b~=win.quickPinsBtn and b.setTooltip then b:setTooltip(hint) end
+    end
+    for i,b in ipairs(buttons) do
+        original[i]={x=b.x,y=b.y,w=b.width,title=b.title,tooltip=b.tooltip}
+    end
+    return function(half,center)
+        if not half then
+            for j,b in ipairs(buttons) do
+                local o=original[j]
+                place(b,o.x,o.y,o.w,o.title,o.tooltip)
+            end
+            return
+        end
+        local left=math.max(0,math.floor(center-half)-pad)
+        local right=math.max(0,win.width-pad-math.ceil(center+half))
+        if left<56 then left=0 end
+        if right<56 then right=0 end
+        if left+right==0 then return end
+        local i=1
+        for group=1,rows*2 do
+            local first=group%2==1
+            local row=math.floor((group-1)/2)
+            local count=math.floor(#buttons*(row+1)/rows)-i+1
+            if first then count=math.floor(count*left/(left+right)+.5) end
+            local x=first and pad or win.width-pad-right
+            local y=top+row*(btnH+6)
+            local edge=x+(first and left or right)
+            local total=0
+            for j=i,i+count-1 do
+                local o=original[j]
+                if not o.short then
+                    o.short=keys[j] and tr("UI_CML_Manager_"..keys[j]) or o.title
+                    o.need=required(o.short)
+                    if buttons[j]==win.quickPinsBtn then o.need=math.max(o.need,required(tr("UI_CML_Manager_PinsOff"))) end
+                end
+                total=total+o.need
+            end
+            for j=i,i+count-1 do
+                local b,o=buttons[j],original[j]
+                local w=math.max(1,math.floor((edge-x-4*(i+count-1-j))*o.need/total))
+                total=total-o.need
+                -- A partial restore caption must still identify the slot.
+                local title=o.short
+                if w<o.need then
+                    title=type(keys[j])=="number" and tostring(keys[j]) or truncateText(UIFont.Small,title,w-10)
+                end
+                place(b,x,y,w,title,o.title)
+                x=x+w+4
+            end
+            i=i+count
+        end
+    end
+end
 
 local function buildPackManagerClass()
     if PackManagerWindow then
@@ -813,6 +881,39 @@ local function buildPackManagerClass()
         self.regionList:setOnMouseDownFunction(self, self.onClickRegionRow)
         self:addChild(self.regionList)
 
+        local main=pauseToolbar(self,{self.reloadBtn,self.importBtn,self.exportAreaBtn,self.exportFullMapBtn,
+            self.quickPinsBtn,self.manageBtn,self.guideBtn,self.closeBtn},
+            {"Reload","Import","Area","Full","PinsOn"},topY,topBtnBlockH,btnH,pad)
+        local tools=pauseToolbar(self,self.toolButtons,{"Compose",false,false,"Rename","Remove",1,2,3,false,false,"Overlap"},
+            topY,topBtnBlockH,btnH,pad)
+        local function updatePause()
+            if self.moving then return end
+            local sw=self.worldMap and self.worldMap.width or (getCore and getCore():getScreenWidth()) or 1280
+            local sh=self.worldMap and self.worldMap.height or (getCore and getCore():getScreenHeight()) or 720
+            local paused=UIUtil.pauseVisible()
+            if self.pauseVisible==paused and self.pauseX==self.x and self.pauseY==self.y
+                and self.pauseW==sw and self.pauseH==sh then return end
+            for _,btn in ipairs(self.toolMode and self.toolButtons or self.normalButtons) do
+                if btn.pressed then return end
+            end
+            self.pauseVisible,self.pauseX,self.pauseY,self.pauseW,self.pauseH=paused,self.x,self.y,sw,sh
+            local a,b,half=UIUtil.pauseBand({height=sh},fontH)
+            local center=sw/2-self.x
+            if a and (self.y+topY>=b or self.y+topY+topBtnBlockH<=a
+                or pad>=center+half or self.width-pad<=center-half) then half=nil end
+            if half or self.pauseHalf then
+                self.pauseHalf=half
+                main(half,center)
+                tools(half,center)
+                self:syncQuickPinsButton()
+            end
+        end
+        local paint=self.prerender
+        function self:prerender()
+            updatePause()
+            if paint then paint(self) end
+        end
+        updatePause()
         self:syncQuickPinsButton()
         self:refreshData(nil)
         self:showPage(false)
@@ -843,7 +944,11 @@ local function buildPackManagerClass()
         end
         local on = PacksOptions.areQuickTogglePinsEnabled()
         UIUtil.paint(self.quickPinsBtn,on and "selected" or nil)
-        self.quickPinsBtn:setTitle(on and tr("UI_CML_Btn_QuickPinsOn") or tr("UI_CML_Btn_QuickPinsOff"))
+        local title=on and tr("UI_CML_Btn_QuickPinsOn") or tr("UI_CML_Btn_QuickPinsOff")
+        if self.pauseHalf then
+            title=truncateText(UIFont.Small,tr(on and "UI_CML_Manager_PinsOn" or "UI_CML_Manager_PinsOff"),self.quickPinsBtn.width-10)
+        end
+        self.quickPinsBtn:setTitle(title)
     end
 
     function PackManagerWindow:onToggleQuickPins()
@@ -880,7 +985,7 @@ local function buildPackManagerClass()
         return nil
     end
 
-    function PackManagerWindow:refreshData(keepPackId)
+    function PackManagerWindow:refreshData(keepPackId, keepFilename)
         self.picks = {}
         self.confirmDeletePackId = nil
         self.packsCache = PackManager.getPacks()
@@ -895,8 +1000,10 @@ local function buildPackManagerClass()
             local label = PackManagerUI.resolveLocalizedName(entry.pack.name)
             local meta=tr("UI_CML_Manager_Meta",entry.packId,tostring(entry.pack.version),entry.pack.author or "")
             self.packList:addItem(label,entry,UIUtil.itemHint(label,meta,self.hintWidth))
-            if entry.packId == desiredId then
+            if (keepFilename and entry.source=="file" and entry.sourceId==keepFilename)
+                or (not keepFilename and entry.packId==desiredId) then
                 selectedIdx = idx
+                desiredId = entry.packId
             end
         end
 
@@ -1400,6 +1507,10 @@ local function buildPackManagerClass()
         self.previewModal = modal
     end
 
+    local deleteMessages = {
+        UI_CML_DeleteChanged=true, UI_CML_DeleteFallback=true, UI_CML_DeleteUnverified=true,
+        UI_CML_DeleteState=true, UI_CML_DeleteCheck=true, UI_CML_DeleteFailed=true,
+    }
     function PackManagerWindow:onDeleteSelectedPack()
         if self:isBlockedByModal() then
             return
@@ -1414,16 +1525,18 @@ local function buildPackManagerClass()
             self:setStatus(tr("UI_CML_Status_ConfirmDeleteHint").."  "..entry.sourceId, true)
             return
         end
-        local ok, err = PackManager.deleteFilePack(entry.packId,entry)
+        local ok, err, changed = PackManager.deleteFilePack(entry.packId,entry)
         self.confirmDeletePackId = nil
+        -- A failed verification may still leave different files or switches on disk.
+        local synced = (ok or changed == true) and Engine.sync(self.worldMap)
         if ok then
-            local synced=Engine.sync(self.worldMap)
             self:refreshData(nil)
             self:setStatus(tr(synced and "UI_CML_Status_Deleted" or "UI_CML_RefreshFailed"),not synced)
         else
-            -- Refresh UI in case file changed externally (B3)
-            self:refreshData(entry.packId)
-            self:setStatus(err=="UI_CML_DeleteChanged" and tr(err) or tostring(err), true)
+            -- A legacy file can have a different ID. Show the revealed
+            -- file rather than silently switching to the first pack.
+            self:refreshData(entry.packId,err=="UI_CML_DeleteFallback" and entry.sourceId or nil)
+            self:setStatus(tr(deleteMessages[err] and err or "UI_CML_DeleteFailed"), true)
         end
     end
 

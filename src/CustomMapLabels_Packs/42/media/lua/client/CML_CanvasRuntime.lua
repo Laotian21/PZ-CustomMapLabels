@@ -37,8 +37,7 @@ local function cancel(s)
     return Gestures.cancel(s)
 end
 local function interrupt(s)
-    capture(s,false);s.middlePan=nil
-    s.middleHeld=isMouseButtonDown and isMouseButtonDown(2) or false
+    capture(s,false);Pan.reset(s)
     return Gestures.interrupt(s)
 end
 local function axis(a,b,x,w,t0,t1)
@@ -327,7 +326,10 @@ end
 function Runtime.open(u)
     if not u or paused(u) or modal(u) then return false,unavailable end
     local s,err=ensure(u,true);if not s then return false,err end
-    if not u._cmlCanvasToolbar then Toolbar.open(u,s) end
+    if not u._cmlCanvasToolbar then
+        Pan.reset(s)
+        Toolbar.open(u,s)
+    end
     guardClose(u)
     return true
 end

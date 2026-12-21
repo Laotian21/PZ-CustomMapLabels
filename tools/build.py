@@ -3,7 +3,7 @@
 
 Generates:
   1. Pure-data Lua modules under src/CustomMapLabels/42/media/lua/client/generated/
-  2. Build 42 JSON translations under src/CustomMapLabels/42/media/lua/shared/Translate/{CN,EN}/
+  2. Build 42 JSON translations, including CN display fields from each mod.info
   3. Workshop BBCode directory docs under docs/description_{cn,en}.md
 
 Pass --check to verify generated files are up-to-date without modifying disk (for CI).
@@ -224,6 +224,30 @@ def format_json(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, indent=4) + "\n"
 
 
+def mod_metadata(root: pathlib.Path) -> dict[pathlib.Path, str]:
+    # B42 applies EN before CN. Mirror the Chinese manifest so both fields
+    # override English, preserving the spaces the stock panel uses to wrap.
+    manifest = root / "mod.info"
+    lines = manifest.read_text(encoding="utf-8").splitlines()
+    original = {}
+    for key in ("name", "description"):
+        values = [line.partition("=")[2] for line in lines if line.startswith(key + "=")]
+        if len(values) != 1 or not values[0].strip():
+            raise ValueError(f"{manifest}: expected exactly one non-empty {key} field")
+        original[key] = values[0]
+
+    translations = root / "media/lua/shared/Translate"
+    # English is a separate native translation, never written back to mod.info.
+    english = translations / "EN" / "Mod.json"
+    fields = json.loads(english.read_text(encoding="utf-8"))
+    if not isinstance(fields, dict) or fields.keys() != original.keys() or any(
+        not isinstance(s, str) or not s.strip() or not s.isascii() or not s.isprintable()
+        for s in fields.values()
+    ):
+        raise ValueError(f"{english}: expected printable English name and description")
+    return {translations / "CN" / "Mod.json": format_json(original)}
+
+
 def generate_workshop_docs(mods: list[dict[str, Any]]) -> tuple[str, str]:
     sorted_mods = sorted(mods, key=lambda m: (m["name"]["en"].lower(), m["id"]))
 
@@ -357,6 +381,8 @@ def build_artifacts(data: dict[str, Any]) -> dict[pathlib.Path, str]:
 
     return {
         **modules,
+        **mod_metadata(MOD_42_ROOT),
+        **mod_metadata(PACKS_MOD_42_ROOT),
         TRANSLATE_DIR / "CN" / "MapLabel.json": format_json(cn_map),
         TRANSLATE_DIR / "EN" / "MapLabel.json": format_json(en_map),
         TRANSLATE_DIR / "CN" / "UI.json": format_json(cn_ui),

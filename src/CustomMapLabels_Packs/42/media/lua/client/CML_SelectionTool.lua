@@ -214,7 +214,7 @@ local function suspended(mapUI)
         return false
     end
     clearDragState(s)
-    s.middleHeld=isMouseButtonDown and isMouseButtonDown(2) or false
+    Pan.reset(s)
     return not SelectionTool.isExportModalOpen(mapUI)
 end
 
@@ -2374,24 +2374,61 @@ local function toolbarDefs(mapUI,s)
     end
     return defs
 end
-local function readyIcon(key,size)
-    if not key or Theme.isClassic() or not getTexture then return false end
-    local ok,tex=pcall(getTexture,"media/ui/cml/icons/"..size.."/"..key..".png")
-    if not ok or not tex then return false end
-    if not tex.isReady then return true end
-    local read,ready=pcall(tex.isReady,tex)
-    return read and ready
+-- B42 loads the PNGs asynchronously. Only retry missing slots, and never
+-- move the controls under a pointer or while a gesture owns the map.
+local function busyToolbar(bar)
+    local s=bar.session
+    return s.dragOwner or s.middlePan or s.exportModal or (bar.isMouseOver and bar:isMouseOver())
+        or (isMouseButtonDown and isMouseButtonDown(0))
 end
-local function computeToolbarMetrics(mapWidth,defs)
+local function iconsArrived(bar,m)
+    if not m.retryAt then return false end
+    local now=nowMs()
+    if now<m.retryAt then return false end
+    if busyToolbar(bar) then
+        m.retryAt=now+250
+        return false
+    end
+    m.attempt=m.attempt+1
+    m.retryAt=m.attempt<4 and now+250*2^m.attempt or nil
+    for i,d in ipairs(m.defs) do
+        if d.icon and not m.icons[i] and not d.failed and Assets.iconReady(d.icon,m.size) then return true end
+    end
+    return false
+end
+local function hintY(m,height)
+    if m.pauseTop and m.statusY<m.pauseBottom and m.statusY+height>m.pauseTop then return m.pauseBottom end
+    return m.statusY
+end
+-- Split a row across the two clear spans when it fits. Do not shrink a
+-- translated button just to keep it beside the native pause message.
+local function splitPauseRow(positions,first,edge,width,half,pad)
+    local left=math.floor(width/2)-half
+    local y,cut=positions[first].y,first
+    while positions[cut] and positions[cut].y==y and positions[cut].x+positions[cut].w<=left do
+        cut=cut+1
+    end
+    if not positions[cut] or positions[cut].y~=y then return true end
+    local dx=width-left-positions[cut].x
+    if edge+dx>width-pad then return false end
+    while positions[cut] and positions[cut].y==y do
+        positions[cut].x=positions[cut].x+dx
+        cut=cut+1
+    end
+    return true
+end
+local function computeToolbarMetrics(mapUI,defs)
+    local mapWidth=mapUI.width or 1280
     local fontH=getFontHeight(UIFont.Small)
     local btnH=math.max(32,fontH+12,Theme.density().controlHeight)
     local pad,gap=8,4
     local maxW=math.max(40,mapWidth-24)
     local inner=math.max(1,maxW-2*pad)
-    local specs,icons={},{}
+    local specs,icons,pending={},{},false
     local size=fontH>=26 and 32 or 24
     for i,d in ipairs(defs) do
-        icons[i]=not d.failed and readyIcon(d.icon,size)
+        icons[i]=not d.failed and Assets.iconReady(d.icon,size)
+        if d.icon and not d.failed and not icons[i] then pending=true end
         local prefix=(d.mode or d.brush or d.slot) and "* " or ""
         local w=icons[i] and btnH or calcButtonWidth(prefix..tr(d.key),btnH,18)
         if d.alt then w=math.max(w,calcButtonWidth(tr(d.alt),btnH,18)) end
@@ -2403,10 +2440,28 @@ local function computeToolbarMetrics(mapWidth,defs)
         edges[pos.y]=pos.x+pos.w
         w=math.max(w,edges[pos.y]+pad)
     end
-    for _,pos in ipairs(positions) do pos.x=pos.x+math.floor((w-pad-edges[pos.y])/2) end
-    local y=pad+height+6
-    return {mapWidth=mapWidth,revision=Theme.revision(),fontH=fontH,w=w,h=y+fontH+3+pad,
-        padX=pad,statusY=y,placements=positions,icons=icons,size=size,defs=defs}
+    local top,bottom,half=UIUtil.pauseBand(mapUI,fontH)
+    if top then top,bottom=top-12,bottom-12 end
+    local shift,last=0,nil
+    for i,pos in ipairs(positions) do
+        if top and last~=pos.y and pos.y+shift<bottom and pos.y+shift+btnH>top then
+            if splitPauseRow(positions,i,edges[pos.y],maxW,half+pad,pad) then
+                w,edges[pos.y]=maxW,maxW-pad
+            else
+                shift=bottom-pos.y
+            end
+        end
+        last=pos.y
+        pos.offset=edges[pos.y]
+        pos.y=pos.y+shift
+    end
+    for _,pos in ipairs(positions) do pos.x=pos.x+math.floor((w-pad-pos.offset)/2) end
+    local m={mapWidth=mapWidth,mapHeight=mapUI.height,revision=Theme.revision(),fontH=fontH,w=w,
+        padX=pad,statusY=pad+height+shift+6,placements=positions,icons=icons,size=size,defs=defs,
+        pauseTop=top,pauseBottom=bottom}
+    m.h=hintY(m,fontH+3)+fontH+3+pad
+    if pending and not Theme.isClassic() and getTexture then m.retryAt,m.attempt=nowMs()+250,0 end
+    return m
 end
 local function setBounds(widget,x,y,w,h)
     widget:setX(x)
@@ -2423,8 +2478,18 @@ local function drawToolButton(b)
         if b.enable==false or b.enabled==false then c={r=c.r,g=c.g,b=c.b,a=.4} end
         if not Assets.drawIcon(b,b.toolDef.icon,math.floor((b.width-size)/2),math.floor((b.height-size)/2),size,c) then
             b.toolDef.failed=true
+            m.icons[b.slotIndex]=false
             bar.needsLayout=true
-            b:setTitle(truncateText(UIFont.Small,tr(b.toolDef.key),b.width-10))
+            -- Keep the old hit box until idle, even if an ellipsis cannot fit.
+            local title=tr(b.toolDef.key)
+            local short=truncateText(UIFont.Small,title,b.width-10)
+            if short=="" or short=="..." then
+                local first=UIUtil.splitChars(title)[1]
+                if first and UIUtil.measureTextWidth(UIFont.Small,first)<=b.width-10 then short=first
+                elseif UIUtil.measureTextWidth(UIFont.Small,"?")<=b.width-10 then short="?" end
+            end
+            b.lossTitle=short
+            b:setTitle(short)
         end
     end
     b.nativeRender(b)
@@ -2531,14 +2596,17 @@ local function buildToolbarClass()
         if not s then return end
         local m=self.metrics
         local width=self.mapUI.width or 1280
-        if self.needsLayout or m.mapWidth~=width or m.fontH~=getFontHeight(UIFont.Small) or m.revision~=Theme.revision() then
-            m=computeToolbarMetrics(width,m.defs)
+        if m.mapWidth~=width or m.mapHeight~=self.mapUI.height
+            or m.fontH~=getFontHeight(UIFont.Small) or m.revision~=Theme.revision()
+            or (m.pauseTop~=nil)~=UIUtil.pauseVisible()
+            or (self.needsLayout and not busyToolbar(self)) or iconsArrived(self,m) then
+            m=computeToolbarMetrics(self.mapUI,m.defs)
             self.metrics,self.needsLayout=m,nil
             setBounds(self,math.floor((width-m.w)/2),12,m.w,m.h)
             for i,b in ipairs(self.buttons) do
                 local pos=m.placements[i]
                 setBounds(b,pos.x,pos.y,pos.w,pos.h)
-                b.toolKey=nil
+                b.toolKey,b.lossTitle=nil,nil
             end
         end
         for i,b in ipairs(self.buttons) do
@@ -2552,7 +2620,7 @@ local function buildToolbarClass()
                 b.activeTool,b.toolKey=active,key
                 UIUtil.paint(b,active and "selected" or d.role or "light")
                 local title=(active and Theme.isClassic() and "* " or "")..tr(key)
-                b:setTitle(m.icons[i] and "" or truncateText(UIFont.Small,title,b.width-10))
+                b:setTitle(b.lossTitle or (m.icons[i] and "" or truncateText(UIFont.Small,title,b.width-10)))
                 if b==self.saveBtn and s.area.canSave and b.setTooltip then b:setTooltip(tr(key)) end
                 if b==self.priorityBtn and b.setTooltip then b:setTooltip(tr(key).." - "..tr(d.help)) end
             end
@@ -2611,8 +2679,8 @@ local function buildToolbarClass()
         local c=(s.statusIsError or (s.area and s.area.error)) and colors.danger or colors.fgPrimary
         local r,g,b=c.r,c.g,c.b
         local padX = (self.metrics and self.metrics.padX) or 10
-        local statusY = (self.metrics and self.metrics.statusY) or 36
         local lines = UIUtil.hudLines(self,"hintLayout",hint,self.width-padX*2)
+        local statusY = hintY(self.metrics,lines.height)
         UIUtil.fitHud(self,statusY+lines.height+padX)
         UIUtil.drawLines(self,lines,padX,statusY,r,g,b)
     end
@@ -2722,12 +2790,13 @@ function SelectionTool.start(mapUI,area,initialOps)
     s.active = true
     s.mode = "rect"
     clearDragState(s)
+    Pan.reset(s)
     s.penVertices = {}
     setSessionStatus(s, "", false)
 
     local TbCls = buildToolbarClass()
     if TbCls and not s.toolbar then
-        local metrics = computeToolbarMetrics(mapUI.width or 1280,toolbarDefs(mapUI,s))
+        local metrics = computeToolbarMetrics(mapUI,toolbarDefs(mapUI,s))
         local x = math.max(12, math.floor(((mapUI.width or 1280) - metrics.w) / 2))
         local y = 12
         local tb = TbCls:new(x, y, metrics.w, metrics.h, mapUI, s, metrics)

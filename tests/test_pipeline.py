@@ -9,6 +9,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -34,6 +35,69 @@ class PipelineTests(unittest.TestCase):
                 check_release.validate_names(names | {"CustomMapLabels/42/" + extra})
         with self.assertRaises(ValueError):
             check_release.validate_names(names - {"CustomMapLabels_Packs/42/mod.info"})
+
+    def test_mod_selector_translations_and_fallbacks(self) -> None:
+        _, data = validate.validate_all()
+        files = build.build_artifacts(data)
+        names = check_release.expected_files()
+        titles = {"CN": [], "EN": []}
+        for root in (build.MOD_42_ROOT, build.PACKS_MOD_42_ROOT):
+            manifest = root / "mod.info"
+            self.assertNotIn(manifest, files)
+            lines = manifest.read_text(encoding="utf-8").splitlines()
+            self.assertIn("author=老天，无聊的栀子", lines)
+            for lang in ("CN", "EN"):
+                path = root / "media/lua/shared/Translate" / lang / "Mod.json"
+                relative = path.relative_to(REPO_ROOT / "src").as_posix()
+                with self.subTest(file=relative):
+                    self.assertIn(relative, names)
+                    with self.assertRaises(ValueError):
+                        check_release.validate_names(names - {relative})
+                    fields = json.loads(path.read_text(encoding="utf-8"))
+                    self.assertEqual(set(fields), {"name", "description"})
+                    titles[lang].append(fields["name"])
+                    if lang == "CN":
+                        self.assertEqual(fields, json.loads(files[path]))
+                        for key, text in fields.items():
+                            self.assertIn(f"{key}={text}", lines)
+                            self.assertRegex(text, r"[\u4e00-\u9fff]")
+                            self.assertNotRegex(text.replace("B42", ""), r"[a-zA-Z]")
+                        # ISRichTextPanel only wraps at spaces or explicit breaks.
+                        self.assertLessEqual(max(map(len, fields["description"].split(" "))), 14)
+                    else:
+                        self.assertNotIn(path, files)
+                        for text in fields.values():
+                            self.assertTrue(text.strip() and text.isascii() and text.isprintable())
+        self.assertEqual(titles["CN"][1], titles["CN"][0] + " - 拓展包")
+        self.assertEqual(titles["EN"][1], titles["EN"][0] + ": Packs")
+
+    def test_mod_metadata_preserves_author_input_and_checks_independent_english(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            manifest = root / "mod.info"
+            folder = root / "media/lua/shared/Translate"
+            english = folder / "EN/Mod.json"
+            english.parent.mkdir(parents=True)
+            en = {"name": "Labels", "description": "Labels for maps"}
+            english.write_text(json.dumps(en), encoding="utf-8")
+            original = ("name=[B42] 原名 Labels\nid=Test\nauthor=原作者\nposter=a.png\nposter=b.png\n"
+                        "require=\\Base\ndescription=Maps. 原文：A=B，保留空格。  \n")
+            manifest.write_bytes(original.encode("utf-8"))
+            files = build.mod_metadata(root)
+            self.assertEqual(set(files), {folder / "CN/Mod.json"})
+            self.assertEqual(json.loads(files[folder / "CN/Mod.json"]),
+                             {"name": "[B42] 原名 Labels", "description": "Maps. 原文：A=B，保留空格。  "})
+            self.assertEqual(manifest.read_bytes(), original.encode("utf-8"))
+            for bad in ({**en, "name": "Title\nid=Other"}, {**en, "description": "中文"},
+                        {**en, "author": "Other"}, {"name": "Labels"}, [], {**en, "name": None}):
+                english.write_text(json.dumps(bad), encoding="utf-8")
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    build.mod_metadata(root)
+            english.write_text(json.dumps(en), encoding="utf-8")
+            for sample in (original + "name=Duplicate\n", original.split("description=")[0], "name= \ndescription=x"):
+                manifest.write_text(sample, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    build.mod_metadata(root)
 
     def test_literal_ui_keys_resolve_in_both_languages(self) -> None:
         root = REPO_ROOT / "src"

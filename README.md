@@ -14,13 +14,16 @@
 **只需要大地名**时启用 `CustomMapLabels`。需要管理、导入、编辑和导出标记包时，再启用 `CustomMapLabels_Packs`。两个模组在同一工坊项目内。[B42.23 更新说明](https://projectzomboid.com/blog/news/2026/12/build-42-23-released/)介绍了 ModStorage。建议使用 42.23 或更新版本。旧版缺少该接口时，个人大标签等本机功能可能不可用。
 
 1. 升级前在原存档、原角色完成或放弃正在编辑的地区，再退出游戏。**单独备份存档和本机模组数据**。主模组目录为 `Zomboid/mod_storage/custommaplabels/`，拓展为 `Zomboid/mod_storage/custommaplabels_packs/`。旧测试版还需保留 `Zomboid/Lua/CustomMapLabels/` 和 `Zomboid/Lua/CustomMapLabels_Packs/`（如有）。本机偏好跨存档共用。
-2. 先在旧存档副本只开主模组，查看已有笔记与大地名，核对模组选项、原版接管和默认开启的覆盖过滤。旧版开关可能未继承。再启用拓展，对照包、地区和缺失图标。
-3. **旧包不会由 CML 自动搬迁**。检查管理器中已有的包，再把需要的旧 `packs/*.json` 内容逐个复制到剪贴板，点「导入」核对包 ID、版本和差异。新导入的包默认关闭。遇到同名先取消，保留两个版本直到核对完成。不要直接用旧开关、历史或锁文件覆盖新目录。
-4. 若编辑未结束、读写出错或出现重复标记，停止导入和删除，保留现状副本。不要手删 `editing_lock.json`。需要回退时，先退出游戏，使用匹配的模组版本，并将同一备份时间的存档及两个模组数据目录恢复到独立测试环境。核对个人笔记和包状态后再决定是否恢复正式存档。
+2. **手动安装**时，将旧版模组安装目录移到游戏扫描范围之外，把新版放入干净目录。直接覆盖 1.0 会留下旧脚本，可能导致地名或选项重复。保留存档和本机数据，避免同时加载同一 ID 的开发副本和订阅版。
+3. 先在旧存档副本只开主模组，查看已有笔记与大地名，核对模组选项、原版接管和默认开启的覆盖过滤。旧版开关可能未继承。再启用拓展，对照包、地区和缺失图标。
+4. **旧包不会由 CML 自动搬迁**。检查管理器中已有的包，再把需要的旧 `packs/*.json` 内容逐个复制到剪贴板，点「导入」核对包 ID、版本和差异。新导入的包默认关闭。遇到同名先取消，保留两个版本直到核对完成。不要直接用旧开关、历史或锁文件覆盖新目录。
+5. 若编辑未结束、读写出错或出现重复标记，停止导入和删除，保留现状副本。不要手删 `editing_lock.json`。需要回退时，先退出游戏，使用匹配的模组版本，并将同一备份时间的存档及两个模组数据目录恢复到独立测试环境。核对个人笔记和包状态后再决定是否恢复正式存档。
 
 ### English upgrade notes
 
 Enable **CustomMapLabels** for labels. Add **CustomMapLabels_Packs** for symbol packs. Use Build 42.23 or newer for local preferences. Finish or discard active edits in the original world and character before upgrading. Exit the game and back up your save, both mod folders under `Zomboid/mod_storage/` and any older `Zomboid/Lua/CustomMapLabels*` folders separately.
+
+For manual installs, move the previous mod folders outside the game's search paths and install into clean folders. Copying over 1.0 leaves old scripts that can duplicate labels or settings. Keep saves and mod data intact. Avoid loading both local and Workshop copies with the same mod ID.
 
 Test a copy with the core first, then the addon. Check vanilla names, coverage filtering, notes and switches. Use **CML** on the world map to preview each old pack via the clipboard. Do not overwrite a conflict until you have checked the differences. New imports start disabled. If editing is interrupted, keep the lock and both versions. Restore a matching save, mod version and mod data together on a test copy.
 

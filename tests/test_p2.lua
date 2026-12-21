@@ -472,6 +472,25 @@ runTest("2. P2 PackManagerUI: open, clipboard import modal, toggle live sync, Ju
     assertTrue(memFiles[name]~=nil and win.confirmDeletePackId==nil)
     assertEq(win.statusMsg,"UI_CML_DeleteChanged")
     assertTrue(win.packList.items[2].tooltip:find("2.0.0",1,true)~=nil)
+    do
+        local del,sync=PackManager.deleteFilePack,Engine.sync
+        local syncs,code,dirty=0,"UI_CML_DeleteFallback",true
+        Engine.sync=function() syncs=syncs+1;return true end
+        PackManager.deleteFilePack=function() return false,code,dirty end
+        win:onDeleteSelectedPack()
+        win:onDeleteSelectedPack()
+        assertTrue(win.statusIsError and not win.confirmDeletePackId)
+        assertEq(win.statusMsg,"UI_CML_DeleteFallback","warn about read-through and refresh")
+        assertEq(syncs,1)
+        win:refreshData("previous_id",name)
+        assertEq(win.selectedPackId,"westpoint_clip","keep the visible file selected across an ID change")
+        code,dirty="internal OS error",false
+        win:onDeleteSelectedPack()
+        win:onDeleteSelectedPack()
+        assertEq(win.statusMsg,"UI_CML_DeleteFailed","never expose raw backend errors")
+        assertEq(syncs,1,"no refresh on a blocked request")
+        PackManager.deleteFilePack,Engine.sync=del,sync
+    end
     win:onDeleteSelectedPack()
     win:onDeleteSelectedPack() -- Second click deletes
     assertEq(PackManager.getPack("westpoint_clip"), nil, "second delete click deletes local pack file")
@@ -1045,9 +1064,14 @@ runTest("5. P2.2 release gates: overwrite snapshot, state-clear fail-closed, cor
         failStateWrite = true
         local delOk, delErr = PackManager.deleteFilePack("b2_pack")
         assertFalse(delOk, "B2A deleteFilePack returns false when state clear fails")
-        assertTrue(tostring(delErr):find("state", 1, true) ~= nil, "B2A error reports state cleanup failure")
+        assertEq(delErr,"UI_CML_DeleteState","B2A error reports state cleanup failure")
+        assertEq(b2Files["b2_pack.json"],pJson,"B2A leave file intact on failed state cleanup")
+        assertTrue(PackManager.isPackEnabled("b2_pack"),"B2A prior binding still attached to original")
 
-        -- Re-import while saveStates still fails -> MUST fail BEFORE writing to disk!
+        -- An external removal can still leave stale state. Re-import must
+        -- fail before writing to disk when state cleanup is unavailable.
+        b2Files["b2_pack.json"]=nil
+        assertTrue(PackManager.reload())
         local reImpFail = PackManager.importFromJson(pJson)
         assertFalse(reImpFail, "B2A re-import refused while stale state cannot be cleared")
         assertEq(b2Files["b2_pack.json"], nil, "B2A file NOT written when stale state clear fails")
@@ -1058,6 +1082,126 @@ runTest("5. P2.2 release gates: overwrite snapshot, state-clear fail-closed, cor
         assertTrue(reImpOk, "B2A re-import succeeds once state save recovers: " .. tostring(reImpErr))
         assertFalse(PackManager.isPackEnabled("b2_pack"), "B2A re-imported pack starts DISABLED")
         assertFalse(PackManager.isRegionEnabled("b2_pack", "r1"), "B2A re-imported region starts DISABLED")
+    end
+
+    -- B42 merges files from Lua/packs with the mod's own directory, but
+    -- delete removes just the current file. Never delete a second time.
+    do
+        local function fixture(id,title)
+            return assert(Json.encode({schemaVersion=1,packId=id,name=title,defaultEnabled=true,
+                regions={{id="west",name="West",scope={type="global"},symbols=Json.array()}}}))
+        end
+        local original=fixture("current","Local")
+        local other=fixture("other","Old")
+        local same=fixture("current","Old")
+        local path="local.json"
+        local function scenario(mode,revealed)
+            PackManager.reset()
+            local file,deleted,writes=original,0,0
+            local initial=assert(Json.encode({
+                current={source="file",sourceId=path,enabled=true,regions={west=true}},
+                other={source="file",sourceId="LOCAL.JSON",enabled=true,regions={west=true}},
+                api={source="api",sourceId=path,enabled=true,regions={west=true}},
+                neighbor={source="file",sourceId="neighbor.json",enabled=true,regions={west=true},extension="preserved"},
+            }))
+            local state=initial
+            local foreign=initial:gsub("neighbor.json","external.json")
+            local locked=false
+            Storage.setBackend({
+                kind="overlay",
+                listPacks=function()
+                    if deleted>0 and mode=="scan" then return nil,"unavailable" end
+                    if mode=="case" and locked then return {path,"LOCAL.JSON"} end
+                    return file and {path} or {}
+                end,
+                readPack=function(f)
+                    if mode=="midcheck" and writes==1 then state=foreign end
+                    if f==path then return file end
+                end,
+                readEditingLock=function() if locked and mode=="lock" then return "{" end end,
+                readStates=function() return state end,
+                writeStates=function(s)
+                    writes=writes+1
+                    state=s
+                    if mode=="switch" then file=other end
+                    if mode=="replace" then state=foreign end
+                    if mode=="lock" then locked=true end
+                    if mode=="late" and writes==1 then return false,"late close" end
+                    return true
+                end,
+                deletePack=function(f)
+                    assertEq(f,path)
+                    deleted=deleted+1
+                    if mode=="readonly" then return false,"not writable" end
+                    if mode=="unconfirmed" then return nil,"no acknowledgement" end
+                    if mode=="race" then state=foreign;return false,"new writer" end
+                    file=revealed
+                    return true
+                end,
+            })
+            assertTrue(PackManager.reload() and PackManager.isPackEnabled("current"))
+            if mode=="corrupt" then state="{" end
+            if mode=="fresh" then state=foreign end
+            if mode=="missing" then state=nil end
+            if mode=="case" then locked=true end
+            local ok,key,changed=PackManager.deleteFilePack("current",PackManager.getPacks()[1])
+            if mode=="case" then
+                assertFalse(ok)
+                assertTrue(deleted==0 and writes==0 and state==initial)
+                return
+            end
+            if mode=="readonly" or mode=="unconfirmed" or mode=="late" or mode=="lock" then
+                assertFalse(ok)
+                assertEq(deleted,(mode=="readonly" or mode=="unconfirmed") and 1 or 0)
+                assertEq(file,original)
+                assertEq(state,initial,"restore only the original binding")
+                assertTrue(PackManager.isPackEnabled("current"))
+                return
+            end
+            if mode=="race" or mode=="replace" or mode=="midcheck" then
+                assertFalse(ok)
+                assertEq(deleted,mode=="race" and 1 or 0)
+                assertEq(state,foreign,"do not roll back over concurrent state")
+                assertEq(writes,1)
+                return
+            end
+            if mode=="switch" or mode=="corrupt" then
+                assertFalse(ok)
+                assertEq(deleted,0)
+                if mode=="switch" then
+                    assertEq(file,other)
+                    assertFalse(PackManager.isPackEnabled("other"))
+                    assertEq(writes,1,"do not reactivate after file replacement")
+                else
+                    assertEq(state,"{")
+                    assertEq(writes,0)
+                end
+                return
+            end
+            assertEq(deleted,1)
+            assertTrue(changed)
+            assertFalse(ok,"shadow or failed scan cannot claim normal success")
+            assertEq(file,revealed)
+            assertEq(key,mode=="scan" and "UI_CML_DeleteUnverified" or "UI_CML_DeleteFallback")
+            if state then
+                local saved=assert(Json.decode(state))
+                assertTrue(saved.api.enabled and saved.neighbor.enabled and saved.neighbor.regions.west)
+                assertEq(saved.neighbor.extension,"preserved")
+                assertEq(saved.neighbor.sourceId,mode=="fresh" and "external.json" or "neighbor.json")
+                assertFalse(saved.current or saved.other,"do not revive a dormant file binding")
+            else assertEq(writes,0) end
+            assertFalse(PackManager.isPackEnabled("current") or PackManager.isPackEnabled("other"))
+            assertFalse(PackManager.isRegionEnabled("current","west") or PackManager.isRegionEnabled("other","west"))
+            if revealed==same then assertEq(PackManager.getPack("current").name.en,"Old")
+            else assertFalse(PackManager.getPack("current"),"deleted snapshot must not survive as last-good") end
+            if revealed==other then assertTrue(PackManager.getPack("other")) end
+        end
+        scenario("same",same)
+        scenario("other",other)
+        scenario("invalid","{")
+        scenario("fresh",other)
+        scenario("missing",same)
+        for _,mode in ipairs({"readonly","unconfirmed","race","midcheck","corrupt","replace","switch","lock","late","scan","case"}) do scenario(mode) end
     end
 
     -- --- B2 Part B: Transient state io_error on startup CANNOT bypass clearStateBindingIfPresent ---
@@ -1490,6 +1634,75 @@ runTest("7. UI polish gates: B1 no ModOptions:save, B2 overwrite banner visible,
             end
         end
 
+        -- The native pause caption draws after our windows and can cover
+        -- the center of both toolbar rows. No global pause flag is changed.
+        do
+            local oldPause,oldUI,oldPin=isGamePaused,UIManager,PacksOptions.areQuickTogglePinsEnabled
+            local paused,toast,pins=true,true,false
+            local extra={Manager_Reload="Reload",Manager_Import="Import",Manager_Area="Area",
+                Manager_Full="Full map",Manager_PinsOn="Pins on",Manager_PinsOff="Pins off",
+                Manager_Compose="New",Manager_Rename="Rename",Manager_Remove="Remove",Manager_Overlap="Overlap",
+                Manager_1="Rev 1",Manager_2="Rev 2",Manager_3="Rev 3"}
+            for name,label in pairs(extra) do captions[name]=label end
+            isGamePaused=function() return paused end
+            UIManager={isShowPausedMessage=function() return toast end}
+            PacksOptions.areQuickTogglePinsEnabled=function() return pins end
+            getText=function(k,...)
+                if k=="IGUI_GamePaused" then return "- Game Paused -" end
+                return captions[k:sub(8)] or oldText(k,...)
+            end
+            local function checkBars()
+                local first,last,half=UIUtil.pauseBand(wm,simFontH)
+                local band={x=wm.width/2-win.x-half,y=first-win.y,width=half*2,height=last-first}
+                for _,bar in ipairs({win.normalButtons,win.toolButtons}) do
+                    for i,b in ipairs(bar) do
+                        assertFalse(rectsOverlap(b,band),"native pause covers toolbar "..i)
+                        assertTrue(b.width>0 and b.x>=0 and b.x+b.width<=win.width and b.y+b.height<=win.listTab.y)
+                        assertTrue(b.title~="" and UIUtil.measureTextWidth(UIFont.Small,b.title)+10<=b.width)
+                        for j=1,i-1 do assertFalse(rectsOverlap(b,bar[j])) end
+                    end
+                end
+                for i=1,3 do
+                    assertTrue(win.toolButtons[i+5].title:find(tostring(i),1,true),"restore slot must be distinct")
+                end
+            end
+            local startX,body=win.importBtn.x,win.regionList.y
+            win.importBtn.pressed=true
+            win:prerender()
+            assertEq(win.importBtn.x,startX,"button must stay put until release")
+            win.importBtn.pressed=false
+            win:prerender()
+            checkBars()
+            assertEq(win.importBtn.tooltip,"Import Clipboard")
+            local off=win.quickPinsBtn.title
+            pins=true
+            win:syncQuickPinsButton()
+            assertTrue(win.quickPinsBtn.title~=off)
+            checkBars()
+            local locked=win.importBtn.x
+            win.moving=true
+            win.x=win.x+54
+            win:prerender()
+            assertEq(win.importBtn.x,locked)
+            win.moving=false
+            win:prerender()
+            checkBars()
+            win.x=win.x-54
+            toast=false
+            win:prerender()
+            assertEq(win.importBtn.x,startX)
+            assertEq(win.importBtn.tooltip,nil)
+            assertEq(win.quickPinsBtn.title,captions.Btn_QuickPinsOn)
+            assertEq(win.regionList.y,body)
+            toast=true
+            win:prerender()
+            checkBars()
+            paused=false
+            win:prerender()
+            assertEq(win.importBtn.title,"Import Clipboard")
+            getText,isGamePaused,UIManager,PacksOptions.areQuickTogglePinsEnabled=oldText,oldPause,oldUI,oldPin
+        end
+
         -- B2: ImportPreviewWindow at 1280x720 with 28px font, long pack/author name, overwrite_file -> banner MUST render & button says ConfirmOverwrite!
         simW, simH = 1280, 720
         clipboardVal = assert(Json.encode({
@@ -1831,6 +2044,28 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     function ISPanel:setYScroll(v) self.sy=v end
     local ui=makeMockWorldMap()
     ui:createChildren()
+    do
+        local opts=require("CML_Options")
+        local backend=getModStorage
+        opts.themeLoaded=nil
+        getModStorage=function() return {exists=function() return true end,reader=function() end,writer=function() error("unexpected write") end} end
+        assertFalse(Guide.open(ui,true),"no onboarding from unreadable preferences")
+        getModStorage=nil
+        local stale=assert(Guide.open(ui,false),"manual preview without ModStorage")
+        stale:choose("modern")
+        stale.studioBtn.onclick(stale)
+        local studio=ui._cmlThemeGuide
+        getModStorage=backend
+        assertFalse(Guide.open(makeMockWorldMap(),true),"recovery must honor prior onboarding")
+        assertTrue(opts.themeLoaded and Theme.getPreferences().onboarded)
+        local a,b=files[Store.PREFS_PATH..".a"],files[Store.PREFS_PATH..".b"]
+        assertFalse(studio:applyChoice(),"reject studio draft built before recovery")
+        studio:escapeStudio()
+        assertFalse(stale:applyChoice(),"reject guide draft built before recovery")
+        stale:close()
+        assertEq(files[Store.PREFS_PATH..".a"],a)
+        assertEq(files[Store.PREFS_PATH..".b"],b)
+    end
     local previousLanguage=Translator
     Translator={getLanguage=function() return {name=function() return "CH" end} end}
     local hidden=Guide.open(ui,false)

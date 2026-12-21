@@ -10,6 +10,10 @@ function ISPanel:new(x,y,w,h)
     return setmetatable({x=x,y=y,width=w,height=h,children={},initialise=noop,instantiate=noop,drawText=noop}, {__index=self})
 end
 function ISPanel:setVisible(v) self.visible=v end
+function ISPanel:setX(v) self.x=v end
+function ISPanel:setY(v) self.y=v end
+function ISPanel:setWidth(v) self.width=v end
+function ISPanel:setHeight(v) self.height=v end
 function ISPanel:getYScroll() return self.scroll or 0 end
 function ISPanel:setYScroll(n) self.scroll=math.max(self.height-self.total,math.min(n,0)) end
 function ISPanel:addChild(b) self.children[b]=true end
@@ -19,7 +23,7 @@ ISButton={}
 function ISButton:new(x,y,w,h,title,target,fn)
     assert(tm:MeasureStringX(UIFont.Small,title)+10<=w,"native button minimum width")
     return {x=x,y=y,width=w,height=h,title=title,initialise=noop,setTitle=function(self,v) self.title=v end,
-        click=function(self) fn(target,self) end}
+        setX=ISPanel.setX,setY=ISPanel.setY,setWidth=ISPanel.setWidth,click=function(self) fn(target,self) end}
 end
 local UI=require("CML_CanvasShareUI")
 local Model=require("CML_CanvasModel")
@@ -64,6 +68,38 @@ local function onClose()
     UI.close(ui)
 end
 local opts={region={kind="rect",x1=0,x2=10,y1=0,y2=10},packJson=pack,onClose=onClose}
+local function resize(w,width,height)
+    ui.width,ui.height=width,height
+    w:prerender();w:render()
+    assert(ui.cmlCanvasShareUI==w and w.x>=0 and w.y>=0 and w.x+w.width<=width and w.y+w.height<=height)
+    for _,b in ipairs({w.buttons.Apply,w.buttons.Cancel}) do
+        assert(b.x>=0 and b.y>w.body.y+w.body.height and b.x+b.width<=w.width and b.y+b.height<=w.height)
+        assert(tm:MeasureStringX(UIFont.Small,b.title)+10<=b.width)
+    end
+end
+do
+    ui.width,ui.height,fh=1920,1080,34
+    local builds=0
+    local src={native=true,nativeCount=1,build=function() builds=builds+1;return pack end}
+    local win=open({region=opts.region,sources=src})
+    win.buttons["layer:default"]:click();win.buttons.Crossing:click()
+    win:onMouseWheel(1)
+    local out,report,oldButton,n=win.output,win.report,win.buttons.Crossing,builds
+    assert(win.body:getYScroll()==-40 and #report.selected==2)
+    resize(win,800,600)
+    oldButton:click()
+    assert(win.output==out and win.report==report and win.crossing and win.layers.default and win.native)
+    assert(win.body:getYScroll()==-40 and builds==n and win.previewPackJson==pack)
+    local body=win.body
+    resize(win,800,600);assert(win.body==body)
+    resize(win,1920,1080);assert(win.body:getYScroll()==-40 and builds==n)
+    opts.region.x2=9
+    resize(win,800,600)
+    assert(win.error and not win.crossing and not win.native and not win.layers.default and clip=="old")
+    opts.region.x2=10
+    win.buttons.Cancel:click()
+    ui.width,ui.height,fh=320,280,18
+end
 local chosen,valid={},true
 local sources={native=false,pack=false,nativeCount=1,packLabel="roads / west"}
 function sources.build(n,p)
@@ -190,6 +226,12 @@ assert(Model.add(state.controller.doc,{id="local",kind="text",x=4,y=5,text="pers
 w.buttons.Apply:click() assert(state.writes==0 and w.error)
 state.fail=true w.buttons.Apply:click() assert(w.error and UI.isOpen(ui))
 assert(closed==3 and w.status=="UI_CML_CanvasShareUI_Failed")
+do
+    local snapshot,report=w.decoded,w.report
+    resize(w,800,600);resize(w,276,280)
+    assert(w.error and w.status=="UI_CML_CanvasShareUI_Failed" and w.decoded==snapshot and w.report==report)
+    assert(state.writes==0 and w.mode=="copy" and clip==pack)
+end
 state.fail=false w.buttons.Apply:click() assert(state.writes==1 and not UI.isOpen(ui) and #state.controller.doc.items==3)
 assert(closed==4)
 clip=combined w=open({import=true})
@@ -200,6 +242,7 @@ assert(warning:find("IndependentCopy"))
 w.buttons.merge:click()
 assert(not w.report.independentCopy)
 assert(w.report.unchanged==2 and state.writes==1)
+resize(w,800,600);resize(w,276,280);assert(w.mode=="merge" and w.report.unchanged==2 and state.writes==1)
 w.buttons.Apply:click() assert(state.writes==2 and not UI.isOpen(ui))
 -- A failed preview must drop the previous valid result and leave the clipboard untouched.
 local export=require("CML_CanvasExport")
@@ -290,7 +333,12 @@ w.buttons.detailPageNext:click()
 assert(w.buttons["detail:7"] and not w.buttons["detail:1"])
 oldDetail:click();assert(not w.focus)
 w.buttons["detail:7"]:click();assert(w.focus and api.cx==7 and api.cy==7)
+ui.width,ui.height=540,450
+w.focus:prerender()
+assert(w.focus.width==540 and w.focus.height==450 and w.buttons.Back.x+w.buttons.Back.width<=540)
 assert(UI.key(ui,1,false) and not w.focus and UI.isOpen(ui) and api.cx==102 and api.cy==204)
+resize(w,540,450);assert(w.buttons["detail:7"] and not w.buttons["detail:1"])
+resize(w,800,600)
 w.buttons.Details:click()
 assert(w.detailFilter=="outside" and w.buttons["detail:10"] and not w.buttons["detail:7"])
 local reason=""

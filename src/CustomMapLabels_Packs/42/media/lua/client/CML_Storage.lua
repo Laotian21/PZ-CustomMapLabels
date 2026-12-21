@@ -649,8 +649,8 @@ function Storage.deletePack(filename)
         if not ok then
             return false, "deletePack failed: " .. tostring(res)
         end
-        if res == false then
-            return false, err or "deletePack returned false"
+        if res ~= true then
+            return false, err or "deletePack did not confirm deletion"
         end
         return true, nil
     end
@@ -778,6 +778,7 @@ local function verifyStatesReadBack(expectedEncoded)
     return true, nil
 end
 
+local writeStatesEncoded
 function Storage.saveStates(states)
     if type(states) ~= "table" then
         return false, "states must be a table"
@@ -811,7 +812,10 @@ function Storage.saveStates(states)
     if not encoded then
         return false, "failed to encode states: " .. tostring(encErr)
     end
+    return writeStatesEncoded(encoded)
+end
 
+writeStatesEncoded = function(encoded)
     if customBackend then
         if type(customBackend.writeStates) ~= "function" then
             return false, "storage backend does not support writeStates"
@@ -861,6 +865,50 @@ function Storage.saveStates(states)
     end
 
     return false, "no file writer API available"
+end
+
+-- B42 reads through to Lua/packs when a local file is deleted. A different
+-- pack ID at the same path can have its own dormant enablement. Remove only
+-- file bindings for that path, preserving unrelated fields and the original
+-- text for a conditional rollback. Missing and unreadable are distinct.
+function Storage.prepareDeleteBindings(filename)
+    if not Storage.isSafePackFilename(filename) then return nil end
+    local before,err=readStatesRaw()
+    if err then return nil end
+    local after=before
+    if before then
+        local doc=Json.decode(before,{maxDepth=16,maxLength=Schema.LIMITS.MAX_FILE_CHARS})
+        if type(doc)~="table" or doc==Json.null or Json.getContainerType(doc)~="object" then return nil end
+        local remove={}
+        for id,binding in pairs(doc) do
+            if type(binding)=="table" and binding.source=="file" and type(binding.sourceId)=="string"
+                and binding.sourceId:lower()==filename:lower() then
+                remove[#remove+1]=id
+            end
+        end
+        if #remove>0 then
+            for _,id in ipairs(remove) do doc[id]=nil end
+            after=Json.encode(doc,{maxDepth=16})
+            if not after or #after>Schema.LIMITS.MAX_FILE_CHARS then return nil end
+        end
+    end
+    local function matches(expected)
+        local raw,problem=readStatesRaw()
+        return not problem and raw==expected
+    end
+    local attempted=false
+    return {
+        clear=function()
+            if before==after then return true end
+            if not matches(before) then return false end
+            attempted=true
+            return writeStatesEncoded(after)
+        end,
+        current=function() return matches(after) end,
+        restore=function()
+            return not attempted or matches(before) or (matches(after) and writeStatesEncoded(before))
+        end,
+    }
 end
 
 -- =========================================================================

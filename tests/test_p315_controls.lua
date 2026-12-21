@@ -136,6 +136,67 @@ p.useBgTexture=false
 panel("shadow,fill,panelBackdropSprite,watermark,edge")
 events={}
 assert(not Assets.drawPanel(ui,2,3,10,10,{}) and #events==0)
+-- The toolbar falls back to text when an icon cannot be drawn.
+do
+    local original=getTexture
+    local path="media/ui/cml/icons/24/brush.png"
+    local queued,failed,draws=true,false,0
+    local texture={isReady=function() return not queued end,isFailure=function() return failed end}
+    function getTexture(k) request(k); if k==path then return texture end end
+    local button={}
+    function button:drawTextureScaled(t,x,y,w,h,a,r,g,b)
+        draws=draws+1
+        assert(t==texture and x==2 and y==3 and w==24 and h==24)
+        assert(a==.4 and r==.1 and g==.2 and b==.3)
+        -- B42 returns no value on success.
+    end
+    local function icon()
+        return Assets.drawIcon(button,"brush",2,3,24,{r=.1,g=.2,b=.3,a=.4})
+    end
+    assert(not icon() and draws==0 and requests[path]==1)
+    queued,failed,now=false,true,now+250
+    assert(not icon() and draws==0 and requests[path]==2)
+    failed,now=false,now+249
+    assert(not icon() and draws==0 and requests[path]==2)
+    now=now+1
+    assert(icon() and icon() and draws==2 and requests[path]==4)
+    texture.getWidth=function() return 0 end
+    assert(not icon() and draws==2)
+    texture.getWidth=function() error("unavailable") end
+    now=now+250
+    assert(not icon() and draws==2)
+    texture.getWidth=nil
+    now=now+250
+    assert(icon() and draws==3)
+    button.drawTextureScaled=function() return false end
+    assert(not icon())
+    button.drawTextureScaled=function() error("draw failed") end
+    assert(not icon())
+    local track="media/ui/cml/widgets/toggle_knob_24.png"
+    local rects={}
+    function button:drawRect(x,y,w,h)
+        assert(w>0 and h>0)
+        if w==16 and h==16 then rects[#rects+1]=x end
+    end
+    function getTexture(k) request(k); if k==track then return texture end end
+    local function switch(checked)
+        return Assets.drawToggle(button,0,0,48,24,checked)
+    end
+    queued=true
+    assert(not switch(false) and not switch(true) and requests[track]==1)
+    assert(#rects==2 and rects[1]<rects[2])
+    queued,failed,now=false,true,now+250
+    assert(not switch(false) and requests[track]==2 and #rects==3)
+    failed,now=false,now+250
+    assert(not switch(true) and #rects==4)
+    button.drawTextureScaled=function() return false end
+    assert(not switch(true) and #rects==5)
+    button.drawTextureScaled=function() end
+    assert(switch(true) and #rects==5)
+    function getTexture() return nil end
+    assert(not switch(false) and #rects==6)
+    getTexture=original
+end
 Theme.current=current
 assert(Theme.setPreset("classic_vanilla"))
 Assets.invalidate()

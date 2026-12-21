@@ -701,7 +701,13 @@ runTest("4. P3b gestures: Space pan lock, isometric draw, Pen right-click blocks
 
     -- Start Selection Mode -> deactivates vanilla symbolsUI.currentTool & clears quick-pin rects!
     wm._cmlQuickPinRects = { { x1 = 0, y1 = 0, x2 = 50, y2 = 50 } }
+    local initialMouse=isMouseButtonDown
+    isMouseButtonDown=function(i) return i==2 end
     assertTrue(SelectionTool.start(wm), "SelectionTool started")
+    assertTrue(wm._cmlSelectionSession.middleHeld,"opening selection consumes a held middle press")
+    isMouseButtonDown=function() return false end
+    wm:render()
+    isMouseButtonDown=initialMouse
     assertEq(wm.symbolsUI.currentTool, nil, "vanilla drawing tool deactivated cleanly (I2)")
     assertEq(#wm._cmlQuickPinRects, 0, "quick pin click rects cleared (I2)")
 
@@ -4436,7 +4442,11 @@ runTest("22. Style editor: precise patches, preview ownership, gestures and save
         w:render()
         return w
     end
+    local initialMouse=isMouseButtonDown
+    isMouseButtonDown=function(i) return i==2 end
     local w=open()
+    assertTrue(w.middleHeld,"style editor consumes a held middle press")
+    isMouseButtonDown=initialMouse
     do
         local btn=ui._cmlPacksBtn
         local function verifyKeys(visible)
@@ -5313,8 +5323,14 @@ runTest("27. Isolated no-fade sample, actual range, pan, cleanup and fallback",f
     mapAPI.getStyleAPI=function() return style end
     mapAPI.getZoomF=function() return 15.5 end
     local win=DebugTool.openModLabelWorkbench(wm,11556,12987)
+    local initialMouse=isMouseButtonDown
+    isMouseButtonDown=function(i) return i==2 end
     win:onStyle()
     local w=wm._cmlAuthorStyle
+    assertTrue(w.middleHeld,"author style consumes a held middle press")
+    isMouseButtonDown=function() return false end
+    wm:render()
+    isMouseButtonDown=initialMouse
     local id="cml-author-preview"
     assertTrue(Engine.sync(wm))
     local function sample() return mapSymbols[w.live.index+1] end
@@ -6317,6 +6333,14 @@ runTest("33. Compact menu, point-free diagnostics, manager help drag and export 
     manager.guideBtn.onclick(manager)
     local desk=assert(ui._cmlDesk)
     assertEq(desk.topic,1)
+    do
+        local initialMouse=isMouseButtonDown
+        isMouseButtonDown=function(i) return i==2 end
+        desk.middlePan={x=1,y=2}
+        desk:hide();assertFalse(desk.middlePan)
+        desk:resume();assertTrue(desk.middleHeld,"restored desk must not inherit the old anchor")
+        isMouseButtonDown=initialMouse
+    end
     desk:render()
     ui:render()
     function desk:setCapture(on) self.captured=on end
@@ -6332,15 +6356,18 @@ runTest("33. Compact menu, point-free diagnostics, manager help drag and export 
     open("Personal")
     assertTrue(ui._cmlDraftWindow.preferencesOnly)
     ui._cmlDraftWindow:close()
-    open("PickInspect")
-    local prevX,prevY,prevCenter=mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn
     local presses=isMouseButtonDown
+    isMouseButtonDown=function(i) return i==2 end
+    open("PickInspect")
+    assertTrue(ui._cmlAuthorStyle.middleHeld,"point picker consumes a held middle press")
+    local prevX,prevY,prevCenter=mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn
     local held=false
     isMouseButtonDown=function(i) return i==2 and held end
     local moved
     mapAPI.getCenterWorldX=function() return 12345 end
     mapAPI.getCenterWorldY=function() return 12345 end
     mapAPI.centerOn=function(_,x,y) moved=x end
+    ui:render()
     mapWheelZoomed=false
     ui:onMouseWheel(-1)
     assertTrue(mapWheelZoomed)
@@ -6702,9 +6729,24 @@ runTest("35. Selection island: adaptive icons, fallback, visibility, registered 
     SelectionTool.render(ui)
     bounds()
     assertTrue(tb.penBtn.activeTool and #s.penVertices==1,"resumed after resize")
+    local oldMouse,hovering,pressed=isMouseButtonDown,true,false
+    function tb:isMouseOver() return hovering end
+    isMouseButtonDown=function(i) return i==0 and pressed end
+    local oldMetrics,undoY=tb.metrics,tb.undoBtn.y
     missing=true
     tb.rectBtn:render()
     tb:syncButtons()
+    assertTrue(tb.metrics==oldMetrics and tb.undoBtn.y==undoY,"lost icon moved hovered buttons")
+    assertTrue(tb.rectBtn.title~="" and #tb.rectBtn.title*15+10<=tb.rectBtn.width,"visible fallback in icon slot")
+    hovering,pressed=false,true
+    s.mode="rect"
+    tb.rectBtn:render();tb:syncButtons()
+    assertTrue(tb.metrics==oldMetrics and tb.rectBtn.title~="","lost icon moved pressed buttons")
+    pressed=false;s.mode="pen";s.dragOwner="rect";tb:syncButtons()
+    assertTrue(tb.metrics==oldMetrics,"lost icon moved buttons during map drag")
+    s.dragOwner=nil;tb:syncButtons()
+    assertTrue(tb.metrics~=oldMetrics and tb.undoBtn.y>undoY,"idle relayout after icon loss")
+    isMouseButtonDown=oldMouse
     assertEq(tb.rectBtn.title,"Rect","vanished icon relayout")
     local count=requests
     assertTrue(Theme.setPreferences({uiMode="classic"}))
@@ -6731,6 +6773,73 @@ runTest("35. Selection island: adaptive icons, fallback, visibility, registered 
     tb:syncButtons()
     assertTrue(tb.toolSlots.test.activeTool and calls==1,"slot feedback")
     SelectionTool.stop(ui)
+    -- In B42 the six installed icons can all be queued on the first open.
+    local pause,clock,mouse=isGamePaused,mockClockMs,isMouseButtonDown
+    local assets=require("CML_ThemeAssets")
+    local util=require("CML_Packs_UIUtil")
+    assets.invalidate()
+    local ready,hover,down=false,false,false
+    local tex={isReady=function() return ready end,getWidth=function() return 32 end}
+    getTexture=function(path)
+        requests=requests+1
+        if not path:find("pencil.png",1,true) then return tex end
+    end
+    local height=34
+    getTextManager=function() return {
+        getFontHeight=function() return height end,
+        MeasureStringX=function(_,_,text) measure=measure+1;return #text*15 end} end
+    isGamePaused=function() return true end
+    isMouseButtonDown=function(i) return i==0 and down end
+    ui.width,ui.height=800,600
+    assertTrue(Theme.setPreferences({uiMode="modern"}))
+    assertTrue(SelectionTool.start(ui))
+    s=ui._cmlSelectionSession
+    tb=s.toolbar
+    function tb:isMouseOver() return hover end
+    local function safe()
+        tb:syncButtons();tb:render();bounds()
+        local top,bottom,half=util.pauseBand(ui,height)
+        if top then
+            for _,b in ipairs(tb.buttons) do
+                local y=tb.y+b.y
+                local x=tb.x+b.x
+                assertTrue(y>=bottom or y+b.height<=top or x+b.width<=ui.width/2-half
+                    or x>=ui.width/2+half,"button covered by pause toast")
+            end
+            local endY=tb.y+tb.height-tb.metrics.padX
+            assertTrue(endY<=top or endY-tb.hintLayout.height>=bottom,"status covered by pause toast")
+        end
+    end
+    safe()
+    assertTrue(tb.rectBtn.title~="" and tb.metrics.retryAt~=nil)
+    local pending=tb.metrics
+    local seen=requests
+    mockClockMs=clock+249;ready=true;tb:syncButtons()
+    assertTrue(requests==seen and tb.metrics==pending)
+    mockClockMs=clock+250;hover=true;tb:syncButtons()
+    mockClockMs=clock+500;hover=false;down=true;tb:syncButtons()
+    mockClockMs=clock+750;down=false;s.dragOwner="rect";tb:syncButtons()
+    assertTrue(requests==seen and tb.metrics==pending,"no movement during interaction")
+    s.dragOwner=nil;mockClockMs=clock+1000;safe()
+    assertTrue(tb.rectBtn.title=="" and tb.penBtn.title~="" and tb.metrics~=pending,"loaded icons without reopening")
+    local stable=tb.metrics
+    for i=1,5 do mockClockMs=mockClockMs+4000;tb:syncButtons() end
+    assertTrue(tb.metrics.retryAt==nil and tb.metrics==stable,"bounded retries for missing asset")
+    seen=requests
+    mockClockMs=mockClockMs+5000;tb:syncButtons()
+    assertEq(requests,seen,"no requests after retry window")
+    ui.height=900;safe()
+    assertTrue(tb.metrics~=stable,"height-only resize")
+    height=28;ui.height=600;safe()
+    isGamePaused=function() return false end
+    safe();assertEq(tb.metrics.pauseTop,nil)
+    hover=true;ready=false
+    tb.rectBtn:render()
+    ui.width=720;safe()
+    assertTrue(tb.metrics.mapWidth==720 and tb.rectBtn.title=="Rect","real resize takes priority over icon loss")
+    SelectionTool.stop(ui)
+    isGamePaused,mockClockMs,isMouseButtonDown=pause,clock,mouse
+    assets.invalidate()
     getTexture,ISButton.drawTextureScaled,getTextManager=oldTexture,oldDraw,oldTM
     assertTrue(Theme.setPreferences(prefs))
 end)

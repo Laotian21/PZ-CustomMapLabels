@@ -50,7 +50,7 @@ local function makePanel()
     end
     function Panel:applyChoice()
         Theme.preview(nil)
-        if not Options.applyPreferences({uiMode=self.selected,onboarded=true,modernTheme=self.modernTheme,custom=self.custom,
+        if self.readFailed or not Options.applyPreferences({uiMode=self.selected,onboarded=true,modernTheme=self.modernTheme,custom=self.custom,
             bigLabelStyle=self.labelStyle,showBilingualSubtitle=self.bilingual,
             density=self.density,sourceProfiles=self.sourceProfiles}) then
             self.failed=true
@@ -104,7 +104,9 @@ end
 function Guide.open(ui,first)
     if not ui or not ISButton then return end
     if ui._cmlThemeGuide then ui._cmlThemeGuide:bringToTop(); return ui._cmlThemeGuide end
-    Options.loadTheme()
+    local loaded=Options.loadTheme()
+    -- Escape on first run commits a choice. Only offer it after a real read.
+    if first and (not loaded or Theme.getPreferences().onboarded) then return end
     local sw,sh=ui.width,ui.height
     local fh=Text.getFontHeight(UIFont.Small)+3
     local mh=Text.getFontHeight(UIFont.Medium)+3
@@ -142,6 +144,9 @@ function Guide.open(ui,first)
     panel.fh,panel.mh,panel.bh,panel.failure,panel.errY=fh,mh,bh,failure,height-bh-16-#failure*fh
     panel.modernTheme,panel.labelStyle,panel.bilingual=preferences.modernTheme,preferences.bigLabelStyle,preferences.showBilingualSubtitle
     panel.custom=preferences.custom
+    -- Manual previews remain available without storage. Reopen to edit
+    -- recovered preferences instead of applying a draft based on defaults.
+    panel.readFailed=not loaded
     panel.themeId=choice(panel).id
     panel.wantMouseEvents=true
     panel:initialise()

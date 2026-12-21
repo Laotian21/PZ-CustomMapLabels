@@ -25,4 +25,22 @@ function Locale.allowsEnglishSubtitle()
     return languageCode() == "CN"
 end
 
+-- B42 may cache the English manifest before the selected language is
+-- available. Re-read only this module's own Mod.json at menu entry. The
+-- stock selector keeps the same Mod object and uses its display fields.
+local function refreshListing(id)
+    local info = getModInfoByID(id)
+    if not info or info:getId() ~= id then return false end
+    Translator.readModTranslation(info)
+    return true
+end
+
+function Locale.refreshModListing(id)
+    if id ~= "CustomMapLabels" and id ~= "CustomMapLabels_Packs" then return false end
+    if type(getModInfoByID) ~= "function" or not Translator
+        or type(Translator.readModTranslation) ~= "function" then return false end
+    local ok, refreshed = pcall(refreshListing, id)
+    return ok and refreshed == true
+end
+
 return Locale

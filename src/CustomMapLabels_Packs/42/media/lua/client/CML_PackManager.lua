@@ -1500,75 +1500,69 @@ function PackManager.importFromJson(rawJsonText, opts)
     return true, nil, preview, targetFilename
 end
 
--- Safe file pack deletion with pre-delete disk verification, post-delete reload verification,
--- and mandatory state binding cleanup (B2, B3, B4, I3).
-function PackManager.deleteFilePack(packId, displayed)
-    ensureStatesLoaded(false)
-    local diskLock, _, lockStatus = reloadEditingLockFromDisk()
-    if lockStatus == "corrupted" or lockStatus == "io_error" then
-        return false, "cannot delete pack while editing_lock.json is " .. tostring(lockStatus)
-    end
-    if diskLock ~= nil and (diskLock.packId == packId or diskLock.targetPackId == packId) then
-        return false, "cannot delete pack '" .. tostring(packId) .. "' while a region is unlocked for editing"
-    end
-    local entry = mergedById[packId]
-    if not entry then
-        return false, "unknown packId: " .. tostring(packId)
-    end
-    if entry.source ~= "file" then
-        return false, "cannot delete non-file pack '" .. tostring(packId) .. "'"
-    end
+local function deleteUnlocked(packId,filename)
+    local lock,_,status=reloadEditingLockFromDisk()
+    if status=="missing" then return true end
+    if status~="ok" or not lock then return false end
+    local function matches(name) return type(name)=="string" and name:lower()==filename:lower() end
+    return lock.packId~=packId and lock.targetPackId~=packId
+        and not (lock.source=="file" and matches(lock.sourceId))
+        and not (lock.pendingSaveMeta and matches(lock.pendingSaveMeta.expectedFilename))
+end
 
+-- A successful OS delete can reveal a legacy file. Never preserve the
+-- deleted snapshot on parse/scan failure or let that file reuse its switches.
+-- The third return indicates that the map must sync even on a warning.
+function PackManager.deleteFilePack(packId, displayed)
+    local entry = mergedById[packId]
+    if not entry or entry.source~="file" then return false,"UI_CML_DeleteFailed" end
     if displayed and (displayed.packId~=packId or displayed.sourceId~=entry.sourceId
         or not displayed.rawText or displayed.rawText~=entry.rawText) then
         return false, "UI_CML_DeleteChanged"
     end
-    local targetFilename = entry.sourceId
-
-    -- B3: Re-read target file from disk right before deleting to ensure it was NOT externally replaced!
-    local curRaw, readErr = Storage.readPack(targetFilename)
-    if readErr or not curRaw then
+    local filename=entry.sourceId
+    if not deleteUnlocked(packId,filename) then return false,"UI_CML_DeleteFailed" end
+    local files=Storage.listPacks()
+    if not files then return false,"UI_CML_DeleteCheck" end
+    -- Never clear a distinct case-sensitive sibling's bindings.
+    local listed=false
+    for _,name in ipairs(files) do
+        if name~=filename and name:lower()==filename:lower() then return false,"UI_CML_DeleteCheck" end
+        if name==filename then listed=true end
+    end
+    local function sameFile()
+        local raw,err=Storage.readPack(filename)
+        -- entry.rawText belongs to the validated pack in this exact scan.
+        return not err and raw and Storage.normalizeNewlines(raw)==entry.rawText
+    end
+    local function refresh()
+        -- reload() normally trusts an already loaded state file.
+        states,statesLoadStatus={},"unloaded"
+        local seq=lastSuccessfulScanSeq
         PackManager.reload()
-        return false, "target file '" .. targetFilename .. "' missing or unreadable; deletion cancelled and list refreshed"
+        if seq==lastSuccessfulScanSeq then bumpRevision();notifyDirty();return false end
+        return statesLoadStatus=="ok" or statesLoadStatus=="missing"
     end
-    local curNorm = Storage.normalizeNewlines(stripLeadingBom(curRaw))
-    local decoded = Json.decode(curNorm, {
-        maxDepth = Schema.LIMITS.MAX_JSON_DEPTH,
-        maxLength = Schema.LIMITS.MAX_FILE_CHARS,
-    })
-    local validated = decoded and Schema.validatePack(decoded) or nil
-    local expectedNorm = entry.rawText and Storage.normalizeNewlines(stripLeadingBom(entry.rawText)) or nil
-    if not validated or validated.packId ~= packId or (expectedNorm and curNorm ~= expectedNorm) then
-        PackManager.reload()
-        return false, "target file '" .. targetFilename .. "' changed on disk; deletion cancelled and list refreshed"
+    if not listed or not sameFile() then refresh();return false,"UI_CML_DeleteChanged",true end
+    local plan=Storage.prepareDeleteBindings(filename)
+    local function cancel(reason)
+        if plan and sameFile() and not plan.restore() then reason="UI_CML_DeleteCheck" end
+        refresh()
+        return false,reason,true
     end
-
-    local delOk, delErr = Storage.deletePack(targetFilename)
-    if not delOk then
-        return false, delErr
+    if not plan or not plan.clear() then return cancel("UI_CML_DeleteState") end
+    if not deleteUnlocked(packId,filename) then return cancel("UI_CML_DeleteFailed") end
+    if not sameFile() then return cancel("UI_CML_DeleteChanged") end
+    if not plan.current() then return cancel("UI_CML_DeleteState") end
+    if not Storage.deletePack(filename) then return cancel("UI_CML_DeleteCheck") end
+    fileEntriesByName[filename]=nil
+    if not refresh() then
+        return false,"UI_CML_DeleteUnverified",true
     end
-
-    -- B2: Clear saved enablement state for deleted pack and check result (never silently ignore failure!)
-    local clrOk, clrErr = clearStateBindingIfPresent(packId)
-
-    -- B4 & I3: Require a fresh successful directory scan AND removal from runtime index!
-    local beforeScanSeq = lastSuccessfulScanSeq
-    local reloadOk, reloadErr = PackManager.reload()
-    local scanSucceeded = (lastSuccessfulScanSeq > beforeScanSeq)
-    if not scanSucceeded then
-        return false, "file deleted on disk (" .. targetFilename .. ") but directory scan failed on reload: " .. tostring(reloadErr)
-    end
-    if mergedById[packId] ~= nil then
-        return false, "file deleted on disk (" .. targetFilename .. ") but runtime reload failed: " .. tostring(reloadErr or "pack still present")
-    end
-    if not clrOk then
-        return false, "file deleted on disk (" .. targetFilename .. ") but failed to clear saved state: " .. tostring(clrErr)
-    end
-    if not reloadOk then
-        -- Deleted pack is gone on a fresh scan; unrelated files may carry diagnostics
-    end
-
-    return true, nil
+    local visible=Storage.packExists(filename)
+    if visible or fileEntriesByName[filename] then return false,"UI_CML_DeleteFallback",true end
+    if visible==nil or mergedById[packId] then return false,"UI_CML_DeleteUnverified",true end
+    return true,nil,true
 end
 
 -- Returns regions that have a world center point and match active mods (for on-map quick-toggle pins).

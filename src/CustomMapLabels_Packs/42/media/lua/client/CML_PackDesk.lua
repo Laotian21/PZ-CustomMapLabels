@@ -10,6 +10,7 @@ local Style=require("CML_Style")
 local Guide=require("CML_PackGuide")
 local Overlap=require("CML_NoteOverlap")
 local Theme=require("CML_Theme")
+local Pan=require("CML_MapPan")
 local Desk={}
 local Panel
 local colors={added={"+",0.42,1,0.54},changed={"~",1,0.83,0.22},removed={"-",1,0.4,0.37},
@@ -163,13 +164,14 @@ local function build()
     function Panel:hide()
         self:stopGuideDrag()
         self:blur()
-        self.drag=nil
+        self.drag,self.middlePan=nil,nil
         self.ui._cmlDesk=nil
         self.labels,self.zones={},{}
         self:setVisible(false)
     end
 
     function Panel:resume()
+        Pan.reset(self)
         self.ui._cmlDesk=self
         self:setVisible(true)
         self:bringToTop()
@@ -181,6 +183,7 @@ local function build()
         self:removeFromUIManager()
         local back=self.modal or self.style or self.manager
         if not back then return end
+        if back==self.style then Pan.reset(back) end
         back:setVisible(true)
         back:bringToTop()
         if self.modal and self.showManager then self.manager:setVisible(true); self.modal:bringToTop() end

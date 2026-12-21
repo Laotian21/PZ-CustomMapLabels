@@ -13,6 +13,7 @@ local Util=require("CML_Packs_UIUtil")
 local Registry=require("CML_Registry")
 local Theme=require("CML_Theme")
 local ThemeControls=require("CML_ThemeControls")
+local Pan=require("CML_MapPan")
 local Editor={}
 local function dockArea(ui,fh)
     local right,bottom=CustomMapLabels.PackEditor.hudArea(ui)
@@ -550,14 +551,13 @@ function Editor.open(manager,row)
     w:bringToTop()
     if ui.symbolsUI and ui.symbolsUI.setCurrentTool then ui.symbolsUI:setCurrentTool(nil) end
     ui.dragging=false
+    Pan.reset(w)
     ui._cmlStyle=w
     manager:setVisible(false)
     w:jump()
     Engine.markDirty(false)
     return true
 end
-
-local Pan=require("CML_MapPan")
 
 function Editor.mouse(ui,phase,x,y)
     local w=ui._cmlDesk or ui._cmlStyle

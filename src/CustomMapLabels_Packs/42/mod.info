@@ -1,8 +1,8 @@
-name=[B42] 模组地图自定义标签 - 拓展包 Custom Map Labels: Packs
+name=[B42] 模组地图自定义标签 - 拓展包
 id=CustomMapLabels_Packs
 require=\CustomMapLabels
 author=老天，无聊的栀子
-description=Optional expansion for Custom Map Labels: community vector label packs (JSON), in-game pack manager UI, clipboard import preview, missing icon Workshop attribution, and on-map town quick-toggle pins. 自定义地图标签的可选功能拓展包：支持社区矢量标注包、游戏内可视化管理与剪贴板导入预览、缺失图标工坊溯源及地图城镇快捷开关（后续新功能均在此拓展中更新）。
+description=自定义地图标签的 可选功能拓展包： 支持社区矢量标注包、 游戏内可视化管理 与剪贴板导入预览、 缺失图标工坊溯源 及地图城镇快捷开关 （后续新功能 均在此拓展中更新）。
 poster=poster1.png
 icon=icon.png
 modversion=3.0.0

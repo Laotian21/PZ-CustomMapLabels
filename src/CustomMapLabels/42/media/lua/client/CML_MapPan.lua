@@ -2,6 +2,13 @@
 -- Reproject against the initial view; never synthesize a left click.
 local Pan={}
 
+-- A gesture belongs to the tool that saw the press. When ownership
+-- changes, discard the old anchor and wait for a fresh middle press.
+function Pan.reset(s)
+    s.middlePan=nil
+    s.middleHeld=isMouseButtonDown and isMouseButtonDown(2) or false
+end
+
 function Pan.overPanel(w)
     return w.isMouseOver and w:isMouseOver()
 end

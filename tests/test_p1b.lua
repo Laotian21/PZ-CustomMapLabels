@@ -1832,6 +1832,53 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     assertTrue(native:isVisible() and #Engine._activeLabelOverlay==0,"native fallback")
 end)
 
+runTest("Menu refreshes the two cached listings without changing authors or other mods", function()
+    local locale = require("CML_Locale")
+    local oldInfo, oldTr = getModInfoByID, Translator
+    local lang, calls, lookups = "CN", 0, 0
+    local function newListing(id)
+        return { id=id, name="Old", desc="Old", author="Unchanged",
+            getId=function(self) return self.id end }
+    end
+    local mods = { CustomMapLabels=newListing("CustomMapLabels"),
+        CustomMapLabels_Packs=newListing("CustomMapLabels_Packs"), other=newListing("other") }
+    getModInfoByID = function(id) lookups=lookups+1; return mods[id] end
+    Translator = { readModTranslation=function(m)
+        calls=calls+1
+        m.name=m.id..lang
+        m.desc=lang.." body"
+    end }
+    local function check(count)
+        fireEvent("OnMainMenuEnter")
+        assertEq(calls,count,"one native refresh per loaded module")
+        for _,id in ipairs({"CustomMapLabels","CustomMapLabels_Packs"}) do
+            assertEq(mods[id].name,id..lang,"cached name")
+            assertEq(mods[id].desc,lang.." body","cached description")
+            assertEq(mods[id].author,"Unchanged","author")
+        end
+        assertEq(mods.other.name,"Old","foreign manifest untouched")
+    end
+    check(2)
+    lang="EN"
+    check(4)
+    local before=lookups
+    assertFalse(locale.refreshModListing("other"),"unrelated ID")
+    assertEq(lookups,before,"reject before looking up other mods")
+    getModInfoByID=function() return mods.other end
+    assertFalse(locale.refreshModListing("CustomMapLabels"),"wrong ID")
+    getModInfoByID=function() return nil end
+    assertFalse(locale.refreshModListing("CustomMapLabels"),"missing manifest")
+    assertEq(calls,4,"never translate another entry")
+    getModInfoByID=function() error("lookup unavailable") end
+    assertFalse(locale.refreshModListing("CustomMapLabels"),"lookup fault")
+    getModInfoByID=function() return mods.CustomMapLabels end
+    Translator.readModTranslation=function() error("reader unavailable") end
+    assertFalse(locale.refreshModListing("CustomMapLabels"),"native error")
+    Translator.readModTranslation=nil
+    assertFalse(locale.refreshModListing("CustomMapLabels"),"missing binding")
+    getModInfoByID,Translator=oldInfo,oldTr
+end)
+
 Storage.resetBackend()
 PackManager.reset()
 print("ALL " .. tostring(passed) .. " P1b.5 RUNTIME TESTS PASSED!")

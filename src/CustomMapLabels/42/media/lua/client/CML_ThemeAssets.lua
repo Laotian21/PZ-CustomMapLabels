@@ -25,6 +25,28 @@ local generation=Theme.assetRevision()
 local function ready(t)
     return t and (not t.isReady or t:isReady()) and (not t.isFailure or not t:isFailure())
 end
+local function probeImage(key)
+    local get=rawget(_G,"getTexture")
+    local t=get and get(key)
+    if not ready(t) then return end
+    local w,h=t.getWidth and t:getWidth(),t.getHeight and t:getHeight()
+    if (w and w<=0) or (h and h<=0) then return end
+    return t,w,h
+end
+-- The game owns live control textures. Recheck them on each draw so that
+-- losing an icon after layout still switches its button back to text.
+local function controlTexture(key)
+    local prev=waiting[key]
+    local timer=rawget(_G,"getTimestampMs")
+    if prev and timer then
+        local now=timer()
+        if now and now>=prev and now-prev<250 then return end
+    end
+    local ok,t=pcall(probeImage,key)
+    if not ok or not t then waiting[key]=timer and timer();return end
+    waiting[key]=nil
+    return t
+end
 local function probe(key,patch)
     if patch then
         local n=rawget(_G,"NinePatchTexture")
@@ -42,11 +64,8 @@ local function probe(key,patch)
         end
         return v
     end
-    local get=rawget(_G,"getTexture")
-    local t=get and get(key)
-    if not ready(t) then return end
-    local w,h=t.getWidth and t:getWidth(),t.getHeight and t:getHeight()
-    if (w and w<=0) or (h and h<=0) then return end
+    local t,w,h=probeImage(key)
+    if not t then return end
     return {tex=t,w=w,h=h}
 end
 local function load(key,patch,meta)
@@ -97,21 +116,23 @@ function Assets.drawNinePatch(ui, texKey, x, y, w, h, c, opts)
     end
     return false
 end
+local function iconTexture(key,size)
+    if not key or classic() or not getTexture then return end
+    local path = "media/ui/cml/icons/" .. tostring(size) .. "/" .. tostring(key) .. ".png"
+    return controlTexture(path)
+end
+function Assets.iconReady(key,size)
+    return iconTexture(key,size or 24)~=nil
+end
 function Assets.drawIcon(ui, key, x, y, size, c)
-    if classic() or not ui then return false end
+    if not ui or not ui.drawTextureScaled then return false end
+    size = size or 24
+    local icon = iconTexture(key,size)
+    if not icon then return false end
     local p = preset()
-    local root = "media/ui/cml/icons/"
-    local path = root .. tostring(size or 24) .. "/" .. tostring(key) .. ".png"
-    local get = rawget(_G, "getTexture")
-    local tex
-    if get then pcall(function() tex = get(path) end) end
-    if not tex then return false end
     local r,g,b,a = col(c, p.colors and p.colors.fgPrimary)
-    if ui.drawTextureScaled then
-        local ok = pcall(ui.drawTextureScaled, ui, tex, x, y, size, size, a, r, g, b)
-        if ok then return true end
-    end
-    return false
+    local ok,result = pcall(ui.drawTextureScaled, ui, icon, x, y, size, size, a, r, g, b)
+    return ok and result~=false
 end
 local function baseAsset(p,slot)
     local base=Theme.data.presets[p.basePreset]
@@ -211,11 +232,11 @@ function Assets.drawToggle(ui, x, y, w, h, checked)
     local tw=math.min(w,49); local th=math.min(h,25)
     local tx=x+(w-tw)/2; local ty=y+(h-th)/2
     Assets.drawNinePatch(ui,"media/ui/cml/widgets/pill_track_b42_9patch.png",tx,ty,tw,th,track,{fallbackColor=c.content3})
-    local get=rawget(_G,"getTexture"); local tex
-    if get then pcall(function() tex=get("media/ui/cml/widgets/toggle_knob_24.png") end) end
+    local tex=controlTexture("media/ui/cml/widgets/toggle_knob_24.png")
     if tex and ui and ui.drawTextureScaled then
         local ks=math.min(24,th-1); local kx=checked and tx+tw-ks-1 or tx+1
-        if pcall(ui.drawTextureScaled,ui,tex,kx,ty+(th-ks)/2,ks,ks,knob.a,knob.r,knob.g,knob.b) then return true end
+        local ok,result=pcall(ui.drawTextureScaled,ui,tex,kx,ty+(th-ks)/2,ks,ks,knob.a,knob.r,knob.g,knob.b)
+        if ok and result~=false then return true end
     end
     if ui and ui.drawRect then
         local ks=math.min(16,th-4); local kx=checked and tx+tw-ks-2 or tx+2

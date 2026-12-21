@@ -472,7 +472,7 @@ local function build()
             nextPrefs.custom=Theme.copy(self.draft)
             nextPrefs.custom.showBilingualSubtitle=nextPrefs.showBilingualSubtitle
         end
-        if not Options.applyPreferences(nextPrefs) then
+        if self.guide.readFailed or not Options.applyPreferences(nextPrefs) then
             Theme.preview(preference(self.draft))
             self:notice("Failed",true)
             return false

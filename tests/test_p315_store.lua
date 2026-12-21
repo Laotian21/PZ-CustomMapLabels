@@ -250,7 +250,22 @@ end
 
 local Theme = require("CML_Theme")
 local Options = require("CML_Options")
-Options.loadTheme()
+do
+    local a,b,legacy=files[prefA],files[prefB],files[Store.PREFS_PATH]
+    files[prefA],files[prefB]=nil,nil
+    files[Store.PREFS_PATH]='{"uiMode":"classic","modernTheme":"atlas_light","density":"standard","bigLabelStyle":"vanilla_print","onboarded":true}'
+    fault="read"
+    Options.loadTheme()
+    ok(not Options.applyPreferences({density="compact"}) and not files[prefA],"unreadable preferences stay untouched")
+    fault=nil
+    ok(Options.applyPreferences({density="compact"}),"retry partial change")
+    local saved=Store.load()
+    ok(saved.uiMode=="classic" and saved.modernTheme=="atlas_light" and saved.bigLabelStyle=="vanilla_print"
+        and saved.onboarded and saved.density=="compact","first read failure must not replace legacy choices with defaults")
+    files[prefA],files[prefB],files[Store.PREFS_PATH]=a,b,legacy
+    Options.themeLoaded=nil
+    fault="read"
+end
 local function multiple()
     local box = {values={}}
     function box:addTickBox(_,v) self.values[#self.values+1]=v end
@@ -273,6 +288,10 @@ end
 function panel:addTickBox(_,_,value) return {value=value,setValue=function(self,v) self.value=v end} end
 PZAPI = {ModOptions={create=function() return panel end}}
 Options.init()
+fault=nil
+local beforeA,beforeB=files[prefA],files[prefB]
+ok(not panel:apply() and files[prefA]==beforeA and files[prefB]==beforeB,"discard options assembled before recovery")
+ok(Theme.getPreferences().custom.accent==dto.accent and Theme.getPreferences().onboarded,"recover committed preferences")
 ok(not Options.controls.showBilingualSubtitle,"unavailable locale cannot change the preference")
 local halo = Options.controls.haloCategories
 ok(Options.get("haloCategories").POI and halo:getValue(2) and not halo:getValue(3), "restore halo controls")

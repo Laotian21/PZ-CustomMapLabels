@@ -1,7 +1,7 @@
-name=[B42] 模组地图自定义标签 Custom Map Labels
+name=[B42] 模组地图自定义标签
 id=CustomMapLabels
 author=老天，无聊的栀子
-description=Customizable, live-refreshing world map labels for Build 42 mod maps & vanilla landmarks. 为 B42 模组地图与原版地标提供可定制、即时生效的世界地图标签。
+description=为 B42 模组地图与原版地标 提供可定制、 即时生效的世界地图标签。
 poster=poster1.png
 poster=poster2.png
 poster=poster3.png

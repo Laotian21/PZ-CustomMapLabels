@@ -62,7 +62,7 @@ def expected_files() -> set[str]:
                 widgets/toggle_knob_24.png""".split())
         for lang in ("CN", "EN"):
             directory = base + f"media/lua/shared/Translate/{lang}/"
-            names.add(directory + "UI.json")
+            names.update({directory + "UI.json", directory + "Mod.json"})
             if mod == CORE:
                 names.add(directory + "MapLabel.json")
     return names

@@ -1635,6 +1635,26 @@
     "en": "Pack changed. Review the refreshed list before deleting.",
     "cn": "标签包已变化，请重新核对列表后再删除。"
   },
+  "UI_CML_DeleteFallback": {
+    "en": "Local copy deleted. Check Lua/packs for a duplicate.",
+    "cn": "本地包已删，同名包仍在。请核对 Lua/packs。"
+  },
+  "UI_CML_DeleteUnverified": {
+    "en": "File deleted. Reload the list to verify.",
+    "cn": "文件已删，请重载列表并核对。"
+  },
+  "UI_CML_DeleteState": {
+    "en": "Could not update pack settings. Deletion canceled.",
+    "cn": "无法安全更新标签包开关，已取消删除。"
+  },
+  "UI_CML_DeleteCheck": {
+    "en": "Deletion unconfirmed. Check file and settings.",
+    "cn": "未确认删除，请核对文件及开关。旧目录可能只读。"
+  },
+  "UI_CML_DeleteFailed": {
+    "en": "Cannot delete. Check the file and edit lock.",
+    "cn": "删除失败，请检查文件和编辑状态。"
+  },
   "UI_CML_WaitHint": {
     "en": "Region enabled. Enable its pack to show it.",
     "cn": "地区已勾选，开启所属标签包后生效。"
@@ -1642,6 +1662,58 @@
   "UI_CML_RefreshFailed": {
     "en": "Saved. Map refresh failed. Reload the map.",
     "cn": "已保存，地图刷新失败，请重新打开地图。"
+  },
+  "UI_CML_Manager_Reload": {
+    "en": "Reload",
+    "cn": "重载"
+  },
+  "UI_CML_Manager_Import": {
+    "en": "Import",
+    "cn": "导入"
+  },
+  "UI_CML_Manager_Area": {
+    "en": "Area",
+    "cn": "框选导出"
+  },
+  "UI_CML_Manager_Full": {
+    "en": "Full map",
+    "cn": "全图导出"
+  },
+  "UI_CML_Manager_PinsOn": {
+    "en": "Pins on",
+    "cn": "图钉：开"
+  },
+  "UI_CML_Manager_PinsOff": {
+    "en": "Pins off",
+    "cn": "图钉：关"
+  },
+  "UI_CML_Manager_Compose": {
+    "en": "New",
+    "cn": "另存"
+  },
+  "UI_CML_Manager_Rename": {
+    "en": "Rename",
+    "cn": "改名"
+  },
+  "UI_CML_Manager_Remove": {
+    "en": "Remove",
+    "cn": "移除"
+  },
+  "UI_CML_Manager_Overlap": {
+    "en": "Overlap",
+    "cn": "重影"
+  },
+  "UI_CML_Manager_1": {
+    "en": "Rev 1",
+    "cn": "回退1"
+  },
+  "UI_CML_Manager_2": {
+    "en": "Rev 2",
+    "cn": "回退2"
+  },
+  "UI_CML_Manager_3": {
+    "en": "Rev 3",
+    "cn": "回退3"
   },
   "UI_CML_Manager_List": {
     "en": "Packs",

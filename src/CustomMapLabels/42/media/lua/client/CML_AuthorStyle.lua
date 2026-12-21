@@ -370,6 +370,7 @@ function Author.open(owner,rec,fh,fit)
     w:bringToTop()
     if ui.symbolsUI and ui.symbolsUI.setCurrentTool then ui.symbolsUI:setCurrentTool(nil) end
     ui.dragging=false
+    Pan.reset(w)
     ui._cmlAuthorStyle=w
     owner:setVisible(false)
     w:jump()

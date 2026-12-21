@@ -111,7 +111,14 @@ local function focus(w,item)
     local p=ISPanel:new(0,0,ui.width,ui.height)
     p:initialise()
     p.background=false
-    p.prerender=function() end
+    function p:prerender()
+        if self.width==ui.width and self.height==ui.height then return end
+        self:setWidth(ui.width);self:setHeight(ui.height)
+        local back=w.buttons.Back
+        local width=math.min(ui.width-16,math.max(460,w.fh*26))
+        back:setX(math.floor((ui.width-width)/2));back:setWidth(width)
+        back:setTitle(Layout.truncateText(UIFont.Small,tr("Back").." / "..item.id,width-14))
+    end
     p.mapAPI=api
     p.cx,p.cy=api:getCenterWorldX(),api:getCenterWorldY()
     if not p.cx or not p.cy then w.error=true w.status=tr("LocateFailed") return end
@@ -369,7 +376,7 @@ local function exclusionSummary(w,r)
         line(w,tr("Ex_"..r.reasonById[v.id]).." / "..uiText("UI_CML_BoardBar_"..v.kind).." / "..v.id.." / "..(v.layerId or "default"))
     end
 end
-local function previewExport(w)
+local function previewExport(w,reflow)
     local opts=w.opts
     local sources=opts.sources
     line(w,tr("PersonalSeparate"))
@@ -413,10 +420,9 @@ local function previewExport(w)
     else line(w,tr("Full")) end
     if out then areaFilters(w,r) end
     if out and not w.full then row(w,"ImportSelection",tr("ImportSelection"),false,function() switchMode(w,true) end) end
-    w.previewPackJson=w.pack and w.packJson or nil
     if sources then
-        local text,err=sources.build(w.native,w.regionPack)
-        w.previewPackJson=text
+        if not reflow then w.previewPackJson,w.buildError=sources.build(w.native,w.regionPack) end
+        local text,err=w.previewPackJson,w.buildError
         if text then
             packLabel(w,text)
             if sources.shareId then line(w,tr("SeparateId"),true) end
@@ -425,7 +431,10 @@ local function previewExport(w)
             w.report=nil w.error=true w.status=err or tr("Empty")
             line(w,w.status,true)
         end
-    elseif type(w.packJson)=="string" and w.packJson~="" then
+    else
+        w.previewPackJson=w.pack and w.packJson or nil
+    end
+    if not sources and type(w.packJson)=="string" and w.packJson~="" then
         row(w,"Pack",tr(w.pack and "WithPack" or "Only"),w.pack,function()
             w.pack=not w.pack
             if w.pack and w.full and opts.region and opts.region.kind~="full" and not opts.region.fullMap then
@@ -487,7 +496,7 @@ stale=function(w)
         or w.validatePack~=w.opts.validatePack or not same(w.sourceState,sourceState(w.opts))
         or not same(w.selection,selection(c)) or not same(w.receipts,receipts(w.state))
 end
-refresh=function(w,resetScroll,invalidated)
+refresh=function(w,resetScroll,invalidated,reflow)
     local offset=0
     local rebuild=not w.body
     if w.body then
@@ -549,7 +558,7 @@ refresh=function(w,resetScroll,invalidated)
     if w.session and w.session.previousBoard and w.session.generation==0 then
         line(w,uiText("UI_CML_Canvas_PreviousHelp"),true)
     end
-    if w.importing then previewImport(w) else previewExport(w) end
+    if w.importing then previewImport(w) else previewExport(w,reflow) end
     body:contentHeight(w.cursorY+4)
     if body.setYScroll then body:setYScroll(math.max(math.min(0,body.height-w.cursorY-4),offset)) end
     if w.changed then w.status=tr("Changed") w.error=true w.changed=nil end
@@ -605,6 +614,12 @@ local function apply(w)
         if text then clipboard(w,text) else w.error=true w.status=tr("EncodeError") end
     end
 end
+local function bounds(ui,fh,rh)
+    local width,height=math.min(ui.width-16,math.max(460,fh*26)),math.min(ui.height-16,rh*15)
+    if width<260 or height<rh*5 then return end
+    local y,h=Layout.mapPanelBounds(ui,fh,height,rh*5)
+    return width,h,y
+end
 function UI.open(ui,state,opts)
     if not ui or not state or not state.controller or not state.controller.doc or UI.isOpen(ui) then return false,"UI_CML_CanvasShareUI_Unavailable" end
     if not ISPanel then require("ISUI/ISPanel") end
@@ -612,10 +627,8 @@ function UI.open(ui,state,opts)
     opts=opts or {}
     local fh=Layout.getFontHeight(UIFont.Small)
     local rh=math.max(fh+13,Theme.density().controlHeight+4)
-    local width,height=math.min(ui.width-16,math.max(460,fh*26)),math.min(ui.height-16,rh*15)
-    if width<260 or height<rh*5 then return false,"UI_CML_CanvasShareUI_Unavailable" end
-    local y0
-    y0,height=Layout.mapPanelBounds(ui,fh,height,rh*5)
+    local width,height,y0=bounds(ui,fh,rh)
+    if not width then return false,"UI_CML_CanvasShareUI_Unavailable" end
     local w=ISPanel:new(math.floor((ui.width-width)/2),y0,width,height)
     w.map,w.state,w.opts,w.importing=ui,state,opts,opts.import==true
     w.onClose=opts.onClose
@@ -640,6 +653,36 @@ function UI.open(ui,state,opts)
     local half=math.floor((width-34)/2)
     button(w,w,"Cancel",tr("Close"),14,height-rh-5,half,"flat",function() UI.close(ui) end)
     button(w,w,"Apply",tr(w.importing and "Apply" or "ExportCopy"),20+half,height-rh-5,half,"primary",function() apply(w) end)
+    -- ISWorldMap:render resizes the existing map. Keep the preview and its snapshot.
+    local mapW,mapH,paused=ui.width,ui.height,Layout.pauseVisible()
+    local paint=w.prerender
+    function w:prerender()
+        local pause=Layout.pauseVisible()
+        if mapW~=ui.width or mapH~=ui.height or paused~=pause then
+            mapW,mapH,paused=ui.width,ui.height,pause
+            local nw,nh,ny=bounds(ui,fh,rh)
+            if nw then
+                self:setX(math.floor((mapW-nw)/2));self:setY(ny)
+                if nw~=width or nh~=height then
+                    width,height,half=nw,nh,math.floor((nw-34)/2)
+                    self:setWidth(width);self:setHeight(height);self.inner=width-46
+                    local function footer(b,x,title)
+                        b:setX(x);b:setY(height-rh-5);b:setWidth(half)
+                        b:setTitle(Layout.truncateText(UIFont.Small,tr(title),half-14))
+                    end
+                    footer(self.buttons.Cancel,14,"Close")
+                    footer(self.buttons.Apply,20+half,self.importing and "Apply" or "ExportCopy")
+                    local status,err=self.status,self.error
+                    if stale(self) then refresh(self,true,true)
+                    else
+                        refresh(self,false,false,true)
+                        self.status,self.error=status,err
+                    end
+                end
+            end
+        end
+        paint(self)
+    end
     if w.importing then read(w) end
     refresh(w)
     if w.bringToTop then w:bringToTop() end

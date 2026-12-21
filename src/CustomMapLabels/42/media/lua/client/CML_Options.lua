@@ -117,7 +117,15 @@ function Options.isDebugPickerEnabled()
 end
 
 local function onApplyOptions()
-    local saved, err = Options.applyPreferences(Options.getPreferences())
+    local saved, err
+    if Options.themeLoaded then
+        saved, err = Options.applyPreferences(Options.getPreferences())
+    else
+        -- These controls were built from fallback values. Refresh them before
+        -- accepting another Apply, never submit them over recovered choices.
+        local _, problem = Options.loadTheme()
+        saved, err = false, problem or "theme preferences reloaded"
+    end
     if not saved then
         print("[CustomMapLabels] theme preferences: " .. tostring(err))
         Options.syncThemeControls(require("CML_Theme").getPreferences())
@@ -220,6 +228,8 @@ end
 -- action never resets unrelated display choices.
 function Options.applyPreferences(partial)
     if type(partial) ~= "table" then return false, "invalid preferences" end
+    local loaded, problem = Options.loadTheme()
+    if not loaded then return false, problem end
     local Theme = require("CML_Theme")
     local old = Theme.getPreferences()
     local next = Theme.getPreferences()
@@ -244,12 +254,18 @@ local function onForceRefreshClicked()
 end
 
 function Options.loadTheme()
-    if Options.themeLoaded then return end
-    local stored = ThemeStore.load()
+    if Options.themeLoaded then return true end
+    local stored, problem = ThemeStore.load()
+    if Options.themeLoaded == nil then Theme.refreshCommunityThemes() end
+    if problem then
+        Options.themeLoaded=false
+        return false, problem
+    end
     for k,v in pairs(stored) do Options.DEFAULTS[k]=v end
-    Theme.refreshCommunityThemes()
     Theme.setPreferences(stored)
     Options.themeLoaded=true
+    if Options._initialized then Options.syncThemeControls(stored) end
+    return true
 end
 
 function Options.init()
@@ -395,6 +411,7 @@ if Events and Events.OnGameBoot and not CML._optionsEventsRegistered then
     -- Restore the in-game picker's committed choices before the next apply.
     if Events.OnMainMenuEnter then
         Events.OnMainMenuEnter.Add(function()
+            Locale.refreshModListing(Options.MOD_OPTIONS_ID)
             if Options.themeLoaded then Options.syncThemeControls(require("CML_Theme").getPreferences()) end
         end)
     end

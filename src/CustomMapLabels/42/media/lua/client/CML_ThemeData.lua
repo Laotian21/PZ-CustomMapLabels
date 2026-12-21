@@ -108,5 +108,9 @@ function Data.validProfiles(v)
     end
     return true
 end
+Data.fontIds={"native","ink","rice","reed","slate"}
+local fontSet={}
+for _,id in ipairs(Data.fontIds) do fontSet[id]=true end
+function Data.validFont(id) return type(id)=="string" and fontSet[id]==true end
 Data.fontProfiles={vanilla={id="vanilla"},noto_sans={id="noto_sans"},wenkai={id="wenkai"},signage={id="signage"}}
 return Data

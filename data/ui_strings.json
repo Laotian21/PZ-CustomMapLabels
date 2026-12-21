@@ -2454,5 +2454,41 @@
   "UI_CML_Results_NoBounds": {
     "cn": "无法复核边框",
     "en": "Bounds unavailable"
+  },
+  "UI_CML_Studio_UIFont": {
+    "cn": "界面字体 · %1",
+    "en": "Interface font · %1"
+  },
+  "UI_CML_Studio_CanvasFont": {
+    "cn": "新画板文字 · %1",
+    "en": "New canvas text · %1"
+  },
+  "UI_CML_Studio_FontHelp": {
+    "cn": "画板字体只影响新文字。输入框、经典界面和缺字时沿用原版字体。",
+    "en": "Canvas fonts apply to new text only. Inputs, Classic mode and missing glyphs use the game font."
+  },
+  "UI_CML_Studio_FontSample": {
+    "cn": "地图标注 123 ABC",
+    "en": "Map labels 123 ABC"
+  },
+  "UI_CML_Studio_Font_native": {
+    "cn": "原版",
+    "en": "Game font"
+  },
+  "UI_CML_Studio_Font_ink": {
+    "cn": "鸿蒙黑体",
+    "en": "HarmonyOS Sans SC"
+  },
+  "UI_CML_Studio_Font_rice": {
+    "cn": "糯楷",
+    "en": "Nuokai"
+  },
+  "UI_CML_Studio_Font_reed": {
+    "cn": "霞鹜文楷",
+    "en": "LXGW WenKai"
+  },
+  "UI_CML_Studio_Font_slate": {
+    "cn": "霞鹜新晰黑",
+    "en": "LXGW Neo XiHei"
   }
 }

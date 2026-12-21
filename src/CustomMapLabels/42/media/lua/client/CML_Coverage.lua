@@ -218,6 +218,22 @@ local function windowClass()
         end
     end
 
+    function Window:onCMLFontChanged()
+        if self.resultStrip or not self.rows then return end
+        local selected,active=self.list.selected,self.selectedRow
+        Cards.reflow(self.list,function()
+            self:showRows()
+            local item=self.list.items[selected]
+            if item then
+                self.list.selected=selected
+                if active and item.item.anchor then
+                    self.selectedRow=item.item
+                    self.locateBtn:setEnable(true)
+                end
+            end
+        end)
+    end
+
     function Window:refresh()
         Cards.restore(self)
         self.page=1
@@ -364,13 +380,13 @@ local function windowClass()
         local bottom = self.height - fh - 26
         local toggleY=bottom-fh-20
         local half=math.floor((self.width-28)/2)
-        self.pins=ISButton:new(18+half,toggleY,half,fh+14,self.fit(UIFont.Small,tr("Pins"),half-16),self,function(win)
+        self.pins=Layout.newButton(18+half,toggleY,half,fh+14,self.fit(UIFont.Small,tr("Pins"),half-16),self,function(win)
             if not win.focus then return end
             CustomMapLabels.DebugTool.openModLabelWorkbench(win.ui,win.focus.x,win.focus.y,true)
         end)
         self.pins:initialise()
         self:addChild(self.pins)
-        self.switch=ISButton:new(10,toggleY,half,fh+14,self.fit(UIFont.Small,tr("Overview"),half-16),self,Window.switchView)
+        self.switch=Layout.newButton(10,toggleY,half,fh+14,self.fit(UIFont.Small,tr("Overview"),half-16),self,Window.switchView)
         self.switch:initialise()
         self:addChild(self.switch)
         self.switch:setTooltip(tr("Overview"))
@@ -378,7 +394,7 @@ local function windowClass()
         local listBottom=toggleY
         if CustomMapLabels.startCoverageAreas then
             listBottom=toggleY-fh-20
-            self.areaButton=ISButton:new(10,listBottom,self.width-20,fh+14,self.fit(UIFont.Small,tr("AreaEdit"),self.width-40),self,function(win)
+            self.areaButton=Layout.newButton(10,listBottom,self.width-20,fh+14,self.fit(UIFont.Small,tr("AreaEdit"),self.width-40),self,function(win)
                 if win.report or not win.focus then return end
                 if win.focus.x~=win.wx or win.focus.y~=win.wy then
                     win.wx,win.wy=win.focus.x,win.focus.y
@@ -398,7 +414,7 @@ local function windowClass()
         end
         local textY=toggleY-fh-20
         local label=uiText("UI_CML_TextDiag_Title")
-        self.textDiagnostics=ISButton:new(10,textY,self.width-20,fh+14,self.fit(UIFont.Small,label,self.width-40),self,function(win)
+        self.textDiagnostics=Layout.newButton(10,textY,self.width-20,fh+14,self.fit(UIFont.Small,label,self.width-40),self,function(win)
             if win.report and win.ui._cmlCoverage==win then require("CML_TextDiagnosticUI").open(win.ui) end
         end)
         self.textDiagnostics:initialise()
@@ -433,7 +449,7 @@ local function windowClass()
         self:addChild(list)
         local w = math.floor((self.width-44)/4)
         local function button(x,label,fn)
-            local b=ISButton:new(x,bottom,w,fh+14,self.fit(UIFont.Small,tr(label),w-16),self,fn)
+            local b=Layout.newButton(x,bottom,w,fh+14,self.fit(UIFont.Small,tr(label),w-16),self,fn)
             Theme.paint(b)
             b:setTooltip(tr(label))
             b:initialise()

@@ -1,6 +1,7 @@
 -- Preserve native ISButton input, focus and tooltip handling.
 local Theme=require("CML_Theme")
 local Assets=require("CML_ThemeAssets")
+local Fonts=require("CML_UIFonts")
 local Controls={}
 local function tint(c,f,a)
     return {r=c.r*f,g=c.g*f,b=c.b*f,a=a or c.a}
@@ -85,8 +86,17 @@ end
 
 -- Retain the native title bar, drag handle, collapse and stencil lifecycle.
 function Controls.window(w)
+    Fonts.attach(w)
     local old=w.prerender
+    local seen=Fonts.revision()
     function w:prerender()
+        if self.list and not self.list._cmlNativeText then Fonts.attach(self.list) end
+        if self.labelList and not self.labelList._cmlNativeText then Fonts.attach(self.labelList) end
+        local revision=Fonts.revision()
+        if seen~=revision and not self.resultStrip and not self.isCollapsed then
+            seen=revision
+            if self.onCMLFontChanged then self:onCMLFontChanged() end
+        end
         if Theme.isClassic() or self.isCollapsed then
             if old then old(self) end
             return
@@ -102,6 +112,7 @@ end
 function Controls.viewport(parent,x,y,w,h)
     local body=ISPanel:new(x,y,w,h)
     body:initialise()
+    Fonts.attach(body)
     body.background=false
     parent:addChild(body)
     function body:prerender()

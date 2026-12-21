@@ -10,6 +10,7 @@ local Options=require("CML_Options")
 local Style=require("CML_Style")
 local Picker=require("CML_StyleControls")
 local Renderer=require("CML_LabelRenderer")
+local Fonts=require("CML_UIFonts")
 local Studio={}
 local Choices=require("CML_ThemeChoices")
 local Presets=require("CML_ThemePicker")
@@ -36,6 +37,8 @@ local function complete(d,prefs)
     d.frameBorderColor=d.frameBorderColor or p.frameBorderColor
     if d.useBgTexture==nil then d.useBgTexture=p.useBgTexture end
     if d.useNinePatch==nil then d.useNinePatch=p.useNinePatch end
+    d.uiFont=d.uiFont or prefs.uiFont or "native"
+    d.canvasFont=d.canvasFont or prefs.canvasFont or "native"
     d.density=d.density or prefs.density
     d.bigLabelStyle=d.bigLabelStyle or prefs.bigLabelStyle
     if d.showBilingualSubtitle==nil then d.showBilingualSubtitle=prefs.showBilingualSubtitle end
@@ -48,7 +51,7 @@ local function complete(d,prefs)
     return d
 end
 local function preference(d)
-    return {uiMode="modern",modernTheme=d.basePreset,density=d.density,haloCategories=d.haloCategories,
+    return {uiMode="modern",uiFont=d.uiFont,canvasFont=d.canvasFont,modernTheme=d.basePreset,density=d.density,haloCategories=d.haloCategories,
         splitModAndVanilla=d.splitModAndVanilla,haloThicknessPreset=d.haloThicknessPreset,sourceProfiles=d.sourceProfiles,
         matchPerspective=d.matchPerspective,matchPerspectiveCategories=d.matchPerspectiveCategories,
         bigLabelStyle=d.bigLabelStyle,showBilingualSubtitle=d.showBilingualSubtitle,custom=d,onboarded=true}
@@ -111,6 +114,7 @@ local function colorPicker(w,body,source,field)
     local bh=w.bh
     local picker=ISPanel:new(0,body.cursor,body.inner,source and bh*4+10 or bh*5+18)
     picker:initialise()
+    Fonts.attach(picker)
     body:addChild(picker)
     body.cursor=body.cursor+picker.height+8
     Picker.init(picker)
@@ -288,6 +292,24 @@ local function pages(w)
         owner.draft.density=advance({"compact","standard","comfortable"},owner.draft.density)
         owner:refresh(false)
     end)
+    local function fontButton(key)
+        return surface:action("",function(owner)
+            owner.draft[key]=advance(Theme.data.fontIds,owner.draft[key])
+            owner:refresh(false)
+        end)
+    end
+    w.uiFontBtn=fontButton("uiFont")
+    w.canvasFontBtn=fontButton("canvasFont")
+    local sampleY=surface.cursor+2
+    local paintSurface=surface.paintContent
+    local sample=tr("FontSample")
+    function surface:paintContent()
+        paintSurface(self)
+        local color=Theme.current().colors.fgPrimary
+        Fonts.sample(self,w.draft.canvasFont,sample,4,sampleY,color,UIFont.Small)
+    end
+    surface.cursor=sampleY+w.fh+6
+    surface:note(tr("FontHelp"))
     share.cursor=share.cursor+w.fh+10
     local paint=share.paintContent
     function share:paintContent()
@@ -414,6 +436,8 @@ local function build()
         local color=tr("Accent",self.displayAccent)
         self.accentText=Text.truncateText(UIFont.Small,color,self.picker.width-66)
         self.opacityText=Text.truncateText(UIFont.Small,tr("Opacity",tostring(math.floor(self.displayOpacity*100+.5)).."%"),self.opacityX-10)
+        caption(self.uiFontBtn,tr("UIFont",tr("Font_"..d.uiFont)))
+        caption(self.canvasFontBtn,tr("CanvasFont",tr("Font_"..d.canvasFont)))
         caption(self.densityBtn,tr("Density",uiText("UI_CML_Density_"..d.density)))
         caption(self.styleBtn,uiText("UI_CML_ThemeGuide_LabelChoice",uiText("UI_CML_BigLabel_"..self.previewStyle.id)))
         caption(self.slotBtn,tr("Slot",tostring(self.slot)))
@@ -524,7 +548,7 @@ local function build()
         self:close()
         return true
     end
-    function Panel:resizeStudio(width,height)
+    function Panel:resizeStudio(width,height,force)
         local ui=self.mapUI
         width=bound(width,560,ui.width-16)
         local top
@@ -532,7 +556,7 @@ local function build()
         local x=bound(self.x,8,ui.width-width-8)
         local y=bound(self.y,top,ui.height-height-8)
         self.screenW,self.screenH=ui.width,ui.height
-        if width==self.width and height==self.height then setBounds(self,x,y);return end
+        if not force and width==self.width and height==self.height then setBounds(self,x,y);return end
         release(self)
         local scroll={}
         for i,p in ipairs(self.pages) do scroll[i]=p.getYScroll and p:getYScroll() or 0 end
@@ -592,8 +616,13 @@ local function build()
         local mainH=math.max(6,math.min(self.wide and 28 or 20,(height-8)/(sub and 1.75 or 1)))
         local function draw(text,top,h,isSub)
             local font=isSub and UIFont.Small or UIFont.Medium
-            local scale=math.min(h/Text.getFontHeight(font),(width-12)/math.max(1,Text.measureTextWidth(font,text)))
-            local left=x+(width-Text.measureTextWidth(font,text)*scale)/2
+            local measured=self.sampleWidths[text]
+            if not measured then
+                measured=Text.measureNativeWidth(font,text)
+                self.sampleWidths[text]=measured
+            end
+            local scale=math.min(h/Text.getFontHeight(font),(width-12)/math.max(1,measured))
+            local left=x+(width-measured*scale)/2
             if self.drawTextZoomed then
                 Renderer.drawSample(self,text,font,left,top,scale,ink,halo,mainH*ratio,isSub)
             else
@@ -652,6 +681,12 @@ local function build()
         self.warningY=y+h+5
     end
     function Panel:prerender()
+        local revision=Fonts.revision()
+        if self.fontRevision~=revision and not self.windowDrag and not self.picker.gesture
+            and not (self.labelPicker and self.labelPicker.gesture) then
+            self.fontRevision=revision
+            self:resizeStudio(self.width,self.height,true)
+        end
         if self.mapUI.width~=self.screenW or self.mapUI.height~=self.screenH then
             endDrag(self,true)
             self:resizeStudio(self.width,self.height)
@@ -751,6 +786,7 @@ layout=function(w)
     w.sourceNames={tr("Vanilla"),tr("Mod")}
     w.exampleActions={tr("ExampleApply"),tr("Cancel")}
     w.sampleButtonWidth=math.max(Text.calcButtonWidth(w.exampleActions[1]),Text.calcButtonWidth(w.exampleActions[2]))
+    w.sampleWidths={}
     w.samples={vanilla={tr("SampleTown")},mod={tr("SampleMod")}}
     if allowsEnglishSubtitle() then
         w.samples.vanilla[2],w.samples.mod[2]=tr("SampleSub"),tr("SampleModSub")
@@ -777,7 +813,7 @@ function Studio.open(guide)
     w.mh=mh
     local function draft(custom,id)
         local d=complete(Theme.copy(custom or {basePreset=id}),prefs)
-        for _,key in ipairs({"haloCategories","density","bigLabelStyle","showBilingualSubtitle","matchPerspective","matchPerspectiveCategories","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
+        for _,key in ipairs({"uiFont","canvasFont","haloCategories","density","bigLabelStyle","showBilingualSubtitle","matchPerspective","matchPerspectiveCategories","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
             d[key]=Theme.copy(prefs[key])
         end
         return d
@@ -790,6 +826,8 @@ function Studio.open(guide)
     w.draft.bigLabelStyle,w.draft.showBilingualSubtitle=guide.labelStyle,guide.bilingual
     w.surfaces={}
     w:initialise()
+    Fonts.attach(w)
+    w.fontRevision=Fonts.revision()
     w.screenW,w.screenH=ui.width,ui.height
     layout(w)
     guide:setVisible(false)

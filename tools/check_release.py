@@ -16,7 +16,7 @@ MODULES = {
     CORE: """AuthorExchange AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates LabelSearch PinyinData WorkbenchSearch ThemePicker ConstantLayers ResultCards TextDiagnostics TextDiagnosticUI ThemeGuide ThemeStudioUI
         Coverage DataReload DebugTool Diagnostics Engine GlyphFallback Hooks IdAudit JsonCodec LiveSample
         LocalSnapshots LabelLayout LabelRenderer MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
-        PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
+        PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout UIFonts Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
         WorkbenchUI CanvasText CanvasFonts generated/ModLabelsData generated/TemplatesData generated/VanillaData
         generated/VanillaRewritesData generated/VanillaSites Locale""",
     PACKS: """CoverageAreas CoverageStore CanvasAnnotations CanvasArrange CanvasAssist CanvasColor CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasHistory CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasOverview CanvasSources CanvasRenderer CanvasRows CanvasProperties CanvasScale CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasStyles CanvasToolbar CanvasTutorial Json NoteOverlap PackChanges PackMaintenance PackDesk PackEditor

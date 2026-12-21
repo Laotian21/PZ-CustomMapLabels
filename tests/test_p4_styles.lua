@@ -117,3 +117,21 @@ for _,kind in ipairs({"line","polyline"}) do
     assert(S.save(1,sampled,S.load(1).raw) and S.load(1).sample.style.arrow=="both")
 end
 print("Legacy row color filtering and path arrows passed")
+do
+    local theme=require("CML_Theme")
+    local before=M.encode(d)
+    local input={fontSize=20}
+    theme.setPreferences({uiMode="modern",uiFont="reed",canvasFont="ink"})
+    theme.preview({canvasFont="slate"})
+    for _,tool in ipairs({"text","note","guideList","verticalShop","bracketNote","number","callout"}) do
+        local created=S.creation({},tool,input)
+        assert(created.fontId=="ink" and created.fontVersion==1 and not input.fontId)
+    end
+    assert(not S.creation({drawSample={kind="text",style={}}},"note",{}).fontId)
+    assert(S.creation({}, "text", {fontId="slate",fontVersion=1}).fontId=="slate")
+    assert(not S.creation({},"line",{}).fontId and M.encode(d)==before)
+    theme.preview(nil)
+    theme.setPreset("classic_vanilla")
+    assert(not S.creation({},"text",input).fontId and M.encode(d)==before)
+end
+print("New text snapshots the saved default without rewriting samples or existing items")

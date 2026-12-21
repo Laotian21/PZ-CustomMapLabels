@@ -195,6 +195,29 @@ function Guide.open(ui,first)
     panel.themeId=choice(panel).id
     panel.wantMouseEvents=true
     panel:initialise()
+    Text.attachFont(panel,function(w)
+        -- The guide can remain alive under the studio while a preview loads.
+        -- Update wrapped text in place without discarding the player's choice.
+        w.heading=wrap(tr("Title"),inner,UIFont.Medium)
+        w.subtitle=wrap(tr(first and "FirstRunSubtitle" or "Subtitle"),inner)
+        w.failure=wrap(tr("SaveFailed"),inner)
+        w.subY=18+#w.heading*mh
+        local y=w.subY+#w.subtitle*fh+10
+        local maxH=0
+        for _,card in ipairs(w.cards) do
+            card.lines=wrap(card.detail,card.w-24)
+            card.h,card.y=bh+26+#card.lines*fh,y
+            caption(card.button,card.title)
+            reposition(card.button,y+8)
+            if stack then y=y+card.h+8 else maxH=math.max(maxH,card.h) end
+        end
+        if not stack then for _,card in ipairs(w.cards) do card.h=maxH end end
+        w.settingsY=y+maxH+6
+        if w.themeButton then reposition(w.themeButton,w.settingsY) end
+        if w.labelButton then reposition(w.labelButton,w.settingsY+bh+6) end
+        if w.subtitleButton then reposition(w.subtitleButton,w.settingsY+2*(bh+6)) end
+        w:reflow()
+    end)
     panel.body=Controls.viewport(panel,0,0,width,panel.errY-2)
     panel.body.paintContent=function(body) panel:drawCards(body) end
     panel.body.onMouseDown=function(body,x,y)
@@ -204,7 +227,7 @@ function Guide.open(ui,first)
         return panel:onMouseDown(x,y)
     end
     local function button(x,y,w,label,fn,fixed)
-        local b=ISButton:new(x,y,w,bh,Text.truncateText(UIFont.Small,label,w-16),panel,fn)
+        local b=ISButton:new(x,y,w,bh,"",panel,fn)
         b:initialise()
         caption(b,label)
         local parent=fixed and panel or panel.body

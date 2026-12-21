@@ -68,9 +68,9 @@ Test a copy with the core first, then the addon. Check vanilla names, coverage f
 - **导出和分享**　单选矩形或闭合多边形，点「更多 → 转为选区」进入框选导出。默认只导出框内对象。点「分享」可只导出所选对象，或逐组补全框外成员。补全仍遵守图层、来源和可见性筛选，跨界对象需单独确认。只有完整导出且一次全部新增的组才会在接收方重新编组。作者的锁定状态不会传递，增量更新保留接收方的编组和锁定状态。使用新版排版、括号、直角引线或内置字体时，画板会采用新版格式。请让接收方一并更新主模组和拓展。分享只携带字体标识与版本，原版符号包格式保持不变。
 - **旧画板恢复**　已有旧版存档画板首次保存新版内容前会保留升级前的画板和导入记录。可在「更多 → 恢复升级前的画板」中确认恢复。此操作会移除升级后的编辑，无法撤销，请先分享导出需要保留的内容。
 
-**字体声明**　本软件使用 HarmonyOS Sans Fonts。Copyright 2021 Huawei Device Co., Ltd. 四款字体的来源、许可和新晰黑的替换说明随[主模组字体资源](src/CustomMapLabels/42/media/cmlfonts)提供。字体仅用于 CML 画板，游戏全局字体、原生笔记和旋转贴地的大地名沿用各自的渲染方式。
+**字体声明**　本软件使用 HarmonyOS Sans Fonts。Copyright 2021 Huawei Device Co., Ltd. 四款字体的来源、许可和新晰黑的替换说明随[主模组字体资源](src/CustomMapLabels/42/media/cmlfonts)提供。在「主题工坊」中可分别设置现代界面的自绘文字和新画板文字的默认字体。画板默认值保存后才生效，已有作品、导入对象和取样的文字样式保持原样。输入框、经典界面、游戏全局字体、原生笔记和旋转贴地的大地名沿用原有渲染方式。
 
-**Canvas fonts**　This software uses HarmonyOS Sans Fonts. The main mod includes all four canvas fonts. With the Packs extension enabled, double-click a text item or note and choose **Show fonts**. The game font remains the default. Update both mods before opening guides that use the new layouts or fonts.
+**Canvas fonts**　This software uses HarmonyOS Sans Fonts. The main mod includes all four canvas fonts. With the Packs extension enabled, double-click a text item or note and choose **Show fonts**. The game font remains the default. In Theme Studio, you can preview a font for the modern interface and choose a separate default for new canvas text. Saving these settings leaves existing drawings and imported text unchanged. Text inputs, the classic interface and rotated map labels keep their native rendering. Update both mods before opening guides that use the new layouts or fonts.
 
 ### 覆盖查询与全图诊断
 

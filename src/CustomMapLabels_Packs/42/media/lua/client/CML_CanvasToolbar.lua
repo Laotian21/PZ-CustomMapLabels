@@ -652,7 +652,7 @@ local function sizeControl(bar,y,width,h)
         return s.radius or 8
     end
     local function shown() return tostring(math.floor(value()*100+.5)/100) end
-    local inputW=math.max(60,Util.measureTextWidth(UIFont.Small,pencil and "128.00" or "128")+22)
+    local inputW=math.max(60,Util.measureNativeWidth(UIFont.Small,pencil and "128.00" or "128")+22)
     local slider,entry=bar.slider,bar.sizeEntry
     if slider then
         -- Map resize, pause bands and new history states must not discard
@@ -664,6 +664,7 @@ local function sizeControl(bar,y,width,h)
     else
         slider=ISPanel:new(8,y,width-inputW-6,h)
         slider:initialise();bar:addChild(slider);bar.slider=slider
+        Util.attachFont(slider)
         slider.background,slider.border=false,false
         entry=ISTextEntryBox:new(shown(),8+width-inputW,y,inputW,h)
         entry:initialise();entry:instantiate();bar:addChild(entry);bar.sizeEntry=entry
@@ -735,6 +736,7 @@ local function layout(bar)
     local w=math.min(1200,map.width-16)
     local inner,step=w-16,h+4
     bar.row,bar.fontH,bar.mapW,bar.mapH,bar.theme=h,fontH,map.width,map.height,Theme.revision()
+    bar.fontRevision=Util.fontRevision()
     bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
     bar.drawSample=state.drawSample
     bar.multi=state.multi
@@ -913,7 +915,9 @@ function Toolbar.open(map,state)
     function bar:render()
         local s=self.state
         local selection=selected(s)
-        if self.paused~=Util.pauseVisible() or self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
+        local fontReady=self.fontRevision~=Util.fontRevision() and not (self.slider and self.slider.dragging)
+            and not (self.popup and (self.popup.dragging or self.popup.pending))
+        if fontReady or self.paused~=Util.pauseVisible() or self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
             or self.selection~=selection or (selection and self.selectionRevision~=s.controller.doc.revision)
             or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly or self.multi~=s.multi
             or self.drawSample~=s.drawSample or self.conflict~=s.conflict or self.reload~=s.reload then layout(self) end

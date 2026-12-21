@@ -1,6 +1,7 @@
 local Theme=require("CML_Theme")
 -- Shared text layout for B42 UTF-16 strings and Lua 5.1 UTF-8 fixtures.
-local UIUtil={}
+local Fonts=require("CML_UIFonts")
+local UIUtil={attachFont=Fonts.attach,fontRevision=Fonts.revision}
 
 function UIUtil.getFontHeight(font)
     local f = font or (UIFont and UIFont.Small)
@@ -23,7 +24,7 @@ function UIUtil.getFontHeight(font)
     return 18
 end
 
-function UIUtil.measureTextWidth(font, text)
+function UIUtil.measureNativeWidth(font, text)
     local s = tostring(text or "")
     local f = font or (UIFont and UIFont.Small)
     if type(getTextManager) == "function" then
@@ -45,6 +46,12 @@ function UIUtil.measureTextWidth(font, text)
     return #s * 8
 end
 
+function UIUtil.measureTextWidth(font,text)
+    local f=font or (UIFont and UIFont.Small)
+    local s=tostring(text or "")
+    return Fonts.width(f,s) or UIUtil.measureNativeWidth(f,s)
+end
+
 -- B42 UIManager draws the native pause toast over all windows, at H/6.
 -- Measure in fullscreen map coordinates. Never change the global pause flag.
 function UIUtil.pauseVisible()
@@ -56,7 +63,7 @@ function UIUtil.pauseBand(ui,fh)
     local center=math.floor(ui.height/6)
     local pad=math.ceil(fh*.75)+8
     local caption=getText and getText("IGUI_GamePaused") or ""
-    return center-pad,center+pad,math.ceil(UIUtil.measureTextWidth(UIFont.Small,caption)/2)+24
+    return center-pad,center+pad,math.ceil(UIUtil.measureNativeWidth(UIFont.Small,caption)/2)+24
 end
 function UIUtil.mapPanelBounds(ui,fh,height,minimum)
     local y=math.floor((ui.height-height)/2)
@@ -70,6 +77,9 @@ end
 -- Respects vanilla ISButton:new() invariant: width >= MeasureStringX(Small, title) + 10.
 function UIUtil.calcButtonWidth(text, minW, padX)
     local measured = math.ceil(UIUtil.measureTextWidth(UIFont and UIFont.Small, text))
+    if Theme.getUIFont()~="native" then
+        measured=math.max(measured,math.ceil(UIUtil.measureNativeWidth(UIFont and UIFont.Small,text)))
+    end
     local padded = measured + math.max(14, padX or 22)
     return math.max(minW or 72, padded)
 end
@@ -135,6 +145,15 @@ function UIUtil.truncateText(font, text, maxW)
     return out .. ellipsis
 end
 
+-- ISButton:new grows to fit native text before our local renderer runs.
+-- Set the caption separately to preserve the caller's allocated column.
+function UIUtil.newButton(x,y,w,h,title,target,callback)
+    local button=ISButton:new(x,y,w,h,"",target,callback)
+    button:setTitle(title)
+    return button
+end
+Fonts.bindLayout(UIUtil)
+
 function UIUtil.wrapTextLines(font, text, maxW, maxLines)
     local s = tostring(text or "")
     if s == "" then
@@ -199,9 +218,10 @@ function UIUtil.footer(panel,text,x,y,w,h,rows,r,g,b)
     local font=UIFont.Small
     local last=panel._footer
     local step=UIUtil.getFontHeight(font)+4
-    if not last or last.text~=text or last.w~=w or last.step~=step or last.rows~=rows or last.y~=y then
+    local revision=Fonts.revision()
+    if not last or last.revision~=revision or last.text~=text or last.w~=w or last.step~=step or last.rows~=rows or last.y~=y then
         local full=UIUtil.wrapTextLines(font,text,w-16,math.max(1,math.floor((y-42)/step)))
-        last={text=text,w=w,step=step,rows=rows,y=y,full=full,short=UIUtil.wrapTextLines(font,text,w,rows)}
+        last={revision=revision,text=text,w=w,step=step,rows=rows,y=y,full=full,short=UIUtil.wrapTextLines(font,text,w,rows)}
         panel._footer=last
     end
     for i,line in ipairs(last.short) do panel:drawText(line,x,y+(i-1)*step,r,g,b,1,font) end
@@ -236,8 +256,9 @@ function UIUtil.showHint(panel)
     local n=math.min(8,math.floor((space-16)/step))
     if n<1 then return end
     local prev=panel.hintCache
-    if not prev or prev.text~=text or prev.w~=w or prev.n~=n or prev.step~=step then
-        prev={text=text,w=w,n=n,step=step,lines=UIUtil.wrapTextLines(UIFont.Small,text,w-16,n)}
+    local revision=Fonts.revision()
+    if not prev or prev.revision~=revision or prev.text~=text or prev.w~=w or prev.n~=n or prev.step~=step then
+        prev={revision=revision,text=text,w=w,n=n,step=step,lines=UIUtil.wrapTextLines(UIFont.Small,text,w-16,n)}
         panel.hintCache=prev
     end
     local height=#prev.lines*step+10

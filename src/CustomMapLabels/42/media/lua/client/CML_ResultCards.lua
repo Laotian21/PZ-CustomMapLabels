@@ -9,8 +9,21 @@ function Cards.tr(k) return Glyph.translate("UI_CML_Results_"..k) end
 local function set(w,field,method,v)
     if w[method] then w[method](w,v) else w[field]=v end
 end
+-- Keep the scroll animation across a width-only reflow of the same data.
+function Cards.reflow(list,rebuild)
+    local y=list.getYScroll and list:getYScroll()
+    local from,to=list.smoothScrollY,list.smoothScrollTargetY
+    if rebuild()==false then return end
+    if list.setScrollHeight then
+        local h=0
+        for _,item in ipairs(list.items) do h=h+(item.height or list.itemheight or 0) end
+        list:setScrollHeight(h)
+    end
+    if y and list.setYScroll then list:setYScroll(y) end
+    list.smoothScrollY,list.smoothScrollTargetY=from,to
+end
 function Cards.button(w,x,y,width,h,title,fn,role)
-    local b=ISButton:new(x,y,width,h,Layout.truncateText(UIFont.Small,title,width-16),w,fn)
+    local b=Layout.newButton(x,y,width,h,Layout.truncateText(UIFont.Small,title,width-16),w,fn)
     b:initialise()
     b:setTooltip(title)
     Controls.paint(b,role or "flat")

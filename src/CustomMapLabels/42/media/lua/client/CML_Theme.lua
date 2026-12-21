@@ -1,6 +1,7 @@
 -- P3.15 theme runtime. The module has no storage or ISUI side effects.
 local Data=require("CML_ThemeData")
 local Theme={data=Data}
+local Fonts=require("CML_UIFonts")
 local Store=require("CML_ThemeStore")
 local Registry=require("CML_ThemeRegistry")
 local revision,assetRevision,registryRevision=0,0,Registry.revision()
@@ -17,7 +18,7 @@ local function onProvidersChanged()
     local cml=rawget(_G,"CustomMapLabels")
     if cml and cml.refreshThemeChoices then cml.refreshThemeChoices() end
 end
-local prefs={haloCategories=Data.categories,custom=false,uiMode=Data.defaultUiMode,modernTheme=Data.defaultModernTheme,density="standard",
+local prefs={uiFont="native",canvasFont="native",haloCategories=Data.categories,custom=false,uiMode=Data.defaultUiMode,modernTheme=Data.defaultModernTheme,density="standard",
     splitModAndVanilla=true,haloThicknessPreset="standard",sourceProfiles=Data.defaultProfiles,
     matchPerspective=true,matchPerspectiveCategories=Data.perspectiveCategories,
     bigLabelStyle="follow",showBilingualSubtitle=false,onboarded=false}
@@ -43,6 +44,7 @@ local function normalize(p)
         elseif k=="matchPerspective" and type(v)=="boolean" then out[k]=v
         elseif k=="matchPerspectiveCategories" and Data.validPerspectiveCategories(v) then out[k]=copy(v)
         elseif k=="custom" and (v==false or Store.validateTheme(v)) then out.custom=copy(v)
+        elseif (k=="uiFont" or k=="canvasFont") and Data.validFont(v) then out[k]=v
         elseif k=="density" and Data.densities[v] then out.density=v
         elseif k=="bigLabelStyle" and (v=="follow" or Data.bigLabelStyles[v]) then out.bigLabelStyle=v
         elseif k=="showBilingualSubtitle" and type(v)=="boolean" then out.showBilingualSubtitle=v
@@ -96,6 +98,14 @@ Theme.density=function() return Data.densities[(preview or prefs).density] or Da
 Theme.revision=function() syncRegistry();return revision end
 Theme.assetRevision=function() syncRegistry();return assetRevision end
 Theme.isClassic=function() return (preview or prefs).uiMode=="classic" end
+function Theme.getUIFont()
+    local visual=preview or prefs
+    return visual.uiMode=="classic" and "native" or visual.uiFont
+end
+function Theme.getCanvasFont()
+    return prefs.uiMode=="classic" and "native" or prefs.canvasFont
+end
+Fonts.bind(Theme.getUIFont)
 Theme.getPreferences=function() return copy(prefs) end
 Theme.setPreferences=function(partial)
     local next,err=normalize(partial)
@@ -190,6 +200,7 @@ Theme.getBigLabelStyle=function()
 end
 Theme.paint=function(button,role)
     if not button then return button end
+    Fonts.attach(button,nil,true)
     local p=current()
     local colors=p.colors or {}
     local key=role=="primary" and "primaryBtnBg" or role=="danger" and "danger" or

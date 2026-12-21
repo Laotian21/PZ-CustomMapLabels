@@ -186,6 +186,15 @@ local function build()
         end
         self:select(slot)
     end
+    function Window:onCMLFontChanged()
+        if self.state~="done" or not self.job or self.resultStrip then return end
+        local target,second,a,b=self.target,self.second,self.boxA,self.boxB
+        Cards.reflow(self.list,function()
+            self:show(self.group,self.page,self.slot)
+            if not self.job or self.state~="done" then return false end
+            self.target,self.second,self.boxA,self.boxB=target,second,a,b
+        end)
+    end
     function Window:travel(dir)
         if not self.slot then return end
         local index=(self.page-1)*PAGE+self.slot+dir
@@ -364,7 +373,7 @@ local function build()
         local nav=bottom-h-g
         local w=math.floor((self.width-20-2*g)/3)
         local function button(k,key,x,y,width,click)
-            local b=ISButton:new(x,y,width,h,fit(tr(key),width-16),self,click)
+            local b=Layout.newButton(x,y,width,h,fit(tr(key),width-16),self,click)
             b:initialise()
             b:setTooltip(tr(key))
             Controls.paint(b,"flat")

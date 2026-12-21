@@ -144,6 +144,11 @@ for i=1,4 do w:update() end
 w:drawLocator();assert(blue==8 and w.resultStrip and w.stats.viewChanged)
 w.resultStrip.actions[3].onclick(w);assert(a.focus.x==501 and w.resultStrip)
 w.resultStrip.actions[5].onclick(w);assert(w.list.visible and w.list.scroll==-34 and w.slot==1)
+local target=w.target
+w.list.smoothScrollY,w.list.smoothScrollTargetY=-34,-48
+w:onCMLFontChanged()
+assert(w.slot==1 and w.list.selected==2 and w.target==target and w.list.scroll==-34)
+assert(w.list.scrollHeight>0 and w.list.smoothScrollY==-34 and w.list.smoothScrollTargetY==-48)
 selectRow(w,13);assert(not w.boxA and not w.target)
 click(w,"next");assert(w.page==2 and w.slot==1)
 click(w,"prev");assert(w.page==1 and w.slot==12)

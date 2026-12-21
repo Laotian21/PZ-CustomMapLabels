@@ -1,6 +1,7 @@
 local uiText=require("CML_GlyphFallback").translate
 -- Native ISUI controls retain their input, keyboard and popup behaviour.
 -- Only layout, paint and the disclosure of source identifiers live here.
+local Layout=require("CML_TextLayout")
 local UI={}
 local function tr(key) return uiText("UI_CML_Draft_"..key) end
 local Theme=require("CML_Theme")
@@ -44,7 +45,7 @@ function UI.actions(win,pad,inner,h,top,fit,measure)
     local function width(title) return math.ceil(measure(UIFont.Small,title))+32 end
     local cap=math.floor((inner-24)/4)
     local function btn(x,y,w,title,fn,role)
-        local b=ISButton:new(x,y,w,h,fit(UIFont.Small,title,w-16),win,fn)
+        local b=Layout.newButton(x,y,w,h,fit(UIFont.Small,title,w-16),win,fn)
         b:initialise()
         UI.paint(b,role or "light")
         b:setTooltip(title)
@@ -128,7 +129,7 @@ function UI.attach(win,parent,defs,pad,width,h,fh,fit)
     end
     win.showIds=fit(UIFont.Small,"+   "..tr("ShowIds"),width-20)
     win.hideIds=fit(UIFont.Small,"-   "..tr("HideIds"),width-20)
-    local b=ISButton:new(pad,win.idsY,width,h,win.showIds,win,function(w)
+    local b=Layout.newButton(pad,win.idsY,width,h,win.showIds,win,function(w)
         w:closeOwnedCombo()
         UI.details(w,not w.idsOpen,false)
     end)

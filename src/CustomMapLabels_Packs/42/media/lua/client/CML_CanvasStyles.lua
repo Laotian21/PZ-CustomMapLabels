@@ -2,6 +2,7 @@
 local Model=require("CML_CanvasModel")
 local Style=require("CML_Style")
 local Json=require("CML_Json")
+local Theme=require("CML_Theme")
 -- Room for 256 rows with full precision RGBA channels and font references.
 local Styles={MAX_CHARS=128*1024}
 local text={text=true,note=true}
@@ -73,6 +74,12 @@ function Styles.creation(s,tool,defaultStyle)
         if out==defaultStyle then out=Model.clone(defaultStyle or {}) end
         if layouts[tool] or tool=="number" or s.drawSample then out.lineColors=nil end
         out.fontSize=out.fontSize or (defaultStyle and defaultStyle.fontSize)
+        -- A text sample with no fontId explicitly asks for the game font.
+        -- Snapshot only the committed default for newly authored text.
+        if not out.fontId and not (s.drawSample and text[s.drawSample.kind]) then
+            local face=Theme.getCanvasFont()
+            if face~="native" then out.fontId,out.fontVersion=face,1 end
+        end
         if layouts[tool] or tool=="number" then setLayout(out,tool) end
     end
     return out
@@ -185,7 +192,6 @@ function Styles.save(i,v,expected)
     local ok,result=pcall(save,i,v,expected)
     return ok and result==true
 end
-local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 local Layout=require("CML_Packs_UIUtil")
 local uiText=require("CML_GlyphFallback").translate

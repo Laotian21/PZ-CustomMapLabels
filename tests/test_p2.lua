@@ -1869,6 +1869,22 @@ runTest("CML menu, outside click, ESC, settings and pagination",function()
     wm:createChildren()
     local btn=wm._cmlPacksBtn
     assertEq(#wm.children,1,"one entry point")
+    do
+        -- A wide face can finish loading after the map created the entry.
+        -- Reflow once per font change, then shrink again on preview cancel.
+        local menu=require("CML_MapMenu")
+        local layout=require("CML_TextLayout")
+        local getRevision,calc=layout.fontRevision,layout.calcButtonWidth
+        local width,calls=btn.width,0
+        layout.fontRevision=function() return -1 end
+        layout.calcButtonWidth=function() calls=calls+1;return width+27 end
+        menu.sync(wm);menu.sync(wm)
+        assertEq(btn.width,width+27,"wide font fits the complete brand")
+        assertEq(calls,1,"unchanged font does not remeasure the entry")
+        layout.fontRevision,layout.calcButtonWidth=getRevision,calc
+        menu.sync(wm)
+        assertEq(btn.width,width,"native width after cancel")
+    end
     wm.optionsUI=ISPanel:new(0,0,10,10)
     local function open()
         btn.onclick(wm)

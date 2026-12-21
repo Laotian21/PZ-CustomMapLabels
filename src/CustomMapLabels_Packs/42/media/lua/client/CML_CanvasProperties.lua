@@ -234,7 +234,7 @@ local function entry(w,key,title,value,rows)
     if w.ids and key=="scale" then range=nil end -- batch geometry multiplier has no upper bound
     local sx,sw=x
     if range then
-        local input=math.min(width-58,math.max(66,Layout.measureTextWidth(UIFont.Small,"-4096.00")+18))
+        local input=math.min(width-58,math.max(66,Layout.measureNativeWidth(UIFont.Small,"-4096.00")+18))
         sw=width-input-6
         x,width=w.inner-input,input
     end

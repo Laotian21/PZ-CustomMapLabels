@@ -1043,34 +1043,8 @@ end
 -- In-Game Author Big-Label Workbench Window (CML_ModLabelDraftWindow)
 -- =========================================================================
 
-local function getCoreFontHeight(font)
-    local f = font or (UIFont and UIFont.Small)
-    if type(getTextManager) == "function" then
-        local ok, h = pcall(function()
-            local tm = getTextManager()
-            return tm and f and tm:getFontHeight(f) or nil
-        end)
-        if ok and type(h) == "number" and h > 0 then
-            return h
-        end
-    end
-    return 18
-end
-
-local function measureCoreTextW(font, text)
-    local s = tostring(text or "")
-    local f = font or (UIFont and UIFont.Small)
-    if type(getTextManager) == "function" then
-        local ok, w = pcall(function()
-            local tm = getTextManager()
-            return tm and f and tm:MeasureStringX(f, s) or nil
-        end)
-        if ok and type(w) == "number" and w >= 0 then
-            return w
-        end
-    end
-    return #s * 9
-end
+local getCoreFontHeight=Layout.getFontHeight
+local measureCoreTextW=Layout.measureTextWidth
 
 -- Fit once per list refresh. Cut only at complete Unicode characters.
 local function fitListLine(font, text, width)
@@ -1375,7 +1349,7 @@ local function buildDraftWindowClass()
         local function button(idx, y, title, callback)
             local w=y==top and (self.preferencesOnly and math.floor((width-24)/4) or math.floor((width-32)/5)) or col
             local caption=fitListLine(UIFont.Small,tr("UI_CML_Draft_"..title),w-16)
-            local btn=add(ISButton:new(pad + (idx - 1) * (w + 8), y, w, bh, caption, self, callback))
+            local btn=add(Layout.newButton(pad + (idx - 1) * (w + 8), y, w, bh, caption, self, callback))
             btn:setTooltip(tr("UI_CML_Draft_"..title))
             Workbench.paint(btn,"light")
             return btn
@@ -1402,12 +1376,12 @@ local function buildDraftWindowClass()
         local pinW=math.min(math.floor(width*0.45),math.max(124,
             measureCoreTextW(UIFont.Small,tr("UI_CML_Draft_PinOn"))+24,
             measureCoreTextW(UIFont.Small,tr("UI_CML_Draft_PinOff"))+24))
-        self.pinBtn=add(ISButton:new(pad+width-pinW,listY,pinW,bh,"",self,self.togglePin))
+        self.pinBtn=add(Layout.newButton(pad+width-pinW,listY,pinW,bh,"",self,self.togglePin))
         self.pinBtn:setTooltip(tr("UI_CML_Draft_PinHelp"))
         if self.preferencesOnly then
             local half=math.floor((width-pinW-16)/2)
-            self.myAdd=add(ISButton:new(pad,listY,half,bh,fitListLine(UIFont.Small,tr("UI_CML_Draft_New"),half-14),self,Editor.new))
-            self.myRefresh=add(ISButton:new(pad+half+8,listY,half,bh,fitListLine(UIFont.Small,tr("UI_CML_Draft_Refresh"),half-14),self,Editor.reload))
+            self.myAdd=add(Layout.newButton(pad,listY,half,bh,fitListLine(UIFont.Small,tr("UI_CML_Draft_New"),half-14),self,Editor.new))
+            self.myRefresh=add(Layout.newButton(pad+half+8,listY,half,bh,fitListLine(UIFont.Small,tr("UI_CML_Draft_Refresh"),half-14),self,Editor.reload))
             self.myAdd:setTooltip(tr("UI_CML_Draft_New"))
             self.myRefresh:setTooltip(tr("UI_CML_Draft_Refresh"))
         end
@@ -1449,10 +1423,10 @@ local function buildDraftWindowClass()
             self.hideBtn=button(3,bottom,"Hide",self.toggleHidden)
             self.resetBtn=button(4,bottom,"ResetAll",self.reviewVisibilityReset)
             self.resetBtn:setTooltip(tr("UI_CML_Draft_ResetHelp"))
-            self.confirmResetBtn=add(ISButton:new(pad,bottom,col*2+8,bh,
+            self.confirmResetBtn=add(Layout.newButton(pad,bottom,col*2+8,bh,
                 fitListLine(UIFont.Small,tr("UI_CML_Draft_ConfirmReset"),col*2-8),self,self.confirmVisibilityReset))
         end
-        self.confirmRemovalBtn=add(ISButton:new(pad,bottom,col*2+8,bh,fitListLine(UIFont.Small,tr("UI_CML_Remove_Confirm"),col*2-8),self,self.confirmRemoval))
+        self.confirmRemovalBtn=add(Layout.newButton(pad,bottom,col*2+8,bh,fitListLine(UIFont.Small,tr("UI_CML_Remove_Confirm"),col*2-8),self,self.confirmRemoval))
         Workbench.paint(self.pinBtn,"flat")
         Workbench.paint(self.editBtn,"primary")
         Workbench.paint(self.auditCopy,"primary")
@@ -1775,6 +1749,13 @@ local function buildDraftWindowClass()
         self:filterLabels()
     end
 
+    function ModLabelDraftWindow:onCMLFontChanged()
+        if not self.browsing or self.resultStrip or self.templatePage or self.removal or self.resetAction
+            or self.listScope=="audit" or self.waitingForMaps or not self.searchRows
+            or self.listScope=="mine" and Mine.readFailed() then return end
+        Cards.reflow(self.labelList,function() self:filterLabels() end)
+    end
+
     function ModLabelDraftWindow:filterLabels()
         local list,scope=self.labelList,self.listScope
         local width,font=math.max(0,list.width-36),UIFont.Small
@@ -2017,7 +1998,7 @@ local function buildDraftWindowClass()
             self.modCombo=combo
             Browse.attachMods(self,formParent,fieldX,searchY,fieldW,rowH)
         else
-            self.modCycleBtn = ISButton:new(fieldX, y, fieldW, rowH, tr("UI_CML_Draft_NoActiveMods"), self, self.onCycleMod)
+            self.modCycleBtn = Layout.newButton(fieldX, y, fieldW, rowH, tr("UI_CML_Draft_NoActiveMods"), self, self.onCycleMod)
             self.modCycleBtn:initialise()
             formParent:addChild(self.modCycleBtn)
         end
@@ -2056,14 +2037,14 @@ local function buildDraftWindowClass()
             self.tplCombo=combo
             formParent:addChild(combo)
         else
-            self.tplBtn=ISButton:new(fieldX,y,tplW,rowH,Templates.name("Town"),self,self.onCycleTemplate)
+            self.tplBtn=Layout.newButton(fieldX,y,tplW,rowH,Templates.name("Town"),self,self.onCycleTemplate)
             self.tplBtn:initialise()
             formParent:addChild(self.tplBtn)
         end
         local guideX=wrapGuide and fieldX or scaleX+scaleW+8
         local guideY=wrapGuide and y+rowGap or y
         local guideWidth=wrapGuide and fieldW or helpW
-        self.guideBtn=ISButton:new(guideX,guideY,guideWidth,rowH,fitListLine(fontS,guide,guideWidth-16),self,Templates.open)
+        self.guideBtn=Layout.newButton(guideX,guideY,guideWidth,rowH,fitListLine(fontS,guide,guideWidth-16),self,Templates.open)
         self.guideBtn:initialise()
         self.guideBtn:setTooltip(guide)
         formParent:addChild(self.guideBtn)
@@ -2091,7 +2072,7 @@ local function buildDraftWindowClass()
         self.xBox = self:attachBox(formParent, fieldX, y, halfW, rowH, tostring(self.initX))
         self.yBox = self:attachBox(formParent, fieldX + halfW + 8, y, coordsW - halfW - 8, rowH, tostring(self.initY))
         if ownRow then y=y+rowGap;pickW=fieldW end
-        self.pickBtn=ISButton:new(fieldX+fieldW-pickW,y,pickW,rowH,fitListLine(fontS,pickTitle,pickW-16),self,
+        self.pickBtn=Layout.newButton(fieldX+fieldW-pickW,y,pickW,rowH,fitListLine(fontS,pickTitle,pickW-16),self,
             function(win) Picker.pick(win,fontH,fitListLine,measureCoreTextW) end)
         self.pickBtn:initialise()
         self.pickBtn:setTooltip(pickTitle)

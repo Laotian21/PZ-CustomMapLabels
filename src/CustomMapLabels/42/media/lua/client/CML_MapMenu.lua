@@ -8,11 +8,13 @@ local Map=require("CML_MapIndex")
 local ThemeGuide=require("CML_ThemeGuide")
 local Assets=require("CML_ThemeAssets")
 local Controls=require("CML_ThemeControls")
+local Text=require("CML_TextLayout")
 local Menu={}
 local function tr(id) return uiText("UI_CML_Menu_"..id) end
 local function measure(s)
-    local tm=getTextManager and getTextManager()
-    return tm and math.ceil(tm:MeasureStringX(UIFont.Small,s)) or #s*9
+    local width=Text.measureTextWidth(UIFont.Small,s)
+    if Theme.getUIFont()~="native" then width=math.max(width,Text.measureNativeWidth(UIFont.Small,s)) end
+    return math.ceil(width)
 end
 
 local function blocked(ui)
@@ -283,16 +285,18 @@ end
 function Menu.attach(ui)
     if not ui or ui._cmlPacksBtn or not ISButton or not ui.buttonPanel then return false end
     local panel=ui.buttonPanel
-    local height=math.max(panel.height or 48,require("CML_TextLayout").getFontHeight(UIFont.Small)+10)
-    local width=math.max(54,height,measure(tr("Brand"))+22)
+    local height=math.max(panel.height or 48,Text.getFontHeight(UIFont.Small)+10)
+    local brand=tr("Brand")
+    local width=Text.calcButtonWidth(brand,math.max(54,height))
     local x,y=buttonPosition(ui,width,height)
-    local btn=ISButton:new(x,y,width,height,tr("Brand"),ui,function(target)
+    local btn=ISButton:new(x,y,width,height,brand,ui,function(target)
         if not Visibility.paused(target) and not Menu.close(target) then open(target) end
     end)
     btn.anchorLeft,btn.anchorRight,btn.anchorTop,btn.anchorBottom=false,true,false,true
     btn:setTooltip(tr("Title"))
     btn:initialise()
     Controls.paint(btn,"primary")
+    btn._cmlBrandRevision=Text.fontRevision()
     ui:addChild(btn)
     ui._cmlPacksBtn=btn
     Options.loadTheme()
@@ -306,6 +310,16 @@ function Menu.sync(ui)
     if ui._cmlGuidePending and not blocked(ui) and not ui._cmlMenu and type(getModStorage)=="function" then
         ui._cmlGuidePending=false
         if not Theme.getPreferences().onboarded then ThemeGuide.open(ui,true) end
+    end
+    -- The map entry outlives the theme studio. Re-measure after a preview,
+    -- asynchronous font load or cancellation before avoiding other map tools.
+    local revision=Text.fontRevision()
+    if revision~=btn._cmlBrandRevision then
+        btn._cmlBrandRevision=revision
+        local width=Text.calcButtonWidth(tr("Brand"),math.max(54,btn.height))
+        if btn.width~=width then
+            if btn.setWidth then btn:setWidth(width) else btn.width=width end
+        end
     end
     local x,y=buttonPosition(ui,btn.width,btn.height)
     if btn.x~=x then btn:setX(x) end

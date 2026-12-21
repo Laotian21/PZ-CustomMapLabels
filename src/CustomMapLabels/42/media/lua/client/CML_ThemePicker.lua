@@ -91,6 +91,7 @@ function Picker.new(parent,x,y,width,height,owner,change)
             if row and not Choices.same(row,b._cmlCurrent) then change(w,row) end
         end)
         box:initialise()
+        Text.attachFont(box)
         box._cmlNative=true
         swatches(box)
         box.doRepaintStencil=true

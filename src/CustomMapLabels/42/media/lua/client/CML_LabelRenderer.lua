@@ -87,7 +87,9 @@ local function line(value,sub,h,radius)
     local font=sub and UIFont.Small or (not value:find("[^ -~]") and UIFont.SdfBold or UIFont.Medium)
     value=Glyph.display(value,font)
     local fh=Text.getFontHeight(font)
-    local w=Text.measureTextWidth(font,value)
+    -- Map labels are painted by the map/SDF or native zoomed text path.
+    -- The independently themed panel font must never shift their anchors.
+    local w=Text.measureNativeWidth(font,value)
     if w<=0 then return end
     local scale=sub and math.min(1,h*.66/fh) or h/fh
     local row=makeRow(value,font,scale,radius,sub)

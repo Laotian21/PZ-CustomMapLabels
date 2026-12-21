@@ -115,6 +115,7 @@ local function indexDirectory(j, entry)
         print("[CML] Unknown coverage for " .. entry.dir .. "; retaining lower marks")
         return
     end
+    j.authorMaps[entry.modId]=true
     for _, lot in ipairs(entry.list) do
         -- Invert floor(cell300 * 300 / 256) and check its diagonal
         -- neighbour, mirroring the two tests in MapFiles.postLoad.
@@ -136,7 +137,7 @@ local function indexDirectory(j, entry)
 end
 
 local function start()
-    local j = { maps={}, byDir={}, cells={}, grid={}, ids={}, pos=1, dirPos=1 }
+    local j = { maps={}, byDir={}, cells={}, grid={}, ids={}, authorMaps={}, pos=1, dirPos=1 }
     if not getLotDirectories or not getMapFoldersForMod or not listFilesInModDirectory then return j end
     each(getLotDirectories(), function(dir)
         if type(dir) == "string" and dir ~= "" and not j.byDir[dir] then
@@ -217,6 +218,14 @@ function Map.ensure()
         end
     end
     return cached
+end
+
+-- A translation or a spawn point may ship media/maps too. Only use
+-- verified terrain from the existing coverage index for uncatalogued maps.
+-- Unloaded or ambiguous folders remain available in the all-mods view.
+function Map.hasMapData(raw)
+    local id=ModIndex.trimLeadingSlash(raw)
+    return cached and cached.authorMaps and cached.authorMaps[id]==true or false
 end
 
 -- Optional per-directory include and exclude areas. Rectangles and ordered

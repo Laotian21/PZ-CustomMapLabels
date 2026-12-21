@@ -3176,6 +3176,19 @@ runTest("15. Author list, actual mod settings, preview and per-site native edits
     assertEq(queue,nil,"pick cannot save a draft")
     win:onNewLabel()
     assertEq(tonumber(win:collectDraftTable().x), 6388, "new label uses click")
+    win.textEnBox:setText("Test place")
+    win.textCnBox:setText("Test place")
+    local oldClip=Clipboard.getClipboard()
+    assertTrue(DebugTool.validateDraftInput(win:collectDraftTable(),true)~=nil,"coordinate key allowed for preview")
+    win:onCopyEntry()
+    assertTrue(win.statusIsError and win.idsOpen and Clipboard.getClipboard()==oldClip,"copy rejects placeholder")
+    win.keyBox:setText("MapLabel_New_9865_9632_2")
+    win:onSaveDraft()
+    assertTrue(win.statusIsError and queue==nil and win.keyBox.focused,"do not persist a coordinate key")
+    win.keyBox:setText("MapLabel_NewLocation")
+    assertFalse(DebugTool.validateDraftInput(win:collectDraftTable()))
+    win.keyBox:setText("MapLabel_NewRiverTest")
+    assertTrue(DebugTool.validateDraftInput(win:collectDraftTable())~=nil,"legitimate New prefix")
     win.keyBox:setText("MapLabel_Atlanta")
     win:onSaveDraft()
     assertTrue(win.statusIsError and queue == nil, "new cannot silently overwrite a known key")
@@ -3204,6 +3217,8 @@ runTest("15. Author list, actual mod settings, preview and per-site native edits
     win:jumpToSelected()
     assertEq(jumpX, 11556, "jump uses label position")
     mapAPI.transitionTo = jump
+    win:editSelected()
+    assertTrue(win.browsing and win.switchConfirm~=nil,"editing another row protects an unsaved draft")
     win:editSelected()
     local function openStyle()
         win:onStyle()
@@ -5008,6 +5023,9 @@ runTest("24. Loaded unlisted map folders, filters, jump and safe prefill",functi
     local raw
     DebugTool.setDraftStorageBackend({read=function() return raw end,write=function(s) raw=s;return true end})
     local win=DebugTool.openModLabelWorkbench(ui,12,34)
+    assertTrue(mi.hasMapData("NewCity") and mi.hasMapData("OtherMap"))
+    assertFalse(mi.hasMapData("SpawnOnly"))
+    assertFalse(mi.hasMapData("NotLoaded"))
     win:showList("unknown")
     assertEq(#win.labelList.items,3)
     assertFalse(win.removeBtn:isVisible())
@@ -5677,13 +5695,15 @@ runTest("28. Logical source selection, translated diagnostics and outside-map co
     local first,second=R.mods[R.modsById[a]],R.mods[R.modsById[b]]
     assertEq(first.workshopId,second.workshopId)
     installAuthorCombo()
-    mockActiveMods={first.modIds[1],second.modIds[1]}
+    mockActiveMods={first.modIds[1],second.modIds[1],"UnrelatedTool"}
     function getLotDirectories() return {"First","Other","Muldraugh, KY"} end
     function getMapFoldersForMod(id)
         if id==first.modIds[1] then return {"First"} end
         if id==second.modIds[1] then return {"Other"} end
+        if id=="UnrelatedTool" then return {"Riverside, KY"} end
     end
     function listFilesInModDirectory(id,path)
+        if id=="UnrelatedTool" then return {"map.info","spawnpoints.lua","worldmap-annotations.lua"} end
         if path:find("First",1,true) then return {"38_38.lotheader","39_39.lotheader","40_39.lotheader"} end
         return {"41_39.lotheader"}
     end
@@ -5736,6 +5756,25 @@ runTest("28. Logical source selection, translated diagnostics and outside-map co
     local win=DebugTool.openModLabelWorkbench(wm,10025,10025)
     assertEq(win.boundRow.id,a)
     local original=win.boundRow.key
+    assertEq(#win.candidates,3)
+    assertEq(#win.modRows,2,"map filter excludes translation and spawn folders without terrain")
+    local selected=win.selectedCandIdx
+    local search=win.modSearch
+    win:writeBox(win.textEnBox,"Uncommitted")
+    search:setText("UnrelatedTool")
+    assertEq(#win.modRows,0)
+    assertFalse(win.modCombo.enabled)
+    win.modFilter.onclick(win)
+    assertEq(#win.modRows,1)
+    assertEq(win.candidates[win.modRows[1]].modId,"UnrelatedTool")
+    assertEq(win.selectedCandIdx,selected)
+    assertEq(win:readBox(win.textEnBox),"Uncommitted")
+    assertEq(win.boundRow.key,original)
+    win.modFilter.onclick(win)
+    search:setText(first.workshopId)
+    assertEq(#win.modRows,2,"shared Workshop IDs do not coalesce distinct maps")
+    search:setText("")
+    win:loadRow(win.boundRow,selected)
     local function choose(box,i)
         box.selected=i
         box.onChange(win,box)
@@ -5773,6 +5812,45 @@ runTest("28. Logical source selection, translated diagnostics and outside-map co
     end
     choose(win.sourceCombo,1)
     assertEq(#win.labelList.items,#first.labels+1+#second.labels)
+    win.listSearch:setText("TestSourceChoice")
+    local list=win.labelList
+    assertEq(#list.items,1)
+    assertEq(list.items[1].item.key,"MapLabel_TestSourceChoice")
+    local jumps,oldTransition=0,mapAPI.transitionTo
+    mapAPI.transitionTo=function(_,x,y) jumps=jumps+1;assertEq(x,10600) end
+    list.rowAt=function(_,x,y) return y<30 and 1 or 99 end
+    win.setMaxDrawHeight=function(self,h) self.maxH=h end
+    local tip=ISButton:new(0,0,8,8,"")
+    win.jumpBtn.tooltipUI=tip
+    list:onMouseDoubleClick(10,88)
+    assertEq(jumps,0,"empty space does not jump")
+    list:onMouseDoubleClick(10,12)
+    assertEq(jumps,1)
+    assertTrue(win.isCollapsed)
+    assertFalse(win.jumpBtn.visible)
+    assertFalse(tip.visible)
+    assertEq(win.boundRow.key,original,"navigation must not rebind the form")
+    local returnY=win.beforeJumpY
+    win:uncollapse()
+    assertTrue(win.isCollapsed and win.y==12 and win.beforeJumpY==returnY,"missed hover preserves collapsed position")
+    win.isCollapsed=false
+    win:uncollapse()
+    assertTrue(win.jumpBtn.visible)
+    assertEq(win.y,returnY)
+    assertEq(win:readBox(win.listSearch),"TestSourceChoice")
+    win.listSearch:setText("missing-label-316")
+    assertFalse(win.jumpBtn.enabled)
+    list:onMouseDoubleClick(10,12)
+    assertEq(jumps,1)
+    win.listSearch:focus()
+    local originalSet=win.listSearch.setText
+    win.listSearch.setText=function(box,text) box.title=text end
+    win.listSearch:onOtherKey(Keyboard.KEY_ESCAPE)
+    wm:onKeyRelease(Keyboard.KEY_ESCAPE)
+    win.listSearch.setText=originalSet
+    assertTrue(win.browsing and win.listSearch.focused,"one escape clears only the search")
+    assertEq(#list.items,#first.labels+1+#second.labels)
+    mapAPI.transitionTo=oldTransition
     win:showList("extra")
     assertFalse(win.sourceCombo.visible)
     local source=require("CML_AuthorSources")
@@ -5787,6 +5865,29 @@ runTest("28. Logical source selection, translated diagnostics and outside-map co
     getTextOrNull=oldText
     ISComboBox,ISWorldMap_instance,mockActiveMods=oldCombo,oldMap,oldMods
     Engine.resetSession()
+end)
+
+runTest("28b. Shared label search, Hanzi, pinyin, initials and stable source IDs",function()
+    local Search=require("CML_LabelSearch")
+    local raccoon=assert(Json.decode('"\\u6d63\\u718a\\u5e02"'))
+    local maple=assert(Json.decode('"\\u67ab\\u6728\\u9547"'))
+    local rows={
+        {textCn=maple,textEn="Maplewood",id="forest",modId="Maple_Mod",x=11050,y=9050},
+        {textCn=raccoon,textEn="Raccoon\nCity",id="raccoon",workshopId="11223344"},
+        {textCn="HXS",id="exact"},
+    }
+    local index={}
+    local function hits(q) return Search.filter(rows,q,index) end
+    assertEq(hits("hxs")[1],rows[3])
+    assertEq(hits("hxs")[2],rows[2])
+    assertEq(hits("HUAN XIONG SHI")[1],rows[2])
+    assertEq(hits("RaccoonCity")[1],rows[2])
+    assertEq(hits("11223344")[1],rows[2])
+    assertEq(hits("fmz")[1],rows[1])
+    assertEq(hits("Maple_Mod")[1],rows[1])
+    assertEq(hits("11050, 9050")[1],rows[1])
+    assertEq(hits(raccoon)[1],rows[2])
+    assertEq(hits(""),rows)
 end)
 
 runTest("29. Per-player label visibility, no draft, safe storage and native restore",function()

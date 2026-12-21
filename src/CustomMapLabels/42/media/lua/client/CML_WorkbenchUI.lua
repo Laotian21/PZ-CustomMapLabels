@@ -146,4 +146,38 @@ function UI.attach(win,parent,defs,pad,width,h,fh,fit)
     UI.details(win,true,true)
 end
 
+-- ISButton and list tooltips are independent top-level UI elements.
+-- Clipping a window alone leaves their last frame visible on the map.
+local function dismiss(widget)
+    local tip=widget.tooltipUI
+    if tip and tip.setVisible then
+        tip:setVisible(false)
+        if tip.removeFromUIManager then tip:removeFromUIManager() end
+    end
+    if widget.unfocus then widget:unfocus() end
+    widget.mouseOver,widget.pressed=false,false
+    if widget.children then
+        for _,child in pairs(widget.children) do dismiss(child) end
+    end
+end
+function UI.dismissInputs(win)
+    win:closeOwnedCombo()
+    for _,child in pairs(win.children or {}) do dismiss(child) end
+end
+function UI.syncCollapse(win)
+    if win.isCollapsed and not win.collapsedContent then
+        UI.dismissInputs(win)
+        win.collapsedContent={}
+        for _,child in pairs(win.children or {}) do
+            if child.y and child.y>=win:titleBarHeight() and child:isVisible() then
+                win.collapsedContent[#win.collapsedContent+1]=child
+                child:setVisible(false)
+            end
+        end
+    elseif not win.isCollapsed and win.collapsedContent then
+        for _,child in ipairs(win.collapsedContent) do child:setVisible(true) end
+        win.collapsedContent=nil
+    end
+end
+
 return UI

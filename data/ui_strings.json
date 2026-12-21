@@ -432,8 +432,8 @@
     "en": "No matching labels on this map"
   },
   "UI_CML_Draft_ListHelp": {
-    "en": "Nearest first",
-    "cn": "按距离排序"
+    "en": "Double-click to locate",
+    "cn": "双击定位"
   },
   "UI_CML_Draft_Locked": {
     "cn": "编辑已有标签时请保留归属和标签 Key。新增请点「新建」。",
@@ -2262,6 +2262,42 @@
   "UI_CML_Studio_Resize": {
     "en": "Drag this corner to resize",
     "cn": "拖动右下角调整大小"
+  },
+  "UI_CML_Draft_ReplacePlaceholder": {
+    "en": "Replace the temporary key with a unique label key before saving or copying.",
+    "cn": "保存或复制前，请把默认标签键改为唯一名称。"
+  },
+  "UI_CML_Draft_SearchLabels": {
+    "en": "Search names, pinyin, initials or IDs",
+    "cn": "搜索地名、拼音、首字母或 ID"
+  },
+  "UI_CML_Draft_SearchMods": {
+    "en": "Search maps and IDs",
+    "cn": "搜索地图、拼音或 ID"
+  },
+  "UI_CML_Draft_MapsOnly": {
+    "en": "Map mods",
+    "cn": "地图模组"
+  },
+  "UI_CML_Draft_AllMods": {
+    "en": "All enabled",
+    "cn": "全部已启用"
+  },
+  "UI_CML_Draft_MapFilterHelp": {
+    "en": "Show catalogued maps and maps with terrain in this save. Switch to all enabled mods to find other sources. Filtering keeps your draft.",
+    "cn": "默认列出已收录地图和本存档有地块的模组。找不到时切换到全部已启用模组，筛选会保留草稿。"
+  },
+  "UI_CML_Draft_NoMatch": {
+    "en": "No matches. Clear the search or change the filter.",
+    "cn": "没有匹配结果，请清空搜索或切换筛选。"
+  },
+  "UI_CML_Draft_BoundOutsideFilter": {
+    "en": "Current (filtered out)  %1",
+    "cn": "当前未列出  %1"
+  },
+  "UI_CML_Draft_NoCandidate": {
+    "en": "No matches. Current  %1",
+    "cn": "无匹配，当前仍为 %1"
   },
   "UI_CML_Coverage_DataIncomplete": {
     "cn": "检查未完成",

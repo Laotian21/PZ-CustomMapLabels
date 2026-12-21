@@ -62,7 +62,8 @@ function Controls.move(w,x,y)
             else min=math.max(min,w.model:value(i,"minZoom")) end
         end
         if min>max then return end
-        p[k]=math.max(min,math.min(max,math.floor((lo+u*(hi-lo))*10+0.5)/10))
+        local value=u==0 and lo or (u==1 and hi or math.floor((lo+u*(hi-lo))*10+0.5)/10)
+        p[k]=math.max(min,math.min(max,value))
     end
     if w.model:stage(p) then w:changed(false) end
 end

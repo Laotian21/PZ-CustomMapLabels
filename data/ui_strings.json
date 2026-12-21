@@ -560,8 +560,8 @@
     "en": "Current zoom"
   },
   "UI_CML_AStyle_RangeHint": {
-    "cn": "在地图上滚动鼠标滚轮检查显示范围。",
-    "en": "Zoom the map to check visibility."
+    "cn": "模板默认范围",
+    "en": "Template default"
   },
   "UI_CML_AStyle_Jump": {
     "cn": "定位",
@@ -608,8 +608,8 @@
     "en": "Waiting for preview. Check map settings."
   },
   "UI_CML_AStyle_Hidden": {
-    "cn": "当前缩放在显示范围外。",
-    "en": "Outside the selected zoom range."
+    "cn": "低于最小缩放，放大地图可见。",
+    "en": "Below minimum zoom. Zoom in to see the label."
   },
   "UI_CML_AStyle_Local": {
     "cn": "临时预览，填回表单后再写入草稿。",
@@ -1116,8 +1116,8 @@
     "cn": "地图图层"
   },
   "UI_CML_Template_Allowed": {
-    "en": "Zoom limits",
-    "cn": "缩放范围"
+    "en": "Default zoom",
+    "cn": "默认范围"
   },
   "UI_CML_Template_FadeIn": {
     "en": "Fade in",
@@ -1132,32 +1132,32 @@
     "cn": "无淡入淡出"
   },
   "UI_CML_Template_Reset": {
-    "en": "Zoom reset to template limits",
-    "cn": "缩放已重设为模板范围，请核对"
+    "en": "Restored the default zoom range.",
+    "cn": "已恢复模板默认范围，请核对"
   },
   "UI_CML_AStyle_Always": {
-    "cn": "临时常显",
-    "en": "Always on"
+    "cn": "预览常显",
+    "en": "Show preview"
   },
   "UI_CML_AStyle_Actual": {
     "cn": "实际效果",
     "en": "Actual zoom"
   },
   "UI_CML_AStyle_Unavailable": {
-    "cn": "常显不可用，按实际范围预览",
-    "en": "Using actual zoom. Preview unavailable."
+    "cn": "无法复制地图图层，原图层仍可能淡出。",
+    "en": "Layer unavailable. Map fading may still apply."
   },
   "UI_CML_AStyle_Bounds": {
-    "en": "Allowed zoom",
-    "cn": "允许范围"
+    "en": "Map range",
+    "cn": "地图范围"
   },
   "UI_CML_AStyle_Outside": {
-    "cn": "超出模板范围，请在显示范围页重设",
-    "en": "Out of bounds. Reset the zoom range."
+    "cn": "请检查缩放上下限，最小值不能高于最大值。",
+    "en": "Check the zoom limits. Minimum cannot exceed maximum."
   },
   "UI_CML_AStyle_Reset": {
-    "en": "Reset range",
-    "cn": "重设范围"
+    "en": "Use defaults",
+    "cn": "恢复模板默认"
   },
   "UI_CML_AStyle_PanHint": {
     "en": "Middle drag to pan",
@@ -2330,5 +2330,61 @@
   "UI_CML_Coverage_MapDataHint": {
     "cn": "只读资料，可查看详情或复制报告。",
     "en": "Open details or copy the read-only report."
+  },
+  "UI_CML_Template_Editable": {
+    "cn": "每条地名都可在地图缩放范围内单独调整。",
+    "en": "Each label can use the full map zoom range."
+  },
+  "UI_CML_AStyle_TooClose": {
+    "cn": "高于最大缩放，缩小地图可见。",
+    "en": "Above maximum zoom. Zoom out to see the label."
+  },
+  "UI_CML_Coverage_PointMap": {
+    "cn": "此处生效的地图",
+    "en": "Map at this point"
+  },
+  "UI_CML_Coverage_PointClear": {
+    "cn": "此处未发现模组地图覆盖",
+    "en": "No mod map detected here"
+  },
+  "UI_CML_Coverage_PointUnknown": {
+    "cn": "暂时无法确认此处的地图",
+    "en": "Map at this point unconfirmed"
+  },
+  "UI_CML_Coverage_PointHide": {
+    "cn": "按此处规则，隐藏下层的原版地名。",
+    "en": "The rule here hides underlying vanilla labels."
+  },
+  "UI_CML_Coverage_PointKeep": {
+    "cn": "按此处规则，保留下层的原版地名。",
+    "en": "The rule here keeps underlying vanilla labels."
+  },
+  "UI_CML_Coverage_CellCount": {
+    "cn": "本区块已隐藏 %1 / %2 条标注",
+    "en": "%1 of %2 labels hidden in this cell"
+  },
+  "UI_CML_Coverage_CellScope": {
+    "cn": "统计所在的 300 × 300 格区块，包含所有隐藏原因。",
+    "en": "Includes all reasons for hiding labels in this 300 x 300 tile cell."
+  },
+  "UI_CML_Coverage_CellZero": {
+    "cn": "本区块（300 × 300 格）内没有标注被隐藏。",
+    "en": "No labels in this 300 x 300 tile cell were hidden."
+  },
+  "UI_CML_Coverage_CellEmpty": {
+    "cn": "所在的 300 × 300 格区块内没有可检查的标注。",
+    "en": "No labels to check in this 300 x 300 tile cell."
+  },
+  "UI_CML_Coverage_CellUnavailable": {
+    "cn": "本区块（300 × 300 格）统计暂不可用",
+    "en": "Counts unavailable for this 300 x 300 tile cell"
+  },
+  "UI_CML_Coverage_ShowDetails": {
+    "cn": "展开判定详情",
+    "en": "Show coverage details"
+  },
+  "UI_CML_Coverage_HideDetails": {
+    "cn": "收起判定详情",
+    "en": "Hide coverage details"
   }
 }

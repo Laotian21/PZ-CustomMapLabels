@@ -741,7 +741,7 @@ end
 -- Native sites keep their player flags. Only touch a style group
 -- if this or the preceding override supplied it. Inherit from the original,
 -- never from the last edited value, including when reverting a partial write.
-local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain, pinned)
+local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain, constant, pinned)
     local text = original.text
     local usePlain = original.plain
     if edit and edit.personalText then
@@ -761,7 +761,7 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain,
         return (edit and edit[k]~=nil) or (prior and prior[k]~=nil)
     end
     local function write(target, label, plain, layer)
-        if layer or (previous and previous.constantLayer) or pinned then
+        if layer or (previous and previous.constantLayer) or constant then
             local restore=target==old and old.layerID or original.layerID
             sym:setLayerID(layer or restore)
         end
@@ -773,9 +773,9 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain,
         if changed("r") or changed("g") or changed("b") or changed("a") then
             sym:setRGBA(target.r or original.r,target.g or original.g,target.b or original.b,target.a or original.a)
         end
-        if pinned or (previous and previous.constantLayer) or changed("minZoom") or changed("maxZoom") then
-            sym:setMinZoom(layer and 0 or target.minZoom or original.minZoom)
-            sym:setMaxZoom(layer and 24 or target.maxZoom or original.maxZoom)
+        if constant or (previous and previous.constantLayer) or changed("minZoom") or changed("maxZoom") then
+            sym:setMinZoom(layer and pinned and 0 or target.minZoom or original.minZoom)
+            sym:setMaxZoom(layer and pinned and 24 or target.maxZoom or original.maxZoom)
         end
         sym:setScale(target.scale)
         sym:setPosition(target.x, target.y)
@@ -784,7 +784,7 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain,
         Engine._tracker.diagnosticExclusions[sym]=symAPI
     end
     local success, fp = pcall(function()
-        write(dest, text, usePlain, pinned)
+        write(dest, text, usePlain, constant)
         local current = SymbolTracker.buildFingerprint(sym)
         if not current then error("unreadable site after change") end
         return current
@@ -797,7 +797,7 @@ local function applySite(symAPI, sym, id, original, edit, currentText, wasPlain,
     if edit then
         Engine._rewritesBySymbol[sym] = {
             api = symAPI, originalText = original.text, rewriteKey = edit.key,
-            fingerprint = fp, siteId = id, originalSite = original, siteStyle = edit, constantLayer=pinned,
+            fingerprint = fp, siteId = id, originalSite = original, siteStyle = edit, constantLayer=constant,
         }
     else
         Engine._rewritesBySymbol[sym] = nil
@@ -1362,7 +1362,13 @@ function Engine.sync(mapUI)
                         override=copy
                     end
                     if override or (previous and previous.siteId) then
-                        if applySite(symAPI, sym, siteId, originalSite, override, untranslated, plain, pinned) then
+                        local constant=pinned
+                        if not constant and override and sym.setLayerID and
+                            (override.minZoom or override.maxZoom) and Templates.extended(Templates.fromLayer(originalSite.layerID),
+                                override.minZoom or originalSite.minZoom,override.maxZoom or originalSite.maxZoom) then
+                            constant=Layers.resolve(mapUI,originalSite.layerID,usedLayers,addRenderDiag)
+                        end
+                        if applySite(symAPI, sym, siteId, originalSite, override, untranslated, plain, constant, pinned) then
                             presentRewrites[sym] = override and true or nil
                         else
                             rewriteEnumErrors = rewriteEnumErrors + 1
@@ -1509,7 +1515,11 @@ function Engine.sync(mapUI)
     for _, data in ipairs(labelsToInsert) do
         local draftDisplayText = data.personalText or data.autoText or Engine.getDraftDisplayText(data.key)
         local layer=data.layerID or "text-place"
-        local pinned=data.localPin==true and Layers.resolve(mapUI,layer,usedLayers,addRenderDiag)
+        -- A custom span may cross the source layer's fade stops. Only a pin
+        -- overrides the symbol's own bounds. Both paths share one layer copy.
+        local extend=data.localPin or Templates.extended(data.type or "POI",data.minZoom,data.maxZoom)
+        local constant=extend and Layers.resolve(mapUI,layer,usedLayers,addRenderDiag)
+        local pinned=data.localPin and constant
         local trackableText = draftDisplayText or data.key
         if SymbolTracker.isTrackableText(trackableText) then
             local overlay
@@ -1526,9 +1536,9 @@ function Engine.sync(mapUI)
                 }
                 local sym
                 if draftDisplayText then
-                    sym = tx.createTranslatedText(draftDisplayText, pinned or layer, data.x, data.y, meta)
+                    sym = tx.createTranslatedText(draftDisplayText, constant or layer, data.x, data.y, meta)
                 else
-                    sym = tx.createUntranslatedText(data.key, pinned or layer, data.x, data.y, meta)
+                    sym = tx.createUntranslatedText(data.key, constant or layer, data.x, data.y, meta)
                 end
                 if not sym then
                     return false, "failed to create built-in label"
@@ -1562,7 +1572,7 @@ function Engine.sync(mapUI)
                 }
                 applySymbolProps(sym,effective)
                 if modernOverlay and not SymbolTracker.isProtectedSymbol(sym) then
-                    effective.layerID=pinned or layer
+                    effective.layerID=constant or layer
                     effective.inherit=colorMode==2 and not data.explicitInk
                     effective.source=data.source or "mod"
                     effective.explicitInk=data.explicitInk==true

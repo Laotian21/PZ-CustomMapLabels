@@ -29,8 +29,27 @@ function Templates.bounds(id)
 end
 
 function Templates.valid(id,lo,hi)
+    -- Persisted ranges can outlive a map, resolution or zoom mod.
+    return type(lo)=="number" and type(hi)=="number" and 0<=lo and lo<=hi and hi<=24
+end
+
+local function readZoom(api,key,fallback)
+    if api and api[key] then
+        local ok,z=pcall(api[key],api)
+        if ok and type(z)=="number" and z>=0 and z<=24 then return z end
+    end
+    return fallback
+end
+function Templates.mapBounds(api)
+    local lo,hi=readZoom(api,"getBaseZoom",12),readZoom(api,"getMaxZoom",18)
+    if hi<=lo then lo,hi=12,18 end
+    local current=readZoom(api,"getZoomF",lo)
+    return math.min(lo,current),math.max(hi,current)
+end
+
+function Templates.extended(id,lo,hi)
     local a,b=Templates.bounds(id)
-    return type(lo)=="number" and type(hi)=="number" and a<=lo and lo<=hi and hi<=b
+    return (lo and lo<a) or (hi and hi>b) or false
 end
 
 -- Chart order groups related layers. Keep the form dropdown order stable.
@@ -120,7 +139,12 @@ function Templates.draw(win,font,fh,fit,measure)
     left=math.min(math.ceil(width*0.28),left+26)
     local right=math.min(math.ceil(width*0.27),math.max(size("13.5 - 16.5"),size(tr("Allowed")))+14)
     local x0,x1=pad+left,pad+width-right-14
-    local function px(z) return x0+math.floor((x1-x0)*z/24+0.5) end
+    local api=win.mapUI and win.mapUI.mapAPI
+    local low,high=Templates.mapBounds(api)
+    local function px(z)
+        z=math.min(high,math.max(low,z))
+        return x0+math.floor((x1-x0)*(z-low)/(high-low)+0.5)
+    end
     local header=fh+10
     local room=win.guideUse.y-top-header-18
     local details=room>=12*(fh+2) and 3 or 2
@@ -137,12 +161,17 @@ function Templates.draw(win,font,fh,fit,measure)
     label(tr("Allowed"),x1+18,top,right-4,muted)
     win:drawRect(x0,start-4,x1-x0,1,0.62,0.62,0.73,0.80)
     local last=x0-32
-    for _,z in ipairs({0,5,10,13,15,17,20,24}) do
+    local ticks={low}
+    for z=math.floor(low)+1,math.ceil(high)-1 do ticks[#ticks+1]=z end
+    ticks[#ticks+1]=high
+    local endText=tostring(math.floor(high*100+.5)/100)
+    for _,z in ipairs(ticks) do
         local x=px(z)
-        local w=size(tostring(z))
+        local text=tostring(math.floor(z*100+.5)/100)
+        local w=size(text)
         local tx=x-math.floor(w/2)
-        if z==24 or (tx>=last+5 and tx+w+5<=x1-size("24")/2) then
-            label(tostring(z),tx,top,w+2,muted)
+        if z==high or (tx>=last+5 and tx+w+5<=x1-size(endText)/2) then
+            label(text,tx,top,w+2,muted)
             win:drawRect(x,start-8,1,6,0.85,0.70,0.78,0.86)
             win:drawRect(x,start,1,finish-start,0.17,0.70,0.78,0.86)
             last=tx+w
@@ -176,7 +205,6 @@ function Templates.draw(win,font,fh,fit,measure)
             if hi<24 then span(hi+(j-1)/10,hi+j/10,1-j/6) end
         end
     end
-    local api=win.mapUI and win.mapUI.mapAPI
     local z=api and api.getZoomF and api:getZoomF()
     local zoom=""
     if z then
@@ -194,11 +222,7 @@ function Templates.draw(win,font,fh,fit,measure)
     label(tr("Use_"..(id or "Note")),pad+4,y,width-zw-16,selected)
     if not id then return end
     local t=Registry.resolveTemplate(id)
-    local lo,hi=Templates.bounds(id)
-    local fades={}
-    if lo>0 then fades[#fades+1]=tr("FadeIn").." "..(lo-0.5).."-"..lo end
-    if hi<24 then fades[#fades+1]=tr("FadeOut").." "..hi.."-"..(hi+0.5) end
-    local fade=#fades>0 and table.concat(fades,"    ") or tr("NoFade")
+    local fade=tr("Editable")
     y=y+fh+4
     local desc=t.layerID.."    x"..t.scale
     if details==3 then
@@ -206,7 +230,7 @@ function Templates.draw(win,font,fh,fit,measure)
         y=y+fh+4
         desc=tr("Layer").."  "..t.layerID.."     "..tr("Default").."  x"..t.scale
     else
-        desc=desc.."    "..fade
+        desc=fade.."    "..desc
     end
     win:drawRect(pad+4,y+2,fh,fh-4,1,t.r,t.g,t.b)
     win:drawRectBorder(pad+4,y+2,fh,fh-4,0.65,0.60,0.69,0.76)

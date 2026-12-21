@@ -6,8 +6,11 @@ local Preview={}
 -- Style:current returns a detached copy on both initial render and drag.
 local function snapshot(w)
     local s=w.model:current()
-    if w.constantLayer then s.layerID,s.minZoom,s.maxZoom=w.constantLayer,0,24 end
-    if w.inheritColor and (not w.constantLayer or w.pinned) then s.r,s.g,s.b,s.a=0,0,0,0 end
+    if w.constantLayer then
+        s.layerID=w.constantLayer
+        if w.always or w.pinned then s.minZoom,s.maxZoom=0,24 end
+    end
+    if w.inheritColor and (not w.always or not w.constantLayer or w.pinned) then s.r,s.g,s.b,s.a=0,0,0,0 end
     return s
 end
 

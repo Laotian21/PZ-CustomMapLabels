@@ -7,10 +7,11 @@ local Engine = require("CML_Engine")
 local Registry = require("CML_Registry")
 local Diagnostics = require("CML_Diagnostics")
 local Names = require("CML_MapNames")
+local Options = require("CML_Options")
 local Coverage = {}
 
-local function tr(key)
-    return uiText("UI_CML_Coverage_" .. key)
+local function tr(key,...)
+    return uiText("UI_CML_Coverage_" .. key,...)
 end
 
 local function point(x,y)
@@ -30,6 +31,7 @@ function Coverage.inspect(x,y)
     local report = Map.describePoint(x,y)
     report.labels, report.hidden = {}, 0
     report.pendingSync = Engine.isDirty()
+    report.filterOff = Options.get("hideCovered") ~= true
     if report.reason == "Pending" then return report end
     local function add(ax,ay,ids,name,source,nativeReason,nativeOwner)
         if math.floor(ax/300) ~= report.cx or math.floor(ay/300) ~= report.cy then return end
@@ -56,24 +58,55 @@ local function decision(hidden,reason,owner)
     return status .. "  /  " .. tr(reason) .. (owner and "  /  " .. owner or "")
 end
 
--- A common, untruncated model for both the list and clipboard export.
-function Coverage.rows(report)
+-- nil exports the full snapshot. The two UI modes share the same facts,
+-- including the point policy and the independent, all-reasons cell count.
+function Coverage.rows(report,expanded)
     local rows = {}
-    local function row(title,detail,style,anchor)
+    local function row(title,detail,style,anchor,toggle)
         rows[#rows+1] = {title=Registry.singleLine(title), detail=Registry.singleLine(detail),
-            style=style,anchor=anchor}
+            style=style,anchor=anchor,toggle=toggle}
+    end
+    local here={x=report.x,y=report.y}
+    local captions,names={},{}
+    local issue=report.warning or (report.pendingSync and "NotReady") or report.areaIssue
+    if report.reason=="Pending" or report.reason=="Unknown" then issue=report.reason end
+    if report.paused and #report.paused>0 then issue=issue or "AreaPaused" end
+    for _,m in ipairs(report.maps) do
+        names[m.dir]=Names.directory(m.dir,m.id,m.status=="Ambiguous")
+        captions[m.dir]=Names.caption(names[m.dir],m.dir)
+        if m.status=="UnknownDir" or m.status=="Ambiguous" or m.status=="MissingLots" then
+            issue=issue or m.status
+        end
+    end
+    local unknown=report.reason=="Pending" or report.reason=="Unknown"
+    local title=unknown and tr("PointUnknown") or report.owner and
+        (tr("PointMap").."  /  "..(names[report.owner] or report.owner)) or tr("PointClear")
+    local policy=tr(report.vanillaHidden and "PointHide" or "PointKeep")
+    if unknown or report.reason=="NoBase" then policy=tr(report.reason)
+    elseif report.warning=="MasterOff" then policy=tr("MasterOff")
+    elseif report.filterOff then policy=tr("Disabled") end
+    row(title,policy,unknown and "warn" or "winner",here)
+    if issue then
+        row(tr("CellUnavailable"),tr(issue),"warn")
+    else
+        local note=#report.labels==0 and "CellEmpty" or report.hidden==0 and "CellZero" or "CellScope"
+        row(tr("CellCount",tostring(report.hidden),tostring(#report.labels)),tr(note),"header")
+    end
+    if expanded~=nil then
+        row((expanded and "[-]  " or "[+]  ")..tr(expanded and "HideDetails" or "ShowDetails"),
+            #report.labels>0 and tr("Focus") or "","toggle",nil,true)
+    end
+    if expanded==false then
+        for _,mark in ipairs(report.labels) do
+            row(tr(mark.hidden and "Suppressed" or "Pass").."  /  "..mark.name,"",
+                mark.hidden and "warn" or nil,mark)
+        end
+        return rows
     end
     row(tr("Here") .. "  " .. point(report.x,report.y),
         tr("Cell") .. "  " .. report.cx .. "," .. report.cy .. "    |    " ..
-        tr("Lot") .. "  " .. report.lx .. "," .. report.ly, "header", {x=report.x,y=report.y})
-    if report.reason == "Pending" then
-        row(tr("Pending"),"","warn")
-        return rows
-    end
-    local captions={}
-    for _,m in ipairs(report.maps) do
-        captions[m.dir]=Names.caption(Names.directory(m.dir,m.id,m.status=="Ambiguous"),m.dir)
-    end
+        tr("Lot") .. "  " .. report.lx .. "," .. report.ly, "header", here)
+    if report.reason == "Pending" then return rows end
     if report.warning then row(tr(report.warning),"","warn") end
     if report.areaIssue then row(tr(report.areaIssue),tr("AreaSessionOnly"),"warn") end
     for _,dir in ipairs(report.paused or {}) do
@@ -87,7 +120,7 @@ function Coverage.rows(report)
         row(title,captions[report.areaDir] or report.areaDir,"header")
     end
     if report.pendingSync then row(tr("NotReady"),"","warn") end
-    row(tr("Policy"),decision(report.vanillaHidden,report.reason,captions[report.filterDir] or report.filterDir),
+    row(tr("Policy"),report.filterOff and tr("Disabled") or decision(report.vanillaHidden,report.reason,captions[report.filterDir] or report.filterDir),
         report.vanillaHidden and "warn" or "header")
     for _, m in ipairs(report.maps) do
         local id = m.id or ""
@@ -98,8 +131,7 @@ function Coverage.rows(report)
         row(tr("Priority") .. " #" .. m.rank .. "    " .. caption,
             tr(m.status) .. (id~="" and "    " .. id or ""),style)
     end
-    row(tr("Labels") .. "  " .. #report.labels .. "    " .. tr("Suppressed") .. "  " .. report.hidden,
-        #report.labels>0 and tr("Focus") or tr("NoLabels"), "header")
+    if #report.labels>0 then row(tr("Labels"),tr("Focus"),"header") end
     for _, mark in ipairs(report.labels) do
         row((mark.hidden and "[-] " or "[+] ") .. mark.name .. "  (" .. point(mark.x,mark.y) .. ")",
             decision(mark.hidden,mark.reason,captions[mark.owner] or mark.owner) .. "    " .. mark.source,
@@ -132,7 +164,8 @@ local function windowClass()
     end
 
     function Window:showRows()
-        if self.report then self.rows=Diagnostics.page(self.report,self.group,self.page) end
+        if self.report then self.rows=Diagnostics.page(self.report,self.group,self.page)
+        else self.rows=Coverage.rows(self.snapshot,self.expanded) end
         self.list:clear()
         -- B42 clear() keeps scroll animation and the previous scroll height.
         self.list.smoothScrollY,self.list.smoothScrollTargetY=nil,nil
@@ -145,7 +178,7 @@ local function windowClass()
         if self.list.setHeight then
             self.list:setHeight(self.report and self.diagHeight or self.pointHeight)
         end
-        if self.areaButton and not self.report then
+        if self.areaButton and not self.report and self.focus and self.focus.x==self.wx and self.focus.y==self.wy then
             local target=Map.areaTarget(self.wx,self.wy)
             self.areaTarget=target
             self.areaButton:setEnable(target~=nil and not target.blocked)
@@ -165,10 +198,9 @@ local function windowClass()
             local title,detail=self.fit(UIFont.Small,row.title,w),self.fit(UIFont.Small,row.detail,w)
             local tooltip
             if title~=row.title or detail~=row.detail then tooltip=Layout.itemHint(row.title,row.detail,math.min(w,500)) end
-            local lines=overview and Layout.wrapTextLines(UIFont.Small,row.detail,w,2) or {detail}
-            if overview and row.detail=="" then lines={} end
+            local lines=(overview or not self.report) and Layout.wrapTextLines(UIFont.Small,row.detail,w,3) or {detail}
             self.list:addItem(title,{detail=detail,lines=lines,style=row.style,anchor=row.anchor,
-                group=row.group,home=row.home,page=row.page},tooltip)
+                group=row.group,home=row.home,page=row.page,toggle=row.toggle},tooltip)
             -- B42 uses item.height both for hit tests and smooth scrolling.
             self.list.items[#self.list.items].height=(1+#lines)*self.fh+14
         end
@@ -187,7 +219,8 @@ local function windowClass()
             self.switch:setTitle(self.fit(UIFont.Small,label,self.switch.width-16))
         else
             self.focus={x=self.wx,y=self.wy}
-            self.rows=Coverage.rows(Coverage.inspect(self.wx,self.wy))
+            self.snapshot=Coverage.inspect(self.wx,self.wy)
+            self.expanded=self.expanded or false
             self.switch:setTitle(self.fit(UIFont.Small,tr("Overview"),self.switch.width-16))
         end
         self.pins:setEnable(self.focus~=nil)
@@ -215,6 +248,11 @@ local function windowClass()
     end
 
     function Window:locate(item)
+        if not self.report and item.toggle then
+            self.expanded=not self.expanded
+            self:showRows()
+            return
+        end
         if self.report and (item.home or item.group or item.page) then
             if item.home then self.group=nil
             elseif item.group then self.group=item.group end
@@ -271,7 +309,7 @@ local function windowClass()
 
     function Window:copyReport()
         local ok, result = pcall(function()
-            local rows=self.report and Diagnostics.report(self.report,self.group) or self.rows
+            local rows=self.report and Diagnostics.report(self.report,self.group) or Coverage.rows(self.snapshot)
             return Clipboard.setClipboard(Coverage.text(rows))
         end)
         self.copy:setTitle(self.fit(UIFont.Small,tr(ok and result~=false and "Copied" or "Failed"),self.copy.width-16))
@@ -337,7 +375,7 @@ local function windowClass()
             if pos+h<=0 or pos>=box.height then return y+h end
             local data = item.item
             local c=Theme.current().colors
-            local link=data.group or data.home or data.page or data.anchor
+            local link=data.group or data.home or data.page or data.anchor or data.toggle
             local bg=alt and c.content2 or c.content1
             if item.index==box.selected and data.anchor then bg=c.content4
             elseif item.index==box.mouseoverselected and link then bg=c.content3
@@ -346,9 +384,9 @@ local function windowClass()
             local edge=data.style=="warn" and c.warning or data.style=="review" and c.info
                 or (data.style=="info" or data.style=="header" or link) and c.accent
             if edge then box:drawRect(0,y+3,3,h-6,1,edge.r,edge.g,edge.b) end
-            local fg=c.fgPrimary
+            local fg=data.toggle and c.accent or c.fgPrimary
             box:drawText(item.text,9,y+4,fg.r,fg.g,fg.b,1,UIFont.Small)
-            local note=bg==c.content4 and fg or c.fgSecondary
+            local note=(bg==c.content4 or data.style=="winner") and c.fgPrimary or c.fgSecondary
             for i,text in ipairs(data.lines) do
                 box:drawText(text,9,y+i*fh+7,note.r,note.g,note.b,1,UIFont.Small)
             end
@@ -388,7 +426,9 @@ function Coverage.open(ui,x,y,fit,overview)
     if h<fh*6+110 or w<320 then return nil end
     if ui._cmlTextDiagnostics then ui._cmlTextDiagnostics:close() end
     if ui._cmlCoverage then ui._cmlCoverage:close() end
-    local o=ISCollapsableWindow:new(12,math.floor((sh-h)/2),math.floor(w),h)
+    local panelY=math.floor((sh-h)/2)
+    if ui.height then panelY,h=Layout.mapPanelBounds(ui,fh,h,fh*8+130) end
+    local o=ISCollapsableWindow:new(12,panelY,math.floor(w),h)
     setmetatable(o,cls)
     cls.__index=cls
     o.title,o.ui,o.wx,o.wy,o.fit,o.fh=tr("Title"),ui,x,y,fit,fh

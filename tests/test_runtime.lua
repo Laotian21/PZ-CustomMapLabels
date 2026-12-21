@@ -483,8 +483,16 @@ do
     badStyle({rotation=361})
     badStyle({minZoom=12,maxZoom=11})
     badStyle({maxZoom=10})
-    badStyle({minZoom=0,maxZoom=24})
-    badStyle({minZoom=12,maxZoom=13.1})
+    badStyle({minZoom=-0.1,maxZoom=18})
+    badStyle({minZoom=12,maxZoom=24.1})
+    -- Template defaults are not hard bounds. Validation alone must not write a draft.
+    for _,range in ipairs({{0,24},{12,13.1},{12,18}}) do
+        local draft={id="wide",modId="Test",key="WideTown",type="Town",x=1,y=1,textEn="wide",
+            style={minZoom=range[1],maxZoom=range[2]}}
+        local rec=assert(DebugTool.validateDraftInput(draft))
+        assertEq(rec.label.minZoom,range[1]);assertEq(rec.label.maxZoom,range[2])
+        assertEq(savedDraftContent,nil)
+    end
     badStyle({anchorX=-1})
     badStyle({a=2})
     badStyle({g="0"})
@@ -1058,9 +1066,18 @@ do
         assertEq(hi,expected[id][2])
         assertEq(T.fromLayer(registry.resolveTemplate(id).layerID),id)
         assertTrue(A.validate({type=id},{minZoom=lo,maxZoom=hi}))
-        assertFalse(A.validate({type=id},{minZoom=lo-0.1,maxZoom=hi}))
-        assertFalse(A.validate({type=id},{minZoom=lo,maxZoom=hi+0.1}))
+        assertTrue(A.validate({type=id},{minZoom=12,maxZoom=18}))
+        assertTrue(A.validate({type=id},{minZoom=0,maxZoom=24}))
+        assertFalse(A.validate({type=id},{minZoom=-0.1,maxZoom=hi}))
+        assertFalse(A.validate({type=id},{minZoom=lo,maxZoom=24.1}))
+        assertFalse(A.validate({type=id},{minZoom=18,maxZoom=12}))
     end
+    local lo,hi=T.mapBounds({getBaseZoom=function() return 10.75 end,getMaxZoom=function() return 19 end})
+    assertEq(lo,10.75);assertEq(hi,19)
+    lo,hi=T.mapBounds({getZoomF=function() return 19.5 end})
+    assertEq(lo,12);assertEq(hi,19.5)
+    lo,hi=T.mapBounds({getBaseZoom=function() error("unsupported") end})
+    assertEq(lo,12);assertEq(hi,18)
 end
 -- Core-only, upgrade a real CML1 slot, verify reset is bound to disk contents.
 do

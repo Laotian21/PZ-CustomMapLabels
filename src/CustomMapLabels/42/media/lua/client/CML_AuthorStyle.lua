@@ -97,7 +97,7 @@ local function previewProps(w,mult)
     local s=w.model:current()
     if w.constantLayer then
         s.categoryLayer,s.layerID=s.layerID,w.constantLayer
-        s.minZoom,s.maxZoom=0,24
+        if w.always or w.pinned then s.minZoom,s.maxZoom=0,24 end
     end
     s.scale=s.scale*mult
     s.source=previewSource(w,s)
@@ -111,13 +111,18 @@ local function previewProps(w,mult)
     end
     return s
 end
+local function wantsConstant(w)
+    local s=w.model:current()
+    return w.always or w.pinned or Templates.extended(w.rec.label.type,s.minZoom,s.maxZoom)
+end
 local function renderSample(ctx)
     local w=ctx.mapUI and ctx.mapUI._cmlAuthorStyle
     if not w or w.pickOnly then return end
     local s=w.model.base[1]
     w.live,w.map._cmlLabelPreviewFrame=nil,nil
     w.constantLayer=nil
-    if (w.always or w.pinned) and ctx.masterOn and w.map.mapAPI.getStyleAPI then
+    w.needsLayer=wantsConstant(w)
+    if w.needsLayer and ctx.masterOn and w.map.mapAPI.getStyleAPI then
         local ok,ready=pcall(attach,w,s.layerID)
         if ok and ready then w.constantLayer=previewId end
     end
@@ -209,6 +214,11 @@ local function build()
     function Panel:changed(finish)
         if finish then self:bind() end
         updateInheritance(self)
+        if self.needsLayer~=wantsConstant(self) then
+            self.live,self.map._cmlLabelPreviewFrame=nil,nil
+            Engine.markDirty(false)
+            return
+        end
         if self.live and self.live.preview then
             local props=previewProps(self,self.live.mult)
             self.map._cmlLabelPreviewFrame=nil
@@ -238,7 +248,9 @@ local function build()
     function Panel:useValue(k,s)
         local actual=self.map.mapAPI:getZoomF()
         if actual<self.zoomLo or actual>self.zoomHi then return end
-        local z=math.floor(actual*100+0.5)/100
+        -- Round outwards so the sampled camera remains inside both edges.
+        local z=k=="minZoom" and math.floor(actual*100)/100 or math.ceil(actual*100)/100
+        z=math.min(self.zoomHi,math.max(self.zoomLo,z))
         if Templates.valid(self.rec.label.type,k=="minZoom" and z or s.minZoom,
                 k=="maxZoom" and z or s.maxZoom) then return z end
     end
@@ -302,7 +314,8 @@ local function build()
         elseif k=="Preview" then
             self:setAlways(not self.always)
         elseif k=="ResetRange" then
-            self.model:commit({minZoom=self.zoomLo,maxZoom=self.zoomHi})
+            local lo,hi=Templates.bounds(self.rec.label.type)
+            self.model:commit({minZoom=lo,maxZoom=hi})
             self:changed(true)
         elseif k=="Move" then
             self.placing=not self.placing
@@ -380,9 +393,10 @@ local function build()
                 Controls.slider(self,x,row+h,w,h,k,math.min(1,math.max(0,u)))
             end
             self:label(x,y+4*h,w,tr("Zoom").." "..round(self.map.mapAPI:getZoomF()*100)/100)
-            self:label(x,y+5*h,w*0.6,tr("Bounds").."  "..self.zoomLo.." - "..self.zoomHi)
+            self:label(x,y+5*h,w*0.6,tr("Bounds").."  "..round(self.zoomLo*100)/100 .." - "..round(self.zoomHi*100)/100)
             self:button(x+w*0.6,y+5*h,w*0.4,tr("Reset"),"ResetRange")
-            self:label(x,y+6*h,w,tr("RangeHint"))
+            local lo,hi=Templates.bounds(self.rec.label.type)
+            self:label(x,y+6*h,w,tr("RangeHint").."  "..lo.." - "..hi)
         end
         if self.tab=="Color" then
             local info=self.rec.scope=="vanilla" and (self.owner.preferencesOnly and "NativePersonal" or "Native")
@@ -396,9 +410,10 @@ local function build()
         self:button(x+2*(bw+6),y+7*h,bw,tr(mode),not fixed and "Preview",nil,fixed or self.always)
         local z=self.map.mapAPI:getZoomF()
         local hint=self.status or (not self.live and tr("Pending")) or
-            ((fixed or self.always) and not self.constantLayer and tr("Unavailable")) or
+            (self.needsLayer and not self.constantLayer and tr("Unavailable")) or
             (fixed and tr("PinnedHint")) or
-            (not self.always and (z<s.minZoom or z>s.maxZoom) and tr("Hidden")) or tr("PanHint")
+            (not self.always and z<s.minZoom and tr("Hidden")) or
+            (not self.always and z>s.maxZoom and tr("TooClose")) or tr("PanHint")
         self:label(x,y+8*h,w,hint)
         for i,k in ipairs({"Undo","Apply","Cancel"}) do
             self:button(x+(i-1)*(bw+6),y+9*h,bw,tr(k),k,nil,k=="Apply")
@@ -447,6 +462,7 @@ function Author.open(owner,rec,fh,fit)
             local pixels=Layout.getFontHeight(UIFont.Small)
             if ui.width~=self.mapW or ui.height~=self.mapH or Layout.pauseVisible()~=self.paused or pixels~=self.fh then
                 resizePanel(self,pixels)
+                self.zoomLo,self.zoomHi=Templates.mapBounds(ui.mapAPI)
             end
         end
         paint(self)
@@ -458,7 +474,7 @@ function Author.open(owner,rec,fh,fit)
     w.source=owner.boundRow and owner.boundRow.rawLabel
     w.model,w.fit,w.tab=Style.new({symbol}),fit,"Color"
     w.always=true
-    w.zoomLo,w.zoomHi=Templates.bounds(rec.label.type)
+    w.zoomLo,w.zoomHi=Templates.mapBounds(ui.mapAPI)
     w.h,w.top,w.labels=h,top,{}
     w.mapW,w.mapH,w.paused,w.fh=ui.width,ui.height,Layout.pauseVisible(),fh
     if w.backgroundColor then w.backgroundColor.a=0.97 end

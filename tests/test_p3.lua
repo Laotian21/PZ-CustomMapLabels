@@ -3606,6 +3606,13 @@ runTest("17. Spatial pack display and export resolution do not mutate source dat
     shiftDown,mockIsDebug=oldShift,oldDebug
     local win=ui._cmlCoverage
     assertTrue(win~=nil and #win.list.items>2,"Shift-right-click opens coverage")
+    assertEq(win.wy,mapAPI:uiToWorldY(18,119.1),"window placement must preserve world Y")
+    assertEq(win.snapshot.y,win.wy)
+    assertTrue(win.rows[3].toggle and not win.expanded)
+    win:locate(win.rows[3])
+    assertTrue(win.expanded and #win.rows>4 and win.rows[4].anchor.y==win.wy)
+    win:locate(win.rows[3])
+    assertFalse(win.expanded)
     local clip=clipboardVal
     win:copyReport()
     assertTrue(clipboardVal:find("check_map/one/in",1,true)~=nil)
@@ -5295,12 +5302,12 @@ runTest("26. Template guide, native combo and current map label limits",function
     combo.selected=2
     combo.onChange(win,combo)
     assertEq(win:collectDraftTable().type,"POI")
-    assertEq(win.stylePatch.minZoom,13.5)
-    assertEq(win.stylePatch.maxZoom,16.5)
+    assertEq(win.stylePatch.minZoom,7)
+    assertEq(win.stylePatch.maxZoom,12)
     assertEq(win.stylePatch.rotation,27)
     assertEq(tonumber(win:collectDraftTable().scale),0.6)
     win:chooseTemplate(3)
-    assertEq(win.stylePatch.maxZoom,16.5)
+    assertEq(win.stylePatch.maxZoom,12)
     T.open(win)
     win:render()
     chart:onMouseDown(40,g.start+1.5*g.row)
@@ -5377,9 +5384,13 @@ runTest("27. Isolated no-fade sample, actual range, pan, cleanup and fallback",f
     assertEq(sample():getLayerID(),"text-town")
     assertEq(sample():getMaxZoom(),13)
     w:render()
-    for _,zone in ipairs(w.zones) do assertFalse(zone.action=="UseZoom") end
+    assertEq(w.zoomLo,12)
+    assertEq(w.zoomHi,18)
     w:action("UseZoom","maxZoom")
-    assertEq(w.model:current().maxZoom,13)
+    assertEq(w.model:current().maxZoom,15.5)
+    assertTrue(Engine.sync(wm))
+    assertEq(sample():getLayerID(),id)
+    assertEq(sample():getMaxZoom(),15.5)
     local function slide(key,u)
         w:render()
         for _,zone in ipairs(w.zones) do
@@ -5391,10 +5402,10 @@ runTest("27. Isolated no-fade sample, actual range, pan, cleanup and fallback",f
         end
         error("missing range slider")
     end
-    slide("minZoom",8/13)
-    slide("maxZoom",12/13)
-    assertEq(w.model:current().minZoom,8)
-    assertEq(w.model:current().maxZoom,12)
+    slide("minZoom",0)
+    slide("maxZoom",1)
+    assertEq(w.model:current().minZoom,12)
+    assertEq(w.model:current().maxZoom,18)
     w:action("Tab","Size")
     assertTrue(Engine.sync(wm))
     assertEq(sample():getMaxZoom(),24)
@@ -5419,10 +5430,10 @@ runTest("27. Isolated no-fade sample, actual range, pan, cleanup and fallback",f
     isMouseButtonDown,mapAPI.getCenterWorldX,mapAPI.getCenterWorldY,mapAPI.centerOn=mouse,cx,cy,center
     w:finish(true)
     assertEq(layers[id],nil)
-    assertEq(win.stylePatch.minZoom,8)
-    assertEq(win.stylePatch.maxZoom,12)
+    assertEq(win.stylePatch.minZoom,12)
+    assertEq(win.stylePatch.maxZoom,18)
     local dto=DebugTool.validateDraftInput(win:collectDraftTable())
-    assertEq(dto.label.maxZoom,12)
+    assertEq(dto.label.maxZoom,18)
     assertEq(dto.label.layerID,nil)
     assertFalse(DebugTool.formatModEntryJson(dto):find(id,1,true))
     layers[id]={foreign=true}
@@ -5439,8 +5450,7 @@ runTest("27. Isolated no-fade sample, actual range, pan, cleanup and fallback",f
     local oldMax=raw.maxZoom
     raw.maxZoom=24
     win.stylePatch={}
-    win:onSaveDraft()
-    assertTrue(win.statusIsError,"legacy range blocked before write")
+    assertTrue(require("CML_AuthorTemplates").valid("Town",0,raw.maxZoom))
     win:onStyle()
     w=wm._cmlAuthorStyle
     assertTrue(Engine.sync(wm))
@@ -5559,6 +5569,13 @@ runTest("27b. Modern live rotation, isolated preview cache, fallback and cancel"
     wm:prerender()
     assertTrue(layers[id]==nil and panel.live.preview[1].maxZoom<=13)
     assertEq(#wm._cmlLabelPreviewFrame.visible,0,"respect actual range when requested")
+    panel:action("UseZoom","maxZoom")
+    wm:prerender()
+    assertTrue(layers[id]~=nil and panel.live.preview[1].maxZoom==16)
+    assertEq(#wm._cmlLabelPreviewFrame.visible,1,"extended range includes the current zoom")
+    panel:action("ResetRange")
+    wm:prerender()
+    assertTrue(layers[id]==nil and panel.live.preview[1].maxZoom==13)
     panel:action("Tab","Size")
     fail=true
     wm:prerender()
@@ -5949,6 +5966,15 @@ runTest("29. Per-player label visibility, no draft, safe storage and native rest
     end
     assertTrue(Engine.sync(wm))
     assertEq(find(1200):getMaxZoom(),12)
+    a.minZoom,a.maxZoom=12,17
+    assertTrue(Engine.sync(wm))
+    assertEq(find(1200):getLayerID(),"cml-always-text-town")
+    assertEq(find(1200):getMinZoom(),12)
+    assertEq(find(1200):getMaxZoom(),17)
+    assertEq(find(1300):getLayerID(),"text-town")
+    a.minZoom,a.maxZoom=8,12
+    assertTrue(Engine.sync(wm))
+    assertEq(layers["cml-always-text-town"],nil)
     local coverage=DebugTool.openCoverage(wm,1200,1600)
     coverage.pins.onclick(coverage)
     local win=wm._cmlDraftWindow

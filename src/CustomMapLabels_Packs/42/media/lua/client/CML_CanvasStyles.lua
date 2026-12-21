@@ -7,17 +7,18 @@ local text={text=true,note=true}
 local closed={rect=true,polygon=true,circle=true,ellipse=true,square=true,triangle=true,regular=true}
 local paths={freehand=true,arrow=true,line=true,polyline=true}
 local function fields(kind)
-    if text[kind] then return "ink fontSize scale align stroke halo background backgroundBorder padding lineHeight wrapWidth fixedSize lineColors" end
+    if text[kind] then return "ink fontSize scale align stroke halo background backgroundBorder padding lineHeight wrapWidth fixedSize layout titleSize titleInk columnGap bracket fontId fontVersion" end
     local list="color width dash dashPhase"
     if closed[kind] then return list.." fill fillAlpha" end
-    if kind=="arrow" then return list.." arrow" end
+    if kind=="arrow" or kind=="line" or kind=="polyline" then return list.." arrow" end
     if kind=="freehand" then return list.." smoothing" end
     if paths[kind] then return list end
 end
 local function valid(v)
     if type(v)~="table" or type(v.style)~="table" or not fields(v.kind) then return false end
     for k in pairs(v) do if k~="kind" and k~="style" then return false end end
-    local allow={}
+    -- Legacy slots may contain authored row colors. Validate before discarding them.
+    local allow={lineColors=text[v.kind]}
     for k in fields(v.kind):gmatch("%S+") do allow[k]=true end
     for k in pairs(v.style) do if not allow[k] then return false end end
     local probe={id="sample",style=v.style}
@@ -48,17 +49,32 @@ local function merge(v,kind,base)
     out.r,out.g,out.b,out.a,out.alpha,out.color=nil,nil,nil,nil,nil,nil
     if text[kind] then
         out.ink=Model.clone(v.style.ink or v.style.color)
-        if not text[v.kind] then out.lineColors=nil end
         if kind=="note" and v.kind=="text" and not out.background then out.background={r=0,g=0,b=0,a=0} end
     else
         out.stroke=nil;out.color=Model.clone(v.style.ink or v.style.color)
     end
     return out
 end
+local kinds={number="note",callout="note",guideList="note",bracketNote="note",verticalShop="text"}
+local layouts={guideList="list",bracketNote="columns",verticalShop="vertical"}
+function Styles.creationKind(tool) return kinds[tool] or tool end
+local function setLayout(style,tool)
+    style.layout=layouts[tool]
+    style.bracket=tool=="bracketNote" and "both" or nil
+    if style.layout~="list" then style.titleSize,style.titleInk=nil,nil end
+    if style.layout~="columns" and style.layout~="vertical" then style.columnGap=nil end
+end
 function Styles.creation(s,tool,defaultStyle)
-    if tool=="number" or tool=="callout" then tool="note" end
-    if not s.drawSample or not fields(tool) then return defaultStyle end
-    return merge(s.drawSample,tool,defaultStyle)
+    local kind=Styles.creationKind(tool)
+    local out=defaultStyle
+    if s.drawSample and fields(kind) then out=merge(s.drawSample,kind,defaultStyle) end
+    if text[kind] then
+        if out==defaultStyle then out=Model.clone(defaultStyle or {}) end
+        if layouts[tool] or tool=="number" or s.drawSample then out.lineColors=nil end
+        out.fontSize=out.fontSize or (defaultStyle and defaultStyle.fontSize)
+        if layouts[tool] or tool=="number" then setLayout(out,tool) end
+    end
+    return out
 end
 -- A manual size overrides a picked stroke until the next preset is chosen.
 function Styles.pencilWidth(s)
@@ -83,6 +99,7 @@ function Styles.apply(c,v)
             if not c:canEditItem(item) then return false end
             n=n+1
             local nextStyle=merge(v,item.kind,item.style)
+            if item.numbered then setLayout(nextStyle,"number") end
             if not same(nextStyle,item.style) then
                 nextItem={}
                 for k,x in pairs(item) do nextItem[k]=x end
@@ -123,14 +140,17 @@ local function inspect(i)
         if raw then
             present=true
             local t=Json.decode(raw,{maxDepth=8,maxLength=65536})
-            if type(t)=="table" and t.version==1 and type(t.generation)=="number" and t.generation>=1 and
-                t.generation<=Model.MAX_REVISION and t.generation==math.floor(t.generation) and valid(t.sample) then
+            if type(t)=="table" and t.version~=nil and t.version~=1 and t.version~=2 then error("unsupported slot") end
+            if type(t)=="table" and type(t.generation)=="number" and t.generation>=1 and
+                t.generation<=Model.MAX_REVISION and t.generation==math.floor(t.generation) and valid(t.sample)
+                and t.version==Model.itemVersion(t.sample) then
                 if t.generation==best.generation then error("ambiguous") end
                 if t.generation>best.generation then best={generation=t.generation,side=j,sample=t.sample,raw=raw} end
             end
         end
     end
     if present and not best.sample then error("invalid") end
+    if best.sample then best.sample.style.lineColors=nil end
     return best,store
 end
 function Styles.load(i)
@@ -139,9 +159,10 @@ function Styles.load(i)
 end
 local function save(i,v,expected)
     if not valid(v) then return false end
+    if v.style.lineColors then v=Model.clone(v);v.style.lineColors=nil end
     local slot,store=inspect(i)
     if slot.raw~=expected or slot.generation>=Model.MAX_REVISION then return false end
-    local raw=Json.encode({version=1,generation=slot.generation+1,sample=v})
+    local raw=Json.encode({version=Model.itemVersion(v),generation=slot.generation+1,sample=v})
     if not raw or #raw>65536 then return false end
     local name=path(i,3-slot.side)
     local w=store:writer(name)

@@ -240,10 +240,10 @@ function Controller:create(v)
     if ok then install(self,id);self.activeLayerId=item.layerId end
     return ok,id
 end
-function Controller:updateSelected(patch)
+function Controller:updateSelected(patch,clearRoute)
     if self:selectionCount()>1 then return false,"multiple objects" end
     local item=self:selected();if not self:canEditItem(item) then return false,"selection unavailable" end
-    return change(self,Model.update,item.id,patch)
+    return change(self,Model.update,item.id,patch,clearRoute)
 end
 function Controller:vertex(index,p,op)
     local v=self:selected()
@@ -565,7 +565,10 @@ local function preview(self,kind,x,y)
             else
                 v.x,v.y=src.x,src.y
                 if src.leader then v.leader.x,v.leader.y=src.leader.x,src.leader.y end
-                if kind=="scale" and v.style then v.style.fontSize=src.style and src.style.fontSize end
+                if kind=="scale" and v.style then
+                    local original=src.style or {}
+                    v.style.fontSize,v.style.titleSize,v.style.wrapWidth=original.fontSize,original.titleSize,original.wrapWidth
+                end
             end
             if kind=="move" then Geometry.translate(v,dx,dy) else Geometry.scale(v,g.anchor,x,y) end
             if kind=="scale" and src.leader and #g.entries==1 then

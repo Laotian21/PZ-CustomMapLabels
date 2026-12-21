@@ -82,6 +82,7 @@ function State:save()
     local ok,why=not self.controller.gesture and Store.isCurrent(self.session)
     if ok and self.dirty then ok,why=Store.saveCurrent(self.session) end
     self.statusKey=ok and "UI_CML_Canvas_Saved" or "UI_CML_Canvas_SaveFailed"
+    if why=="canvas backup failed" or why=="canvas backup unavailable" then self.statusKey="UI_CML_Canvas_BackupFailed" end
     if why=="canvas changed on disk" then self.conflict,self.statusKey=true,conflict end
     if ok and self.dirty then self.dirty,self.conflict=false,nil
     elseif ok and self.conflict then self.statusKey=conflict end
@@ -91,6 +92,27 @@ local function boundController(session)
     local c=session and Controller.new(session.doc)
     if c and Import.bind(c) then return c end
     Store.releaseCurrent(session)
+end
+function State:canRestore()
+    return not self.conflict and not self.dirty and Store.hasV1Backup(self.session)
+end
+local function restoreBoard(s,ticket)
+    if not ticket or ticket.session~=s.session or ticket.controller~=s.controller
+        or ticket.revision~=s.controller.doc.revision or ticket.generation~=s.session.generation
+        or not s:canRestore() or not s:validateContext() then return false end
+    local ok,why=Store.restoreV1(s.session,true)
+    if not ok then
+        s.statusKey="UI_CML_Canvas_RestoreFailed"
+        if why=="canvas changed on disk" then s.conflict,s.statusKey=true,conflict end
+        return false,s.statusKey
+    end
+    -- No draft survives a confirmed rollback. Drop both history stacks and
+    -- the previous receipts before opening a fresh, independently read board.
+    local ui=s.ui
+    Runtime.close(ui,true)
+    if not Runtime.open(ui) then return false,unavailable end
+    ui._cmlCanvasRuntime.statusKey="UI_CML_Canvas_Restored"
+    return true
 end
 function State:reloadDisk(confirm)
     local pending=self.reload
@@ -187,7 +209,7 @@ function State:arrangeSelection(mode)
     if n>0 then self:changed();self.pick=nil;self.vertex=nil end
     return true,n
 end
-local tools={select=true,marquee=true,text=true,note=true,number=true,callout=true,line=true,arrow=true,polyline=true,polygon=true,rect=true,
+local tools={select=true,marquee=true,text=true,note=true,number=true,callout=true,guideList=true,bracketNote=true,verticalShop=true,line=true,arrow=true,polyline=true,polygon=true,rect=true,
     square=true,circle=true,ellipse=true,triangle=true,regular=true,freehand=true,eraser=true}
 function State:action(key,arg)
     local c,u=self.controller,self.ui
@@ -208,6 +230,7 @@ function State:action(key,arg)
     if self.pen then return self:fail("unfinished") end
     if key=="deleteSelected" and (self.middlePan or c.gesture) then return false end
     if key=="close" then return Runtime.close(u) end
+    if key=="restoreV1" then return restoreBoard(self,arg) end
     if key=="reload" or key=="discard" then
         cancel(self);return self:reloadDisk(key=="discard")
     end

@@ -2,7 +2,7 @@
 local Json=require("CML_Json")
 local Shapes=require("CML_CanvasShapes")
 local Scale=require("CML_CanvasScale")
-local Model={FORMAT="CML_CANVAS_V1",MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
+local Model={FORMAT="CML_CANVAS_V1",FORMAT_V2="CML_CANVAS_V2",MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
 local function range(v,a,b) return type(v)=="number" and v>=a and v<=b end
 local function integer(v) return range(v,0,Model.MAX_REVISION) and v==math.floor(v) end
 local function coord(v) return range(v,-10000000,10000000) end
@@ -42,6 +42,18 @@ local limits={width={.1,128},alpha={0,1},scale={.05,16},fontSize={4,256},minZoom
     referenceScale={Scale.MIN,Scale.MAX},
     rotation={-360,360},padding={0,64},wrapWidth={1,4096},lineHeight={1,512},smoothing={0,1},fillAlpha={0,1},dashPhase={-4096,4096}}
 local colors=keys("ink halo background backgroundBorder fill color")
+-- Wire format is a property of the selected content, not the editor or the
+-- local font installation. An old selection in a new board stays portable.
+function Model.itemVersion(item)
+    local s=item.style
+    if item.leaderRoute or (s and (s.layout or s.titleSize or s.titleInk or s.columnGap
+        or s.bracket or s.fontId or s.fontVersion)) then return 2 end
+    return 1
+end
+function Model.wireVersion(doc)
+    for _,v in ipairs(doc.items) do if Model.itemVersion(v)==2 then return 2 end end
+    return 1
+end
 local function validStyle(s,isText)
     if s==nil then return true end
     if type(s)~="table" or s==Json.null or Json.getContainerType(s)=="array" then return false end
@@ -50,6 +62,21 @@ local function validStyle(s,isText)
         if lim then if not range(v,lim[1],lim[2]) then return false end
         elseif channels[k] then if not range(v,0,1) then return false end
         elseif colors[k] then if not color(v) then return false end
+        elseif isText and k=="layout" then
+            if v~="list" and v~="vertical" and v~="columns" then return false end
+        elseif isText and k=="titleSize" then
+            if s.layout~="list" or not range(v,4,256) then return false end
+        elseif isText and k=="titleInk" then
+            if s.layout~="list" or not color(v) then return false end
+        elseif isText and k=="columnGap" then
+            if (s.layout~="columns" and s.layout~="vertical") or not range(v,0,128) then return false end
+        elseif isText and k=="bracket" then
+            if v~="left" and v~="right" and v~="both" then return false end
+        elseif isText and k=="fontId" then
+            -- Opaque reference only. Never accept paths, texture names or Lua modules.
+            if type(v)~="string" or #v>40 or not v:match("^[a-z][a-z0-9_%-]*$") or s.fontVersion==nil then return false end
+        elseif isText and k=="fontVersion" then
+            if not s.fontId or not integer(v) or v<1 or v>65535 then return false end
         elseif k=="stroke" then
             if isText then if not range(v,0,12) then return false end
             elseif not color(v) then return false end
@@ -66,13 +93,13 @@ local function validStyle(s,isText)
     return (s.minZoom or 0)<=(s.maxZoom or 24)
 end
 local fields={}
-for kind,extra in pairs({text="x y text",note="x y text leader numbered",circle="cx cy r",ellipse="cx cy rx ry",rect="x1 y1 x2 y2",
+for kind,extra in pairs({text="x y text",note="x y text leader leaderRoute numbered",circle="cx cy r",ellipse="cx cy rx ry",rect="x1 y1 x2 y2",
     polyline="points",polygon="points",freehand="points",line="points",arrow="points"}) do
     fields[kind]=keys("id kind layerId style revision generation groupId locked "..extra)
 end
 local pointKeys=keys("x y")
 function Model.pointCount(v)
-    return v.points and #v.points or (v.leader and 2 or 1)
+    return v.points and #v.points or (v.leaderRoute and 3 or (v.leader and 2 or 1))
 end
 function Model.validNumber(text)
     return type(text)=="string" and #text<=6 and text:match("^[1-9]%d*$")~=nil
@@ -88,11 +115,15 @@ function Model.validateItem(v)
     if not validStyle(v.style,text) then return false,"invalid style" end
     if text then
         if not coord(v.x) or not coord(v.y) or type(v.text)~="string" or #v.text>4096 or not v.text:find("%S") then return false,"invalid text" end
-        if v.numbered~=nil and (v.numbered~=true or v.leader~=nil or not Model.validNumber(v.text)) then
+        if v.numbered~=nil and (v.numbered~=true or v.leader~=nil or not Model.validNumber(v.text)
+            or (v.style and (v.style.layout or v.style.bracket))) then
             return false,"invalid note number"
         end
         if v.leader~=nil and (not object(v.leader,pointKeys) or not coord(v.leader.x) or not coord(v.leader.y)) then
             return false,"invalid note leader"
+        end
+        if v.leaderRoute~=nil and (not v.leader or (v.leaderRoute~="hv" and v.leaderRoute~="vh")) then
+            return false,"invalid leader route"
         end
     elseif v.kind=="rect" then
         if not (coord(v.x1) and coord(v.x2) and coord(v.y1) and coord(v.y2) and v.x1<v.x2 and v.y1<v.y2) then return false,"invalid rectangle" end
@@ -115,7 +146,8 @@ end
 local docKeys=keys("format version boardId revision layers items")
 local layerKeys=keys("id name nameKey visible locked")
 function Model.validate(doc)
-    if not object(doc,docKeys) or doc.format~=Model.FORMAT or doc.version~=1 or not idOk(doc.boardId)
+    if not object(doc,docKeys) or not ((doc.format==Model.FORMAT and doc.version==1)
+        or (doc.format==Model.FORMAT_V2 and doc.version==2)) or not idOk(doc.boardId)
         or not integer(doc.revision) or not list(doc.items,Model.MAX_ITEMS) then return false,"invalid canvas document" end
     local layerIds={}
     if doc.layers==nil then layerIds.default=true
@@ -173,7 +205,7 @@ local function writable(doc,item)
     for _,l in ipairs(doc.layers) do if l.id==id then return not l.locked and l.visible~=false end end
     return false
 end
-function Model.update(doc,id,patch)
+function Model.update(doc,id,patch,clearRoute)
     if not idOk(id) or type(patch)~="table" or patch.id~=nil or patch.layerId~=nil or patch.kind~=nil
         or patch.revision~=nil or patch.locked~=nil or patch.groupId~=nil then return false,"invalid update" end
     for i,item in ipairs(doc.items) do
@@ -182,6 +214,12 @@ function Model.update(doc,id,patch)
             if patch.generation~=nil and patch.generation~=item.generation then return false,"invalid update" end
             local nextItem=clone(item)
             for k,v in pairs(patch) do nextItem[k]=clone(v) end
+            -- nil cannot travel in a Lua patch. Only a routed callout can
+            -- request this explicit reset. Never allow clearing its target.
+            if clearRoute then
+                if clearRoute~=true or not item.leaderRoute or patch.leaderRoute~=nil then return false,"invalid route reset" end
+                nextItem.leaderRoute=nil
+            end
             local old=doc.revision
             nextItem.revision=old+1;doc.items[i]=nextItem;doc.revision=nextItem.revision
             local ok,err=Model.checkEdit(doc);if not ok then doc.items[i]=item;doc.revision=old;return false,err end
@@ -200,20 +238,33 @@ function Model.remove(doc,id)
     end
     return false,"canvas item not found"
 end
+function Model.validateWire(doc)
+    local ok,err=Model.validate(doc);if not ok then return false,err end
+    if doc.version~=Model.wireVersion(doc) then return false,"canvas version mismatch" end
+    return true
+end
 function Model.serializationDocument(doc)
     local ok,err=Model.validate(doc);if not ok then return nil,err end
     local dto=doc
-    if #doc.items==0 then
+    local version=Model.wireVersion(doc)
+    if #doc.items==0 or version~=doc.version then
         dto={};for k,v in pairs(doc) do dto[k]=v end
-        dto.items=Json.array({})
+        if #doc.items==0 then dto.items=Json.array({}) end
+        dto.version=version
+        dto.format=version==2 and Model.FORMAT_V2 or Model.FORMAT
     end
     return dto
 end
-function Model.encode(doc)
+function Model.serialize(doc)
     local dto,err=Model.serializationDocument(doc);if not dto then return nil,err end
     local raw,e=Json.encode(dto)
     if not raw then return nil,e end
     if #raw>Model.MAX_CHARS then return nil,"canvas too large" end
+    return raw,dto
+end
+function Model.encode(doc)
+    local raw,value=Model.serialize(doc)
+    if not raw then return nil,value end
     return raw
 end
 -- Edit validation needs the exact size, but no serialized copy. Keep all
@@ -293,7 +344,8 @@ function Model.decode(raw)
     if type(raw)~="string" then return nil,"canvas data must be text" end
     local doc,err=Json.decode(raw,{maxDepth=12,maxLength=Model.MAX_CHARS})
     if not doc then return nil,err end
-    local valid,e=Model.encode(doc);if not valid then return nil,e end
+    local valid,e=Model.checkEdit(doc);if not valid then return nil,e end
+    if doc.version~=Model.wireVersion(doc) then return nil,"canvas version mismatch" end
     return doc
 end
 return Model

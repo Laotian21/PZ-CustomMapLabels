@@ -446,6 +446,7 @@ local function previewExport(w,reflow)
     end
     if out and w.report then
         w.status=tr("Selected").." "..#r.selected.."   "..tr("Crossing").." "..#r.crossed
+        if Model.wireVersion(out)==2 then line(w,tr("RequiresV2"),true) end
         exclusionSummary(w,r)
         if #r.crossed>0 then edges(w,r.crossed) end
     end
@@ -598,8 +599,12 @@ local function apply(w)
     if stale(w) then refresh(w,true,true) return end
     if not w.report then return end
     if w.importing then
-        local ok=w.state:importShare(w.decoded,w.mode,w.opts.region)
-        if ok then UI.close(w.map) else w.error=true w.status=tr("Failed") end
+        local ok,reason=w.state:importShare(w.decoded,w.mode,w.opts.region)
+        if ok then UI.close(w.map) else
+            w.error=true
+            w.status=(reason=="canvas backup failed" or reason=="canvas backup unavailable")
+                and uiText("UI_CML_Canvas_BackupFailed") or tr("Failed")
+        end
     elseif not stillVisible(w) then
         refresh(w,true,true)
         return

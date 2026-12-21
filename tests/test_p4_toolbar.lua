@@ -130,6 +130,7 @@ assert(seen.styles and seen.smartSnap and seen.measure and seen.guides)
 reach("smartSnap");reach("measure");reach("guides")
 assert(state.smartSnap and state.measure and state.guides)
 reach("text");local noteTools=available();assert(noteTools.note and noteTools.number and noteTools.callout)
+for _,k in ipairs({"guideList","bracketNote","verticalShop"}) do assert(noteTools[k],k);reach(k) end
 reach("line");assert(available().arrow);reach("polyline");reach("select");assert(available().polyline)
 reach("rect")
 for _,k in ipairs({"square","circle","ellipse","triangle","regular","polygon"}) do assert(available()[k],k) end

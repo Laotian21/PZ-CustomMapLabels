@@ -293,7 +293,10 @@ function Stroke.erase(strokes,sweep,radius,opts)
                 screen[i]=point(x,y)
             end
         end
-        local pieces=splitOne(src,screen,sweep,radius+width/2,opts.whole==true,stroke.kind=="freehand" and width/2)
+        -- Match the controller's whole-object treatment of arrowed paths.
+        -- Copying the style to each fragment would invent new arrow tips.
+        local arrowed=stroke.kind=="arrow" or (type(stroke.style)=="table" and stroke.style.arrow~=nil)
+        local pieces=splitOne(src,screen,sweep,radius+width/2,opts.whole==true or arrowed,stroke.kind=="freehand" and width/2)
         if not pieces then result[#result+1]=stroke
         elseif #pieces==0 then removed[#removed+1]={index=index,stroke=stroke}
         else

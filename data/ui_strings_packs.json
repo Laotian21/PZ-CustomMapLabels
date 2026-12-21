@@ -3468,8 +3468,8 @@
     "en": "Select one object and adjust its appearance with Edit. Open More, choose Styles & presets, then sample the selected object."
   },
   "UI_CML_CanvasTutorial_StyleB": {
-    "cn": "将样式用于同类对象或后续绘制。常用样式可存入三个本地样式槽，方便下次使用。",
-    "en": "Apply the style to objects of the same kind or use it for future drawings. Save frequently used styles in the three local slots."
+    "cn": "沿用样式只套用外观，文字和指向由你重新指定。要连内容一起复制，按住 Alt 拖动选中对象的主体。常用样式可存入三个本地样式槽。",
+    "en": "Reuse a style to keep the appearance and enter new text or choose a new target. To copy the content too, hold Alt and drag the selected body. Save favorite styles in the three local slots."
   },
   "UI_CML_CanvasTutorial_Share": {
     "cn": "保存并框选导出",
@@ -3506,5 +3506,149 @@
   "UI_CML_Guide_Coverage4": {
     "cn": "退出绘图后按 Shift + 右键查询空白处。上方说明此处哪张地图生效，以及规则如何处理下层原版地名。下方统计所在的 300 × 300 格区块。即使规则会隐藏地名，本区块也可能实际隐藏 0 条。点「展开判定详情」核对原因。",
     "en": "Leave drawing mode and Shift + right-click an empty spot. The top shows the effective map and its rule for underlying vanilla labels. The count covers the surrounding 300 x 300 tile cell. The rule may hide labels even when none in this cell are hidden. Open coverage details to check why."
+  },
+  "UI_CML_CanvasShareUI_RequiresV2": {
+    "cn": "包含新版画板标注。接收方需更新 CML 才能打开这份分享。",
+    "en": "This share uses new canvas features. Recipients need an updated version of CML."
+  },
+  "UI_CML_BoardBar_restoreV1": {
+    "cn": "恢复升级前的画板",
+    "en": "Restore pre-upgrade board"
+  },
+  "UI_CML_BoardBar_restoreWarning": {
+    "cn": "将恢复首次使用新版标注前保存的画板和导入记录。此后的修改将从当前画板移除，无法撤销。如需保留，请先分享导出。",
+    "en": "Restore the board and import records saved before the upgrade? Later edits will be removed. This cannot be undone. Export a copy first to keep your work."
+  },
+  "UI_CML_BoardBar_confirmRestore": {
+    "cn": "确认恢复旧画板",
+    "en": "Restore old board"
+  },
+  "UI_CML_Canvas_BackupFailed": {
+    "cn": "无法核验升级前的副本。原画板未覆盖，请检查存储。",
+    "en": "Could not verify the backup. The saved board is unchanged. Check storage."
+  },
+  "UI_CML_Canvas_RestoreFailed": {
+    "cn": "未能确认恢复。请重新打开画板检查内容。",
+    "en": "Restore could not be verified. Reopen the board to check it."
+  },
+  "UI_CML_Canvas_Restored": {
+    "cn": "已恢复升级前的画板和导入记录。",
+    "en": "Pre-upgrade board and import records restored."
+  },
+  "UI_CML_CanvasProps_Layout": {
+    "cn": "文字排版",
+    "en": "Text layout"
+  },
+  "UI_CML_CanvasProps_plain": {
+    "cn": "普通横排",
+    "en": "Horizontal"
+  },
+  "UI_CML_CanvasProps_list": {
+    "cn": "地点清单 · 首行为标题",
+    "en": "List · first line is title"
+  },
+  "UI_CML_CanvasProps_vertical": {
+    "cn": "正立竖排 · 换行换列",
+    "en": "Vertical · new line per column"
+  },
+  "UI_CML_CanvasProps_columns": {
+    "cn": "横向分栏 · 换行换列",
+    "en": "Columns · new line per column"
+  },
+  "UI_CML_CanvasProps_TitleSize": {
+    "cn": "标题字号（留空自动）",
+    "en": "Title size (blank for auto)"
+  },
+  "UI_CML_CanvasProps_TitleInk": {
+    "cn": "标题颜色",
+    "en": "Title color"
+  },
+  "UI_CML_CanvasProps_ColumnGap": {
+    "cn": "列间距（留空自动）",
+    "en": "Column gap (blank for auto)"
+  },
+  "UI_CML_CanvasProps_LeaderRoute": {
+    "cn": "引线路径",
+    "en": "Callout route"
+  },
+  "UI_CML_CanvasProps_direct": {
+    "cn": "直线",
+    "en": "Straight"
+  },
+  "UI_CML_CanvasProps_hv": {
+    "cn": "先横后竖",
+    "en": "Horizontal first"
+  },
+  "UI_CML_CanvasProps_vh": {
+    "cn": "先竖后横",
+    "en": "Vertical first"
+  },
+  "UI_CML_CanvasProps_Bracket": {
+    "cn": "分组括号",
+    "en": "Brackets"
+  },
+  "UI_CML_CanvasProps_bracketLeft": {
+    "cn": "左括号",
+    "en": "Left bracket"
+  },
+  "UI_CML_CanvasProps_bracketRight": {
+    "cn": "右括号",
+    "en": "Right bracket"
+  },
+  "UI_CML_CanvasProps_bracketBoth": {
+    "cn": "双侧括号",
+    "en": "Both brackets"
+  },
+  "UI_CML_CanvasProps_none": {
+    "cn": "无",
+    "en": "None"
+  },
+  "UI_CML_CanvasTutorial_Layouts": {
+    "cn": "用三种模板排版",
+    "en": "Choose a text template"
+  },
+  "UI_CML_CanvasTutorial_LayoutsA": {
+    "cn": "在「文字」中选「攻略清单」或「括号说明」。点空白处直接输入，或从入口拖到正文位置，添加直角引线。清单第一行是标题，正文可逐行选色。",
+    "en": "Under Text, choose Guide list or Bracketed note. Click a blank spot to type, or drag from an entrance to the note position to add an elbow arrow. A list uses the first line as its title. Each line can have its own color."
+  },
+  "UI_CML_CanvasTutorial_LayoutsB": {
+    "cn": "「括号说明」每行另起一列，同列内用 <br> 换行。「竖排店招」从左到右逐列竖写，10L、-1F 会连在一起。三种模板都可以直接粘贴多行文字。",
+    "en": "In Bracketed note, each line starts a column. Type <br> to break a line within a column. Vertical sign stacks characters in columns from left to right and keeps 10L and -1F together. Paste multiple lines into any template."
+  },
+  "UI_CML_CanvasTutorial_Fonts": {
+    "cn": "分享前检查字体",
+    "en": "Check fonts before sharing"
+  },
+  "UI_CML_CanvasTutorial_FontsA": {
+    "cn": "在预览中试用四款内置字体：霞鹜文楷、糯楷、霞鹜新晰黑、鸿蒙黑体。若所选字体缺少某个字，整条标注会临时换用回退字体。",
+    "en": "Preview the four built-in fonts, LXGW WenKai, Nuokai, LXGW Neo XiHei and HarmonyOS Sans SC. If a character is missing, the entire annotation temporarily uses a fallback font."
+  },
+  "UI_CML_CanvasTutorial_FontsB": {
+    "cn": "内置字体不可用时，画板会暂用原版字体，保留原文、分列和引线目标。更新或修复模组后可恢复原样，无需重新导入。",
+    "en": "If a built-in font is unavailable, the board keeps the original text, columns and callout targets. Update or repair the mod to restore the lettering without importing again."
+  },
+  "UI_CML_CanvasTutorial_Leaders": {
+    "cn": "让箭头避开文字",
+    "en": "Route arrows around text"
+  },
+  "UI_CML_CanvasTutorial_LeadersA": {
+    "cn": "选中引线便签，用直线连接，或让引线从便签出发，先横后竖或先竖后横。折角沿地图格走，在等距视图中会呈斜线。",
+    "en": "Select a callout and choose a straight line or an elbow. From the note, route it horizontally first or vertically first. Elbows follow the map grid and look diagonal in isometric view."
+  },
+  "UI_CML_CanvasTutorial_LeadersB": {
+    "cn": "用左括号、右括号或双侧括号标出一组说明。拖箭头尖端可改指向，拖文字起点可挪动说明，拖引线中段可整体移动。",
+    "en": "Add a bracket on the left, right or both sides to group instructions. Drag the arrow tip to change its target, the text anchor to move the note, or the middle of the line to move both."
+  },
+  "UI_CML_BoardBar_guideList": {
+    "cn": "攻略清单",
+    "en": "Guide list"
+  },
+  "UI_CML_BoardBar_bracketNote": {
+    "cn": "括号说明",
+    "en": "Bracketed note"
+  },
+  "UI_CML_BoardBar_verticalShop": {
+    "cn": "竖排店招",
+    "en": "Vertical sign"
   }
 }

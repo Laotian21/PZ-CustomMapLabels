@@ -4,7 +4,7 @@ local Json=require("CML_Json")
 local Model=require("CML_CanvasModel")
 local Export=require("CML_CanvasExport")
 local Schema=require("CML_PackSchema")
-local Share={FORMAT="CML_COMBINED_SHARE_V1",MAX_CHARS=4*1024*1024}
+local Share={FORMAT="CML_COMBINED_SHARE_V1",FORMAT_V2="CML_COMBINED_SHARE_V2",MAX_CHARS=4*1024*1024}
 local function keys(names)
     local set={}
     for k in names:gmatch("%S+") do set[k]=true end
@@ -53,7 +53,7 @@ function Share.encode(doc,source,packJson)
     if not raw then return nil,envelope end
     local valid,why=checkPack(packJson)
     if not valid then return nil,why end
-    envelope.format=Share.FORMAT
+    envelope.format=envelope.version==2 and Share.FORMAT_V2 or Share.FORMAT
     envelope.packJson=packJson
     local data,e=Json.encode(envelope)
     if not data or #data>Share.MAX_CHARS then return nil,e or "combined share too large" end
@@ -64,14 +64,15 @@ function Share.decode(raw)
     if type(raw)~="string" or #raw>Share.MAX_CHARS then return nil,"invalid share text" end
     -- The pack is a string. It does not increase the canvas nesting depth.
     local v,err=Json.decode(raw,{maxLength=Share.MAX_CHARS,maxDepth=Export.MAX_DEPTH})
-    if not only(v,envelopeKeys) or v.version~=1 then return nil,err or "invalid share envelope" end
+    if not only(v,envelopeKeys) or (v.version~=1 and v.version~=2) then return nil,err or "invalid share envelope" end
     local packJson=v.packJson
-    if v.format==Share.FORMAT then
+    local canvasFormat=v.version==2 and Export.FORMAT_V2 or Export.FORMAT
+    if v.format==(v.version==2 and Share.FORMAT_V2 or Share.FORMAT) then
         local valid,why=checkPack(packJson)
         if not valid then return nil,why end
-        v.format=Export.FORMAT;v.packJson=nil
+        v.format=canvasFormat;v.packJson=nil
         raw=Json.encode(v)
-    elseif v.format~=Export.FORMAT or packJson~=nil then return nil,"invalid share format" end
+    elseif v.format~=canvasFormat or packJson~=nil then return nil,"invalid share format" end
     local doc,source=Export.validateEnvelope(v,raw)
     if not doc then return nil,source end
     return {doc=doc,source=source,packJson=packJson}

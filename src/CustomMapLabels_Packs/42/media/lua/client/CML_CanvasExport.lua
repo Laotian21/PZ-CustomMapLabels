@@ -4,7 +4,7 @@ local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
 local Stroke=require("CML_CanvasStroke")
 local Pack=require("CML_PackExporter")
-local Export={FORMAT="CML_CANVAS_SHARE_V1",MAX_CHARS=2*1024*1024,MAX_DEPTH=14}
+local Export={FORMAT="CML_CANVAS_SHARE_V1",FORMAT_V2="CML_CANVAS_SHARE_V2",MAX_CHARS=2*1024*1024,MAX_DEPTH=14}
 -- Selection classification can compare every boundary edge with every other
 -- edge for closed objects. Keep the operation bounded so malformed or
 -- adversarial 64-op selections fail closed instead of freezing the UI.
@@ -128,7 +128,7 @@ local function classify(item,s)
     if item.leader then
         -- Classify the entire connector. Export the original editable note,
         -- even when both anchors are outside and only its middle crosses.
-        item={kind="line",points={{x=item.x,y=item.y},item.leader}}
+        item={kind="polyline",points=Geometry.leaderPoints(item)}
     elseif item.kind=="text" or item.kind=="note" then
         return Pack.containsPoint(s.ops,item.x,item.y) and "included" or "excluded"
     end
@@ -360,11 +360,10 @@ end
 -- Return the validated envelope alongside the bytes for combined shares.
 -- Never decode a large document just to add the separate v1 pack string.
 function Export.serialize(doc,source)
-    local valid,err=Model.encode(doc);if not valid then return nil,err end
+    local valid,dto=Model.serialize(doc);if not valid then return nil,dto end
     local info,why=provenance(source,doc);if why then return nil,why end
-    local canvas=portable(doc)
-    if #doc.items==0 then canvas=Model.serializationDocument(doc) end
-    local envelope={format=Export.FORMAT,version=1,canvas=canvas,source=info}
+    local canvas=portable(dto)
+    local envelope={format=dto.version==2 and Export.FORMAT_V2 or Export.FORMAT,version=dto.version,canvas=canvas,source=info}
     local ok,raw=pcall(Json.encode,envelope)
     if not ok or type(raw)~="string" or #raw>Export.MAX_CHARS then return nil,"cannot encode canvas share" end
     return raw,envelope
@@ -378,8 +377,13 @@ end
 -- standalone canvas envelope is checked even when a v1 pack travels with it.
 function Export.validateEnvelope(doc,raw)
     if type(raw)~="string" or #raw>Export.MAX_CHARS or type(doc)~="table"
-        or doc.format~=Export.FORMAT or doc.version~=1 then return nil,"invalid canvas share" end
-    local valid,err=Model.encode(doc.canvas);if not valid then return nil,err end
+        or not ((doc.format==Export.FORMAT and doc.version==1) or (doc.format==Export.FORMAT_V2 and doc.version==2))
+        or type(doc.canvas)~="table" or doc.canvas.version~=doc.version then return nil,"invalid canvas share" end
+    for key in pairs(doc) do
+        if key~="format" and key~="version" and key~="canvas" and key~="source" then return nil,"invalid canvas share" end
+    end
+    local valid,err=Model.checkEdit(doc.canvas);if not valid then return nil,err end
+    if doc.version~=Model.wireVersion(doc.canvas) then return nil,"canvas version mismatch" end
     local info,why=provenance(doc.source,doc.canvas);if why then return nil,why end
     return portable(doc.canvas),info
 end

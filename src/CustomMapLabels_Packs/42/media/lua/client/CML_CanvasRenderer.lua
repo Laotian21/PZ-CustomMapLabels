@@ -127,6 +127,8 @@ local function prepare(item,r)
         r.ink=ink
         if type(s.lineColors)=="table" then for k,v in pairs(s.lineColors) do colors[k]=rgba(v,ink) end end
         r.text=CanvasText.new{text=item.text,style={font=font,scale=scale,ink=ink,align=s.align,
+            layout=s.layout,fontSize=s.fontSize or Layout.getFontHeight(font),titleSize=s.titleSize,
+            titleInk=s.titleInk and rgba(s.titleInk,ink),columnGap=s.columnGap,
             lineColors=colors,wrapWidth=s.wrapWidth,padding=s.padding,lineHeight=s.lineHeight,
             stroke=bounded(s.stroke,0,0,16),halo=rgba(s.halo,{r=0,g=0,b=0,a=.9}),
             background=bg and rgba(bg,{r=.1,g=.1,b=.1,a=.8}),backgroundBorder=s.backgroundBorder and rgba(s.backgroundBorder,ink),
@@ -196,25 +198,7 @@ local function projectItem(ui,r)
         local t=r.text:setPosition(x,y,r.ratio)
         local pad=math.max(t.style.background and t.style.padding or 0,t.style.stroke)*r.ratio
         r.x1,r.y1,r.x2,r.y2=x-pad,y-pad,t.bounds.right+pad,t.bounds.bottom+pad
-        if item.leader then
-            local tx,ty=Renderer.project(ui,item.leader.x,item.leader.y)
-            if not tx then return false end
-            r.textBox={x1=r.x1,y1=r.y1,x2=r.x2,y2=r.y2}
-            r.points,r.wings=nil,nil
-            local a,b=Annotations.connector(r.textBox,tx,ty)
-            if a and r.ink.a>0 then
-                r.points,r.wings={a,b},{}
-                arrowWings(r.points,2,-1,r.wings,r.width,r.ratio)
-                local margin=r.width*.5
-                local function extend(v)
-                    r.x1,r.y1=math.min(r.x1,v.x-margin),math.min(r.y1,v.y-margin)
-                    r.x2,r.y2=math.max(r.x2,v.x+margin),math.max(r.y2,v.y+margin)
-                end
-                extend(a);extend(b)
-                for _,wing in ipairs(r.wings) do extend(wing) end
-            end
-        end
-        return true
+        return Annotations.decorate(ui,r,Renderer.project,arrowWings)
     end
     if item.kind=="circle" or item.kind=="ellipse" then return ellipse(ui,r) end
     local pts={}

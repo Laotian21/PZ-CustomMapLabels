@@ -31,6 +31,8 @@ local tm={getFontHeight=function() return 12 end,MeasureStringX=function(_,font,
     return 12*#s
 end}
 getTextManager=function() return tm end
+eq(#CanvasText.parse("a\r\nb<br>c"),3,"source line count")
+eq(counts,0,"unwrapped source parser does not measure rows")
 getText=function(key,v) return v or orig end
 local key="UI_CML_BoardBar_select"
 eq(F.translate(key),alt,"missing glyphs")

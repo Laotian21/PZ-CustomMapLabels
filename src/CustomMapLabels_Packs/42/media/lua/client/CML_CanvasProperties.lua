@@ -10,6 +10,8 @@ local CanvasText=require("CML_CanvasText")
 local Style=require("CML_Style")
 local Picker=require("CML_CanvasColor")
 local Props={}
+local bracketKeys={left="bracketLeft",right="bracketRight",both="bracketBoth"}
+local bracketValues={bracketLeft="left",bracketRight="right",bracketBoth="both"}
 local function tr(k) return uiText("UI_CML_CanvasProps_"..k) end
 local function hex(c,alpha)
     if not c then return "" end
@@ -106,8 +108,8 @@ end
 -- Reuse the native entries when toggling a section. Hidden controls keep
 -- their initial value and their edited text, but cannot receive focus.
 local function fieldVisible(w,control)
-    if not control or not w.section or w.syncFields then return end
-    local open=w.sections[w.section]==true
+    if not control or (not w.section and w.conditional==nil) or w.syncFields then return end
+    local open=w.conditional~=false and (not w.section or w.sections[w.section]==true)
     if not open then
         -- B42 calls onLostFocus even on an already unfocused entry.
         if control.unfocus and (not control.isFocused or control:isFocused()) then control:unfocus() end
@@ -117,7 +119,8 @@ local function fieldVisible(w,control)
     if control.setVisible then control:setVisible(open) end
 end
 local function formatField(key,value)
-    if type(value)=="number" and (key=="fontSize" or key=="scale" or key=="width" or key=="fillOpacity") then
+    if type(value)=="number" and (key=="fontSize" or key=="titleSize" or key=="columnGap"
+        or key=="scale" or key=="width" or key=="fillOpacity") then
         return string.format("%.2f",value):gsub("0+$",""):gsub("%.$","")
     end
     return tostring(value or "")
@@ -130,7 +133,7 @@ local function entry(w,key,title,value,rows)
         x,y=0,y+w.fh+5
     else label(w,title,y+4,x-6) end
     local h=(rows or 1)*w.rh-5
-    local color=key=="color" or key=="lineColors" or key=="halo" or key=="background" or key=="fill"
+    local color=key=="color" or key=="lineColors" or key=="titleInk" or key=="halo" or key=="background" or key=="fill"
     local width=w.inner-x-(color and w.rh+6 or 0)
     if w.boxes[key] then
         local existing=w.boxes[key]
@@ -185,7 +188,12 @@ local function entry(w,key,title,value,rows)
     end
     if w.live then
         function box:onLostFocus()
-            if not w.syncFields and not w.picker and w.map._cmlCanvasProps==w then w:commitField(key) end
+            if w.formReady and not w.reflowing and not w.syncFields and not w.picker and w.map._cmlCanvasProps==w then w:commitField(key) end
+        end
+        if not rows then box.onCommandEntered=box.onLostFocus end
+    elseif w.draft then
+        function box:onLostFocus()
+            if w.formReady and not w.reflowing and not w.picker and w.map._cmlCanvasProps==w then w:previewColors({}) end
         end
         if not rows then box.onCommandEntered=box.onLostFocus end
     end
@@ -200,17 +208,30 @@ local function entry(w,key,title,value,rows)
     return box
 end
 local function cycle(w,key,title,initial,values)
-    label(w,tr(title),w.nextY+4,w.split-6)
+    local name,x=tr(title),w.split
+    local stacked=Layout.measureTextWidth(UIFont.Small,name)>x-6
+    for _,v in ipairs(values) do
+        if Layout.measureTextWidth(UIFont.Small,tr(v))>w.inner-x-14 then stacked=true;break end
+    end
+    if stacked then
+        label(w,name,w.nextY,w.inner)
+        x,w.nextY=0,w.nextY+w.fh+5
+    else label(w,name,w.nextY+4,x-6) end
     if not w.buttons[key] or w.syncFields then w.choices[key],w.initial[key]=initial,initial end
-    button(w,w.body,key,w.choices[key],w.split,w.nextY,w.inner-w.split,"flat",function(_,b)
+    button(w,w.body,key,w.choices[key],x,w.nextY,w.inner-x,"flat",function(_,b)
         if w.map._cmlCanvasProps~=w or w.picker then return end
+        if key=="layout" and w.live and not w:flushFields() then return end
         local i=1
         for j,v in ipairs(values) do if v==w.choices[key] then i=j%#values+1 end end
         local previous=w.choices[key]
         w.choices[key]=values[i]
         if w.live and not w:commitField(key) then w.choices[key]=previous end
+        if w.draft then
+            if key=="layout" then w:reflow() end
+            w:previewColors({})
+        end
         local full=tr(w.choices[key])
-        local shown=Layout.truncateText(UIFont.Small,full,w.inner-w.split-14)
+        local shown=Layout.truncateText(UIFont.Small,full,b.width-14)
         b:setTitle(shown)
         Layout.captionHint(b,shown,full)
     end)
@@ -273,7 +294,7 @@ local function readChanges(w,preview,only)
     local anchor,dash,fillOpacity={},{},nil
     for k,box in pairs(w.boxes) do
         local v=preview and preview[k] or raw(box)
-        local edited=(not only or only[k]) and v~=box.initial
+        local edited=not box.cmlInactive and (not only or only[k]) and v~=box.initial
         if edited and box.numeric and tonumber(v) and tonumber(v)==tonumber(box.initial) then edited=false end
         if edited and box.hexColor then
             local function normalized(value) return value:match("^%s*#?(%x+)%s*$") end
@@ -296,7 +317,7 @@ local function readChanges(w,preview,only)
                     list[#list+1]=c
                 end
                 style.lineColors=#list>0 and list or nil
-            elseif k=="color" or k=="fill" or k=="halo" or k=="background" then
+            elseif k=="color" or k=="fill" or k=="halo" or k=="background" or k=="titleInk" then
                 local old,alpha,inherited=style[k],nil,nil
                 if k=="color" then old,alpha=primary(style,w.isText)
                 elseif k=="fill" and old then
@@ -312,7 +333,7 @@ local function readChanges(w,preview,only)
                 elseif not c and ((k=="background" and item.kind=="note") or k=="halo") then
                     style[k]={r=0,g=0,b=0,a=0}
                 else style[k]=c end
-            elseif (k=="wrapWidth" or k=="lineHeight") and not v:find("%S") then style[k]=nil
+            elseif (k=="wrapWidth" or k=="lineHeight" or k=="titleSize" or k=="columnGap") and not v:find("%S") then style[k]=nil
             else
                 local n=tonumber(v)
                 if not n or n~=n or math.abs(n)==math.huge then return nil end
@@ -348,6 +369,13 @@ local function readChanges(w,preview,only)
         if (not only or only[k]) and v~=w.initial[k] then
             changed=true
             if k=="visible" then style.visible=v=="shown"
+            elseif k=="leaderRoute" then item.leaderRoute=v~="direct" and v or nil
+            elseif k=="bracket" then style.bracket=bracketValues[v]
+            elseif k=="arrow" then style.arrow=v~="none" and v or nil
+            elseif k=="layout" then
+                style.layout=v~="plain" and v or nil
+                if v~="list" then style.titleSize,style.titleInk=nil,nil end
+                if v~="columns" and v~="vertical" then style.columnGap=nil end
             elseif k=="sizeMode" then style.fixedSize=v=="screenSize" or nil
             elseif k=="fillState" then
                 local ink,a=primary(style,false)
@@ -470,11 +498,31 @@ local function buildSingle(w)
     local item=w.original
     local s=item.style or {}
     local function field(key,title,v,rows) entry(w,key,tr(title),v,rows) end
+    local function conditional(show,key,title,v)
+        local y,n=w.nextY,#w.labels
+        w.conditional=show
+        field(key,title,v)
+        w.boxes[key].cmlInactive=not show
+        if not show then
+            w.nextY=y
+            for i=#w.labels,n+1,-1 do w.labels[i]=nil end
+        end
+        w.conditional=nil
+    end
     if item.numbered then field("text","Number",item.text)
     elseif w.isText then field("text","Text",item.text,3) end
     local ink,alpha=primary(s,w.isText)
     field("color",w.isText and "WholeText" or "Color",hex(ink,alpha))
     if w.isText then
+        if not item.numbered then
+            cycle(w,"layout","Layout",s.layout or "plain",{"plain","list","vertical","columns"})
+            local mode=w.choices.layout
+            conditional(mode=="list","titleSize","TitleSize",s.titleSize)
+            conditional(mode=="list","titleInk","TitleInk",hex(s.titleInk))
+            conditional(mode=="vertical" or mode=="columns","columnGap","ColumnGap",s.columnGap)
+            if item.leader then cycle(w,"leaderRoute","LeaderRoute",item.leaderRoute or "direct",{"direct","hv","vh"}) end
+            cycle(w,"bracket","Bracket",bracketKeys[s.bracket] or "none",{"none","bracketLeft","bracketRight","bracketBoth"})
+        end
         cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
         local list={}
         for i,c in ipairs(s.lineColors or {}) do list[i]=hex(c) end
@@ -497,7 +545,10 @@ local function buildSingle(w)
         field("dashLength","DashLength",d=="custom" and s.dash[1] or (d=="dotted" and 1 or 8))
         field("dashGap","DashGap",d=="custom" and s.dash[2] or (d=="dotted" and math.max(3,(s.width or 2)+1) or 5))
         field("dashPhase","Phase",s.dashPhase or 0)
-        if item.kind=="arrow" then cycle(w,"arrow","Arrow",s.arrow or "end",{"end","both","start"}) end
+        if item.kind=="arrow" then cycle(w,"arrow","Arrow",s.arrow or "end",{"end","both","start"})
+        elseif item.kind=="line" or item.kind=="polyline" then
+            cycle(w,"arrow","Arrow",s.arrow or "none",{"none","end","both","start"})
+        end
         if item.kind=="freehand" then field("smoothing","Smoothing",s.smoothing or 0) end
         if item.kind=="rect" or item.kind=="polygon" or item.kind=="circle" or item.kind=="ellipse" then
             local opacity=(type(s.fill)=="table" and s.fill.a) or s.fillAlpha or (alpha or 1)*.25
@@ -611,17 +662,19 @@ local function installEditing(w)
             finish(self,false)
             return
         end
+        local relayout=(item.style or {}).layout~=(self.original.style or {}).layout
         self.source,self.original,self.revision=item,Model.clone(item),c.doc.revision
         self.syncFields,self.preview,self.status=fields,nil,nil
         self.labels,self.nextY={},2
         buildForm(self)
         self.syncFields=nil
+        if relayout then self:reflow() end
         self:refreshHistory()
     end
     function w:commitField(key,values)
         if not self:current() then return false end
         local box=self.boxes[key]
-        if not values and box and raw(box)==box.initial then return true end
+        if box and (box.cmlInactive or (not values and raw(box)==box.initial)) then return true end
         local fields=values or {[key]=true}
         local item,changed=readChanges(self,values,fields)
         if not item then self.status=tr("Invalid");return false end
@@ -629,7 +682,8 @@ local function installEditing(w)
         if changed then
             item.id,item.kind,item.layerId,item.revision=nil,nil,nil,nil
             item.locked,item.groupId=nil,nil
-            if not c:updateSelected(item) then self.status=tr("Invalid");return false end
+            local clearRoute=self.original.leaderRoute~=nil and item.leaderRoute==nil
+            if not c:updateSelected(item,clearRoute) then self.status=tr("Invalid");return false end
         end
         self:refresh(fields,changed)
         return true
@@ -652,7 +706,7 @@ local function installEditing(w)
         local delayed={}
         for _,k in ipairs(self.fieldOrder) do
             local box=self.boxes[k]
-            if (not only or only[k]) and raw(box)~=box.initial and not self:commitField(k) then delayed[#delayed+1]=k end
+            if not box.cmlInactive and (not only or only[k]) and raw(box)~=box.initial and not self:commitField(k) then delayed[#delayed+1]=k end
         end
         for _,k in ipairs(delayed) do if not self:commitField(k) then return false end end
         return true
@@ -746,16 +800,20 @@ function Props.open(ui,c,onClose,draft)
     local body=Controls.viewport(w,14,rh+4,width-28,height-rh*(2+footerRows)-14)
     w.body=body
     w.sections={}
+    function w:reflow()
+        local scroll=body.getYScroll and body:getYScroll() or 0
+        self.labels,self.nextY,self.reflowing={},2,true
+        buildForm(self)
+        self.reflowing=nil
+        if body.setYScroll then body:setYScroll(math.min(0,math.max(scroll,body.height-self.nextY-4))) end
+    end
     function w:toggleSection(key)
         if self.picker or ui._cmlCanvasProps~=self then return end
         -- Never tuck an invalid edit away where it can block Done or Undo.
         if self.live and self.sections[key] and not self:flushFields(key) then return end
         Layout.dismissButtonHints(self.buttons)
-        local scroll=body.getYScroll and body:getYScroll() or 0
         self.sections[key]=not self.sections[key]
-        self.labels,self.nextY={},2
-        buildForm(self)
-        if body.setYScroll then body:setYScroll(math.min(0,math.max(scroll,body.height-self.nextY-4))) end
+        self:reflow()
     end
     function body:paintContent()
         local fg=Theme.current().colors.fgSecondary
@@ -815,6 +873,10 @@ function Props.open(ui,c,onClose,draft)
     function w:render()
         self:checkDrag()
         if self.picker then return end
+        if self.draft and self.boxes.text then
+            local text=raw(self.boxes.text)
+            if self.lastText~=text then self.lastText=text;self:previewColors({}) end
+        end
         if self.confirm then
             for k,v in pairs(self.confirm.values) do
                 if raw(self.boxes[k])~=v then self.confirm=nil;self.status=nil;break end
@@ -831,6 +893,7 @@ function Props.open(ui,c,onClose,draft)
     end
     function w:onMouseWheel(d) return self.picker~=nil or self.body:onMouseWheel(d) end
     form()
+    w.formReady=true
     if w.bringToTop then w:bringToTop() end
     if w.boxes.text then w.boxes.text:focus() end
     return true,w

@@ -11,7 +11,7 @@ local Styles=require("CML_CanvasStyles")
 local Toolbar={}
 local families={
     {name="select", "select","marquee"},
-    {name="text", "text","note","number","callout"},
+    {name="text", "text","note","number","callout","guideList","bracketNote","verticalShop"},
     {name="lines", "line","arrow","polyline"},
     {name="shapes", "rect","square","circle","ellipse","triangle","polygon","regular"},
     {name="freehand", "freehand"},
@@ -408,7 +408,35 @@ local function confirmDelete(bar,t)
     end
     p:layout()
 end
-local glyphs={freehand="pencil",properties="edit",deleteSelected="trash",tutorial="help",region="marquee",
+local function confirmRestore(bar)
+    local s=bar.state
+    if not s.canRestore or not s:canRestore() or not s:beforeLayers() then return end
+    local ticket={session=s.session,controller=s.controller,revision=s.controller.doc.revision,generation=s.session.generation}
+    local p=panel(bar.map)
+    bar.popup=p;p.bar=bar
+    movable(p,"restoreV1")
+    function p:layout()
+        clear(self)
+        local w=math.min(600,bar.map.width-24)
+        self.lines=Util.wrapTextLines(UIFont.Small,tr("restoreWarning"),w-28,8)
+        local y=(bar.fontH+4)*(#self.lines+1)+22
+        popupBounds(self,w,y+bar.row+10)
+        local half=math.floor((w-20)/2)
+        button(self,"dismiss",uiText("UI_CML_CanvasProps_Cancel"),8,y,half,bar.row)
+        button(self,"confirmRestore",tr("confirmRestore"),12+half,y,half,bar.row,"danger")
+    end
+    function p:render()
+        self:drawGrip()
+        for i,v in ipairs(self.lines) do line(self,v,10+i*(bar.fontH+4)) end
+    end
+    function p:dispatch(key)
+        if bar.popup~=self then return end
+        dismiss(bar)
+        if key=="confirmRestore" then s:action("restoreV1",ticket) end
+    end
+    p:layout()
+end
+local glyphs={guideList="note",bracketNote="callout",verticalShop="text",freehand="pencil",properties="edit",deleteSelected="trash",tutorial="help",region="marquee",
     share="export",styles="styles",smartSnap="smartSnap",guides="guides",measure="measure"}
 for _,family in ipairs(families) do
     for _,key in ipairs(family) do glyphs[key]=glyphs[key] or key end
@@ -789,6 +817,7 @@ local function layout(bar)
     end
     bar.fileStart=#bar.more+1
     for _,key in ipairs({"region","share","import","tutorial"}) do bar.more[#bar.more+1]=command(key) end
+    if state.canRestore and state:canRestore() then bar.more[#bar.more+1]=command("restoreV1") end
     bar.statusY=y+step
     bar.statusWidth=nil
     if overlaps(bar.statusY,fontH+(state.conflict and step or 0)) then
@@ -812,6 +841,7 @@ local function layout(bar)
     if bar.popup then bar.popup:layout() end
 end
 local function dispatch(bar,key,arg)
+    if key=="restoreV1" then confirmRestore(bar);return end
     if key=="tutorial" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         require("CML_CanvasTutorial").open(bar);return

@@ -606,6 +606,30 @@ do
     world="grid-next";assert(not state:configureGrid("snap") and not state.ui)
     R.reset()
 end
+-- Restoring pre-upgrade data takes a separate confirmation from the current
+-- toolbar. A stale button cannot restore a later board or replay history.
+do
+    world="guide-restore";ui=map();s,c=open()
+    assert(c:create({kind="text",text="Before",x=40,y=50}));s:changed()
+    assert(s:save() and not s:canRestore())
+    assert(c:updateSelected({text="After\nStock",style={layout="list"}}));s:changed()
+    assert(not s:canRestore() and s:save() and s:canRestore())
+    local b=ui._cmlCanvasToolbar
+    b:dispatch("more")
+    local found=false
+    for _,cmd in ipairs(b.more) do if cmd.key=="restoreV1" then found=true end end
+    assert(found);esc()
+    b:dispatch("restoreV1")
+    local stale=assert(b.popup).buttons[2]
+    esc();stale:click()
+    assert(s:canRestore() and persisted().items[1].text=="After\nStock")
+    b:dispatch("restoreV1");b.popup.buttons[2]:click()
+    assert(ui._cmlCanvasRuntime~=s and ui._cmlCanvasRuntime.statusKey=="UI_CML_Canvas_Restored")
+    s=ui._cmlCanvasRuntime;c=s.controller
+    assert(not s:canRestore() and #c.undo==0 and #c.redo==0)
+    assert(#c.doc.items==1 and c.doc.items[1].text=="Before" and persisted().version==1)
+    stale:click();assert(R.close(ui));R.reset()
+end
 -- One hosted world, two accounts. Do not share or save a detached draft.
 do
     world="hosted";ui=map()

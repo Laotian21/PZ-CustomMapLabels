@@ -151,3 +151,56 @@ do
     assert(c:selected().style.width==17 and s.drawSample.style.width==11)
 end
 print("P4 drawing: constraints, snapping, copy, numbered notes, callouts and presets passed")
+-- Templates reuse the captured appearance, never the source content or anchors.
+for _,tool in ipairs({"guideList","bracketNote","verticalShop"}) do
+    local s,c=start(tool)
+    local sample={kind="text",style={fontSize=24,fontId="test",fontVersion=1,ink={r=1,g=0,b=0,a=1},
+        layout="list",titleInk="#FFFF00",titleSize=36,bracket="right",lineColors={"#112233"}}}
+    s.drawSample=sample
+    click(s,55,75)
+    local v=s.draft;check(v,55,75)
+    assert(v.text=="" and not v.leader and not v.leaderRoute and #c.doc.items==0)
+    assert(v.kind==(tool=="verticalShop" and "text" or "note"))
+    assert(v.style.layout==({guideList="list",bracketNote="columns",verticalShop="vertical"})[tool])
+    assert(v.style.bracket==(tool=="bracketNote" and "both" or nil))
+    assert(v.style.fontId=="test" and v.style.fontVersion==1 and v.style.fontSize==24 and not v.style.lineColors)
+    if tool~="guideList" then assert(not v.style.titleInk and not v.style.titleSize) end
+    assert(sample.style.lineColors and sample.style.bracket=="right")
+    if tool~="verticalShop" then
+        local draw,preview=R.draw,nil
+        R.draw=function(u,doc,opt)
+            if opt.noCache then preview=doc.items[1] end
+            return draw(u,doc,opt)
+        end
+        s.draft=nil
+        assert(G.down(s,60,70) and G.move(s,310,230));sample.style.fontSize=31;G.draw(s)
+        R.draw=draw
+        assert(preview and preview.text=="" and preview.leaderRoute=="hv" and not s.draft)
+        check(preview.leader,60,70);check(preview,310,230)
+        assert(G.up(s,310,230));v=s.draft
+        assert(v.leaderRoute==preview.leaderRoute and v.style.layout==preview.style.layout and v.style.fontSize==24)
+        check(v.leader,60,70);check(v,310,230)
+    end
+    v.text="Source\nBody";v.style.lineColors={"#445566"};assert(c:create(v))
+    local picked=assert(S.sample(c));assert(not picked.style.lineColors and not picked.text and not picked.x and not picked.leader)
+    assert(c:duplicate(10,15));local copy=c:selected()
+    assert(copy.text==v.text and copy.style.lineColors[1]=="#445566" and copy.leaderRoute==v.leaderRoute)
+    if v.leader then check(copy.leader,70,85) end
+    s.tool="number";s.drawSample=picked;click(s,400,300)
+    local num=c:selected();assert(num.numbered and not num.style.layout and not num.style.bracket and not num.style.columnGap)
+    assert(not num.style.titleSize and not num.style.titleInk and num.style.fontId=="test")
+    assert(S.apply(c,picked) and not c:selected().style.layout)
+end
+print("Blank guide templates, preview, duplication and number markers passed")
+do
+    local s,c=start("select")
+    assert(c:create({kind="text",text="Legacy",x=100,y=100,style={ink="#112233"}}))
+    G.draw(s)
+    local r=ui._cmlCanvasCache.objects[c:selected()]
+    local box=r.textBox or r
+    r.text.fontHeight=41;r.text.style.fontSize=16
+    assert(G.down(s,(r.gripRight or box.x2)+3,box.y2+3))
+    assert(s.drag.handle and s.drag.handle.fontSize==16)
+    G.cancel(s)
+end
+print("Text handle uses authoring size independently of glyph height")

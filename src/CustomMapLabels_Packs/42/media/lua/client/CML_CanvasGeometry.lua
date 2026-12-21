@@ -1,12 +1,26 @@
 -- P4 shared geometry and hit-testing. Coordinates are world-space in items.
 local G={}
 local function finite(v) return type(v)=="number" and v==v and v<math.huge and v>-math.huge end
+-- The route is authored from the note to its target, before map projection.
+-- A collapsed elbow has no segment of its own and must not change the arrow.
+function G.leaderPoints(item)
+    local p={{x=item.x,y=item.y}}
+    local tip=item.leader
+    if tip then
+        if item.x~=tip.x and item.y~=tip.y then
+            if item.leaderRoute=="hv" then p[2]={x=tip.x,y=item.y}
+            elseif item.leaderRoute=="vh" then p[2]={x=item.x,y=tip.y} end
+        end
+        p[#p+1]=tip
+    end
+    return p
+end
 local function pts(item)
     if type(item.points)=="table" and #item.points>0 then return item.points end
     if item.kind=="circle" or item.kind=="ellipse" then
         if finite(item.cx) and finite(item.cy) then return {{x=item.cx,y=item.cy}} end
     end
-    if finite(item.x) and finite(item.y) then return {{x=item.x,y=item.y},item.leader} end
+    if finite(item.x) and finite(item.y) then return G.leaderPoints(item) end
     return {}
 end
 function G.bounds(item)
@@ -115,6 +129,10 @@ function G.scale(item,anchor,sx,sy)
     if item.kind=="text" or item.kind=="note" then
         item.style=item.style or {}
         item.style.fontSize=(item.style.fontSize or 16)*math.abs(sx)
+        if item.style.titleSize then item.style.titleSize=math.max(4,math.min(256,item.style.titleSize*math.abs(sx))) end
+        if item.style.layout and item.style.wrapWidth then
+            item.style.wrapWidth=math.max(1,math.min(4096,item.style.wrapWidth*math.abs(sx)))
+        end
         if item.leader then
             item.leader.x=anchor.x+(item.leader.x-anchor.x)*sx
             item.leader.y=anchor.y+(item.leader.y-anchor.y)*sy

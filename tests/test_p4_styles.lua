@@ -100,3 +100,20 @@ for _,tool in ipairs({"number","callout"}) do
     assert(created.fontSize==27 and created.ink and created.referenceScale==7 and not created.leader and not created.numbered)
 end
 print("Canvas note appearance isolation passed")
+local legacy={kind="note",style={ink={r=1,g=0,b=0,a=1},layout="vertical",columnGap=15,lineColors={"#112233"}}}
+local raw=require("CML_Json").encode({version=2,generation=7,sample=legacy})
+files["canvas/styles_v1_1_1.json"]=raw
+local slot=assert(S.load(1));assert(slot.raw==raw and not slot.sample.style.lineColors and slot.sample.style.columnGap==15)
+assert(S.save(1,legacy,slot.raw) and legacy.style.lineColors and not S.load(1).raw:find("lineColors",1,true))
+assert(not S.creation({drawSample=legacy},"guideList",{}).columnGap)
+local paths=M.new("paths")
+for _,kind in ipairs({"line","polyline"}) do
+    assert(M.add(paths,{kind=kind,id=kind,points={{x=1,y=2},{x=5,y=6}},style={arrow="both"}}))
+end
+local pc=C.new(paths)
+for _,kind in ipairs({"line","polyline"}) do
+    assert(pc:setSelection({kind},kind));local sampled=assert(S.sample(pc))
+    assert(sampled.style.arrow=="both" and S.creation({drawSample=sampled},"polyline",{}).arrow=="both")
+    assert(S.save(1,sampled,S.load(1).raw) and S.load(1).sample.style.arrow=="both")
+end
+print("Legacy row color filtering and path arrows passed")

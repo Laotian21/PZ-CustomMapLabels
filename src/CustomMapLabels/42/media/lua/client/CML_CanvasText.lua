@@ -33,6 +33,10 @@ local function prepareColors(self)
             end
         end
     end
+    if s.layout=="list" and s.titleInk then
+        inks=inks or {}
+        inks[1]=color(s.titleInk,inks[1] or s.ink)
+    end
     self.inks=inks
 end
 local function copy(v)
@@ -41,35 +45,109 @@ local function copy(v)
     for k,x in pairs(v) do t[k]=copy(x) end
     return t
 end
-function CanvasText.parse(text,style)
-    style=style or {}
-    local font=style.font or (UIFont and UIFont.Small)
-    local width=number(style.wrapWidth,0)/math.max(.01,number(style.scale,1))
-    local s=tostring(text or ""):gsub("<%s*[Bb][Rr]%s*/?%s*>","\n"):gsub("<%s*[Ll][Ii][Nn][Ee]%s*>","\n")
-    s=s:gsub("\\r\\n","\n"):gsub("\\[rn]","\n"):gsub("\r\n","\n"):gsub("\r","\n")
-    local lines,source={},{}
-    local function push(line,index)
-        lines[#lines+1]=line
-        source[#lines]=index
+-- Adapters are runtime resources. Never clone them into authored styles.
+local function heightOf(font,adapter)
+    if adapter and adapter.height then
+        local h=number(adapter:height(font),0)
+        if h>0 then return h end
     end
-    local first,index=1,1
-    while first<=#s+1 do
-        local stop=s:find("\n",first,true) or #s+1
-        local line=Glyph.display(s:sub(first,stop-1),font)
-        if width>0 and Text.measureTextWidth(font,line)>width then
+    return Text.getFontHeight(font)
+end
+local function markers(text)
+    local result=text:gsub("<%s*[Bb][Rr]%s*/?%s*>","\n"):gsub("<%s*[Ll][Ii][Nn][Ee]%s*>","\n")
+    return result
+end
+local function cells(line,push)
+    local chars=Text.splitChars(line)
+    local i=1
+    if #chars==0 then push("") end
+    while i<=#chars do
+        local first=i
+        if chars[i]:find("^[A-Za-z0-9]$") or ((chars[i]=="-" or chars[i]=="+")
+            and chars[i+1] and chars[i+1]:find("^[0-9]$")) then
+            i=i+1
+            while i<=#chars do
+                local ch=chars[i]
+                if ch:find("^[A-Za-z0-9]$") or (ch=="." and chars[i+1] and chars[i+1]:find("^[0-9]$")) then
+                    i=i+1
+                else break end
+            end
+        else i=i+1 end
+        push(table.concat(chars,"",first,i-1))
+    end
+end
+local function parse(text,style,adapter,fontHeight,measureRows)
+    local font=style.font or (UIFont and UIFont.Small)
+    local scale=math.max(.01,number(style.scale,1))
+    local mode=style.layout
+    local titleScale=scale
+    if mode=="list" then
+        local size=math.max(.01,number(style.fontSize,fontHeight))
+        titleScale=scale*math.max(.01,number(style.titleSize,size*1.25))/size
+    end
+    local s=tostring(text or "")
+    s=s:gsub("\\r\\n","\n"):gsub("\\[rn]","\n"):gsub("\r\n","\n"):gsub("\r","\n")
+    if mode~="columns" then s=markers(s) end
+    local lines,source,columns,widths,scales={},{},{},{},{}
+    local measured={}
+    local function width(line,temporary)
+        local w=measured[line]
+        if w==nil then
+            if adapter and adapter.measure then w=number(adapter:measure(font,line),nil) end
+            if not w or w<0 then w=Text.measureTextWidth(font,line) end
+            -- Do not hold every intermediate prefix of a long wrapped line.
+            if not temporary then measured[line]=w end
+        end
+        return w
+    end
+    local index,column,lineScale=1,1,scale
+    local function push(line)
+        local i=#lines+1
+        lines[i],source[i]=line,index
+        if measureRows then
+            columns[i],widths[i],scales[i]=column,width(line)*lineScale,lineScale
+        end
+    end
+    local function row(raw)
+        local line=adapter and adapter.display and adapter:display(font,raw) or Glyph.display(raw,font)
+        lineScale=index==1 and titleScale or scale
+        local limit=number(style.wrapWidth,0)/lineScale
+        if mode=="vertical" then cells(line,push)
+        elseif limit>0 and width(line)>limit then
             local part=""
             for _,ch in ipairs(Text.splitChars(line)) do
                 local candidate=part..ch
-                if part~="" and Text.measureTextWidth(font,candidate)>width then
-                    push(part,index)
+                if part~="" and width(candidate,true)>limit then
+                    push(part)
                     part=ch
                 else part=candidate end
             end
-            line=part
-        end
-        push(line,index)
-        first,index=stop+1,index+1
+            push(part)
+        else push(line) end
+        index=index+1
     end
+    -- Pasted newlines separate columns. Inline breaks stay in their column.
+    local first=1
+    while first<=#s+1 do
+        local stop=s:find("\n",first,true) or #s+1
+        local line=s:sub(first,stop-1)
+        if mode=="columns" then
+            line=markers(line)
+            local start=1
+            while start<=#line+1 do
+                local last=line:find("\n",start,true) or #line+1
+                row(line:sub(start,last-1))
+                start=last+1
+            end
+        else row(line) end
+        if mode=="vertical" or mode=="columns" then column=column+1 end
+        first=stop+1
+    end
+    return lines,source,columns,widths,scales
+end
+function CanvasText.parse(text,style,adapter)
+    style=style or {}
+    local lines,source=parse(text,style,adapter,style.layout=="list" and heightOf(style.font,adapter) or nil)
     return lines,source
 end
 function CanvasText.new(opts)
@@ -77,6 +155,7 @@ function CanvasText.new(opts)
     local o=setmetatable({},CanvasText)
     o.x,o.y=number(opts.x,0),number(opts.y,0)
     o.text=tostring(opts.text or "")
+    o.adapter=opts.adapter
     o.style={}
     return o:setStyle(opts.style or opts)
 end
@@ -93,12 +172,12 @@ end
 function CanvasText:setStyle(patch)
     local n=self.style
     for k,v in pairs(patch or {}) do
-        if k~="text" and k~="x" and k~="y" then n[k]=copy(v) end
+        if k~="text" and k~="x" and k~="y" and k~="adapter" then n[k]=k=="font" and v or copy(v) end
     end
     n.font=n.font or (UIFont and UIFont.Small)
     n.scale=math.max(.01,number(n.scale,1))
     if patch and patch.lineHeight~=nil then self.fixedHeight=number(patch.lineHeight,nil) end
-    local fontHeight=Text.getFontHeight(n.font)
+    local fontHeight=heightOf(n.font,self.adapter)
     n.lineHeight=math.max(1,self.fixedHeight or fontHeight+2)
     n.align=(n.align=="center" or n.align=="right") and n.align or "left"
     n.minZoom=math.max(0,number(n.minZoom,0))
@@ -119,26 +198,50 @@ function CanvasText:update(p)
 end
 function CanvasText:_rebuild(fontHeight)
     local s=self.style
-    fontHeight=fontHeight or Text.getFontHeight(s.font)
+    fontHeight=fontHeight or heightOf(s.font,self.adapter)
     local manager
     if type(getTextManager)=="function" then
         local ok,tm=pcall(getTextManager)
         if ok then manager=tm end
     end
     if not self.fixedHeight then s.lineHeight=fontHeight+2 end
+    local revision=self.adapter and self.adapter.revision
     if not self.lines or self.input~=self.text or self.font~=s.font or self.scale~=s.scale
-        or self.wrapWidth~=s.wrapWidth or self.fontHeight~=fontHeight or self.manager~=manager or not manager then
+        or self.wrapWidth~=s.wrapWidth or self.fontHeight~=fontHeight or self.manager~=manager
+        or self.layout~=s.layout or self.titleSize~=s.titleSize or self.fontSize~=s.fontSize
+        or self.measuredAdapter~=self.adapter or self.revision~=revision or (not manager and not self.adapter) then
         self.input,self.font,self.scale,self.wrapWidth=self.text,s.font,s.scale,s.wrapWidth
         self.fontHeight,self.manager=fontHeight,manager
-        self.lines,self.sourceLines=CanvasText.parse(self.text,s)
-        self.width,self.widths=0,{}
-        for i,line in ipairs(self.lines) do
-            self.widths[i]=Text.measureTextWidth(s.font,line)*s.scale
-            self.width=math.max(self.width,self.widths[i])
-        end
+        self.layout,self.titleSize,self.fontSize=s.layout,s.titleSize,s.fontSize
+        self.measuredAdapter,self.revision=self.adapter,revision
+        self.lines,self.sourceLines,self.columns,self.widths,self.scales=parse(self.text,s,self.adapter,fontHeight,true)
     end
     prepareColors(self)
-    self.height=#self.lines*s.lineHeight*s.scale
+    local gap=math.max(0,number(s.columnGap,fontHeight))*s.scale
+    local widths,lefts={},{}
+    local x,y,height=0,0,0
+    local column=0
+    local xs,ys={},{}
+    for i=1,#self.lines do
+        local c=self.columns[i]
+        if c~=column then
+            if column>0 then x=x+widths[column]+gap end
+            column,y=c,0
+            lefts[c],widths[c]=x,0
+        end
+        widths[c]=math.max(widths[c],self.widths[i])
+        ys[i]=y
+        if s.layout then height=math.max(height,y+fontHeight*self.scales[i]) end
+        y=y+s.lineHeight*self.scales[i]
+        height=math.max(height,y)
+    end
+    local align=s.align=="center" and .5 or (s.align=="right" and 1 or 0)
+    for i=1,#self.lines do
+        local c=self.columns[i]
+        xs[i]=lefts[c]+(widths[c]-self.widths[i])*align
+    end
+    self.xs,self.ys=xs,ys
+    self.width,self.height=x+widths[column],height
     return self:setPosition(self.x,self.y,self.ratio)
 end
 -- Layout is measured at the authored size. Camera changes only adjust the
@@ -160,7 +263,6 @@ function CanvasText:draw(ui,z)
     local s,drawn=self.style,0
     local ratio=self.ratio
     local width,pad=self.width*ratio,s.padding*ratio
-    local scale=s.scale*ratio
     if s.background and ui.drawRect then
         local bg=s.background
         local x,y,w,h=self.x-pad,self.y-pad,width+pad*2,self.height*ratio+pad*2
@@ -183,12 +285,20 @@ function CanvasText:draw(ui,z)
     local outlined=stroke>0 and halo.a>0
     for i=1,#lines do
         local line=lines[i]
-        local left=self.x
-        if s.align=="center" then left=left+(width-self.widths[i]*ratio)/2
-        elseif s.align=="right" then left=left+width-self.widths[i]*ratio end
-        local top=self.y+(i-1)*s.lineHeight*scale
+        local left,top=self.x+self.xs[i]*ratio,self.y+self.ys[i]*ratio
+        local scale=self.scales[i]*ratio
         local ink=inks and inks[self.sourceLines[i]] or s.ink
-        if zoomed then
+        if self.adapter and self.adapter.draw then
+            if outlined then
+                for j=1,#offsets do
+                    local d=offsets[j]
+                    self.adapter:draw(ui,s.font,line,left+d[1]*stroke,top+d[2]*stroke,scale,halo)
+                end
+                drawn=drawn+#offsets
+            end
+            self.adapter:draw(ui,s.font,line,left,top,scale,ink)
+            drawn=drawn+1
+        elseif zoomed then
             if outlined then
                 for j=1,#offsets do
                     local d=offsets[j]

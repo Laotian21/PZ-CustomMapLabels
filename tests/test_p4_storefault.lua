@@ -113,7 +113,9 @@ local function protect(mutate)
     assert(files[a]==future and files[b]==other)
     files[a]=current
 end
-protect(function(_,data) data.version=2 end)
+protect(function(_,data) data.version=3 end)
+protect(function(rec) rec.version=3 end)
+protect(function(rec) rec.version=2 end)
 protect(function(_,data) data.items[1].style={future=true} end)
 protect(function(rec) rec.future={a={b={c={d={e={f={}}}}}}} end)
 protect(function(rec) rec.scope=nil end)

@@ -186,11 +186,11 @@ local function handles(s)
         end
         if r and r.projected and r.text then
             local box=r.textBox or r
-            local x,y=box.x2+3+(cache.shiftX or 0),box.y2+3+(cache.shiftY or 0)
+            local x,y=(r.gripRight or box.x2)+3+(cache.shiftX or 0),box.y2+3+(cache.shiftY or 0)
             if inside(s,x,y) then
                 local t=r.text
-                out[#out+1]={x=x,y=y,anchor=pt(v.x,v.y),w=t.width*r.ratio,h=t.height*r.ratio,
-                    fontSize=style.fontSize or Layout.getFontHeight(t.style.font)}
+                out[#out+1]={x=x,y=y,anchor=pt(v.x,v.y),w=t.bounds.right-t.bounds.left,h=t.bounds.bottom-t.bounds.top,
+                    fontSize=style.fontSize or t.style.fontSize or Layout.getFontHeight(t.style.font)}
             end
         end
     elseif v.points and v.kind~="freehand" then
@@ -337,7 +337,7 @@ function G.down(s,x,y,blocked)
     local d={tool=k,a=a,b=a,frame=f,doc=c.doc,revision=c.doc.revision,sides=s.sides or 6,raw=raw,shift=shifted(),
         closing=s.assist and s.assist.closing}
     if k~="select" and k~="marquee" and k~="eraser" then
-        local kind=(k=="number" or k=="callout") and "note" or k
+        local kind=Styles.creationKind(k)
         d.style=s.pen and s.pen.style or Styles.creation(s,k,G.creationStyle(kind,s.style or {width=2},f[10]))
         if k=="freehand" then d.style.width=Styles.pencilWidth(s) end
     end
@@ -455,6 +455,14 @@ local function penClick(s,d,x,y)
     if now and not d.moved then s.pen.lastClick={x=x,y=y,time=now} end
     s.assist=nil
 end
+local function textDraft(d)
+    if (d.tool=="guideList" or d.tool=="bracketNote") and d.moved and (d.a.x~=d.b.x or d.a.y~=d.b.y) then
+        local note=Annotations.callout(d.a,d.b,d.layer,d.style)
+        note.leaderRoute="hv"
+        return note
+    end
+    return {kind=Styles.creationKind(d.tool),x=d.a.x,y=d.a.y,text="",layerId=d.layer,style=d.style}
+end
 function G.up(s,x,y,blocked)
     if not s.drag then return false end
     sample(s,x,y,blocked,true)
@@ -504,8 +512,8 @@ function G.up(s,x,y,blocked)
                 s.vertex={item=v,index=d.handle.index}
             end
         end
-    elseif k=="text" or k=="note" then
-        s:openText({kind=k,x=d.a.x,y=d.a.y,text="",layerId=d.layer,style=d.style})
+    elseif k=="text" or k=="note" or k=="guideList" or k=="bracketNote" or k=="verticalShop" then
+        s:openText(textDraft(d))
     elseif k=="number" then
         local note,err=Annotations.number(c.doc,d.a,d.layer,d.style)
         if not note then return abort(s,err) end
@@ -664,6 +672,8 @@ function G.draw(s)
         preview[1]={kind=(#ps>=3 and s.tool=="polygon") and "polygon" or "polyline",points=ps,style=s.pen.style}
     elseif d and d.moved and (d.tool=="polyline" or d.tool=="polygon") then
         preview[1]={kind="polyline",points={d.a,d.b},style=d.style}
+    elseif d and d.moved and (d.tool=="guideList" or d.tool=="bracketNote") then
+        preview[1]=textDraft(d)
     elseif d and d.tool=="callout" and d.moved then
         preview[1]={kind="arrow",points={d.b,d.a},style={color=d.style.ink or d.style.color,width=d.style.width or 2,
             referenceScale=d.style.referenceScale}}

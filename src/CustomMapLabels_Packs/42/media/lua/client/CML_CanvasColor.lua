@@ -1,5 +1,6 @@
--- Nested color draft. Only the outer form can commit a canvas transaction.
+-- Dragging previews a color. A release commits one edit on an existing object.
 local Style=require("CML_Style")
+local History=require("CML_CanvasHistory")
 local Drag=require("CML_StyleControls")
 local Theme=require("CML_Theme")
 local Layout=require("CML_Packs_UIUtil")
@@ -7,7 +8,7 @@ local Text=require("CML_CanvasText")
 local Picker={}
 
 local function visible(w,state)
-    for _,b in ipairs({w.body,w.buttons.Apply,w.buttons.Cancel}) do
+    for _,b in ipairs({w.body,w.buttons.Apply,w.buttons.Cancel or w.buttons.undo,w.buttons.redo}) do
         if b.setVisible then b:setVisible(state) end
     end
 end
@@ -49,8 +50,9 @@ local function loadColor(p)
     end
 end
 
-local function open(w,key,title,raw,parse,tr)
+local function open(w,key,title,raw,parse,tr,index)
     if w.picker or w.map._cmlCanvasProps~=w then return end
+    if w.live and not w:flushFields() then return end
     local box=w.boxes[key]
     local p=ISPanel:new(0,0,w.width,w.height)
     p:initialise()
@@ -69,6 +71,7 @@ local function open(w,key,title,raw,parse,tr)
     if lines then
         for v in raw(box):gmatch("%S+") do p.values[#p.values+1]=v end
         p.count=math.min(256,math.max(#p.values,#Text.parse(raw(w.boxes.text))))
+        p.index=math.min(index or 1,p.count)
     else
         local effective=whole and raw(w.boxes.lineColors):match("%S+")
         p.values[1]=effective or raw(box)
@@ -96,15 +99,37 @@ local function open(w,key,title,raw,parse,tr)
         return true
     end
     function p.model:commit() end
-    function p:flush() return true end
+    function p:flush()
+        self.start={values={},dirty=self.dirty,preview=w.preview,hue=self.hue,sat=self.sat,bright=self.bright,
+            rgb=self.rgb,alpha=self.alpha,suffix=self.suffix}
+        for i,v in ipairs(self.values) do self.start.values[i]=v end
+        return true
+    end
+    function p:cancelDrag()
+        local start=self.start
+        if not start then return end
+        self.gesture,self.start=nil,nil
+        if self.setCapture then self:setCapture(false) end
+        self.values,self.dirty,w.preview=start.values,start.dirty,start.preview
+        self.hue,self.sat,self.bright,self.rgb,self.alpha,self.suffix=start.hue,start.sat,start.bright,start.rgb,start.alpha,start.suffix
+        self.model.lastIndex,self.model.lastToken=nil,nil
+    end
     local function values(value)
         local edits={[key]=value}
         if whole then edits.lineColors="" end
         return edits
     end
     function p:changed(released)
-        if not released and self.dirty and w.picker==self then
-            w:previewColors(values(table.concat(self.values," ")))
+        if not self.dirty or w.picker~=self then return end
+        local edits=values(table.concat(self.values," "))
+        if not released then
+            w:previewColors(edits)
+        elseif w.live then
+            if not w:commitField(key,edits) then self:cancelDrag();return end
+            self.start,self.dirty,self.before=nil,nil,nil
+            for _,action in ipairs({"undo","redo"}) do
+                History.enable(self.buttons[action],History.available(w.controller,action))
+            end
         end
     end
     function p:onMouseDown(x,y)
@@ -129,19 +154,34 @@ local function open(w,key,title,raw,parse,tr)
     local rh,width=w.rh,w.width-28
     local bottom=w.height-rh-5
     local clear=key~="color" or w.ids
-    local bw=math.floor((width+6)/(clear and 3 or 2))-6
+    local columns=(clear and 3 or 2)+(w.live and 1 or 0)
+    local bw=math.floor((width+6)/columns)-6
     local function accept(value)
         Picker.close(w)
         if value~=nil then
             local edits=values(value)
+            if w.live then w:commitField(key,edits);return end
             for k,v in pairs(edits) do w.boxes[k]:setText(v) end
             w.confirm,w.status=nil,nil
             w:previewColors(edits)
         end
     end
-    control(p,"Cancel",tr("Cancel"),14,bottom,bw,function() accept(nil) end)
-    if clear then control(p,"Clear",tr(lines and "FollowAll" or "Clear"),20+bw,bottom,bw,function() accept("") end) end
-    control(p,"Apply",tr("KeepColor"),14+width-bw,bottom,bw,function()
+    if w.live then
+        function p:history(operation)
+            if self.gesture or w.picker~=self or not History.available(w.controller,operation) then return end
+            Picker.close(w)
+            if w:history(operation) then open(w,key,title,raw,parse,tr,self.index) end
+        end
+        for i,action in ipairs({"undo","redo"}) do
+            local operation=action
+            control(p,operation,tr(operation),14+(i-1)*(bw+6),bottom,bw,function()
+                p:history(operation)
+            end)
+            History.enable(p.buttons[operation],History.available(w.controller,operation))
+        end
+    else control(p,"Cancel",tr("Cancel"),14,bottom,bw,function() accept(nil) end) end
+    if clear then control(p,"Clear",tr(lines and "FollowAll" or "Clear"),14+(columns-2)*(bw+6),bottom,bw,function() accept("") end) end
+    control(p,"Apply",tr(w.live and "Done" or "KeepColor"),14+width-bw,bottom,bw,function()
         accept(p.dirty and table.concat(p.values," ") or nil)
     end)
     if lines then
@@ -154,26 +194,27 @@ local function open(w,key,title,raw,parse,tr)
     end
     function p:resize()
         -- A captured slider uses old local coordinates. End only that drag.
-        Drag.release(self)
+        if self.gesture then self:cancelDrag() end
         Layout.dismissButtonHints(self.buttons)
         self.zones={}
         self:setWidth(w.width);self:setHeight(w.height)
         rh,width=w.rh,w.width-28
         self.rh=rh
         bottom=w.height-rh-5
-        bw=math.floor((width+6)/(clear and 3 or 2))-6
+        bw=math.floor((width+6)/columns)-6
         local function place(name,x,y,size)
             local b=self.buttons[name]
             b:setX(x);b:setY(y);b:setWidth(size);b:setHeight(rh-4)
             if name~="Prev" and name~="Next" then
-                local full=tr(lines and name=="Clear" and "FollowAll" or (name=="Apply" and "KeepColor" or name))
+                local full=tr(lines and name=="Clear" and "FollowAll" or (name=="Apply" and (w.live and "Done" or "KeepColor") or name))
                 local shown=Layout.truncateText(UIFont.Small,full,size-10)
                 b:setTitle(shown)
                 Layout.captionHint(b,shown,full)
             end
         end
-        place("Cancel",14,bottom,bw)
-        if clear then place("Clear",20+bw,bottom,bw) end
+        if w.live then place("undo",14,bottom,bw);place("redo",20+bw,bottom,bw)
+        else place("Cancel",14,bottom,bw) end
+        if clear then place("Clear",14+(columns-2)*(bw+6),bottom,bw) end
         place("Apply",14+width-bw,bottom,bw)
         if lines then place("Prev",14,4,rh);place("Next",14+width-rh,4,rh) end
     end

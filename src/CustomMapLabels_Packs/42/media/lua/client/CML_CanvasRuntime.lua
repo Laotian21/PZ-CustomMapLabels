@@ -10,6 +10,7 @@ local Geo=require("CML_CanvasGeometry")
 local Regions=require("CML_CanvasRegions")
 local Toolbar=require("CML_CanvasToolbar")
 local Props=require("CML_CanvasProperties")
+local History=require("CML_CanvasHistory")
 local ShareUI=require("CML_CanvasShareUI")
 local Pan=require("CML_MapPan")
 local Visibility=require("CML_MapVisibility")
@@ -19,7 +20,7 @@ local maps=setmetatable({},{__mode="k"})
 local recovery={}
 local unavailable="UI_CML_Canvas_Unavailable"
 local errors={ ["too few units"]="FewUnits", ["hidden selection"]="HiddenSelection", ["no overlap"]="NoOverlap",["hidden group member"]="HiddenGroup",["incomplete group"]="IncompleteGroup", ["dense overview"]="Overview", ["unfinished"]="Unfinished",["layer unavailable"]="Layer",["point budget"]="Limit",["stale gesture"]="Cancelled",
-    ["projection changed"]="Cancelled",["projection unavailable"]="Cancelled" }
+    ["projection changed"]="Cancelled",["projection unavailable"]="Cancelled",["number limit"]="NumberLimit" }
 local function modal(u)
     return Props.isOpen(u) or ShareUI.isOpen(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup~=nil) or false
 end
@@ -147,7 +148,10 @@ function State:openText(draft)
         if changed then self:changed() end
     end,draft)
     self.modal=ok
-    if ok then self.ui._cmlCanvasProps.validate=function() return self:validateContext() end
+    if ok then
+        local form=self.ui._cmlCanvasProps
+        form.validate=function() return self:validateContext() end
+        form.onChange=function() self:changed();self.pick=nil;self.vertex=nil end
     else self.statusKey=err end
     return ok,err
 end
@@ -183,7 +187,7 @@ function State:arrangeSelection(mode)
     if n>0 then self:changed();self.pick=nil;self.vertex=nil end
     return true,n
 end
-local tools={select=true,marquee=true,text=true,note=true,line=true,arrow=true,polyline=true,polygon=true,rect=true,
+local tools={select=true,marquee=true,text=true,note=true,number=true,callout=true,line=true,arrow=true,polyline=true,polygon=true,rect=true,
     square=true,circle=true,ellipse=true,triangle=true,regular=true,freehand=true,eraser=true}
 function State:action(key,arg)
     local c,u=self.controller,self.ui
@@ -196,6 +200,11 @@ function State:action(key,arg)
     end
     if key=="finish" then return Gestures.finish(self) end
     if key=="back" then return Gestures.back(self) end
+    if key=="smartSnap" or key=="guides" or key=="measure" then
+        self[key]=not self[key]
+        require("CML_CanvasAssist").clear(self)
+        return true
+    end
     if self.pen then return self:fail("unfinished") end
     if key=="deleteSelected" and (self.middlePan or c.gesture) then return false end
     if key=="close" then return Runtime.close(u) end
@@ -239,9 +248,9 @@ function State:action(key,arg)
     elseif key=="properties" then return self:openText()
     elseif key=="save" then return self:save()
     elseif key=="undo" or key=="redo" then
-        local ok
-        if key=="undo" then ok=c:undoOnce() else ok=c:redoOnce() end
-        if ok then self:changed() end
+        if not self:validateContext() then return false end
+        local ok=History.navigate(c,key)
+        if ok then self:changed();self.vertex=nil end
         return ok
     elseif key=="share" or key=="import" then return Runtime.openShare(u,{import=key=="import"})
     elseif key=="region" then
@@ -255,6 +264,9 @@ function State:action(key,arg)
     elseif key=="whole" then self.whole=not self.whole
     elseif key=="selectedOnly" then self.selectedOnly=not self.selectedOnly
     elseif key=="radius" then self.radius=math.max(1,math.min(128,self.radius+arg))
+    elseif key=="pencilWidth" or key=="eraserRadius" then
+        if type(arg)~="number" or not (arg>=1 and arg<=128) then return false end
+        if key=="pencilWidth" then self.pencilWidth=arg else self.radius=arg end
     elseif key=="sides" then self.sides=math.max(3,math.min(128,self.sides+arg))
     elseif key=="locate" then
         for _,v in ipairs(c.doc.items) do
@@ -306,7 +318,8 @@ local function ensure(u,retry)
     if not session and why=="canvas context unavailable" then return nil,unavailable end
     local c=boundController(session)
     if not c then u._cmlCanvasReadFailed=true;return nil,unavailable end
-    s=setmetatable({ui=u,session=session,controller=c,tool="select",radius=8,sides=6,grid=false,snap=false,gridStep=10,whole=false,selectedOnly=false,dirty=false},State)
+    s=setmetatable({ui=u,session=session,controller=c,tool="select",radius=8,sides=6,grid=false,snap=false,gridStep=10,
+        smartSnap=true,guides=true,measure=true,whole=false,selectedOnly=false,dirty=false},State)
     u._cmlCanvasReadFailed=nil;u._cmlCanvasRuntime=s
     return s
 end
@@ -410,6 +423,7 @@ function Runtime.down(u,x,y,outside)
     local s=input(u);if not s then return false end
     -- A new press can precede the render check for a missed release.
     if Gestures.active(s) then interrupt(s) end
+    if Toolbar.outsideDown and Toolbar.outsideDown(u,x,y) then return true end
     if s.reload and (outside or not x or not y or not Toolbar.contains(u,x,y)) then s:cancelReload() end
     if modal(u) or s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then return true end
     if not Store.isCurrent(s.session) then Runtime.close(u,true);return true end
@@ -444,6 +458,11 @@ function Runtime.key(u,key,release)
     local s=input(u);if not s then return false end
     if not release and s:cancelReload() then return true end
     if ShareUI.key(u,key,release) or Props.key(u,key,release) or Toolbar.key(u,key,release) then return true end
+    local history=History.shortcut(key,release)
+    if history then
+        if not s.middlePan and not Gestures.pending(s) then s:action(history) end
+        return true
+    end
     if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         if Gestures.active(s) then interrupt(s)
         elseif Gestures.pending(s) then cancel(s)

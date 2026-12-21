@@ -72,7 +72,8 @@ end
 local function resize(width,height,size)
     ui.width,ui.height,fh=width,height,size
     w:prerender();w:render()
-    fits(ui,w);fits(w,w.body);fits(w,w.buttons.Apply);fits(w,w.buttons.Cancel)
+    fits(ui,w);fits(w,w.body);fits(w,w.buttons.Apply)
+    if w.live then fits(w,w.buttons.undo);fits(w,w.buttons.redo) else fits(w,w.buttons.Cancel) end
     for child in pairs(w.body.children) do
         assert(child.width>0 and child.x>=0 and child.x+child.width<=w.body.width and child.y+child.height<=w.body.total)
     end
@@ -88,7 +89,7 @@ local function resize(width,height,size)
 end
 local text=w.boxes.text
 assert(w.buttons.pick_color.title=="" and w.buttons.pick_color.tooltip==getText("UI_CML_CanvasProps_PickColor"))
-assert(not w.buttons.Apply.tooltip and not w.buttons.Cancel.tooltip)
+assert(not w.buttons.Apply.tooltip and w.buttons.undo.tooltip and w.buttons.redo.tooltip)
 assert(w.boxes.fontSize.initial=="109.88" and w.boxes.scale.initial=="2")
 text:setText("Pending\nDraft")
 w.buttons.sizeMode:click()
@@ -113,10 +114,12 @@ assert(not w.dragging and not w.captured and w.x<left and p.index==2)
 local z=p.zones[1]
 assert(p:onMouseDown(z.x+z.w-1,z.y) and p.captured)
 local color=p.values[2]
+local beforeResize=c.doc.revision
 resize(360,390,28)
-assert(p.buttons.Apply.tooltip==getText("UI_CML_CanvasProps_KeepColor"))
+assert(p.buttons.Apply.title=="Done" or p.buttons.Apply.tooltip=="Done")
 assert(w.buttons.sizeMode.tooltip==getText("UI_CML_CanvasProps_screenSize"))
-assert(w.picker==p and not p.captured and not p.gesture and p.index==2 and p.values[2]==color)
+assert(w.picker==p and not p.captured and not p.gesture and p.index==2 and p.values[2]~=color)
+assert(c.doc.revision==beforeResize,"resizing must cancel the in-flight color drag")
 local scroll=w.body:getYScroll()
 assert(w.boxes.color:onMouseWheel(1) and w.body:getYScroll()==scroll)
 assert(Props.key(ui,1,false) and Props.key(ui,1,true) and not w.picker and w.body.visible)

@@ -1,5 +1,6 @@
 -- B42 map-local drawing. Derived data lives on the UI, never in the document.
 local Geometry=require("CML_CanvasGeometry")
+local Annotations=require("CML_CanvasAnnotations")
 local Stroke=require("CML_CanvasStroke")
 local Scale=require("CML_CanvasScale")
 local Shapes=require("CML_CanvasShapes")
@@ -123,6 +124,7 @@ local function prepare(item,r)
         if bg==nil and item.kind=="note" then bg=true end
         local colors={}
         ink=rgba(s.ink,ink)
+        r.ink=ink
         if type(s.lineColors)=="table" then for k,v in pairs(s.lineColors) do colors[k]=rgba(v,ink) end end
         r.text=CanvasText.new{text=item.text,style={font=font,scale=scale,ink=ink,align=s.align,
             lineColors=colors,wrapWidth=s.wrapWidth,padding=s.padding,lineHeight=s.lineHeight,
@@ -134,6 +136,7 @@ local function prepare(item,r)
     r.world,r.closed=path(item)
     if r.closed and s.fill then
         r.fill=rgba(s.fill,{r=ink.r,g=ink.g,b=ink.b,a=bounded(s.fillAlpha,ink.a*.25,0,1)})
+        if r.fill.a==0 then r.fill=nil;return r end
         if item.kind=="polygon" then r.tris=triangulate(r.world)
         elseif item.kind=="rect" then r.quad=true end
     end
@@ -193,6 +196,24 @@ local function projectItem(ui,r)
         local t=r.text:setPosition(x,y,r.ratio)
         local pad=math.max(t.style.background and t.style.padding or 0,t.style.stroke)*r.ratio
         r.x1,r.y1,r.x2,r.y2=x-pad,y-pad,t.bounds.right+pad,t.bounds.bottom+pad
+        if item.leader then
+            local tx,ty=Renderer.project(ui,item.leader.x,item.leader.y)
+            if not tx then return false end
+            r.textBox={x1=r.x1,y1=r.y1,x2=r.x2,y2=r.y2}
+            r.points,r.wings=nil,nil
+            local a,b=Annotations.connector(r.textBox,tx,ty)
+            if a and r.ink.a>0 then
+                r.points,r.wings={a,b},{}
+                arrowWings(r.points,2,-1,r.wings,r.width,r.ratio)
+                local margin=r.width*.5
+                local function extend(v)
+                    r.x1,r.y1=math.min(r.x1,v.x-margin),math.min(r.y1,v.y-margin)
+                    r.x2,r.y2=math.max(r.x2,v.x+margin),math.max(r.y2,v.y+margin)
+                end
+                extend(a);extend(b)
+                for _,wing in ipairs(r.wings) do extend(wing) end
+            end
+        end
         return true
     end
     if item.kind=="circle" or item.kind=="ellipse" then return ellipse(ui,r) end
@@ -220,6 +241,13 @@ local function projectItem(ui,r)
     r.points=pts
     r.x1,r.y1,r.x2,r.y2=x1-pad,y1-pad,x2+pad,y2+pad
     return #pts>0
+end
+-- Standalone projection for the eraser. Never touch the live draw cache.
+function Renderer.eraseRecord(ui,item,worldScale)
+    local r={item=item,baseWidth=Stroke.screenWidth(item.style and item.style.width),ratio=Scale.factor(item.style,worldScale)}
+    r.width=r.baseWidth*r.ratio
+    prepare(item,r)
+    if projectItem(ui,r) then return r end
 end
 local function overviewAnchor(item)
     if item.kind=="text" or item.kind=="note" then return item.x,item.y end
@@ -622,8 +650,10 @@ local function replacement(ui,cache,r,dx,dy)
 end
 local function paintOne(ui,r,zoom,stencil,outlineOnly)
     if r.hidden then return end
-    local inside=stencil or (r.x1>=0 and r.y1>=0 and r.x2<=ui.width and r.y2<=ui.height)
+    local box=r.textBox or r
+    local inside=stencil or (box.x1>=0 and box.y1>=0 and box.x2<=ui.width and box.y2<=ui.height)
     if r.text then
+        if r.points then paintPath(ui,r,false) end
         if inside then r.text:draw(ui,zoom) end
     elseif inside or #r.points>1 then paintPath(ui,r,inside and not outlineOnly) end
 end
@@ -735,7 +765,7 @@ recordBatch=function(ui,cache,outlineOnly,deadline)
         setStencilRect=true,clearStencilRect=true},Batch)
     for i=#batch.ends+1,#cache.visible do
         local r=cache.visible[i]
-        if r.text then r.text:draw(batch,cache.zoom) else paintPath(batch,r,not outlineOnly) end
+        paintOne(batch,r,cache.zoom,true,outlineOnly)
         batch.ends[i]=batch.count
         if batch._cmlFull then break end
         if deadline and (i%16==0 or r.text or (r.item.style and r.item.style.dash) or (r.points and #r.points>128)) and getTimestampMs()>=deadline then
@@ -842,7 +872,11 @@ function Renderer.containedIds(ui,doc,x,y,a,b)
     return ids
 end
 local function hitRank(r,x,y,margin)
-    if r.text then return 1 end
+    if r.text then
+        local b=r.textBox
+        if not b or (x>=b.x1-margin and x<=b.x2+margin and y>=b.y1-margin and y<=b.y2+margin) then return 1 end
+        if not r.points then return end
+    end
     local pts=r.points
     local limit=(margin+r.width*.5)^2
     if r.wings then

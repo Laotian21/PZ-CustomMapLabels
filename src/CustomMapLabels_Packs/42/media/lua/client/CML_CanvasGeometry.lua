@@ -6,7 +6,7 @@ local function pts(item)
     if item.kind=="circle" or item.kind=="ellipse" then
         if finite(item.cx) and finite(item.cy) then return {{x=item.cx,y=item.cy}} end
     end
-    if finite(item.x) and finite(item.y) then return {{x=item.x,y=item.y}} end
+    if finite(item.x) and finite(item.y) then return {{x=item.x,y=item.y},item.leader} end
     return {}
 end
 function G.bounds(item)
@@ -73,7 +73,7 @@ function G.contains(item,x,y,margin)
         if rx<=0 or ry<=0 then return false end
         local extra=(item.style and tonumber(item.style.width) or 0)/2+margin
         return ((x-p.x)/(rx+extra))^2+((y-p.y)/(ry+extra))^2<=1
-    elseif kind=="line" or kind=="polyline" or kind=="arrow" or kind=="freehand" then
+    elseif item.leader or kind=="line" or kind=="polyline" or kind=="arrow" or kind=="freehand" then
         return nearPath(item,x,y,margin+(item.style and item.style.width or 0)/2)
     end
     local p=pts(item)[1]
@@ -100,6 +100,7 @@ function G.hitTest(items,x,y,margin,layerId)
     end
 end
 function G.translate(item,dx,dy)
+    if item.leader then item.leader.x=item.leader.x+dx;item.leader.y=item.leader.y+dy end
     if type(item.points)=="table" then for _,p in ipairs(item.points) do p.x=p.x+dx;p.y=p.y+dy end
     elseif finite(item.x) and finite(item.y) then item.x=item.x+dx;item.y=item.y+dy end
     if item.kind=="rect" and item.x1 then item.x1=item.x1+dx;item.x2=item.x2+dx;item.y1=item.y1+dy;item.y2=item.y2+dy end
@@ -114,6 +115,10 @@ function G.scale(item,anchor,sx,sy)
     if item.kind=="text" or item.kind=="note" then
         item.style=item.style or {}
         item.style.fontSize=(item.style.fontSize or 16)*math.abs(sx)
+        if item.leader then
+            item.leader.x=anchor.x+(item.leader.x-anchor.x)*sx
+            item.leader.y=anchor.y+(item.leader.y-anchor.y)*sy
+        end
     elseif item.kind=="rect" and item.x1 then
         item.x1=anchor.x+(item.x1-anchor.x)*sx;item.x2=anchor.x+(item.x2-anchor.x)*sx
         item.y1=anchor.y+(item.y1-anchor.y)*sy;item.y2=anchor.y+(item.y2-anchor.y)*sy

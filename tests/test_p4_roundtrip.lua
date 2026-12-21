@@ -192,5 +192,108 @@ assert(target.doc.items[11].points[3].x==49 and target.doc.items[12].points[1].x
 assert(Share.encode(share.doc,share.source)==wire)
 world="M35Sender"
 local again=open();assert(Model.encode(again.doc)==sourceRaw)
+-- V1 notes without annotation fields remain ordinary notes, even when their
+-- entire text is a number. Generated markers and callouts keep independent
+-- source identities across reopens, local edits and incremental imports.
+do
+    local A=require("CML_CanvasAnnotations")
+    local legacy=assert(Model.decode([[{"format":"CML_CANVAS_V1","version":1,"boardId":"old","revision":1,"items":[{"id":"plain","kind":"note","text":"999","x":10,"y":20,"revision":1}]}]]))
+    assert(A.tool(legacy.items[1])=="note" and A.nextNumber(legacy)=="1")
+    world="AnnotationSender"
+    local sender,pen=open()
+    assert(pen:create(legacy.items[1]))
+    for i=1,2 do
+        local marker=assert(A.number(sender.doc,point(i*10,40),"default",{ink="#224466"}))
+        assert(marker.text==tostring(i) and marker.numbered and pen:create(marker))
+    end
+    for i=1,2 do
+        local note=A.callout(point(i*20,80),point(i*20+10,120),"default",{fontSize=17})
+        note.text="Label "..i;assert(pen:create(note))
+    end
+    local board=sender.doc.boardId
+    local ids,gens={},{}
+    for i,v in ipairs(sender.doc.items) do ids[i],gens[i]=v.id,v.generation end
+    local function bundle()
+        local out,report=assert(Export.makeDocument(sender.doc,{kind="full"}))
+        local decoded=assert(Share.decode(assert(Share.encode(out,report.source))))
+        for i,v in ipairs(sender.doc.items) do
+            local meta=decoded.source.items[i]
+            assert(meta.sourceId==ids[i] and meta.generation==gens[i] and meta.revision==v.revision)
+            assert(content(decoded.doc.items[i])==content(v))
+        end
+        return decoded
+    end
+    sender,pen=reopen(sender)
+    assert(A.nextNumber(sender.doc)=="3" and A.tool(sender.doc.items[4])=="callout")
+    local first=bundle()
+    world="AnnotationRecipient"
+    local localStore,editor=open()
+    assert(Import.apply(editor,first,"copy") and #editor.doc.items==5)
+    assert(editor:undoOnce() and #editor.doc.items==0 and not localStore.receipts[board])
+    assert(editor:redoOnce() and #editor.doc.items==5)
+    localStore,editor=reopen(localStore)
+    local localIds,localGens={},{}
+    for i,v in ipairs(editor.doc.items) do
+        localIds[i],localGens[i]=v.id,v.generation
+        assert(v.id~=ids[i] and content(v)==content(sender.doc.items[i]))
+    end
+    local function identities(n)
+        local receipt=assert(localStore.receipts[board])
+        for i=1,n do
+            local v=editor.doc.items[i]
+            local m=assert(receipt.items[ids[i]])
+            assert(m.localId==localIds[i] and v.id==localIds[i] and v.generation==localGens[i])
+            assert(m.generation==gens[i])
+        end
+        assert(A.tool(editor.doc.items[1])=="note" and editor.doc.items[1].text=="999")
+    end
+    identities(5)
+    edit(editor,localIds[2],{style={ink="#AABBCC",align="center"}})
+    edit(editor,localIds[4],{leader=point(12,34)})
+    assert(editor:beginMove(0,0) and editor:moveTo(5,7) and editor:commit())
+    local moved=editor:selected()
+    assert(moved.x==35 and moved.y==127 and moved.leader.x==17 and moved.leader.y==41)
+    local mineMarker,mineCallout=content(editor.doc.items[2]),content(moved)
+    localStore,editor=reopen(localStore)
+    Store.clearReopenCache()
+    world="AnnotationSender";sender,pen=open()
+    edit(pen,ids[2],{x=99})
+    edit(pen,ids[3],{y=96})
+    edit(pen,ids[4],{text="New shared caption"})
+    edit(pen,ids[5],{text="Updated",leader=point(123,147)})
+    assert(pen:create(assert(A.number(sender.doc,point(140,160),"default"))))
+    ids[6],gens[6]=pen.selectedId,pen:selected().generation
+    assert(pen:selected().text=="3" and A.nextNumber(sender.doc)=="4")
+    sender,pen=reopen(sender)
+    local second=bundle()
+    Store.clearReopenCache()
+    world="AnnotationRecipient";localStore,editor=open()
+    local count=writes
+    local preview=assert(Import.preview(editor,second,"merge"))
+    assert(preview.conflicts==2 and preview.updated==2 and preview.unchanged==1 and preview.added==1 and writes==count)
+    local applied,stats=Import.apply(editor,second,"merge")
+    assert(applied and stats.conflicts==2 and #editor.undo==1 and writes==count+1)
+    localIds[6],localGens[6]=editor.doc.items[6].id,editor.doc.items[6].generation
+    local function checkMerged()
+        identities(6)
+        local items=editor.doc.items
+        assert(#items==6 and content(items[2])==mineMarker and content(items[4])==mineCallout)
+        assert(items[3].numbered and items[3].text=="2" and items[3].y==96)
+        assert(items[5].text=="Updated" and items[5].leader.x==123 and items[5].leader.y==147)
+        assert(items[6].numbered and items[6].text=="3" and A.nextNumber(editor.doc)=="4")
+    end
+    checkMerged()
+    assert(editor:undoOnce() and #editor.doc.items==5 and not localStore.receipts[board].items[ids[6]])
+    identities(5)
+    assert(content(editor.doc.items[2])==mineMarker and content(editor.doc.items[4])==mineCallout)
+    assert(editor.doc.items[3].y==40 and editor.doc.items[5].leader.x==40 and editor.doc.items[5].text=="Label 2")
+    assert(editor:redoOnce());checkMerged()
+    localStore,editor=reopen(localStore);checkMerged()
+    Store.clearReopenCache();localStore,editor=open();checkMerged()
+    local replay=assert(Import.preview(editor,second,"merge"))
+    assert(replay.conflicts==2 and replay.unchanged==4 and replay.added==0 and replay.updated==0)
+    assert(not Import.apply(editor,first,"merge"))
+    checkMerged()
+end
 getModStorage,getCurrentSaveName,isClient,getTimestampMs=oldStorage,oldName,oldClient,oldClock
-print("P4 M3-5 roundtrip passed: 10 object types and 2 editable eraser fragments")
+print("P4 M3-5 roundtrip passed: 10 object types, 2 editable eraser fragments, numbered notes and callouts")

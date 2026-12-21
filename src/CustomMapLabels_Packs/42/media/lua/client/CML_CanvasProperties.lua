@@ -1,6 +1,7 @@
 local uiText=require("CML_GlyphFallback").translate
--- Modal property editor. All widgets edit a private draft, committed once.
+-- Existing objects commit one field at a time. Creation and batch edits are drafts.
 local Model=require("CML_CanvasModel")
+local History=require("CML_CanvasHistory")
 local Geometry=require("CML_CanvasGeometry")
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
@@ -59,7 +60,7 @@ local function finish(w,changed)
     for _,box in pairs(w.boxes) do box:unfocus() end
     w:setVisible(false)
     ui:removeChild(w)
-    if w.onClose then w.onClose(changed) end
+    if w.onClose then w.onClose(changed or w.changed==true) end
 end
 function Props.close(ui)
     if ui and ui._cmlCanvasProps then finish(ui._cmlCanvasProps,false) end
@@ -67,8 +68,14 @@ end
 function Props.isOpen(ui) return ui~=nil and ui._cmlCanvasProps~=nil end
 function Props.key(ui,key,release)
     if not Props.isOpen(ui) then return false end
-    if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and not release then
-        if ui._cmlCanvasProps.picker then Picker.close(ui._cmlCanvasProps) else Props.close(ui) end
+    local w=ui._cmlCanvasProps
+    local history=History.shortcut(key,release)
+    if history and w.live and not w:focusedField() then
+        if w.picker then w.picker:history(history) else w:history(history) end
+    elseif key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and not release then
+        if w.picker then
+            if w.picker.gesture then w.picker:cancelDrag() else Picker.close(w) end
+        elseif not w:cancelInput() then Props.close(ui) end
     end
     return true
 end
@@ -80,7 +87,7 @@ local function button(w,parent,key,label,x,y,width,role,action)
     local shown=Layout.truncateText(UIFont.Small,full,width-14)
     if w.buttons[key] then
         local b=w.buttons[key]
-        bounds(b,x,y,width,w.rh-4)
+        if not w.syncFields then bounds(b,x,y,width,w.rh-4) end
         b:setTitle(shown)
         Layout.captionHint(b,shown,full)
         return b
@@ -99,14 +106,21 @@ end
 -- Reuse the native entries when toggling a section. Hidden controls keep
 -- their initial value and their edited text, but cannot receive focus.
 local function fieldVisible(w,control)
-    if not control or not w.section then return end
+    if not control or not w.section or w.syncFields then return end
     local open=w.sections[w.section]==true
     if not open then
-        if control.unfocus then control:unfocus() end
+        -- B42 calls onLostFocus even on an already unfocused entry.
+        if control.unfocus and (not control.isFocused or control:isFocused()) then control:unfocus() end
         -- B42 may still include hidden children in content measurements.
         if control.setY then control:setY(0) end
     end
     if control.setVisible then control:setVisible(open) end
+end
+local function formatField(key,value)
+    if type(value)=="number" and (key=="fontSize" or key=="scale" or key=="width" or key=="fillOpacity") then
+        return string.format("%.2f",value):gsub("0+$",""):gsub("%.$","")
+    end
+    return tostring(value or "")
 end
 local function entry(w,key,title,value,rows)
     local y,x=w.nextY,w.split
@@ -119,20 +133,30 @@ local function entry(w,key,title,value,rows)
     local color=key=="color" or key=="lineColors" or key=="halo" or key=="background" or key=="fill"
     local width=w.inner-x-(color and w.rh+6 or 0)
     if w.boxes[key] then
-        bounds(w.boxes[key],x,y,width,h)
-        if color then bounds(w.buttons["pick_"..key],w.inner-w.rh,y,w.rh,w.rh-4) end
+        local existing=w.boxes[key]
+        if w.syncFields then
+            local shown=formatField(key,value)
+            local current=raw(existing)
+            if (w.syncFields==true or w.syncFields[key] or current==existing.initial) and current~=shown then
+                existing:setText(shown)
+            end
+            existing.initial=shown
+        else
+            bounds(existing,x,y,width,h)
+            if color then bounds(w.buttons["pick_"..key],w.inner-w.rh,y,w.rh,w.rh-4) end
+        end
         w.nextY=y+h+6
         fieldVisible(w,w.boxes[key])
         if color then fieldVisible(w,w.buttons["pick_"..key]) end
         return w.boxes[key]
     end
-    local shown=tostring(value or "")
     -- The untouched model is authoritative. Compact the formatted display
     -- without quantizing a size when editing another field or its color.
-    if type(value)=="number" and (key=="fontSize" or key=="scale" or key=="width") then
-        shown=string.format("%.2f",value):gsub("0+$",""):gsub("%.$","")
-    end
+    local shown=formatField(key,value)
     local box=ISTextEntryBox:new(shown,x,y,width,h)
+    box.cmlSection=w.section
+    box.numeric=not rows and not color and key~="text"
+    box.hexColor=color and key~="lineColors"
     box:initialise()
     box:instantiate()
     if rows then
@@ -155,11 +179,20 @@ local function entry(w,key,title,value,rows)
     box.onOtherKey=function(_,keyCode)
         if w.map._cmlCanvasProps~=w then return end
         -- Core consumes the release after dispatching a text-entry ESC.
-        Props.key(w.map,keyCode,false)
+        if keyCode==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
+            if not w:cancelInput(key) then Props.key(w.map,keyCode,false) end
+        end
+    end
+    if w.live then
+        function box:onLostFocus()
+            if not w.syncFields and not w.picker and w.map._cmlCanvasProps==w then w:commitField(key) end
+        end
+        if not rows then box.onCommandEntered=box.onLostFocus end
     end
     w.body:addChild(box)
     w.nextY=y+h+6
     w.boxes[key]=box
+    w.fieldOrder[#w.fieldOrder+1]=key
     box.initial=raw(box)
     if color then Picker.swatch(w,key,title,w.inner-w.rh,y,button,raw,parseColor,tr) end
     fieldVisible(w,box)
@@ -168,13 +201,15 @@ local function entry(w,key,title,value,rows)
 end
 local function cycle(w,key,title,initial,values)
     label(w,tr(title),w.nextY+4,w.split-6)
-    local i=1
-    for j,v in ipairs(values) do if v==initial then i=j end end
-    if not w.buttons[key] then w.choices[key],w.initial[key]=initial,initial end
+    if not w.buttons[key] or w.syncFields then w.choices[key],w.initial[key]=initial,initial end
     button(w,w.body,key,w.choices[key],w.split,w.nextY,w.inner-w.split,"flat",function(_,b)
-        i=i%#values+1
+        if w.map._cmlCanvasProps~=w or w.picker then return end
+        local i=1
+        for j,v in ipairs(values) do if v==w.choices[key] then i=j%#values+1 end end
+        local previous=w.choices[key]
         w.choices[key]=values[i]
-        local full=tr(values[i])
+        if w.live and not w:commitField(key) then w.choices[key]=previous end
+        local full=tr(w.choices[key])
         local shown=Layout.truncateText(UIFont.Small,full,w.inner-w.split-14)
         b:setTitle(shown)
         Layout.captionHint(b,shown,full)
@@ -228,19 +263,28 @@ local function alignColors(before,after,style)
     style.lineColors=last>0 and result or nil
     return true
 end
-local function readChanges(w,preview)
+local function readChanges(w,preview,only)
     local item={}
     for k,v in pairs(w.original) do item[k]=v end
     item.style=Model.clone(item.style)
     local style=item.style or {}
     local changed=false
     local coord={x=true,y=true,x1=true,y1=true,x2=true,y2=true,cx=true,cy=true,r=true,rx=true,ry=true}
-    local anchor={}
+    local anchor,dash,fillOpacity={},{},nil
     for k,box in pairs(w.boxes) do
         local v=preview and preview[k] or raw(box)
-        if v~=box.initial then
+        local edited=(not only or only[k]) and v~=box.initial
+        if edited and box.numeric and tonumber(v) and tonumber(v)==tonumber(box.initial) then edited=false end
+        if edited and box.hexColor then
+            local function normalized(value) return value:match("^%s*#?(%x+)%s*$") end
+            local a,b=normalized(v),normalized(box.initial)
+            if a and b and a:upper()==b:upper() then edited=false end
+        end
+        if edited then
             changed=true
-            if k=="text" then item.text=v
+            if k=="text" then
+                if item.numbered and not Model.validNumber(v) then return nil end
+                item.text=v
             elseif k=="points" then
                 item.points=readPoints(v)
                 if not item.points then return nil end
@@ -268,18 +312,26 @@ local function readChanges(w,preview)
                 elseif not c and ((k=="background" and item.kind=="note") or k=="halo") then
                     style[k]={r=0,g=0,b=0,a=0}
                 else style[k]=c end
-            elseif k=="wrapWidth" and not v:find("%S") then style[k]=nil
+            elseif (k=="wrapWidth" or k=="lineHeight") and not v:find("%S") then style[k]=nil
             else
                 local n=tonumber(v)
                 if not n or n~=n or math.abs(n)==math.huge then return nil end
-                if k=="anchorX" or k=="anchorY" then anchor[k]=n
+                if k=="dashLength" then dash[1]=n
+                elseif k=="dashGap" then dash[2]=n
+                elseif k=="fillOpacity" then
+                    if n<0 or n>100 then return nil end
+                    fillOpacity=n/100
+                elseif k=="leaderX" or k=="leaderY" then
+                    if item.leader==w.original.leader then item.leader=Model.clone(item.leader) end
+                    item.leader[k=="leaderX" and "x" or "y"]=n
+                elseif k=="anchorX" or k=="anchorY" then anchor[k]=n
                 elseif coord[k] then item[k]=n
                 else style[k]=n end
             end
         end
     end
     if w.isText and style.lineColors and item.text~=w.original.text
-        and not (preview and preview.lineColors) and raw(w.boxes.lineColors)==w.boxes.lineColors.initial then
+        and not (preview and preview.lineColors) and ((only and not only.lineColors) or raw(w.boxes.lineColors)==w.boxes.lineColors.initial) then
         if not alignColors(w.original.text,item.text,style) then return nil end
     end
     if anchor.anchorX or anchor.anchorY then
@@ -288,13 +340,37 @@ local function readChanges(w,preview)
         if not p then return nil end
         Geometry.translate(item,(anchor.anchorX or p.x)-p.x,(anchor.anchorY or p.y)-p.y)
     end
+    if dash[1] or dash[2] then
+        local original=type(style.dash)=="table" and style.dash or {}
+        style.dash={dash[1] or original[1] or tonumber(w.boxes.dashLength.initial),dash[2] or original[2] or tonumber(w.boxes.dashGap.initial)}
+    end
     for k,v in pairs(w.choices) do
-        if v~=w.initial[k] then
+        if (not only or only[k]) and v~=w.initial[k] then
             changed=true
             if k=="visible" then style.visible=v=="shown"
             elseif k=="sizeMode" then style.fixedSize=v=="screenSize" or nil
+            elseif k=="fillState" then
+                local ink,a=primary(style,false)
+                local fill=style.fill or ink
+                if type(fill)=="string" then fill=parseColor(fill) else fill=Model.clone(fill) end
+                if v=="fillOff" then
+                    style.fillAlpha=fill.a or style.fillAlpha or (a or 1)*.25
+                    fill.a=0
+                else
+                    fill.a=style.fillAlpha or (a or 1)*.25
+                    if fill.a==0 then fill.a=.25 end
+                end
+                style.fill=fill
+            elseif k=="dash" and v=="custom" then
+                style.dash={tonumber(raw(w.boxes.dashLength)),tonumber(raw(w.boxes.dashGap))}
             else style[k]=v end
         end
+    end
+    if fillOpacity then
+        local fill=style.fill
+        if type(fill)=="string" then fill=parseColor(fill) end
+        if fill and (fill.a~=0 or style.fillAlpha==0) then fill.a=fillOpacity end
+        style.fill,style.fillAlpha=fill,fillOpacity
     end
     if changed then item.style=style end
     return item,changed
@@ -357,16 +433,15 @@ local function submit(w,action)
         return
     end
     if w.ids then submitBatch(w,action);return end
+    if w.live and action=="Apply" then
+        if w:flushFields() then finish(w,false) end
+        return
+    end
     local item,changed=readChanges(w)
     if not item then w.status=tr("Invalid") return end
     local ok
     if action=="Apply" then
-        if w.draft then ok=c:create(item)
-        elseif changed then
-            item.id,item.kind,item.layerId,item.revision=nil,nil,nil,nil
-            item.locked,item.groupId=nil,nil
-            ok=c:updateSelected(item)
-        else finish(w,false) return end
+        ok=c:create(item)
     elseif changed then w.status=tr("Pending") return
     elseif action=="Duplicate" then ok=c:duplicate(2,2)
     elseif action=="Delete" then ok=c:deleteSelected()
@@ -388,11 +463,15 @@ local function endSection(w)
     end
     w.section=nil
 end
+local function usesAnchor(item)
+    return item.points and (item.kind=="freehand" or #item.points>256)
+end
 local function buildSingle(w)
     local item=w.original
     local s=item.style or {}
     local function field(key,title,v,rows) entry(w,key,tr(title),v,rows) end
-    if w.isText then field("text","Text",item.text,3) end
+    if item.numbered then field("text","Number",item.text)
+    elseif w.isText then field("text","Text",item.text,3) end
     local ink,alpha=primary(s,w.isText)
     field("color",w.isText and "WholeText" or "Color",hex(ink,alpha))
     if w.isText then
@@ -405,6 +484,7 @@ local function buildSingle(w)
         startSection(w,"TextStyle")
         cycle(w,"align","Align",s.align or "left",{"left","center","right"})
         field("wrapWidth","Wrap",s.wrapWidth)
+        field("lineHeight","LineHeight",s.lineHeight)
         field("stroke","Stroke",s.stroke or 0)
         field("halo","Halo",hex(s.halo or "#000000",.9))
         field("background","Background",hex(s.background or (item.kind=="note" and "#1A1A1A"),.8))
@@ -413,14 +493,17 @@ local function buildSingle(w)
     else
         field("width","Width",s.width or 2)
         local d=type(s.dash)=="table" and "custom" or s.dash or "solid"
-        local options={"solid","dashed","dotted"}
-        if d=="custom" then options[4]=d end
-        cycle(w,"dash","Dash",d,options)
+        cycle(w,"dash","Dash",d,{"solid","dashed","dotted","custom"})
+        field("dashLength","DashLength",d=="custom" and s.dash[1] or (d=="dotted" and 1 or 8))
+        field("dashGap","DashGap",d=="custom" and s.dash[2] or (d=="dotted" and math.max(3,(s.width or 2)+1) or 5))
         field("dashPhase","Phase",s.dashPhase or 0)
         if item.kind=="arrow" then cycle(w,"arrow","Arrow",s.arrow or "end",{"end","both","start"}) end
         if item.kind=="freehand" then field("smoothing","Smoothing",s.smoothing or 0) end
         if item.kind=="rect" or item.kind=="polygon" or item.kind=="circle" or item.kind=="ellipse" then
+            local opacity=(type(s.fill)=="table" and s.fill.a) or s.fillAlpha or (alpha or 1)*.25
+            cycle(w,"fillState","FillState",s.fill and opacity>0 and "fillOn" or "fillOff",{"fillOff","fillOn"})
             field("fill","Fill",hex(s.fill,s.fillAlpha or (alpha or 1)*.25))
+            field("fillOpacity","FillOpacity",100*(opacity==0 and s.fillAlpha or opacity))
         end
     end
     startSection(w,"Range")
@@ -430,7 +513,7 @@ local function buildSingle(w)
     endSection(w)
     startSection(w,"Position")
     if item.points then
-        if item.kind=="freehand" or #item.points>256 then
+        if usesAnchor(item) then
             entry(w,"anchorX",tr("X"),item.points[1].x)
             entry(w,"anchorY",tr("Y"),item.points[1].y)
         else
@@ -446,6 +529,10 @@ local function buildSingle(w)
     else
         for _,k in ipairs({"x","y","x1","y1","x2","y2"}) do
             if item[k] then field(k,string.upper(k),item[k]) end
+        end
+        if item.leader then
+            field("leaderX","LeaderX",item.leader.x)
+            field("leaderY","LeaderY",item.leader.y)
         end
     end
     endSection(w)
@@ -469,6 +556,113 @@ local function buildForm(w)
         end
     end
     w.body:contentHeight(w.nextY+4)
+end
+local function same(a,b)
+    if a==b then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+local function installEditing(w)
+    local c=w.controller
+    function w:focusedField()
+        for k,box in pairs(self.boxes) do
+            if box.isFocused and box:isFocused() then return k end
+        end
+    end
+    function w:cancelInput(key)
+        if not self.live then return false end
+        key=key or self:focusedField()
+        local box=key and self.boxes[key]
+        if not box or raw(box)==box.initial then return false end
+        self.syncFields=true
+        box:setText(box.initial)
+        box:unfocus()
+        self.status,self.preview,self.syncFields=nil,nil,nil
+        return true
+    end
+    function w:current()
+        if not self.live or self.map._cmlCanvasProps~=self or self.syncFields then return false end
+        if self.validate and not self.validate() then return false end
+        if self.sourceDoc~=c.doc or self.revision~=c.doc.revision or c:selectionCount()~=1
+            or self.source~=c:selected() or not c:canEditItem(self.source) or c.gesture then
+            self.status=tr("Unavailable")
+            return false
+        end
+        return true
+    end
+    function w:refreshHistory()
+        if not self.live then return end
+        for _,key in ipairs({"undo","redo"}) do
+            History.enable(self.buttons[key],History.available(c,key))
+        end
+    end
+    function w:refresh(fields,changed)
+        local item=c:selected()
+        if changed then
+            self.changed=true
+            if self.onChange then self.onChange() end
+        end
+        if not item or item.id~=self.original.id or item.kind~=self.original.kind
+            -- Undo can cross the point editor limit without changing the id.
+            or usesAnchor(item)~=usesAnchor(self.original)
+            or c:selectionCount()~=1 or not c:canEditItem(item) then
+            finish(self,false)
+            return
+        end
+        self.source,self.original,self.revision=item,Model.clone(item),c.doc.revision
+        self.syncFields,self.preview,self.status=fields,nil,nil
+        self.labels,self.nextY={},2
+        buildForm(self)
+        self.syncFields=nil
+        self:refreshHistory()
+    end
+    function w:commitField(key,values)
+        if not self:current() then return false end
+        local box=self.boxes[key]
+        if not values and box and raw(box)==box.initial then return true end
+        local fields=values or {[key]=true}
+        local item,changed=readChanges(self,values,fields)
+        if not item then self.status=tr("Invalid");return false end
+        changed=changed and not same(item,self.original)
+        if changed then
+            item.id,item.kind,item.layerId,item.revision=nil,nil,nil,nil
+            item.locked,item.groupId=nil,nil
+            if not c:updateSelected(item) then self.status=tr("Invalid");return false end
+        end
+        self:refresh(fields,changed)
+        return true
+    end
+    function w:flushFields(section)
+        if not self:current() then return false end
+        local only
+        if section then
+            for k,box in pairs(self.boxes) do
+                if box.cmlSection==section and raw(box)~=box.initial then
+                    only=only or {}
+                    only[k]=true
+                end
+            end
+            if not only then return true end
+        end
+        -- A pasted interval can require the upper limit to be committed first.
+        local candidate,changed=readChanges(self,nil,only)
+        if not candidate or (changed and not Model.validateItem(candidate)) then self.status=tr("Invalid");return false end
+        local delayed={}
+        for _,k in ipairs(self.fieldOrder) do
+            local box=self.boxes[k]
+            if (not only or only[k]) and raw(box)~=box.initial and not self:commitField(k) then delayed[#delayed+1]=k end
+        end
+        for _,k in ipairs(delayed) do if not self:commitField(k) then return false end end
+        return true
+    end
+    function w:history(key)
+        if self.picker or not self:flushFields() then return false end
+        if not History.navigate(c,key) then return false end
+        self:refresh(true,true)
+        return true
+    end
 end
 -- Keep a centered mark clear of the form where there is space. Never pan
 -- the map on the player's behalf, or chase a mark while it is being edited.
@@ -508,6 +702,8 @@ function Props.open(ui,c,onClose,draft)
     w.map,w.controller,w.onClose=ui,c,onClose
     local batch=not draft and c:selectionCount()>1
     w.original,w.draft,w.revision=batch and {id=item.id} or Model.clone(item),draft~=nil,c.doc.revision
+    w.live,w.fieldOrder=not batch and not draft,{}
+    installEditing(w)
     w.source,w.sourceDoc=item,c.doc
     function w:previewColors(values)
         if ui._cmlCanvasProps~=self or self.sourceDoc~=c.doc or self.revision~=c.doc.revision then
@@ -519,7 +715,7 @@ function Props.open(ui,c,onClose,draft)
             self.preview=color and {color=color,selection=self.selection} or nil
             return
         end
-        local candidate,changed=readChanges(self,values)
+        local candidate,changed=readChanges(self,values,self.live and values or nil)
         if not candidate or (not changed and not self.draft) then self.preview=nil;return end
         if self.draft then candidate.id="draft";candidate.layerId=candidate.layerId or c.activeLayerId end
         self.preview=Model.validateItem(candidate) and {item=candidate,source=self.source,draft=self.draft} or nil
@@ -552,6 +748,8 @@ function Props.open(ui,c,onClose,draft)
     w.sections={}
     function w:toggleSection(key)
         if self.picker or ui._cmlCanvasProps~=self then return end
+        -- Never tuck an invalid edit away where it can block Done or Undo.
+        if self.live and self.sections[key] and not self:flushFields(key) then return end
         Layout.dismissButtonHints(self.buttons)
         local scroll=body.getYScroll and body:getYScroll() or 0
         self.sections[key]=not self.sections[key]
@@ -565,6 +763,17 @@ function Props.open(ui,c,onClose,draft)
     end
     local function form()
         buildForm(w)
+        if w.live then
+            local bw=math.floor((width-40)/3)
+            for i,key in ipairs({"undo","redo"}) do
+                local action=key
+                local b=button(w,w,action,action,14+(i-1)*(bw+6),height-rh-5,bw,"flat",function() w:history(action) end)
+                b.tooltip=tr(action.."Hint")
+            end
+            button(w,w,"Apply","Done",26+bw*2,height-rh-5,width-40-bw*2,"primary",function() submit(w,"Apply") end)
+            w:refreshHistory()
+            return
+        end
         local half=math.floor((width-34)/2)
         button(w,w,"Cancel","Cancel",14,height-rh-5,half,"flat",function() finish(w,false) end)
         button(w,w,"Apply","Done",20+half,height-rh-5,half,"primary",function() submit(w,"Apply") end)
@@ -617,7 +826,7 @@ function Props.open(ui,c,onClose,draft)
         title=title.."  /  "..uiText("UI_CML_BoardBar_drag")
         self:drawText(Layout.truncateText(UIFont.Small,title,width-28),14,math.floor((rh-fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
         local col=self.status and palette.danger or palette.fgSecondary
-        Layout.footer(self,self.status or tr(self.ids and "BatchHint" or "Hint"),14,height-rh*(1+footerRows),
+        Layout.footer(self,self.status or tr(self.ids and "BatchHint" or (self.live and "LiveHint" or "Hint")),14,height-rh*(1+footerRows),
             width-28,rh*footerRows-5,footerRows,col.r,col.g,col.b)
     end
     function w:onMouseWheel(d) return self.picker~=nil or self.body:onMouseWheel(d) end

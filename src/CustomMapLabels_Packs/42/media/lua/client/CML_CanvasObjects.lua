@@ -5,6 +5,7 @@ local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 local Layout=require("CML_Packs_UIUtil")
 local Geometry=require("CML_CanvasGeometry")
+local Annotations=require("CML_CanvasAnnotations")
 local Objects={}
 local function tr(k) return uiText("UI_CML_CanvasObjects_"..k) end
 local function tool(k) return uiText("UI_CML_BoardBar_"..k) end
@@ -41,15 +42,16 @@ local function index(p)
         local lid=v.layerId or "default"
         local l=layers[lid]
         if l then
-            kinds[v.kind]=kinds[v.kind] or tool(v.kind)
+            local kind=Annotations.tool(v)
+            kinds[kind]=kinds[kind] or tool(kind)
             local name=clean(v.text)
-            local meta=kinds[v.kind].."  /  "..l.name
+            local meta=kinds[kind].."  /  "..l.name
             if v.groupId then meta=meta.."  /  "..tr("Group").." "..v.groupId end
             local flags=""
             if v.locked or l.locked then flags=flags..tr("Locked").."  " end
             p.rows[#p.rows+1]={id=v.id,item=v,visible=not l.hidden,editable=not l.hidden and not l.locked,
-                locked=v.locked==true,first=flags..(name~="" and name or kinds[v.kind]),
-                second=v.id.."  /  "..meta,search=(v.id.." "..name.." "..v.kind.." "..lid.." "..meta):lower()}
+                locked=v.locked==true,first=flags..(name~="" and name or kinds[kind]),
+                second=v.id.."  /  "..meta,search=(v.id.." "..name.." "..v.kind.." "..kind.." "..lid.." "..meta):lower()}
         end
     end
 end

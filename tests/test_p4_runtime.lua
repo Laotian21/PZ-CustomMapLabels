@@ -362,7 +362,20 @@ assert(s:action("properties"));w=ui._cmlCanvasProps
 w.boxes.minZoom:setText("2");world="other";w.buttons.Apply:click()
 assert(not ui._cmlCanvasProps and c:selected().style.minZoom==12,"stale property edit committed")
 world="locate";s,c=open();assert(s:action("properties"));w=ui._cmlCanvasProps
-w.boxes.minZoom:setText("2");w.buttons.Apply:click()
+do
+    local toolbar=ui._cmlCanvasToolbar
+    local function top(key)
+        toolbar:render()
+        for _,b in ipairs(toolbar.buttons) do if b.key==key then b:click();return end end
+        error("missing property toolbar action "..key)
+    end
+    w.boxes.minZoom:setText("99");top("properties")
+    assert(ui._cmlCanvasProps==w and c:selected().style.minZoom==12)
+    w.boxes.minZoom:setText("2");w.boxes.minZoom:onLostFocus()
+    top("undo");assert(ui._cmlCanvasProps==w and c:selected().style.minZoom==12)
+    top("redo");assert(c:selected().style.minZoom==2)
+    top("properties");assert(not ui._cmlCanvasProps and not s.modal)
+end
 assert(s:action("locate",located) and not s.statusKey and c:selected().style.minZoom==2)
 assert(R.close(ui) and persisted().items[1].style.visible==true)
 R.reset();detached()

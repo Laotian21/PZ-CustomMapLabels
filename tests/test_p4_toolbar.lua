@@ -4,7 +4,11 @@ UIFont={Small=1}
 local height=28
 local tm={getFontHeight=function() return height end,MeasureStringX=function(_,f,t) return #t*13 end}
 getTextManager=function() return tm end
-getText=function(k) return k:gsub("^UI_CML_BoardBar_","") end
+getText=function(k)
+    if k=="UI_CML_CanvasProps_undoHint" then return "Undo (Ctrl+Z)" end
+    if k=="UI_CML_CanvasProps_redoHint" then return "Redo (Ctrl+Y)" end
+    return k:gsub("^UI_CML_BoardBar_","")
+end
 local function widget(x,y,w,h)
     local self={x=x,y=y,width=w,height=h,children={}}
     function self:initialise() end
@@ -28,7 +32,8 @@ ISButton={new=function(_,x,y,w,h,t,owner,fn)
 end}
 ISTextEntryBox={new=function(_,s,x,y,w,h)
     local box=widget(x,y,w,h)
-    function box:unfocus() self.blurred=true end
+    function box:unfocus() self.blurred=true;self.focused=false end
+    function box:isFocused() return self.focused end
     function box:setText(v) self.text=v end
     function box:getText() return self.text end
     return box
@@ -54,11 +59,15 @@ end
 function state:action(k,arg)
     self.last=k;self.arg=arg
     if k=="changed" then self.changes=self.changes+1
+    elseif k=="pencilWidth" then self.pencilWidth=arg
+    elseif k=="eraserRadius" then self.radius=arg
+    elseif k=="freehand" then self.tool=k
     elseif k=="radius" then self.radius=self.radius+arg
     elseif k=="whole" then self.whole=not self.whole
     elseif k=="selectedOnly" then self.selectedOnly=not self.selectedOnly
     elseif k=="sides" then self.sides=self.sides+arg
     elseif k=="multi" then self.multi=not self.multi
+    elseif k=="smartSnap" or k=="guides" or k=="measure" then self[k]=not self[k]
     elseif k=="marquee" then self.tool=k
     elseif k=="clearSelection" then c:clearSelection()
     elseif k=="text" or k=="line" or k=="rect" or k=="regular" or k=="eraser" or k=="select" or k=="polyline" or k=="polygon" then self.tool=k end
@@ -87,7 +96,10 @@ local function reach(k,arg)
     for _,menu in ipairs({"more","tools"}) do
         if find(bar,menu) then
             press(bar,menu);check(bar.popup)
-            if find(bar.popup,k,arg) then press(bar.popup,k,arg);return end
+            for page=1,bar.popup.pages do
+                if page>1 then press(bar.popup,"menuNext");check(bar.popup) end
+                if find(bar.popup,k,arg) then press(bar.popup,k,arg);return end
+            end
             press(bar.popup,"dismiss")
         end
     end
@@ -101,7 +113,11 @@ local function available()
     for _,key in ipairs({"more","tools"}) do
         if seen[key] then
             press(bar,key);check(bar.popup)
-            for _,b in ipairs(bar.popup.buttons) do seen[b.key]=true end
+            for page=1,bar.popup.pages do
+                if page>1 then bar.popup:onMouseWheel(1);check(bar.popup) end
+                assert(bar.popup.page==page)
+                for _,b in ipairs(bar.popup.buttons) do seen[b.key]=true end
+            end
             assert(Toolbar.key(map,1,false) and Toolbar.key(map,1,true) and not bar.popup)
         end
     end
@@ -110,7 +126,10 @@ end
 local seen=available()
 assert(not seen.page and not seen.closePath and not seen.finish)
 for _,k in ipairs({"select","text","line","rect","freehand","eraser","undo","redo","properties","back","region","close","save","share","import","multi","marquee","clearSelection","arrange"}) do assert(seen[k],k) end
-reach("text");assert(available().note)
+assert(seen.styles and seen.smartSnap and seen.measure and seen.guides)
+reach("smartSnap");reach("measure");reach("guides")
+assert(state.smartSnap and state.measure and state.guides)
+reach("text");local noteTools=available();assert(noteTools.note and noteTools.number and noteTools.callout)
 reach("line");assert(available().arrow);reach("polyline");reach("select");assert(available().polyline)
 reach("rect")
 for _,k in ipairs({"square","circle","ellipse","triangle","regular","polygon"}) do assert(available()[k],k) end
@@ -192,7 +211,8 @@ assert(c:updateLayer("target",{locked=false}))
 map.width=1440;map.height=900;height=16;assert(Theme.setPreset("classic_vanilla"));bar:render();check(bar)
 assert(bar.mapW==1440 and bar.fontH==16)
 for _,key in ipairs({"undo","redo","layers","more","close"}) do
-    assert(find(bar,key).title==key,"classic text fallback "..key)
+    local b=bar.history[key] or find(bar,key)
+    assert(b and b.title==key,"classic text fallback "..key)
 end
 reach("layers");check(bar.popup);p=bar.popup
 p.entry:setText("Travel");press(p,"add");assert(c.activeLayerId~=oldId)
@@ -222,6 +242,9 @@ for _,dims in ipairs({{800,600,34},{1280,800,28},{1920,1080,26}}) do
     local top,bottom,half=Layout.pauseBand(map,height)
     assert(bar.paused and bottom>map.height/6 and top<map.height/6)
     local all=available()
+    assert(bar.history.undo and bar.history.redo and bar.history.undo.tooltip:find("Ctrl+Z",1,true))
+    assert(bar.history.redo.tooltip:find("Ctrl+Y",1,true))
+    assert(bar.history.redo.enable==(#c.redo>0))
     for _,b in ipairs(bar.buttons) do
         local x,y=bar.x+b.x,bar.y+b.y
         assert(y+b.height<=top or y>=bottom or x+b.width<=map.width/2-half or x>=map.width/2+half,"pause overlap "..b.key)
@@ -233,7 +256,64 @@ end
 UIManager.isShowPausedMessage=function() return false end
 bar:render();assert(not bar.paused)
 isGamePaused,UIManager=oldPause,oldUI
+map.width,map.height,height=800,600,34
+bar:render()
+press(bar,"more");local menu=bar.popup
+assert(menu.dropdown and menu.y>=bar.y+bar.row)
+assert(not Toolbar.outsideDown(map,menu.x+4,menu.y+4) and bar.popup==menu)
+assert(Toolbar.outsideDown(map,0,0) and not bar.popup and not Toolbar.outsideDown(map,0,0))
+press(bar,"layers");press(bar,"layers");assert(not bar.popup)
+press(bar,"layers");p=bar.popup;p.entry:setText("Unsaved")
+press(bar,"more");assert(bar.popup==p);press(p,"dismiss")
+for _,tool in ipairs({"freehand","eraser"}) do
+    reach(tool);check(bar)
+    local slider,entry=bar.slider,bar.sizeEntry
+    assert(slider and entry and slider.x+slider.width<entry.x and entry.x+entry.width<=bar.width)
+    entry.focused=true;assert(Toolbar.key(map,44,false))
+    entry:setText("73");map.width=map.width+25;bar:render()
+    assert(bar.slider==slider and bar.sizeEntry==entry and entry.focused and entry:getText()=="73")
+    entry:onCommandEntered();assert(state.arg==73 and not entry.focused)
+    entry:setText("129");entry:onLostFocus();assert(entry:getText()=="73")
+    slider:onMouseDown(slider.width);assert(state.arg==128)
+    slider.getMouseX=function() return -20 end
+    slider:onMouseMoveOutside();assert(state.arg==1);slider:onMouseUpOutside();assert(not slider.dragging)
+    assert(state.last==(tool=="freehand" and "pencilWidth" or "eraserRadius"))
+    if tool=="freehand" then
+        state.drawSample={kind="line",style={width=4.5}};state.pencilWidth=nil;bar:render()
+        assert(entry:getText()=="4.5")
+        entry.focused=true;entry:setText("17");press(bar,"more")
+        assert(state.pencilWidth==17 and not entry.focused);press(bar,"more")
+    end
+end
 Toolbar.close(map)
 for _ in pairs(map.children) do error("toolbar child leaked") end
 assert(not Toolbar.contains(map,0,0))
+-- On first open B42 can return a queued texture. Keep Undo legible while
+-- loading, and switch to the glyph without changing the clickable area.
+local oldButton,oldTexture,oldTime=ISButton.new,getTexture,getTimestampMs
+local now,ready,texts,draws=1000,false,0,0
+function getTimestampMs() return now end
+function getTexture(path)
+    if path=="media/ui/cml/icons/24/undo.png" then
+        return {isReady=function() return ready end}
+    end
+end
+function ISButton:new(...)
+    local b=oldButton(self,...)
+    function b:render() texts=texts+1 end
+    function b:drawTextureScaled() draws=draws+1 end
+    return b
+end
+map.width,map.height,height=1440,900,16
+assert(Theme.setPreset("obsidian"))
+bar=Toolbar.open(map,state)
+local undo=bar.history.undo
+local ux,uw=undo.x,undo.width
+assert(undo.title=="undo")
+undo:render();assert(texts==1 and draws==0)
+now=1300;ready=true
+bar:render();undo:render()
+assert(draws==1 and texts==1 and undo==bar.history.undo and undo.x==ux and undo.width==uw)
+Toolbar.close(map)
+ISButton.new,getTexture,getTimestampMs=oldButton,oldTexture,oldTime
 print("test_p4_toolbar: all assertions passed")

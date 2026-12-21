@@ -43,7 +43,7 @@ local replacement=Model.clone(original);replacement.points[1].x=100
 doc.items[2]=replacement;doc.revision=12
 assert(not edit:commit() and doc.items[2]==replacement and #edit.undo==1)
 assert(edit:create({kind="freehand",id="thin",style={width=.1},points={{x=0,y=0},{x=10,y=0}}}))
-assert(edit:beginEraser(5,1.2,{radius=1}) and edit.gesture.candidates==1)
+assert(edit:beginEraser(5,1.2,{radius=1,selectedOnly=true}) and edit.gesture.candidates==1)
 local cut=edit:erasePreview()
 assert(#cut.items==4 and cut.items[3].style.width==.1)
 assert(edit:addEraserPoint(5,10) and edit:erasePreview()==cut)

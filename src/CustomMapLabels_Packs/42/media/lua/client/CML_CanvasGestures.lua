@@ -6,6 +6,9 @@ local Shapes=require("CML_CanvasShapes")
 local Layout=require("CML_TextLayout")
 local Scale=require("CML_CanvasScale")
 local Arrange=require("CML_CanvasArrange")
+local Assist=require("CML_CanvasAssist")
+local Annotations=require("CML_CanvasAnnotations")
+local Styles=require("CML_CanvasStyles")
 local Theme=require("CML_Theme")
 local G={}
 local closed={rect=true,square=true,circle=true,ellipse=true,triangle=true,regular=true,polygon=true}
@@ -61,13 +64,21 @@ local function world(s,x,y)
     local ok,a,b=pcall(inverse,s.ui.mapAPI,x,y)
     if ok and finite(a) and finite(b) and math.abs(a)<=10000000 and math.abs(b)<=10000000 then return pt(a,b) end
 end
-local function snapPoint(s,p)
-    if p and s.snap then p.x,p.y=Arrange.snap(p.x,p.y,s.gridStep) end
-    return p
+local function shifted()
+    return isShiftKeyDown and isShiftKeyDown() or false
 end
-local function snapCreation(s,p,k)
+local function snapCreation(s,p,k,start)
     if k=="freehand" or k=="eraser" or k=="marquee" or k=="select" then return p end
-    return snapPoint(s,p)
+    local ps=s.pen and s.pen.points
+    if ps and (k=="polyline" or k=="polygon") then start=ps[#ps] end
+    return Assist.point(s,p,start,k,start and "draw" or "start")
+end
+-- Keep the resolved endpoint shared between preview and release. Re-evaluate
+-- on modifier changes even when the mouse itself has not moved.
+local function endpoint(s,d,p)
+    d.raw,d.shift=p,shifted()
+    d.b=snapCreation(s,p,d.tool,d.a)
+    d.closing=s.assist and s.assist.closing
 end
 local function camera(u)
     local a=u.mapAPI
@@ -90,7 +101,8 @@ function G.interrupt(s)
     local had=G.pending(s)
     if s.drag and s.controller.gesture then s.controller:cancel();R.invalidate(s.ui) end
     s.drag,s.cursor,s.vertex,s.textClick=nil,nil,nil,nil
-    if s.pen then s.pen.paused=true end
+    Assist.clear(s)
+    if s.pen then s.pen.paused=true;s.pen.lastClick=nil end
     return had
 end
 function G.cancel(s)
@@ -121,6 +133,8 @@ function G.validate(s)
         -- Between clicks the pen stores world vertices. A live drag still depends on the old projection.
         if s.drag or not d.points or #d.points==0 then return abort(s,"projection changed") end
         d.frame=f
+        d.lastClick=nil
+        Assist.clear(s)
     end
     return true
 end
@@ -158,20 +172,26 @@ local function handles(s)
     if s.multi or c:selectionCount()>1 or not v or v.locked or not c:editable(v.layerId) then return out end
     local style=v.style or {};local z=u.mapAPI.getZoomF and u.mapAPI:getZoomF() or 0
     if not Geo.isMapVisible(v,z) then return out end
-    local function add(p,anchor,index,insert)
+    local function add(p,anchor,index,insert,part)
         local x,y=R.project(u,p.x,p.y)
-        if x and inside(s,x,y) then out[#out+1]={x=x,y=y,p=p,anchor=anchor,index=index,insert=insert} end
+        if x and inside(s,x,y) then out[#out+1]={x=x,y=y,p=p,anchor=anchor,index=index,insert=insert,part=part} end
     end
     if v.kind=="text" or v.kind=="note" then
         -- Use the painted bounds, including soft wrapping, note padding and halo.
         local cache=u._cmlCanvasCache
         local r=cache and cache.doc==c.doc and cache.revision==c.doc.revision and cache.objects[v]
-        if r and r.projected then
-            local x,y=r.x2+3+(cache.shiftX or 0),r.y2+3+(cache.shiftY or 0)
-            if not inside(s,x,y) then return out end
-            local t=r.text
-            out[1]={x=x,y=y,anchor=pt(v.x,v.y),w=t.width*r.ratio,h=t.height*r.ratio,
-                fontSize=style.fontSize or Layout.getFontHeight(t.style.font)}
+        if v.leader then
+            add(v.leader,nil,nil,nil,"tip")
+            add(pt(v.x,v.y),nil,nil,nil,"body")
+        end
+        if r and r.projected and r.text then
+            local box=r.textBox or r
+            local x,y=box.x2+3+(cache.shiftX or 0),box.y2+3+(cache.shiftY or 0)
+            if inside(s,x,y) then
+                local t=r.text
+                out[#out+1]={x=x,y=y,anchor=pt(v.x,v.y),w=t.width*r.ratio,h=t.height*r.ratio,
+                    fontSize=style.fontSize or Layout.getFontHeight(t.style.font)}
+            end
         end
     elseif v.points and v.kind~="freehand" then
         for i,p in ipairs(v.points) do add(p,nil,i) end
@@ -240,6 +260,7 @@ local function selectDown(s,d,x,y)
     local h=d.handle
     if h then
         if h.insert then return true end
+        if h.part then return c:beginNotePart(h.part) end
         if h.index then return c:beginVertex(h.index) end
         return c:beginTransform(d.a.x,d.a.y,h.anchor)
     end
@@ -256,10 +277,9 @@ local function selectDown(s,d,x,y)
         if not ok then return false,err end
     end
     c.activeLayerId=v.layerId or "default"
-    if s.snap then
-        local p=v.points and v.points[1]
-        d.origin=pt(v.x or v.cx or v.x1 or p.x,v.y or v.cy or v.y1 or p.y)
-    end
+    local p=v.points and v.points[1]
+    d.origin=pt(v.x or v.cx or v.x1 or p.x,v.y or v.cy or v.y1 or p.y)
+    d.copy=isAltKeyDown and isAltKeyDown() or false
     return c:beginMove(d.a.x,d.a.y)
 end
 local function updateSelection(s,d,p)
@@ -267,13 +287,17 @@ local function updateSelection(s,d,p)
     if d.empty then return true end
     local dx,dy=p.x-d.a.x,p.y-d.a.y
     local anchor=h and h.p or d.origin
-    if s.snap and anchor then
-        local x,y=Arrange.snap(anchor.x+dx,anchor.y+dy,s.gridStep)
-        dx,dy=x-anchor.x,y-anchor.y
+    if anchor and (s.snap or s.smartSnap or s.guides or s.measure) then
+        local target=Assist.point(s,pt(anchor.x+dx,anchor.y+dy),anchor,"select",h and "vertex" or "move")
+        dx,dy=target.x-anchor.x,target.y-anchor.y
     end
     if h and h.insert then d.newPoint=pt(h.p.x+dx,h.p.y+dy);return true end
     R.invalidate(s.ui)
-    if not h then return c:moveTo(d.a.x+dx,d.a.y+dy) end
+    if not h then
+        if d.copy then d.copyDx,d.copyDy=dx,dy end
+        return c:moveTo(d.a.x+dx,d.a.y+dy)
+    end
+    if h.part then return c:notePartTo(h.p.x+dx,h.p.y+dy) end
     if h.index then return c:vertexTo(h.p.x+dx,h.p.y+dy) end
     if h.fontSize then
         -- Text stays screen-aligned even on an isometric map. Project the
@@ -293,6 +317,9 @@ local function updateSelection(s,d,p)
     end
     return c:transformTo(x~=0 and 1+dx/x or 1,y~=0 and 1+dy/y or 1)
 end
+function G.eraserWhole(s)
+    return s.whole==true or (isShiftKeyDown and isShiftKeyDown()) or false
+end
 function G.down(s,x,y,blocked)
     if s.drag then return false end
     if not inside(s,x,y,blocked) then
@@ -305,24 +332,28 @@ function G.down(s,x,y,blocked)
     local f,a=frame(s),world(s,x,y)
     if not f or not a then return abort(s,"projection unavailable") end
     if k~="select" and k~="marquee" and not c:editable(c.activeLayerId) then return abort(s,"layer unavailable") end
-    a=snapCreation(s,a,k)
-    local d={tool=k,a=a,b=a,frame=f,doc=c.doc,revision=c.doc.revision,sides=s.sides or 6}
+    local raw=a
+    a=snapCreation(s,raw,k)
+    local d={tool=k,a=a,b=a,frame=f,doc=c.doc,revision=c.doc.revision,sides=s.sides or 6,raw=raw,shift=shifted(),
+        closing=s.assist and s.assist.closing}
     if k~="select" and k~="marquee" and k~="eraser" then
-        d.style=s.pen and s.pen.style or G.creationStyle(k,s.style or {width=2},f[10])
+        local kind=(k=="number" or k=="callout") and "note" or k
+        d.style=s.pen and s.pen.style or Styles.creation(s,k,G.creationStyle(kind,s.style or {width=2},f[10]))
+        if k=="freehand" then d.style.width=Styles.pencilWidth(s) end
     end
     d.x,d.y,d.previous,d.priorClick=x,y,pt(x,y),s.textClick
     s.textClick=nil
     if s.pen then s.pen.paused=false end
     local ok,err=true,nil
     s.drag=d;s.cursor=pt(x,y);s.vertex=nil
-    d.additive=s.multi or (isShiftKeyDown and isShiftKeyDown()) or false
+    d.additive=s.multi or shifted()
     if k=="marquee" then d.empty=true
     elseif k=="select" then ok,err=selectDown(s,d,x,y)
     elseif k=="freehand" then
         ok,err=c:beginFreehand({layerId=c.activeLayerId,minDistance=0,style=d.style})
         if ok then ok=c:addFreehandPoint(a.x,a.y);d.last=pt(x,y) end
     elseif k=="eraser" then
-        ok,err=c:beginEraser(x,y,{radius=s.radius or 8,whole=s.whole,selectedOnly=s.selectedOnly,layerId=c.activeLayerId,
+        ok,err=c:beginEraser(x,y,{ui=s.ui,radius=s.radius or 8,whole=G.eraserWhole(s),selectedOnly=s.selectedOnly,layerId=c.activeLayerId,
             zoom=f[1],worldScale=f[10],project=function(wx,wy) return R.project(s.ui,wx,wy) end})
     end
     if not ok then return abort(s,err or "invalid gesture") end
@@ -337,7 +368,8 @@ local function sample(s,x,y,blocked,force)
     if not G.validate(s) or (d and not allowEdit(s)) then return false end
     if not valid then
         s.textClick=nil
-        if s.pen then s.pen.paused=true end
+        s.assist=nil
+        if s.pen then s.pen.paused=true;s.pen.lastClick=nil end
     end
     if not d then
         if s.pen and valid and previous and s.segmentBlocked and s:segmentBlocked(previous.x,previous.y,x,y) then
@@ -356,6 +388,7 @@ local function sample(s,x,y,blocked,force)
         else
             if c.gesture then c:cancel();R.invalidate(s.ui) end
             if s.pen then s.pen.paused=true end
+            Assist.clear(s)
             s.drag=nil
         end
         if not valid or not s.drag then return true end
@@ -364,10 +397,13 @@ local function sample(s,x,y,blocked,force)
     -- Click jitter is measured in pixels, independent of zoom or perspective.
     -- Pencil and eraser keep their own sampling thresholds and final sample.
     if not d.moved and Geo.distance2(d.x,d.y,x,y)>=9 then d.moved=true end
-    if not d.moved and k~="freehand" and k~="eraser" then return true end
+    if not d.moved and k~="freehand" and k~="eraser" then
+        if (k=="polyline" or k=="polygon") and d.shift~=shifted() then endpoint(s,d,d.raw) end
+        return true
+    end
     local p=world(s,x,y)
     if not p then return abort(s,"projection unavailable") end
-    d.b=snapCreation(s,p,k)
+    endpoint(s,d,p)
     if k=="freehand" then
         local dist=d.last and Geo.distance2(x,y,d.last.x,d.last.y)
         if not dist or dist>=2.25 or (force and dist>0) then
@@ -376,14 +412,16 @@ local function sample(s,x,y,blocked,force)
         end
     elseif k=="eraser" then
         local last=c.gesture.last
-        if not last or last.x~=x or last.y~=y then c:addEraserPoint(x,y,force) end
+        local whole=G.eraserWhole(s)
+        if not last or last.x~=x or last.y~=y or whole~=c.gesture.whole then c:addEraserPoint(x,y,force,whole) end
         if c.gesture.overflow then return abort(s,"point budget") end
     elseif k=="select" and not updateSelection(s,d,p) then return abort(s,"stale gesture") end
     return true
 end
 function G.move(s,x,y,blocked) return sample(s,x,y,blocked,false) end
 local function textClick(s,d,v)
-    if not s.editSelectedText or d.moved or not v or (v.kind~="text" and v.kind~="note") then return end
+    if not s.editSelectedText or d.moved or not v or not d.pick or d.pick.id~=v.id
+        or not s.controller:canEditItem(v) or s.controller:selectionCount()~=1 then return end
     local now=timestamp()
     if not now then return end
     local last=d.priorClick
@@ -395,6 +433,28 @@ local function textClick(s,d,v)
         s.textClick={item=v,doc=d.doc,revision=d.revision,time=now,x=d.x,y=d.y,frame=d.frame}
     end
 end
+local function penClick(s,d,x,y)
+    if not s.pen then
+        s.pen=d
+        d.points=d.moved and {d.a} or {}
+    end
+    local ps=s.pen.points
+    local last,now,prior=ps[#ps],timestamp(),s.pen.lastClick
+    s.pen.lastClick=nil
+    if d.closing and d.tool=="polygon" and #ps>=3 then
+        G.finish(s)
+        return
+    end
+    if not d.moved and prior and now and now>=prior.time and now-prior.time<=350
+        and Geo.distance2(prior.x,prior.y,x,y)<=25 and #ps>=(d.tool=="polygon" and 3 or 2) then
+        G.finish(s)
+        return
+    end
+    if #ps>=(d.tool=="polygon" and 256 or M.MAX_POINTS) then s:fail("point budget");return end
+    if not last or last.x~=d.b.x or last.y~=d.b.y then ps[#ps+1]=d.b end
+    if now and not d.moved then s.pen.lastClick={x=x,y=y,time=now} end
+    s.assist=nil
+end
 function G.up(s,x,y,blocked)
     if not s.drag then return false end
     sample(s,x,y,blocked,true)
@@ -402,6 +462,7 @@ function G.up(s,x,y,blocked)
     if not d then return true end
     s.drag=nil
     local k=d.tool
+    if k~="polygon" and k~="polyline" then Assist.clear(s) end
     if k=="marquee" then
         if not d.moved then return true end
         local ids=R.containedIds(s.ui,c.doc,d.x,d.y,x,y)
@@ -425,23 +486,40 @@ function G.up(s,x,y,blocked)
                 local ok,err=c:toggleSelection(d.toggleId,d.frame[1])
                 if not ok then return abort(s,err or "layer unavailable") end
             end
+        elseif d.copy then
+            -- The move preview holds private copies. Restore the originals
+            -- first so the one committed edit is an atomic duplication.
+            c:cancel();R.invalidate(s.ui)
+            if d.moved and d.copyDx and (d.copyDx~=0 or d.copyDy~=0) then
+                result(s,c:batchDuplicate(d.copyDx,d.copyDy))
+            end
         elseif d.newPoint then result(s,c:vertex(d.handle.index,d.newPoint,"insert"))
+        elseif d.handle and d.handle.insert then textClick(s,d,c:selected())
         elseif not d.empty and d.gesture then
             local ok,err=c:commit()
             result(s,ok,err)
             local v=c:selected()
-            if err=="unchanged" and not d.handle and c:selectionCount()==1 then textClick(s,d,v) end
+            if err=="unchanged" then textClick(s,d,v) end
             if d.handle and d.handle.index and v and (v.kind=="polygon" or v.kind=="polyline") then
                 s.vertex={item=v,index=d.handle.index}
             end
         end
     elseif k=="text" or k=="note" then
         s:openText({kind=k,x=d.a.x,y=d.a.y,text="",layerId=d.layer,style=d.style})
+    elseif k=="number" then
+        local note,err=Annotations.number(c.doc,d.a,d.layer,d.style)
+        if not note then return abort(s,err) end
+        result(s,c:create(note))
+    elseif k=="callout" then
+        local target=d.b
+        if not d.moved or (target.x==d.a.x and target.y==d.a.y) then
+            local u=s.ui
+            target=world(s,d.x+(d.x+144<u.width and 60 or -92),d.y+(d.y>80 and -35 or 35))
+        end
+        if not target then return abort(s,"projection unavailable") end
+        s:openText(Annotations.callout(d.a,target,d.layer,d.style))
     elseif k=="polyline" or k=="polygon" then
-        if not s.pen then s.pen=d;d.points={} end
-        local ps=s.pen.points;local last=ps[#ps]
-        if #ps>=(k=="polygon" and 256 or M.MAX_POINTS) then s:fail("point budget")
-        elseif not last or last.x~=d.b.x or last.y~=d.b.y then ps[#ps+1]=d.b end
+        penClick(s,d,x,y)
     else
         local v=shape(d,d.b)
         if v then result(s,c:create(v)) end
@@ -482,7 +560,7 @@ function G.finish(s,closePath)
         end
     end
     local ok,err=s.controller:create({kind=kind,points=ps,layerId=d.layer,style=d.style})
-    if ok then s.pen=nil end
+    if ok then s.pen=nil;Assist.clear(s) end
     return result(s,ok,err)
 end
 function G.back(s)
@@ -495,6 +573,7 @@ function G.back(s)
         return result(s,c:vertex(h.index,nil,"remove"))
     end
     table.remove(s.pen.points)
+    s.pen.lastClick=nil;Assist.clear(s)
     if #s.pen.points==0 then s.pen=nil end
     return true
 end
@@ -542,7 +621,11 @@ function G.draw(s)
     local c,u,d=s.controller,s.ui,s.drag
     if not frame(s) then return 0 end
     local g,doc=c.gesture,c.doc
-    if g and g.kind=="eraser" and not g.whole then doc=c:erasePreview() end
+    if d and d.shift~=shifted() and (d.moved or d.tool=="polyline" or d.tool=="polygon")
+        and d.tool~="select" and d.tool~="marquee" and d.tool~="freehand" and d.tool~="eraser" then
+        endpoint(s,d,d.raw)
+    end
+    if g and g.kind=="eraser" then doc=c:erasePreview() end
     -- A live drag must keep its projection. Between clicks the pen can wait for a sliced rebuild.
     local set=c:selectionCount()>1 and c:selectionSet() or nil
     if s.grid then pcall(Arrange.drawGrid,u,s.gridStep) end
@@ -559,17 +642,31 @@ function G.draw(s)
         end
         for _,ps in ipairs(g.runs) do run(ps) end
         run(g.stroke.points)
-    elseif g and g.kind=="eraser" and g.whole then
-        for i in pairs(g.fragments) do
-            local v=g.before.items[i];local style=M.clone(v.style or {})
-            style.color="#FF4020";style.alpha=1;style.width=(style.width or 2)+2
-            preview[#preview+1]={kind="freehand",points=v.points,layerId=v.layerId,style=style}
-        end
+    elseif d and d.copy and d.moved and g and (d.copyDx~=0 or d.copyDy~=0) then
+        for _,e in ipairs(g.entries) do preview[#preview+1]=e.original end
     elseif s.pen then
         local ps={}
         for i,p in ipairs(s.pen.points) do ps[i]=p end
-        if s.cursor and not s.pen.paused then ps[#ps+1]=snapPoint(s,world(s,s.cursor.x,s.cursor.y)) end
+        if s.cursor and not s.pen.paused then
+            local target=d and d.b
+            if not d then
+                local pen=s.pen
+                if not s.assist or pen.hoverCursor~=s.cursor or pen.hoverShift~=shifted() then
+                    pen.hoverCursor,pen.hoverShift=s.cursor,shifted()
+                    pen.hover=snapCreation(s,world(s,s.cursor.x,s.cursor.y),s.tool)
+                end
+                target=pen.hover
+            end
+            local last=ps[#ps]
+            if target and (last.x~=target.x or last.y~=target.y)
+                and not (s.assist and s.assist.closing and s.tool=="polygon") then ps[#ps+1]=target end
+        end
         preview[1]={kind=(#ps>=3 and s.tool=="polygon") and "polygon" or "polyline",points=ps,style=s.pen.style}
+    elseif d and d.moved and (d.tool=="polyline" or d.tool=="polygon") then
+        preview[1]={kind="polyline",points={d.a,d.b},style=d.style}
+    elseif d and d.tool=="callout" and d.moved then
+        preview[1]={kind="arrow",points={d.b,d.a},style={color=d.style.ink or d.style.color,width=d.style.width or 2,
+            referenceScale=d.style.referenceScale}}
     elseif d and d.tool=="marquee" and d.moved and s.cursor then
         local x,y=math.min(d.x,s.cursor.x),math.min(d.y,s.cursor.y)
         local w,h=math.abs(d.x-s.cursor.x),math.abs(d.y-s.cursor.y)
@@ -593,10 +690,13 @@ function G.draw(s)
     elseif s.pen then
         for _,p in ipairs(s.pen.points) do marker(u,R.project(u,p.x,p.y)) end
     elseif s.tool=="eraser" then
-        local whole=s.whole
-        if g then whole=g.whole end
+        local whole=G.eraserWhole(s)
         ring(u,s.cursor,g and g.radius or s.radius or 8,whole)
+    elseif s.tool=="freehand" then
+        local width=g and g.style and g.style.width or Styles.pencilWidth(s)
+        if width>=6 then ring(u,s.cursor,width*.5,false) end
     end
+    if s.cursor and (d or (s.pen and not s.pen.paused)) then Assist.draw(s) end
     return count
 end
 return G

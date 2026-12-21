@@ -150,6 +150,25 @@ local function capsule(a,b,c,d,r)
     if left<=right then lo,hi=math.min(lo,left),math.max(hi,right) end
     return lo,hi
 end
+-- The same swept disk used to split paths also tests entire screen marks.
+function Stroke.hitsRecord(r,a,b,radius)
+    local function hit(p,q,pad)
+        local lo,hi=capsule(p,q,a,b,pad)
+        return lo<=hi
+    end
+    if r.text then
+        local box=r.textBox or r
+        if a.x>=box.x1 and a.x<=box.x2 and a.y>=box.y1 and a.y<=box.y2 then return true end
+        local tl,tr,br,bl=point(box.x1,box.y1),point(box.x2,box.y1),point(box.x2,box.y2),point(box.x1,box.y2)
+        if hit(tl,tr,radius) or hit(tr,br,radius) or hit(br,bl,radius) or hit(bl,tl,radius) then return true end
+        if not r.points then return false end
+    end
+    local pad=radius+r.width*.5
+    for _,wing in ipairs(r.wings or {}) do if hit(wing.tip,wing,pad) then return true end end
+    local ps=r.points
+    for i=2,#ps do if hit(ps[i-1],ps[i],pad) then return true end end
+    return r.closed and hit(ps[#ps],ps[1],pad)
+end
 local function earlier(a,b) return a[1]<b[1] end
 -- Export uses scalar cuts; the eraser uses intervals ordered by entry.
 -- B42's recursive first-pivot sort overflows on long ordered sequences.
@@ -260,9 +279,10 @@ function Stroke.erase(strokes,sweep,radius,opts)
     for index,stroke in ipairs(strokes) do
         if type(stroke)~="table" then return nil,"invalid stroke" end
         local src=stroke.points or stroke
-        local width=(type(stroke.style)=="table" and stroke.style.width) or stroke.width or (stroke.kind=="freehand" and 2 or 0)
+        local path=stroke.kind=="freehand" or stroke.kind=="line" or stroke.kind=="polyline"
+        local width=(type(stroke.style)=="table" and stroke.style.width) or stroke.width or (path and 2 or 0)
         if type(src)~="table" or #src==0 or not finite(width) or width<0 then return nil,"invalid stroke" end
-        if stroke.kind=="freehand" then width=Stroke.screenWidth(width)*Scale.factor(stroke.style,opts.worldScale) end
+        if path then width=Stroke.screenWidth(width)*Scale.factor(stroke.style,opts.worldScale) end
         local screen=src
         if opts.project then screen={} end
         for i,p in ipairs(src) do

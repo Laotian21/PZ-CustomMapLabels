@@ -66,11 +66,17 @@ local function validStyle(s,isText)
     return (s.minZoom or 0)<=(s.maxZoom or 24)
 end
 local fields={}
-for kind,extra in pairs({text="x y text",note="x y text",circle="cx cy r",ellipse="cx cy rx ry",rect="x1 y1 x2 y2",
+for kind,extra in pairs({text="x y text",note="x y text leader numbered",circle="cx cy r",ellipse="cx cy rx ry",rect="x1 y1 x2 y2",
     polyline="points",polygon="points",freehand="points",line="points",arrow="points"}) do
     fields[kind]=keys("id kind layerId style revision generation groupId locked "..extra)
 end
 local pointKeys=keys("x y")
+function Model.pointCount(v)
+    return v.points and #v.points or (v.leader and 2 or 1)
+end
+function Model.validNumber(text)
+    return type(text)=="string" and #text<=6 and text:match("^[1-9]%d*$")~=nil
+end
 function Model.validateItem(v)
     if type(v)~="table" or not fields[v.kind] or not object(v,fields[v.kind]) or not idOk(v.id)
         or (v.layerId~=nil and not idOk(v.layerId)) or (v.groupId~=nil and not idOk(v.groupId))
@@ -82,6 +88,12 @@ function Model.validateItem(v)
     if not validStyle(v.style,text) then return false,"invalid style" end
     if text then
         if not coord(v.x) or not coord(v.y) or type(v.text)~="string" or #v.text>4096 or not v.text:find("%S") then return false,"invalid text" end
+        if v.numbered~=nil and (v.numbered~=true or v.leader~=nil or not Model.validNumber(v.text)) then
+            return false,"invalid note number"
+        end
+        if v.leader~=nil and (not object(v.leader,pointKeys) or not coord(v.leader.x) or not coord(v.leader.y)) then
+            return false,"invalid note leader"
+        end
     elseif v.kind=="rect" then
         if not (coord(v.x1) and coord(v.x2) and coord(v.y1) and coord(v.y2) and v.x1<v.x2 and v.y1<v.y2) then return false,"invalid rectangle" end
     elseif v.kind=="circle" or v.kind=="ellipse" then
@@ -120,7 +132,7 @@ function Model.validate(doc)
     local ids,count={},0
     for _,v in ipairs(doc.items) do
         local ok,err=Model.validateItem(v);if not ok then return false,err end
-        count=count+(v.points and #v.points or 1)
+        count=count+Model.pointCount(v)
         if count>Model.MAX_POINTS then return false,"point budget" end
         if not layerIds[v.layerId or "default"] or ids[v.id] then return false,"unknown layer or duplicate item" end
         ids[v.id]=true

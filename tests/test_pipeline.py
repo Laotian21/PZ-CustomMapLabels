@@ -26,7 +26,14 @@ class PipelineTests(unittest.TestCase):
         check_release.check_tree(REPO_ROOT / "src")
         names = check_release.expected_files()
         assets = {name for name in names if "/media/ui/cml/" in name}
-        self.assertEqual(len(assets), 113)
+        icons = {name for name in assets if "/icons/" in name}
+        self.assertEqual(len(assets - icons), 17)
+        filenames = {name.rsplit("/", 1)[-1] for name in icons}
+        self.assertEqual(len(filenames), 48)
+        self.assertEqual(len(icons), len(filenames) * 3)
+        for size in (16, 24, 32):
+            variants = {name.rsplit("/", 1)[-1] for name in icons if f"/icons/{size}/" in name}
+            self.assertEqual(variants, filenames)
         with self.assertRaises(ValueError):
             check_release.validate_names(names - {min(assets)})
         for extra in ("my_labels_0.json", "packs/private.json", "editing_lock.json", "drafts/x.ready",

@@ -4,7 +4,7 @@ local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
 local Arrange=require("CML_CanvasArrange")
 local Stroke=require("CML_CanvasStroke")
-local Scale=require("CML_CanvasScale")
+local Renderer=require("CML_CanvasRenderer")
 local Layers=require("CML_CanvasLayers")
 local Controller={}
 Controller.__index=Controller
@@ -125,7 +125,7 @@ local function snapshot(self)
     end
     for i,item in ipairs(doc.items) do
         s.items[i]=transient and transient[item] and clone(item) or item
-        s.cost=s.cost+(item.points and #item.points or 1)
+        s.cost=s.cost+Model.pointCount(item)
     end
     return s
 end
@@ -516,6 +516,13 @@ function Controller:beginVertex(index)
     if not begin(self,"vertex") then return false end
     self.gesture.vertex=index;return true
 end
+function Controller:beginNotePart(part)
+    local item=self:selected()
+    if not item or not item.leader or self:selectionCount()~=1 or (part~="tip" and part~="body") then return false end
+    if not begin(self,"notePart") then return false end
+    self.gesture.part=part
+    return true
+end
 local function preview(self,kind,x,y)
     local g=self.gesture
     if not g or kind~=g.kind or self.selectedId~=g.itemId or self.doc.revision~=g.before.revision
@@ -524,6 +531,9 @@ local function preview(self,kind,x,y)
     if kind=="move" then dx,dy=x-g.x,y-g.y;g.changed=dx~=0 or dy~=0
     elseif kind=="vertex" then
         local p=g.original.points[g.vertex];g.changed=p.x~=x or p.y~=y
+    elseif kind=="notePart" then
+        local p=g.part=="tip" and g.original.leader or g.original
+        g.changed=p.x~=x or p.y~=y
     else g.changed=x~=1 or y~=1 end
     for _,e in ipairs(g.entries) do
         -- Allocate one private copy per drag. Every update uses the initial
@@ -532,6 +542,9 @@ local function preview(self,kind,x,y)
         local v=e.preview or clone(src)
         if kind=="vertex" then
             local p=v.points[g.vertex];p.x,p.y=x,y
+        elseif kind=="notePart" then
+            local p=g.part=="tip" and v.leader or v
+            p.x,p.y=x,y
         elseif src.points then
             local points=v.points
             if kind=="move" then
@@ -551,9 +564,14 @@ local function preview(self,kind,x,y)
                 if src.r then v.r=src.r else v.rx,v.ry=src.rx,src.ry end
             else
                 v.x,v.y=src.x,src.y
+                if src.leader then v.leader.x,v.leader.y=src.leader.x,src.leader.y end
                 if kind=="scale" and v.style then v.style.fontSize=src.style and src.style.fontSize end
             end
             if kind=="move" then Geometry.translate(v,dx,dy) else Geometry.scale(v,g.anchor,x,y) end
+            if kind=="scale" and src.leader and #g.entries==1 then
+                -- The corner grip changes type size, never the target building.
+                v.leader.x,v.leader.y=src.leader.x,src.leader.y
+            end
         end
         self.doc.items[e.index]=v;e.preview=v
         if e.index==g.index then g.previewItem=v end
@@ -571,6 +589,7 @@ local function discardPreview(self,g)
 end
 function Controller:moveTo(x,y) return preview(self,"move",x,y) end
 function Controller:vertexTo(x,y) return preview(self,"vertex",x,y) end
+function Controller:notePartTo(x,y) return preview(self,"notePart",x,y) end
 function Controller:transformTo(sx,sy) return preview(self,"scale",sx,sy or sx) end
 function Controller:commit()
     local g=self.gesture;if not g then return false end
@@ -660,20 +679,37 @@ local function buckets(x1,y1,x2,y2,fn)
     for x=a,c do for y=b,d do fn(tostring(x)..":"..tostring(y)) end end
     return true
 end
-local function project(g,p)
-    if g.project then return g.project(p.x,p.y) end
-    return p.x,p.y
-end
-local function indexStroke(g,v,i)
-    local ps=Geometry.smoothedPoints(v)
-    local x1,y1,x2,y2=math.huge,math.huge,-math.huge,-math.huge
-    for _,p in ipairs(ps) do
-        local x,y=project(g,p)
-        if not x or not y or not (math.abs(x)<math.huge and math.abs(y)<math.huge) then return false end
-        x1,y1,x2,y2=math.min(x1,x),math.min(y1,y),math.max(x2,x),math.max(y2,y)
+-- Offline callers can supply a single projection callback or use world units.
+local function eraserUI(opts)
+    if opts.ui then return opts.ui end
+    local api={}
+    function api:worldToUIX(x,y)
+        if not opts.project then return x end
+        local px,py=opts.project(x,y);self.py=py;return px
     end
-    local pad=g.radius+Stroke.screenWidth((v.style or {}).width)*Scale.factor(v.style,g.worldScale)/2
-    local entry={index=i,x1=x1-pad,y1=y1-pad,x2=x2+pad,y2=y2+pad,points=ps}
+    function api:worldToUIY(x,y)
+        if not opts.project then return y end
+        return self.py
+    end
+    return {mapAPI=api}
+end
+local function painted(r)
+    local t=r.text
+    if not t then return r.ink.a>0 end
+    local s=t.style
+    if (s.background and s.background.a>0) or (t.border and t.border.a>0) or (s.stroke>0 and s.halo.a>0) then return true end
+    for i,line in ipairs(t.lines) do
+        local ink=t.inks and t.inks[t.sourceLines[i]] or s.ink
+        if ink.a>0 and line:find("%S") then return true end
+    end
+    return false
+end
+local function indexRecord(g,v,i,r)
+    local pad=g.radius
+    local entry={index=i,x1=r.x1-pad,y1=r.y1-pad,x2=r.x2+pad,y2=r.y2+pad}
+    if (v.kind=="line" or v.kind=="polyline" or v.kind=="freehand") and not r.wings then
+        entry.points=r.world
+    else entry.record=r end
     g.entries[i]=entry
     if not buckets(entry.x1,entry.y1,entry.x2,entry.y2,function(k)
         g.grid[k]=g.grid[k] or {};g.grid[k][i]=entry
@@ -686,27 +722,30 @@ local function sweep(self,g,a,b)
     local function inspect(set)
         for i,r in pairs(set or {}) do
             if g.overflow then return end
-            if not checked[i] and x1<=r.x2 and y1<=r.y2 and x2>=r.x1 and y2>=r.y1 then
+            if not checked[i] and not g.blocked[g.before.items[i].groupId] and x1<=r.x2 and y1<=r.y2 and x2>=r.x1 and y2>=r.y1 then
                 checked[i]=true;g.candidates=g.candidates+1
                 local src=g.before.items[i]
                 local previous=g.fragments[i]
-                if not previous then
-                    local v=clone(src);v.points=r.points;v.style=v.style or {};v.style.width=v.style.width or 2
-                    previous={v}
-                end
-                if #previous>0 then
-                    local parts,tx=Stroke.erase(previous,{a,b},g.radius,{project=g.project,whole=g.whole,worldScale=g.worldScale})
-                    if not parts or #parts>Model.MAX_ITEMS then g.overflow=true;return end
-                    if tx.count>0 then
-                        g.totalItems=g.totalItems+#parts-#previous
-                        if g.fragments[i] then
-                            for _,v in ipairs(previous) do g.totalPoints=g.totalPoints-#v.points end
-                        else g.totalPoints=g.totalPoints-#src.points end
+                if not previous or #previous>0 then
+                    local parts
+                    if r.record then
+                        if Stroke.hitsRecord(r.record,a,b,g.radius) then parts={} end
+                    else
+                        if not previous then
+                            local v=src
+                            if r.points~=src.points then v=clone(src);v.points=r.points;v.style.smoothing=0 end
+                            previous={v}
+                        end
+                        local result,tx=Stroke.erase(previous,{a,b},g.radius,{project=g.project,whole=g.whole,worldScale=g.worldScale})
+                        if not result or #result>Model.MAX_ITEMS then g.overflow=true;return end
+                        if tx.count>0 then parts=g.whole and {} or result end
+                    end
+                    if parts then
+                        local old=g.fragments[i] or {src}
+                        g.totalItems=g.totalItems+#parts-#old
+                        for _,v in ipairs(old) do g.totalPoints=g.totalPoints-Model.pointCount(v) end
                         for _,v in ipairs(parts) do g.totalPoints=g.totalPoints+#v.points end
                         g.fragments[i]=parts;g.changed=true;g.preview=nil
-                        -- The surviving geometry is already smoothed. Reapplying the
-                        -- filter to the cut ends would distort the visible gap.
-                        if r.points~=src.points then for _,v in ipairs(parts) do v.style.smoothing=0 end end
                     end
                 end
             end
@@ -718,15 +757,24 @@ end
 function Controller:beginEraser(x,y,opts)
     opts=opts or {};local radius=tonumber(opts.radius) or 0
     local layer=opts.layerId or self.activeLayerId
-    if self.gesture or not self:editable(layer) or not (radius>=0 and radius<=512) then return false,"invalid eraser" end
+    if self.gesture or layer~=self.activeLayerId or not self:editable(layer) or not (radius>=0 and radius<=512) then return false,"invalid eraser" end
     local g={kind="eraser",layerId=layer,whole=opts.whole==true,project=opts.project,radius=radius,worldScale=opts.worldScale,
         minDistance=math.max(0,opts.minDistance or 1.5),before=snapshot(self),candidates=0,
         grid={},large={},entries={},fragments={},count=0}
     g.totalItems,g.totalPoints=#self.doc.items,g.before.cost
+    local ui,blocked=eraserUI(opts),{}
+    for _,v in ipairs(self.doc.items) do
+        if v.groupId and (v.locked or (v.layerId or "default")~=layer or not Geometry.isMapVisible(v,opts.zoom)
+            or (opts.selectedOnly and not self:isSelected(v.id))) then blocked[v.groupId]=true end
+    end
+    g.blocked=blocked
     for i,v in ipairs(self.doc.items) do
-        if not v.locked and v.kind=="freehand" and (v.layerId or "default")==layer and Geometry.isMapVisible(v,opts.zoom)
+        if not blocked[v.groupId] and not v.locked and (v.layerId or "default")==layer and Geometry.isMapVisible(v,opts.zoom)
             and (not opts.selectedOnly or self:isSelected(v.id)) then
-            if not indexStroke(g,v,i) then return false,"projection unavailable" end
+            local r=Renderer.eraseRecord(ui,v,g.worldScale)
+            if not r then return false,"projection unavailable" end
+            if painted(r) then indexRecord(g,v,i,r)
+            elseif v.groupId then blocked[v.groupId]=true end
         end
     end
     self.gesture=g
@@ -736,11 +784,12 @@ end
 function Controller:breakEraser()
     local g=self.gesture;if g and g.kind=="eraser" then g.last=nil end
 end
-function Controller:addEraserPoint(x,y,force)
+function Controller:addEraserPoint(x,y,force,whole)
     local g=self.gesture;if not g or g.kind~="eraser" or g.overflow then return false end
     if type(x)~="number" or type(y)~="number" or not (math.abs(x)<math.huge and math.abs(y)<math.huge) then
         g.overflow=true;return false
     end
+    if whole~=nil and whole~=g.whole then g.whole=whole;force=true end
     if g.last and not force and Geometry.distance2(g.last.x,g.last.y,x,y)<g.minDistance^2 then return false end
     g.count=g.count+1;if g.count>Model.MAX_POINTS then g.overflow=true;return false end
     local p={x=x,y=y};sweep(self,g,g.last or p,p);g.last=p

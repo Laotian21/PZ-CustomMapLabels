@@ -19,7 +19,7 @@ MODULES = {
         PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
         WorkbenchUI CanvasText generated/ModLabelsData generated/TemplatesData generated/VanillaData
         generated/VanillaRewritesData generated/VanillaSites Locale""",
-    PACKS: """CoverageAreas CoverageStore CanvasArrange CanvasColor CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasOverview CanvasSources CanvasRenderer CanvasProperties CanvasScale CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasToolbar Json NoteOverlap PackChanges PackMaintenance PackDesk PackEditor
+    PACKS: """CoverageAreas CoverageStore CanvasAnnotations CanvasArrange CanvasAssist CanvasColor CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasHistory CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasOverview CanvasSources CanvasRenderer CanvasProperties CanvasScale CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasStyles CanvasToolbar CanvasTutorial Json NoteOverlap PackChanges PackMaintenance PackDesk PackEditor
         PackExporter PackGuide PackManager PackManagerUI PackSchema PackTools Packs_Bootstrap
         Packs_Options Packs_UIUtil SelectionTool Storage StyleEditor StylePreview""",
 }
@@ -41,7 +41,8 @@ def expected_files() -> set[str]:
         # under the mod media directory, so release inventory stays closed.
         if mod == CORE:
             root = base + "media/ui/cml/"
-            icons = "arrow check chevron_down chevron_right close copy edit eraser export eye eye_off filter help info layers lock more palette pencil pin plus rect redo refresh search select tag text trash undo unlock warning".split()
+            icons = """arrow check chevron_down chevron_right close copy edit eraser export eye eye_off filter help info layers lock more palette pencil pin plus rect redo refresh search select tag text trash undo unlock warning
+                line polyline polygon ellipse circle triangle regular square note number callout marquee styles smartSnap guides measure""".split()
             names.update(root + f"icons/{size}/{icon}.png" for icon in icons for size in (16, 24, 32))
             names.update(root + path for path in """emblems/compass.png
                 emblems/obsidian_mark.png

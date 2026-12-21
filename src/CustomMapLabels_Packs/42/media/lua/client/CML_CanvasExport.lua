@@ -125,7 +125,11 @@ end
 local function classify(item,s)
     if s.fullMap then return "included" end
     if not charge(s,#s.edges) then return nil,LIMIT_KEY end
-    if item.kind=="text" or item.kind=="note" then
+    if item.leader then
+        -- Classify the entire connector. Export the original editable note,
+        -- even when both anchors are outside and only its middle crosses.
+        item={kind="line",points={{x=item.x,y=item.y},item.leader}}
+    elseif item.kind=="text" or item.kind=="note" then
         return Pack.containsPoint(s.ops,item.x,item.y) and "included" or "excluded"
     end
     local x1,y1,x2,y2=Geometry.bounds(item)

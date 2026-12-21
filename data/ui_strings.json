@@ -596,8 +596,12 @@
     "cn": "自选颜色优先于地图配色。"
   },
   "UI_CML_AStyle_Native": {
-    "cn": "原版点保留作参照，写入草稿后更新。",
-    "en": "Original stays visible until the draft is saved."
+    "cn": "保留原版点作参照。透明度为 0 时恢复默认配色。",
+    "en": "The original stays visible for reference. Set opacity to 0 to reset the color."
+  },
+  "UI_CML_AStyle_NativePersonal": {
+    "cn": "仅在本机生效。透明度为 0 时恢复默认配色。",
+    "en": "Local changes only. Set opacity to 0 to reset the color."
   },
   "UI_CML_AStyle_Pending": {
     "cn": "等待预览，请检查地图和模组开关。",
@@ -1992,8 +1996,8 @@
     "cn": "描边色"
   },
   "UI_CML_Studio_Rotation": {
-    "en": "Angled names keep their original lettering and rotation.",
-    "cn": "倾斜地名保留原版印刷样式和旋转角度。"
+    "en": "Rotated names keep their angle and halo. Maps without rotation support use the original lettering.",
+    "cn": "旋转地名保留角度和现代描边。地图不支持旋转绘制时沿用原版样式。"
   },
   "UI_CML_Studio_SampleMod": {
     "en": "Raccoon City",

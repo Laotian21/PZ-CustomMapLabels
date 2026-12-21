@@ -4,9 +4,10 @@ local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
-local Layout=require("CML_TextLayout")
+local Layout=require("CML_Packs_UIUtil")
 local CanvasText=require("CML_CanvasText")
 local Style=require("CML_Style")
+local Picker=require("CML_CanvasColor")
 local Props={}
 local function tr(k) return uiText("UI_CML_CanvasProps_"..k) end
 local function hex(c,alpha)
@@ -50,6 +51,9 @@ end
 local function finish(w,changed)
     local ui=w.map
     if ui._cmlCanvasProps~=w then return end
+    Picker.close(w)
+    w:releasePopup()
+    Layout.dismissButtonHints(w.buttons)
     ui._cmlCanvasProps=nil
     for _,box in pairs(w.boxes) do box:unfocus() end
     w:setVisible(false)
@@ -62,14 +66,27 @@ end
 function Props.isOpen(ui) return ui~=nil and ui._cmlCanvasProps~=nil end
 function Props.key(ui,key,release)
     if not Props.isOpen(ui) then return false end
-    if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and not release then Props.close(ui) end
+    if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and not release then
+        if ui._cmlCanvasProps.picker then Picker.close(ui._cmlCanvasProps) else Props.close(ui) end
+    end
     return true
+end
+local function bounds(b,x,y,width,height)
+    b:setX(x);b:setY(y);b:setWidth(width);b:setHeight(height)
 end
 local function button(w,parent,key,label,x,y,width,role,action)
     local full=tr(label)
-    local b=ISButton:new(x,y,width,w.rh-4,Layout.truncateText(UIFont.Small,full,width-14),w,action)
-    if b.setTooltip then b:setTooltip(full) end
+    local shown=Layout.truncateText(UIFont.Small,full,width-14)
+    if w.buttons[key] then
+        local b=w.buttons[key]
+        bounds(b,x,y,width,w.rh-4)
+        b:setTitle(shown)
+        Layout.captionHint(b,shown,full)
+        return b
+    end
+    local b=ISButton:new(x,y,width,w.rh-4,shown,w,action)
     b:initialise()
+    Layout.captionHint(b,shown,full)
     Controls.paint(b,role or "flat")
     parent:addChild(b)
     w.buttons[key]=b
@@ -80,13 +97,27 @@ local function label(w,value,y,maxWidth)
 end
 local function entry(w,key,title,value,rows)
     local y,x=w.nextY,w.split
-    local stacked=w.ids and Layout.measureTextWidth(UIFont.Small,title)>x-6
+    local stacked=Layout.measureTextWidth(UIFont.Small,title)>x-6
     if rows or stacked then
         label(w,title,y,w.inner)
         x,y=0,y+w.fh+5
     else label(w,title,y+4,x-6) end
     local h=(rows or 1)*w.rh-5
-    local box=ISTextEntryBox:new(tostring(value or ""),x,y,w.inner-x,h)
+    local color=key=="color" or key=="lineColors" or key=="halo" or key=="background" or key=="fill"
+    local width=w.inner-x-(color and w.rh+6 or 0)
+    if w.boxes[key] then
+        bounds(w.boxes[key],x,y,width,h)
+        if color then bounds(w.buttons["pick_"..key],w.inner-w.rh,y,w.rh,w.rh-4) end
+        w.nextY=y+h+6
+        return w.boxes[key]
+    end
+    local shown=tostring(value or "")
+    -- The untouched model is authoritative. Compact the formatted display
+    -- without quantizing a size when editing another field or its color.
+    if type(value)=="number" and (key=="fontSize" or key=="scale" or key=="width") then
+        shown=string.format("%.2f",value):gsub("0+$",""):gsub("%.$","")
+    end
+    local box=ISTextEntryBox:new(shown,x,y,width,h)
     box:initialise()
     box:instantiate()
     if rows then
@@ -94,6 +125,17 @@ local function entry(w,key,title,value,rows)
         box:setMaxLines(key=="points" and 256 or 4096)
         box:setMaxTextLength(key=="points" and 32768 or 4096)
         box:setText(value or "")
+    end
+    -- Vanilla consumes the wheel even when the entry cannot scroll.
+    local wheel=box.onMouseWheel
+    function box:onMouseWheel(d)
+        if w.picker or w.map._cmlCanvasProps~=w then return true end
+        if rows and wheel and self.getYScroll then
+            local before=self:getYScroll()
+            wheel(self,d)
+            if self:getYScroll()~=before then return true end
+        end
+        return w.body:onMouseWheel(d)
     end
     box.onOtherKey=function(_,keyCode)
         if w.map._cmlCanvasProps~=w then return end
@@ -104,20 +146,21 @@ local function entry(w,key,title,value,rows)
     w.nextY=y+h+6
     w.boxes[key]=box
     box.initial=raw(box)
+    if color then Picker.swatch(w,key,title,w.inner-w.rh,y,button,raw,parseColor,tr) end
     return box
 end
 local function cycle(w,key,title,initial,values)
     label(w,tr(title),w.nextY+4,w.split-6)
     local i=1
     for j,v in ipairs(values) do if v==initial then i=j end end
-    w.choices[key]=initial
-    w.initial[key]=initial
-    button(w,w.body,key,initial,w.split,w.nextY,w.inner-w.split,"flat",function(_,b)
+    if not w.buttons[key] then w.choices[key],w.initial[key]=initial,initial end
+    button(w,w.body,key,w.choices[key],w.split,w.nextY,w.inner-w.split,"flat",function(_,b)
         i=i%#values+1
         w.choices[key]=values[i]
         local full=tr(values[i])
-        b:setTitle(Layout.truncateText(UIFont.Small,full,w.inner-w.split-14))
-        if b.setTooltip then b:setTooltip(full) end
+        local shown=Layout.truncateText(UIFont.Small,full,w.inner-w.split-14)
+        b:setTitle(shown)
+        Layout.captionHint(b,shown,full)
     end)
     w.nextY=w.nextY+w.rh+1
 end
@@ -226,7 +269,9 @@ local function readChanges(w)
     for k,v in pairs(w.choices) do
         if v~=w.initial[k] then
             changed=true
-            if k=="visible" then style.visible=v=="shown" else style[k]=v end
+            if k=="visible" then style.visible=v=="shown"
+            elseif k=="sizeMode" then style.fixedSize=v=="screenSize" or nil
+            else style[k]=v end
         end
     end
     if changed then item.style=style end
@@ -281,7 +326,7 @@ local function submitBatch(w,action)
     if ok then finish(w,c.doc.revision~=w.revision) else w.status=tr("Invalid") end
 end
 local function submit(w,action)
-    if w.map._cmlCanvasProps~=w or (w.validate and not w.validate()) then return end
+    if w.picker or w.map._cmlCanvasProps~=w or (w.validate and not w.validate()) then return end
     local c=w.controller
     if not w.draft and (c.selectedId~=w.original.id or c.doc.revision~=w.revision or
         (not w.ids and c:selectionCount()~=1)) then
@@ -314,6 +359,7 @@ local function buildSingle(w)
     local ink,alpha=primary(s,w.isText)
     field("color","Color",hex(ink,alpha))
     if w.isText then
+        cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
         local list={}
         for i,c in ipairs(s.lineColors or {}) do list[i]=hex(c) end
         field("lineColors","LineColors",table.concat(list," "),2)
@@ -390,10 +436,16 @@ function Props.open(ui,c,onClose,draft)
     if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
     local fh=Layout.getFontHeight(UIFont.Small)
     local rh=math.max(fh+13,Theme.density().controlHeight+4)
-    local width,height=math.min(ui.width-16,math.max(440,fh*25)),math.min(ui.height-16,rh*16)
+    local function dimensions()
+        local maxW,preferred=Layout.canvasPanelRoom(ui,fh)
+        local width=math.min(maxW,math.max(440,fh*25))
+        local height=math.min(ui.height-16,rh*16)
+        local _,h=Layout.mapPanelBounds(ui,fh,height,rh*6)
+        h=math.min(h,math.max(8*rh,preferred))
+        return width,h,Layout.canvasPanelY(ui,fh,h)
+    end
+    local width,height,y0=dimensions()
     if width<300 or height<rh*6 then return false,"UI_CML_CanvasProps_Unavailable" end
-    local y0
-    y0,height=Layout.mapPanelBounds(ui,fh,height,rh*6)
     local w=ISPanel:new(math.floor((ui.width-width)/2),y0,width,height)
     w.map,w.controller,w.onClose=ui,c,onClose
     local batch=not draft and c:selectionCount()>1
@@ -418,6 +470,8 @@ function Props.open(ui,c,onClose,draft)
     Controls.window(w)
     ui:addChild(w)
     ui._cmlCanvasProps=w
+    Layout.dragMapPanel(w,ui,function() return rh end,
+        function() return ui._cmlCanvasProps==w and not w.picker end)
     local footerRows=batch and 2 or 1
     local body=Controls.viewport(w,14,rh+4,width-28,height-rh*(2+footerRows)-14)
     w.body=body
@@ -425,7 +479,49 @@ function Props.open(ui,c,onClose,draft)
         local fg=Theme.current().colors.fgSecondary
         for _,l in ipairs(w.labels) do self:drawText(l.text,0,l.y,fg.r,fg.g,fg.b,1,UIFont.Small) end
     end
+    local function form()
+        buildForm(w)
+        local half=math.floor((width-34)/2)
+        button(w,w,"Cancel","Cancel",14,height-rh-5,half,"flat",function() finish(w,false) end)
+        button(w,w,"Apply","Apply",20+half,height-rh-5,half,"primary",function() submit(w,"Apply") end)
+    end
+    local mapW,mapH,paused,theme=ui.width,ui.height,Layout.pauseVisible(),Theme.revision()
+    local function resize()
+        -- Keep each native text box, its caret, and the uncommitted draft.
+        mapW,mapH,paused,theme=ui.width,ui.height,Layout.pauseVisible(),Theme.revision()
+        fh=Layout.getFontHeight(UIFont.Small)
+        rh=math.max(fh+13,Theme.density().controlHeight+4)
+        width,height,y0=dimensions()
+        width,height=math.max(300,width),math.max(6*rh,height)
+        w:releasePopup()
+        Layout.dismissButtonHints(w.buttons)
+        w:setWidth(width);w:setHeight(height)
+        Layout.placeMapPanel(w,ui,fh,w.moved and w.x or math.floor((mapW-width)/2),w.moved and w.y or y0)
+        w.rh,w.fh,w.inner,w.split,w.nextY=rh,fh,width-46,math.floor((width-46)*.4),2
+        w.labels={}
+        local scroll=body.getYScroll and body:getYScroll() or 0
+        bounds(body,14,rh+4,width-28,height-rh*(2+footerRows)-14)
+        form()
+        if body.setYScroll then
+            for _,box in pairs(w.boxes) do
+                if box.isFocused and box:isFocused() then
+                    scroll=math.max(-box.y,math.min(scroll,body.height-box.height-box.y))
+                    break
+                end
+            end
+            body:setYScroll(scroll)
+        end
+        if w.picker then w.picker:resize() end
+    end
+    local drawWindow=w.prerender
+    function w:prerender()
+        if mapW~=ui.width or mapH~=ui.height or paused~=Layout.pauseVisible()
+            or theme~=Theme.revision() or fh~=Layout.getFontHeight(UIFont.Small) then resize() end
+        drawWindow(self)
+    end
     function w:render()
+        if self.picker then return end
+        self:checkDrag()
         if self.confirm then
             for k,v in pairs(self.confirm.values) do
                 if raw(self.boxes[k])~=v then self.confirm=nil;self.status=nil;break end
@@ -434,16 +530,14 @@ function Props.open(ui,c,onClose,draft)
         local palette=Theme.current().colors
         local fg=palette.fgPrimary
         local title=self.ids and (tr("BatchTitle").." "..#self.ids) or tr("Title")
+        title=title.."  /  "..uiText("UI_CML_BoardBar_drag")
         self:drawText(Layout.truncateText(UIFont.Small,title,width-28),14,math.floor((rh-fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
         local col=self.status and palette.danger or palette.fgSecondary
         Layout.footer(self,self.status or tr(self.ids and "BatchHint" or "Hint"),14,height-rh*(1+footerRows),
             width-28,rh*footerRows-5,footerRows,col.r,col.g,col.b)
     end
-    function w:onMouseWheel(d) return self.body:onMouseWheel(d) end
-    buildForm(w)
-    local half=math.floor((width-34)/2)
-    button(w,w,"Cancel","Cancel",14,height-rh-5,half,"flat",function() finish(w,false) end)
-    button(w,w,"Apply","Apply",20+half,height-rh-5,half,"primary",function() submit(w,"Apply") end)
+    function w:onMouseWheel(d) return self.picker~=nil or self.body:onMouseWheel(d) end
+    form()
     if w.bringToTop then w:bringToTop() end
     if w.boxes.text then w.boxes.text:focus() end
     return true,w

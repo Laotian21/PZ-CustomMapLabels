@@ -95,4 +95,80 @@ end
 
 UIUtil.paint=ThemeControls.paint
 
+-- B42 displays button tips immediately, over the next row. A visible tip
+-- lives in UIManager, separately from the button that opened it.
+local function hideHint(b)
+    local t=b.tooltipUI
+    if t and t:getIsVisible() then
+        t:setVisible(false)
+        t:removeFromUIManager()
+    end
+end
+function UIUtil.dismissButtonHints(buttons)
+    for _,b in pairs(buttons) do hideHint(b) end
+end
+function UIUtil.captionHint(b,shown,full)
+    local hint=shown~=full and full or nil
+    if b.tooltip==hint then return end
+    hideHint(b)
+    if b.setTooltip then b:setTooltip(hint) else b.tooltip=hint end
+end
+
+-- Leave room for a drag in both directions on a paused, narrow map.
+-- Content minimums and whole rows take precedence over this margin.
+function UIUtil.canvasPanelRoom(map,fh)
+    local _,bottom=Layout.pauseBand(map,fh)
+    local margin=2*math.max(24,fh)
+    return math.min(map.width-16,math.max(680,map.width-margin)),map.height-(bottom or 0)-margin
+end
+function UIUtil.canvasPanelY(map,fh,height)
+    local _,bottom=Layout.pauseBand(map,fh)
+    local low=bottom and bottom+height<=map.height and bottom or 0
+    local center=math.floor((map.height-height)/2)
+    if low>0 and center<low+fh then center=math.floor((map.height-height+low)/2) end
+    return center,low
+end
+
+-- ISPanel children use coordinates relative to the map. A captured drag
+-- must end on a release outside the panel, a lost button, or modal teardown.
+function UIUtil.placeMapPanel(panel,map,fh,x,y)
+    local center,low=UIUtil.canvasPanelY(map,fh,panel.height)
+    panel:setX(math.max(0,math.min(x,map.width-panel.width)))
+    panel:setY(math.max(low,math.min(y or center,map.height-panel.height)))
+end
+function UIUtil.dragMapPanel(panel,map,titleHeight,active)
+    local down=panel.onMouseDown
+    function panel:releasePopup()
+        if self.dragging and self.setCapture then self:setCapture(false) end
+        self.dragging=nil
+        return true
+    end
+    function panel:onMouseDown(x,y)
+        if not active() then return true end
+        if y<0 or y>=titleHeight() or x<0 or x>=self.width then
+            if down then down(self,x,y) end
+            return true
+        end
+        self.dragging=true
+        if self.buttons then UIUtil.dismissButtonHints(self.buttons) end
+        if self.bringToTop then self:bringToTop() end
+        if self.setCapture then self:setCapture(true) end
+        return true
+    end
+    function panel:onMouseMove(dx,dy)
+        if not self.dragging then return end
+        if not active() then return self:releasePopup() end
+        self.moved=true
+        UIUtil.placeMapPanel(self,map,Layout.getFontHeight(UIFont.Small),self.x+dx,self.y+dy)
+        return true
+    end
+    panel.onMouseMoveOutside=panel.onMouseMove
+    panel.onMouseUp,panel.onMouseUpOutside=panel.releasePopup,panel.releasePopup
+    function panel:checkDrag()
+        if self.dragging and (not active() or (isMouseButtonDown and not isMouseButtonDown(0))) then
+            self:releasePopup()
+        end
+    end
+end
+
 return UIUtil

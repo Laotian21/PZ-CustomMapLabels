@@ -2063,6 +2063,18 @@
     "cn": "属性",
     "en": "Properties"
   },
+  "UI_CML_BoardBar_deleteSelected": {
+    "cn": "删除所选",
+    "en": "Delete selected"
+  },
+  "UI_CML_BoardBar_confirmDelete": {
+    "cn": "确认删除",
+    "en": "Confirm deletion"
+  },
+  "UI_CML_BoardBar_drag": {
+    "cn": "拖动以移动",
+    "en": "Drag to move"
+  },
   "UI_CML_BoardBar_finish": {
     "cn": "完成路径",
     "en": "Finish"
@@ -2202,6 +2214,34 @@
   "UI_CML_CanvasProps_Scale": {
     "en": "Scale",
     "cn": "缩放倍数"
+  },
+  "UI_CML_CanvasProps_SizeMode": {
+    "en": "Text size",
+    "cn": "字号模式"
+  },
+  "UI_CML_CanvasProps_mapSize": {
+    "en": "Scale with map",
+    "cn": "跟随地图缩放"
+  },
+  "UI_CML_CanvasProps_screenSize": {
+    "en": "Fixed on screen",
+    "cn": "固定屏幕字号"
+  },
+  "UI_CML_CanvasProps_PickColor": {
+    "en": "Pick color",
+    "cn": "选色"
+  },
+  "UI_CML_CanvasProps_Clear": {
+    "en": "Clear",
+    "cn": "清除"
+  },
+  "UI_CML_CanvasProps_Opacity": {
+    "en": "Opacity",
+    "cn": "不透明度"
+  },
+  "UI_CML_CanvasProps_Line": {
+    "en": "Line",
+    "cn": "行"
   },
   "UI_CML_CanvasProps_Wrap": {
     "en": "Wrap width (px)",
@@ -2360,8 +2400,8 @@
     "cn": "对象不可用或已锁定。"
   },
   "UI_CML_CanvasProps_Hint": {
-    "en": "Use #RRGGBB or #RRGGBBAA. Clear optional colors to remove.",
-    "cn": "颜色可填 #RRGGBB 或 #RRGGBBAA，清空可选颜色可移除。"
+    "en": "Click a swatch or enter #RRGGBB or #RRGGBBAA.",
+    "cn": "点击色块拖动选色，也可填写 #RRGGBB 或 #RRGGBBAA。"
   },
   "UI_CML_CanvasProps_X": {
     "en": "X",

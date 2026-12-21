@@ -160,6 +160,17 @@ function Hooks.install()
                 self._cmlOverlayFailed=true
                 Engine.markDirty(false)
             end
+            -- A transient sample must not invalidate the full map projection
+            -- or disable other modern labels when a preview layer fails.
+            local panel=self._cmlAuthorStyle
+            local preview=panel and panel.live and panel.live.preview
+            if preview and not self._cmlOverlayFailed then
+                local ok,drawn=pcall(LabelRenderer.render,self,preview,true)
+                if not ok or drawn==false then
+                    panel.nativePreview,panel.live,self._cmlLabelPreviewFrame=true,nil,nil
+                    Engine.markDirty(false)
+                end
+            end
             return result
         end
     end

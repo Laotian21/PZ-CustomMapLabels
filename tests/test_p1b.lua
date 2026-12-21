@@ -1809,7 +1809,51 @@ runTest("15. Modern halo ownership, zoom, subtitles, print restore and draw fail
     drawn={}
     assertTrue(Engine.sync(ui))
     ui:prerender()
-    assertFalse(drawn["New City"],"rotated label remains native")
+    assertFalse(drawn["New City"],"missing rotation API keeps native appearance")
+    do
+        local function rotatedCity()
+            for _,s in ipairs(mapSymbols) do
+                if s:getRotation()==15 and s:getUntranslatedText()=="MapLabel_NewCity" then return s end
+            end
+        end
+        assertTrue(rotatedCity():isVisible(),"native rotation visible before takeover")
+        assertTrue(Theme.setPreferences({haloThicknessPreset="standard"}))
+        local oldJava=ui.javaObject
+        local turns,personalTurns=0,0
+        personal.get=function(scope,id,key)
+            if scope=="vanilla" and id=="10754_9926" then return {rotation=35} end
+            return getPersonal(scope,id,key)
+        end
+        ui.javaObject={getAPIv3=oldJava.getAPIv3,DrawTextSdfRotated=function(_,id,text,x,y,ax,ay,angle)
+            if text=="New City" and angle==15 then turns=turns+1 end
+            if text=="Muldraugh" and angle==35 then personalTurns=personalTurns+1 end
+        end}
+        symAPI.getTextLayoutHeight=function() return 20 end
+        symAPI.getTextLayoutWidth=function(_,s) return #s*10 end
+        symAPI.getDisplayScale=function() return 1 end
+        assertTrue(Engine.sync(ui))
+        assertFalse(rotatedCity():isVisible(),"modern rotation hides the matching native symbol")
+        ui:prerender()
+        assertTrue(turns>=5,"authored rotation includes the modern halo")
+        assertTrue(personalTurns>=5 and not stock:isVisible(),"personal rotation keeps the modern halo")
+        ui.javaObject.DrawTextSdfRotated=function() error("widget replaced") end
+        ui:prerender()
+        assertTrue(Engine._dirty,"failed rotated draw schedules restoration")
+        ui:prerender()
+        assertTrue(rotatedCity():isVisible(),"native rotation restored after Java failure")
+        assertTrue(stock:isVisible() and stock:getRotation()==35,"personal angle survives native recovery")
+        local beforeTurns=turns
+        ui.javaObject={getAPIv3=oldJava.getAPIv3,DrawTextSdfRotated=function(_,id,text,x,y,ax,ay,angle)
+            if text=="New City" and angle==15 then turns=turns+1 end
+        end}
+        assertTrue(Engine.sync(ui))
+        ui:prerender()
+        assertTrue(turns>beforeTurns and not rotatedCity():isVisible(),"replacement map widget retries modern rotation")
+        personal.get=getPersonal
+        assertFalse(ui._cmlOverlayFailed,"other overlays stay enabled")
+        symAPI.getTextLayoutHeight,symAPI.getTextLayoutWidth,symAPI.getDisplayScale=nil,nil,nil
+        ui.javaObject,ui._cmlNoGround=oldJava,nil
+    end
     city.r,city.g,city.b,city.a,city.rotation=nil,nil,nil,nil,nil
     assertTrue(Theme.setPreferences(original))
     assertTrue(Engine.sync(ui))

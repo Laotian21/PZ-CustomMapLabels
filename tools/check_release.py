@@ -19,7 +19,7 @@ MODULES = {
         PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
         WorkbenchUI CanvasText generated/ModLabelsData generated/TemplatesData generated/VanillaData
         generated/VanillaRewritesData generated/VanillaSites Locale""",
-    PACKS: """CoverageAreas CoverageStore CanvasArrange CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasOverview CanvasSources CanvasRenderer CanvasProperties CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasToolbar Json NoteOverlap PackChanges PackMaintenance PackDesk PackEditor
+    PACKS: """CoverageAreas CoverageStore CanvasArrange CanvasColor CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasOverview CanvasSources CanvasRenderer CanvasProperties CanvasScale CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasToolbar Json NoteOverlap PackChanges PackMaintenance PackDesk PackEditor
         PackExporter PackGuide PackManager PackManagerUI PackSchema PackTools Packs_Bootstrap
         Packs_Options Packs_UIUtil SelectionTool Storage StyleEditor StylePreview""",
 }

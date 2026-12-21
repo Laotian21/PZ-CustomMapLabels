@@ -5432,6 +5432,229 @@ runTest("27. Isolated no-fade sample, actual range, pan, cleanup and fallback",f
     ISWorldMap_instance,mockActiveMods=oldMap,oldMods
 end)
 
+runTest("27b. Modern live rotation, isolated preview cache, fallback and cancel",function()
+    Engine.resetSession()
+    local theme=require("CML_Theme")
+    local saved=theme.getPreferences()
+    assertTrue(theme.setPreferences({uiMode="modern",bigLabelStyle="modern_halo",
+        showBilingualSubtitle=true,splitModAndVanilla=true,haloThicknessPreset="standard"}))
+    local oldMap,oldMods=ISWorldMap_instance,mockActiveMods
+    local wm=makeMockWorldMap()
+    ISWorldMap_instance,mockActiveMods=wm,{"Atlanta"}
+    local note=makeSym("text",11556,12987,{user=true,tran="Untouched",rot=27})
+    local shared=makeSym("text",11556,12987,{shared=true,tran="Untouched",rot=-32})
+    mapSymbols={note,shared}
+    local id="cml-author-preview"
+    local layer={getFont=function() return UIFont.Medium end,getLineHeight=function() return 20 end,
+        getFillStops=function() return 1 end,getFillZoom=function() return 0 end,getFillAlpha=function() return 255 end,
+        getFillRed=function() return 12 end,getFillGreen=function() return 23 end,getFillBlue=function() return 34 end}
+    local layers={["text-town"]=layer}
+    local style={}
+    function style:getLayerByName(k) return layers[k] end
+    function style:newTextLayer(k)
+        local function noop() end
+        layers[k]=setmetatable({setFont=noop,setLineHeight=noop,addFill=noop},{__index=layer})
+        return layers[k]
+    end
+    function style:removeLayerById(k) layers[k]=nil end
+    local metrics,draws,fail=0,{},false
+    local api=setmetatable({},{__index=mapAPI})
+    local symbols=setmetatable({},{__index=symAPI})
+    function symbols:getDisplayScale(k,scale) return scale/4 end
+    function symbols:getTextLayoutHeight() return 20 end
+    function symbols:getTextLayoutWidth(s) metrics=metrics+1;return #s*10 end
+    function api:getSymbolsAPIv2() return symbols end
+    function api:getStyleAPI() return style end
+    function api:getWorldScale() return .1 end
+    function api:getZoomF() return 16 end
+    wm.mapAPI=api
+    function wm.javaObject:getAPIv3() return api end
+    function wm:drawTextZoomed() end
+    function wm.javaObject:DrawTextSdfRotated(k,text,x,y,ax,ay,angle,scale,ground,zoom,r,g,b,a)
+        if k==id then
+            if fail then error("preview-only layer lost") end
+            draws[#draws+1]={text=text,angle=angle,ground=ground,r=r,a=a}
+        end
+    end
+    local win=DebugTool.openModLabelWorkbench(wm,11556,12987,true)
+    win:showList("mod")
+    win.personalEditBtn.onclick(win)
+    win.localBoxes.cn:setText("QA Town")
+    win.localBoxes.en:setText("QA English")
+    win.scaleBox:setText("4")
+    win.stylePatch={rotation=0}
+    win.groundOverride=false
+    win.localStyleBtn.onclick(win)
+    local panel=assert(wm._cmlAuthorStyle,win.statusMsg)
+    assertTrue(Engine.sync(wm))
+    local record=assert(panel.live.preview[1])
+    assertTrue(record.layer==id and record.source=="mod" and not record.matchPerspective)
+    assertTrue(record.maxZoom==24 and not panel.live.index and layers[id]~=nil)
+    assertEq(#record.rows,2,"the sample uses the same optional English subtitle")
+    local revision,reads,count=Engine.getSyncRevision(),metrics,#mapSymbols
+    local mapOverlay=Engine._activeLabelOverlay
+    panel:action("Tab","Size")
+    panel:render()
+    local slider
+    for _,z in ipairs(panel.zones) do if z.key=="rotation" then slider=z end end
+    panel:onMouseDown(slider.x+(slider.w-1)*.625,slider.y)
+    assertEq(record.angle,90,"drag draws the pending value before mouse-up")
+    wm:prerender()
+    assertEq(#draws,18,"both lines draw eight halo offsets and one body")
+    assertTrue(draws[9].text=="QA Town" and draws[18].text=="QA English")
+    assertTrue(draws[9].angle==90 and not draws[9].ground)
+    assertTrue(math.abs(draws[9].r-22/255)<.001 and draws[1].r>.95)
+    assertTrue(wm._cmlLabelPreviewFrame.visible[1]==record)
+    local frame=wm._cmlLabelFrame
+    local controls=require("CML_StyleControls")
+    for i=1,24 do
+        controls.move(panel,slider.x+(slider.w-1)*(.625+i/720),slider.y)
+        wm:prerender()
+        assertEq(draws[#draws].angle,90+i)
+    end
+    panel:onMouseUpOutside()
+    assertEq(panel.model:current().rotation,114)
+    assertEq(Engine.getSyncRevision(),revision,"no map rebuild during drag")
+    assertTrue(Engine._activeLabelOverlay==mapOverlay and wm._cmlLabelFrame==frame)
+    assertEq(metrics,reads,"no glyph remeasurement during drag")
+    assertEq(#mapSymbols,count,"no native preview symbol added")
+    panel:action("Undo")
+    assertEq(record.angle,0)
+    assertTrue(panel.model:commit({rotation=-90,scale=6,anchorX=0,r=.75,g=.5,b=.25,a=.8}))
+    panel:changed(true)
+    wm:prerender()
+    assertTrue(record.angle==270 or record.angle==-90)
+    assertTrue(record.anchorX==0 and record.h==30 and record.r==.75 and record.a==.8)
+    panel:action("Tab","Range")
+    wm:prerender()
+    assertTrue(layers[id]==nil and panel.live.preview[1].maxZoom<=13)
+    assertEq(#wm._cmlLabelPreviewFrame.visible,0,"respect actual range when requested")
+    panel:action("Tab","Size")
+    fail=true
+    wm:prerender()
+    assertTrue(Engine.isDirty() and not wm._cmlNoGround and not wm._cmlOverlayFailed)
+    wm:prerender()
+    assertTrue(panel.live.index~=nil and not panel.live.preview and not wm._cmlLabelPreviewFrame)
+    local native=mapSymbols[panel.live.index+1]
+    assertTrue(native:getRotation()==-90 and not native:isUserDefined())
+    panel:finish(false)
+    assertTrue(not layers[id] and win.stylePatch.rotation==0 and not wm._cmlAuthorStyle)
+    for _,sym in ipairs(mapSymbols) do assertTrue(sym~=native,"no fallback leak") end
+    fail=false
+    win.localStyleBtn.onclick(win)
+    wm:prerender()
+    panel=wm._cmlAuthorStyle
+    assertTrue(panel.live.preview~=nil,"a new session retries modern rendering")
+    local oldPaused,oldManager,oldTM=isGamePaused,UIManager,getTextManager
+    local paused,pixels=true,30
+    isGamePaused=function() return paused end
+    UIManager={isShowPausedMessage=function() return true end}
+    function getTextManager()
+        return {getFontHeight=function() return pixels end,MeasureStringX=function(_,_,s) return #s*11 end}
+    end
+    local box=panel.rgbBox
+    box:setText("#445566")
+    box:focus()
+    local function reflow(width,height,fh)
+        pixels,wm.width,wm.height=fh,width,height
+        panel:prerender()
+        panel:render()
+        local low,high,half=require("CML_TextLayout").pauseBand(wm,fh)
+        local function check(z)
+            local x,y=panel.x+z.x,panel.y+z.y
+            local w,h=z.w or z.width,z.h or z.height
+            assertTrue(x>=0 and y>=0 and x+w<=width and y+h<=height,"style control outside map")
+            assertFalse(low and x<width/2+half and x+w>width/2-half and y<high and y+h>low,"pause covers style control")
+        end
+        for _,z in ipairs(panel.zones) do check(z) end
+        check(box)
+        assertTrue(panel.h>=fh+6 and panel.height+panel.y<=height)
+        assertTrue(box==panel.rgbBox and box.focused and box:getText()=="#445566","preserve uncommitted ink and focus")
+        assertTrue(panel.live.preview~=nil)
+    end
+    reflow(800,600,30)
+    reflow(800,600,34)
+    paused=false
+    reflow(800,600,28)
+    assertEq(panel.y,10)
+    paused=true
+    reflow(1920,1080,28)
+    assertEq(panel.y,10,"room to the left of the pause caption")
+    isGamePaused,UIManager,getTextManager=oldPaused,oldManager,oldTM
+    wm.width,wm.height=1280,720
+    panel:finish(false)
+    assertTrue(not wm._cmlLabelPreviewFrame and not layers[id])
+    win:close()
+    local stock=makeSym("text",10754,9926,{user=false,untran="MapLabel_Muldraugh",tran="Muldraugh",
+        layerID="text-town",a=0,maxZ=13})
+    function stock:hasCustomColor() return self._a>0 end
+    function stock:isVisible() return self.visible~=false end
+    function stock:setVisible(on) self.visible=on end
+    mapSymbols[#mapSymbols+1]=stock
+    assertTrue(Engine.sync(wm))
+    local oldCombo=ISComboBox
+    installAuthorCombo()
+    win=DebugTool.openModLabelWorkbench(wm,10754,9926,true)
+    win:showList("vanilla")
+    win.personalEditBtn.onclick(win)
+    win.localStyleBtn.onclick(win)
+    wm:prerender()
+    panel=assert(wm._cmlAuthorStyle,win.statusMsg)
+    record=panel.live.preview[1]
+    assertTrue(record.source=="vanilla" and record.inherit and record.alpha==1)
+    assertTrue(panel.model:commit({rotation=45,r=.2,a=.4}))
+    panel:changed(true)
+    wm:prerender()
+    assertTrue(record.angle==45 and not record.inherit and record.alpha==.4)
+    assertTrue(panel.model:commit({a=0}))
+    panel:changed(true)
+    wm:prerender()
+    assertTrue(record.inherit and not record.explicitInk and record.alpha==1,"native zero alpha restores ink")
+    assertTrue(stock:getRotation()==0 and stock:getAlpha()==0,"native original not edited")
+    panel:finish(false)
+    local mine=require("CML_MyLabels")
+    local previousAt,resolves=mine.at,0
+    function mine.at(x,y)
+        resolves=resolves+1
+        if x<11000 then return "Muldraugh, KY","" end
+        return "City","CityMod"
+    end
+    win:showList("mine")
+    win.myAdd.onclick(win)
+    win.localBoxes.cn:setText("Private")
+    win.localStyleBtn.onclick(win)
+    wm:prerender()
+    panel=assert(wm._cmlAuthorStyle,win.statusMsg)
+    record=panel.live.preview[1]
+    assertEq(record.source,"vanilla")
+    assertTrue(panel.model:commit({x=11556,y=12987}))
+    panel:changed(true)
+    assertTrue(record.source=="mod" and math.abs(record.r-22/255)<.001)
+    local oldCount=resolves
+    assertTrue(panel.model:commit({rotation=55}))
+    panel:changed(true)
+    assertEq(resolves,oldCount,"do not look up maps during slider motion")
+    assertTrue(panel.model:commit({a=0}))
+    panel:changed(true)
+    wm:prerender()
+    assertTrue(record.explicitInk and record.a==0 and #wm._cmlLabelPreviewFrame.visible==0,
+        "private labels retain their own transparency")
+    panel:finish(false)
+    win.myChoices={{dir="City",modId="CityMod",title="City"}}
+    win.myMap:setSelected(2)
+    win.localStyleBtn.onclick(win)
+    wm:prerender()
+    panel=assert(wm._cmlAuthorStyle)
+    assertEq(panel.live.preview[1].source,"mod","manual choice overrides auto lookup")
+    panel:finish(false)
+    win:close()
+    mine.at,ISComboBox=previousAt,oldCombo
+    assertTrue(mapSymbols[1]==note and mapSymbols[2]==shared and note:getRotation()==27 and shared:getRotation()==-32)
+    Engine.resetSession()
+    assertTrue(theme.setPreferences(saved))
+    ISWorldMap_instance,mockActiveMods=oldMap,oldMods
+end)
+
 runTest("28. Logical source selection, translated diagnostics and outside-map confirmation",function()
     local R=require("CML_Registry")
     local mi=require("CML_MapIndex")

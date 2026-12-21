@@ -4,6 +4,7 @@ local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
 local Arrange=require("CML_CanvasArrange")
 local Stroke=require("CML_CanvasStroke")
+local Scale=require("CML_CanvasScale")
 local Layers=require("CML_CanvasLayers")
 local Controller={}
 Controller.__index=Controller
@@ -661,7 +662,7 @@ local function indexStroke(g,v,i)
         if not x or not y or not (math.abs(x)<math.huge and math.abs(y)<math.huge) then return false end
         x1,y1,x2,y2=math.min(x1,x),math.min(y1,y),math.max(x2,x),math.max(y2,y)
     end
-    local pad=g.radius+Stroke.screenWidth((v.style or {}).width)/2
+    local pad=g.radius+Stroke.screenWidth((v.style or {}).width)*Scale.factor(v.style,g.worldScale)/2
     local entry={index=i,x1=x1-pad,y1=y1-pad,x2=x2+pad,y2=y2+pad,points=ps}
     g.entries[i]=entry
     if not buckets(entry.x1,entry.y1,entry.x2,entry.y2,function(k)
@@ -684,7 +685,7 @@ local function sweep(self,g,a,b)
                     previous={v}
                 end
                 if #previous>0 then
-                    local parts,tx=Stroke.erase(previous,{a,b},g.radius,{project=g.project,whole=g.whole})
+                    local parts,tx=Stroke.erase(previous,{a,b},g.radius,{project=g.project,whole=g.whole,worldScale=g.worldScale})
                     if not parts or #parts>Model.MAX_ITEMS then g.overflow=true;return end
                     if tx.count>0 then
                         g.totalItems=g.totalItems+#parts-#previous
@@ -708,7 +709,7 @@ function Controller:beginEraser(x,y,opts)
     opts=opts or {};local radius=tonumber(opts.radius) or 0
     local layer=opts.layerId or self.activeLayerId
     if self.gesture or not self:editable(layer) or not (radius>=0 and radius<=512) then return false,"invalid eraser" end
-    local g={kind="eraser",layerId=layer,whole=opts.whole==true,project=opts.project,radius=radius,
+    local g={kind="eraser",layerId=layer,whole=opts.whole==true,project=opts.project,radius=radius,worldScale=opts.worldScale,
         minDistance=math.max(0,opts.minDistance or 1.5),before=snapshot(self),candidates=0,
         grid={},large={},entries={},fragments={},count=0}
     g.totalItems,g.totalPoints=#self.doc.items,g.before.cost

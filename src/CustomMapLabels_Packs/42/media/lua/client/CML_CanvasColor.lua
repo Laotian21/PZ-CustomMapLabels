@@ -1,0 +1,200 @@
+-- Nested color draft. Only the outer form can commit a canvas transaction.
+local Style=require("CML_Style")
+local Drag=require("CML_StyleControls")
+local Theme=require("CML_Theme")
+local Layout=require("CML_Packs_UIUtil")
+local Text=require("CML_CanvasText")
+local Picker={}
+
+local function visible(w,state)
+    for _,b in ipairs({w.body,w.buttons.Apply,w.buttons.Cancel}) do
+        if b.setVisible then b:setVisible(state) end
+    end
+end
+function Picker.close(w)
+    local p=w.picker
+    if not p then return end
+    w.picker=nil
+    p.gesture=nil
+    if p.setCapture then p:setCapture(false) end
+    Layout.dismissButtonHints(p.buttons)
+    p:setVisible(false)
+    w:removeChild(p)
+    visible(w,true)
+end
+
+local function control(p,key,title,x,y,width,fn)
+    local shown=Layout.truncateText(UIFont.Small,title,width-10)
+    local b=ISButton:new(x,y,width,p.rh-4,shown,p,function()
+        if p.owner.picker==p and not p.gesture then fn() end
+    end)
+    b:initialise()
+    Layout.captionHint(b,shown,title)
+    Drag.paint(b,key=="Apply" and "primary" or "flat")
+    p:addChild(b)
+    p.buttons[key]=b
+end
+
+local function loadColor(p)
+    local token=p.values[p.index] or ""
+    local c=p.parse(token) or p.default
+    p.hue,p.sat,p.bright=Style.hsb(c)
+    p.rgb,p.alpha=c,c.a or p.default.a or 1
+    p.suffix=token:match("^%s*#?%x%x%x%x%x%x(%x%x)%s*$") or ""
+    -- Transparent black is the form's explicit disabled halo/background.
+    if p.restore and token==p.box.initial and p.alpha==0 and c.r+c.g+c.b==0 then
+        p.suffix,p.alpha="",p.default.a
+    end
+end
+
+local function open(w,key,title,raw,parse,tr)
+    if w.picker or w.map._cmlCanvasProps~=w then return end
+    local box=w.boxes[key]
+    local p=ISPanel:new(0,0,w.width,w.height)
+    p:initialise()
+    p.background=false
+    if p.setWantMouseEvents then p:setWantMouseEvents(true) end
+    p.owner,p.box,p.parse,p.rh,p.buttons=w,box,parse,w.rh,{}
+    p.index,p.values=1,{}
+    local lines=key=="lineColors"
+    local ink=parse(raw(w.boxes.color)) or {r=1,g=1,b=1}
+    p.default={r=ink.r,g=ink.g,b=ink.b,a=ink.a or 1}
+    p.restore=key=="halo" or key=="background"
+    if key=="fill" then p.default.a=(w.original.style or {}).fillAlpha or p.default.a*.25
+    elseif p.restore then p.default={r=0,g=0,b=0,a=key=="halo" and .9 or .8} end
+    if lines then
+        for v in raw(box):gmatch("%S+") do p.values[#p.values+1]=v end
+        p.count=math.min(256,math.max(#p.values,#Text.parse(raw(w.boxes.text))))
+    else p.values[1]=raw(box) end
+    Drag.init(p)
+    loadColor(p)
+    w:releasePopup()
+    Layout.dismissButtonHints(w.buttons)
+    for _,field in pairs(w.boxes) do field:unfocus() end
+    visible(w,false)
+    w.picker=p
+    w:addChild(p)
+    p.model={}
+    function p.model:stage(change)
+        if change.a then
+            p.alpha=change.a
+            p.suffix=string.format("%02X",math.floor(p.alpha*255+.5))
+        else p.rgb=change end
+        for i=#p.values+1,p.index-1 do p.values[i]=Style.hex(ink) end
+        p.values[p.index]=Style.hex(p.rgb)..p.suffix
+        p.dirty=true
+        return true
+    end
+    function p.model:commit() end
+    function p:flush() return true end
+    function p:changed() end
+    function p:onMouseDown(x,y) return Drag.down(self,x,y) end
+    function p:onMouseMove()
+        if self.gesture then Drag.move(self,self:getMouseX(),self:getMouseY()) end
+        return true
+    end
+    p.onMouseMoveOutside=p.onMouseMove
+    function p:onMouseUp()
+        self:onMouseMove()
+        Drag.release(self)
+        return true
+    end
+    p.onMouseUpOutside=p.onMouseUp
+    function p:onMouseWheel() return true end
+    p.onRightMouseDown,p.onRightMouseUp=p.onMouseWheel,p.onMouseWheel
+
+    local rh,width=w.rh,w.width-28
+    local bottom=w.height-rh-5
+    local clear=key~="color" or w.ids
+    local bw=math.floor((width+6)/(clear and 3 or 2))-6
+    local function accept(value)
+        if value~=nil then box:setText(value);w.confirm,w.status=nil,nil end
+        Picker.close(w)
+    end
+    control(p,"Cancel",tr("Cancel"),14,bottom,bw,function() accept(nil) end)
+    if clear then control(p,"Clear",tr("Clear"),20+bw,bottom,bw,function() accept("") end) end
+    control(p,"Apply",tr("Apply"),14+width-bw,bottom,bw,function()
+        accept(p.dirty and table.concat(p.values," ") or nil)
+    end)
+    if lines then
+        local function step(delta)
+            p.index=(p.index-1+delta)%p.count+1
+            loadColor(p)
+        end
+        control(p,"Prev","<",14,4,rh,function() step(-1) end)
+        control(p,"Next",">",14+width-rh,4,rh,function() step(1) end)
+    end
+    function p:resize()
+        -- A captured slider uses old local coordinates. End only that drag.
+        Drag.release(self)
+        Layout.dismissButtonHints(self.buttons)
+        self.zones={}
+        self:setWidth(w.width);self:setHeight(w.height)
+        rh,width=w.rh,w.width-28
+        self.rh=rh
+        bottom=w.height-rh-5
+        bw=math.floor((width+6)/(clear and 3 or 2))-6
+        local function place(name,x,y,size)
+            local b=self.buttons[name]
+            b:setX(x);b:setY(y);b:setWidth(size);b:setHeight(rh-4)
+            if name~="Prev" and name~="Next" then
+                local full=tr(name)
+                local shown=Layout.truncateText(UIFont.Small,full,size-10)
+                b:setTitle(shown)
+                Layout.captionHint(b,shown,full)
+            end
+        end
+        place("Cancel",14,bottom,bw)
+        if clear then place("Clear",20+bw,bottom,bw) end
+        place("Apply",14+width-bw,bottom,bw)
+        if lines then place("Prev",14,4,rh);place("Next",14+width-rh,4,rh) end
+    end
+    function p:render()
+        if self.gesture and isMouseButtonDown and not isMouseButtonDown(0) then Drag.release(self) end
+        self.zones={}
+        local fg=Theme.current().colors.fgPrimary
+        local function caption(text,x,y,limit)
+            self:drawText(Layout.truncateText(UIFont.Small,text,limit),x,y+math.floor((rh-w.fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
+        end
+        local heading=lines and (tr("Line").." "..self.index.."/"..self.count) or title
+        local inset=lines and rh+6 or 0
+        local preview=Style.hex(self.rgb)..self.suffix
+        local right=14+width-inset
+        local left=math.max(14+inset,right-Layout.measureTextWidth(UIFont.Small,preview)-rh-6)
+        caption(heading,14+inset,0,math.max(0,left-20-inset))
+        self:drawRect(left,6,rh-8,rh-12,1,self.rgb.r,self.rgb.g,self.rgb.b)
+        self:drawRectBorder(left,6,rh-8,rh-12,1,fg.r,fg.g,fg.b)
+        caption(preview,left+rh,0,right-left-rh)
+        Drag.palette(self,14,rh+7,width,bottom-3*rh-14)
+        Drag.slider(self,14,bottom-2*rh,width,rh,"hue",self.hue)
+        local label=tr("Opacity").." "..math.floor(self.alpha*100+.5).."%"
+        local offset=math.min(math.floor(width*.52),Layout.measureTextWidth(UIFont.Small,label)+12)
+        caption(label,14,bottom-rh,offset-6)
+        Drag.slider(self,14+offset,bottom-rh,width-offset,rh,"a",self.alpha)
+    end
+end
+
+function Picker.swatch(w,key,title,x,y,button,raw,parse,tr)
+    local b=button(w,w.body,"pick_"..key,"PickColor",x,y,w.rh,"flat",function()
+        open(w,key,title,raw,parse,tr)
+    end)
+    b:setTitle("")
+    Layout.captionHint(b,"",tr("PickColor"))
+    local render=b.render
+    function b:render()
+        if render then render(self) end
+        local text=raw(w.boxes[key])
+        local c=parse(key=="lineColors" and (text:match("%S+") or "") or text)
+        local fg=Theme.current().colors.fgPrimary
+        if c then self:drawRect(5,5,self.width-10,self.height-10,1,c.r,c.g,c.b)
+        else
+            for i=0,5 do
+                local hue=Style.rgb(i/6,1,1)
+                local step=(self.width-10)/6
+                self:drawRect(5+i*step,5,step+1,self.height-10,1,hue.r,hue.g,hue.b)
+            end
+        end
+        self:drawRectBorder(5,5,self.width-10,self.height-10,1,fg.r,fg.g,fg.b)
+    end
+end
+return Picker

@@ -5,6 +5,7 @@ local Controller=require("CML_CanvasController")
 local Import=require("CML_CanvasImport")
 local Renderer=require("CML_CanvasRenderer")
 local Gestures=require("CML_CanvasGestures")
+local Scale=require("CML_CanvasScale")
 local Geo=require("CML_CanvasGeometry")
 local Regions=require("CML_CanvasRegions")
 local Toolbar=require("CML_CanvasToolbar")
@@ -196,6 +197,7 @@ function State:action(key,arg)
     if key=="finish" then return Gestures.finish(self) end
     if key=="back" then return Gestures.back(self) end
     if self.pen then return self:fail("unfinished") end
+    if key=="deleteSelected" and (self.middlePan or c.gesture) then return false end
     if key=="close" then return Runtime.close(u) end
     if key=="reload" or key=="discard" then
         cancel(self);return self:reloadDisk(key=="discard")
@@ -206,6 +208,20 @@ function State:action(key,arg)
         self.tool=key
         if key~="marquee" then self.multi=false end
     elseif key=="multi" then self.tool="select";self.multi=not self.multi
+    elseif key=="deleteSelected" then
+        if not arg or arg.controller~=c or arg.selection~=c:selectionSet() or arg.revision~=c.doc.revision
+            or arg.tool~=self.tool or (self.tool~="select" and self.tool~="marquee")
+            or not u._cmlCanvasToolbar or not self:validateContext() then return false end
+        local count=c:selectionCount()
+        if count==0 or (count>1 and not arg.confirmed) then return false end
+        local api=u.mapAPI
+        local ok,zoom=pcall(function() return api:getZoomF() end)
+        if not ok or type(zoom)~="number" or not (math.abs(zoom)<math.huge) then return self:fail("hidden selection") end
+        for _,item in ipairs(c.doc.items) do
+            if arg.selection[item.id] and not Geo.isMapVisible(item,zoom) then return self:fail("hidden selection") end
+        end
+        if not c:deleteSelected() then return self:fail("layer unavailable") end
+        self:changed();return true
     elseif key=="clearSelection" then c:clearSelection();self.multi=false;self.tool="select"
     elseif key=="cycle" then return Gestures.cycle(self)
     elseif key=="arrange" then return self:arrangeSelection(arg)
@@ -356,7 +372,7 @@ function Runtime.copySelection(u,region)
     if Runtime.isEditing(u) then return false,unavailable end
     local ok,err=Runtime.open(u);if not ok then return false,err end
     local s=u._cmlCanvasRuntime
-    draft.style=Gestures.creationStyle(draft.kind,s.style)
+    draft.style=Gestures.creationStyle(draft.kind,s.style,Scale.current(u))
     if not s.controller:create(draft) then restoreClose(u);Toolbar.close(u);return false,"UI_CML_Canvas_Layer" end
     s:changed();s.tool="select";return true
 end

@@ -1124,7 +1124,7 @@ function Engine.sync(mapUI)
     local colorMode = Options.getColorMode()
     local modernOverlay=Renderer.available(mapUI)
     local display=Theme.getPreferences()
-    local labelContext={api=mapUI and mapUI.mapAPI,symbols=symAPI,layers={},categories=display.haloCategories,style=Theme.getBigLabelStyle()}
+    local labelContext={ui=mapUI,api=mapUI and mapUI.mapAPI,symbols=symAPI,layers={},categories=display.haloCategories,style=Theme.getBigLabelStyle()}
     -- English subtitles are for Simplified Chinese only. Other languages keep their
     -- native map lettering and do not load or draw a second script.
     local bilingual=modernOverlay and display.showBilingualSubtitle and Locale.allowsEnglishSubtitle()
@@ -1146,7 +1146,7 @@ function Engine.sync(mapUI)
         local ok,record=pcall(Renderer.prepare,props,title,sub,labelContext)
         if ok then return record end
     end
-    local overlays={englishOnly=bilingual}
+    local overlays={englishOnly=bilingual,onRotationFailure=Engine.markDirty}
     local activatedIndex = Engine.buildActivatedModsIndex()
     local usedLayers={}
 
@@ -1738,6 +1738,7 @@ function Engine.sync(mapUI)
         masterOn = masterOn,
         scaleMultiplier = scaleMultiplier,
         colorMode = colorMode,
+        prepareLabel = prepare,
         stats = syncStats,
         applySymbolProps = Engine.applySymbolProps,
         isTextureSymbolDefined = Engine.isTextureSymbolDefined,
@@ -1781,6 +1782,10 @@ end
 
 -- Unified hot-reload entry point used by ModOptions Force Refresh, DebugTool Force Sync, and addons.
 function Engine.reloadAll(mapUI)
+    -- Explicit refresh retries the Java renderer once. Automatic restoration
+    -- must not re-enter a failing widget every frame.
+    local target = mapUI or ISWorldMap_instance
+    if target then target._cmlNoGround,target._cmlFailedMapWidget,target._cmlLabelFrame=nil,nil,nil end
     Visibility.reload()
     Personal.reload()
     Mine.reload()
@@ -1803,7 +1808,6 @@ function Engine.reloadAll(mapUI)
 
     Engine._dirty = true
 
-    local target = mapUI or ISWorldMap_instance
     local syncOk = false
     if target and (not MainScreen or not MainScreen.instance or MainScreen.instance.inGame) then
         syncOk = Engine.sync(target)

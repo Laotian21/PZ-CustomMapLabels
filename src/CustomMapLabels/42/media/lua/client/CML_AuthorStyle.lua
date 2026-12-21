@@ -2,14 +2,17 @@ local uiText=require("CML_GlyphFallback").translate
 local Visibility = require("CML_MapVisibility")
 local Layout=require("CML_TextLayout")
 -- Transient workbench editor. Changes return to the form only on Apply.
--- The sample is a tracker-owned symbol, never the player's or a native one.
+-- A detached modern overlay or a tracker-owned fallback, never a player's note.
 local Style=require("CML_Style")
 local Templates=require("CML_AuthorTemplates")
 local Pan=require("CML_MapPan")
 local Controls=require("CML_StyleControls")
 local Sample=require("CML_LiveSample")
+local Renderer=require("CML_LabelRenderer")
 local Registry=require("CML_Registry")
 local Engine=require("CML_Engine")
+local Mine=require("CML_MyLabels")
+local MapIndex=require("CML_MapIndex")
 local Options=require("CML_Options")
 local Theme=require("CML_Theme")
 local ThemeControls=require("CML_ThemeControls")
@@ -55,11 +58,12 @@ local function baseSymbol(rec,row)
     return base
 end
 
--- Only the tracked sample uses this layer. Changing symbol bounds alone
+-- Only the editor sample uses this layer. Changing symbol bounds alone
 -- cannot override the fade stops of the original map text layer.
 local Layers=require("CML_ConstantLayers")
 local previewId="cml-author-preview"
 local function detach(w)
+    w.map._cmlLabelPreviewFrame=nil
     Layers.prune(w.previewLayers)
 end
 
@@ -72,12 +76,46 @@ local function hasInk(t)
     return t and (t.r~=nil or t.g~=nil or t.b~=nil or t.a~=nil)
 end
 local function updateInheritance(w)
-    w.inheritColor=w.followMap and not (w.explicitInk or hasInk(w.model.changes[1]) or hasInk(w.model.pending))
+    w.customInk=w.explicitInk or hasInk(w.model.changes[1]) or hasInk(w.model.pending) or false
+    w.inheritColor=w.followMap and not w.customInk
+end
+local function previewSource(w,s)
+    if w.rec.scope~="mine" then return w.rec.scope=="mod" and "mod" or "vanilla" end
+    local choice=w.owner.myChoices[w.owner.myMap.selected-1]
+    if choice then return choice.modId~="" and "mod" or "vanilla" end
+    -- The form is hidden while placing. Its auto-map caption still refers
+    -- to the previous coordinates. Resolve only on a move or index change.
+    local rev=MapIndex.revision()
+    if w.sourceX~=s.x or w.sourceY~=s.y or w.sourceRev~=rev then
+        local _,id=Mine.at(s.x,s.y)
+        w.sourceX,w.sourceY,w.sourceRev=s.x,s.y,rev
+        w.autoSource=id and id~="" and "mod" or "vanilla"
+    end
+    return w.autoSource
+end
+local function previewProps(w,mult)
+    local s=w.model:current()
+    if w.constantLayer then
+        s.categoryLayer,s.layerID=s.layerID,w.constantLayer
+        s.minZoom,s.maxZoom=0,24
+    end
+    s.scale=s.scale*mult
+    s.source=previewSource(w,s)
+    if w.rec.scope=="vanilla" then
+        -- B42 WorldMapTextSymbol.hasCustomColor() tests a > 0. A zero
+        -- alpha restores the layer/skin ink on a managed stock place name.
+        s.explicitInk=(s.a or 0)>0
+        s.inherit=not s.explicitInk
+    else
+        s.explicitInk,s.inherit=w.customInk,w.inheritColor
+    end
+    return s
 end
 local function renderSample(ctx)
     local w=ctx.mapUI and ctx.mapUI._cmlAuthorStyle
     if not w or w.pickOnly then return end
     local s=w.model.base[1]
+    w.live,w.map._cmlLabelPreviewFrame=nil,nil
     w.constantLayer=nil
     if (w.always or w.pinned) and ctx.masterOn and w.map.mapAPI.getStyleAPI then
         local ok,ready=pcall(attach,w,s.layerID)
@@ -86,10 +124,53 @@ local function renderSample(ctx)
     if not w.constantLayer then detach(w) end
     w.followMap=ctx.colorMode==2 and w.rec.scope~="vanilla"
     updateInheritance(w)
+    local mult=w.rec.scope=="vanilla" and 1 or ctx.scaleMultiplier
+    if ctx.masterOn and ctx.prepareLabel and not w.nativePreview then
+        local props=previewProps(w,mult)
+        local record=ctx.prepareLabel(props,s.key,s.text,w.rec.label.text)
+        if record and record.scaleGroup then
+            record.scaleGroup={}
+            w.live={preview={record,englishOnly=true},mult=mult}
+            return
+        end
+    end
     Sample.render(ctx,w,{uid=s.uid,kind="text",packId="__author__",regionId=w.rec.id,symbolId=s.key},
-        w.rec.scope=="vanilla" and 1 or ctx.scaleMultiplier)
+        mult)
 end
 
+-- B42 paints its pause caption over ISUI. Prefer a full panel below it.
+-- On the largest font, keep the title above the caption and the controls
+-- below it. Never hide the game's pause message or recreate the edit box.
+local function dimensions(map,fh)
+    local width=math.min(map.width-160,math.max(440,fh*20))
+    local h=math.max(28,fh+12)
+    local y,gap=10,0
+    local top,bottom,half=Layout.pauseBand(map,fh)
+    if top and width+10>map.width/2-half and y+h*12+20>top then
+        local room=map.height-bottom-8
+        local fit=math.floor((room-20)/12)
+        if fit>=fh+6 then
+            y,h=bottom,math.min(h,fit)
+        else
+            h=math.min(h,math.floor((room-10)/11))
+            gap=math.max(0,bottom-y-h-10)
+        end
+    end
+    return width,h*12+20+gap,y,h,2*h+10+gap
+end
+local function resizePanel(w,fh)
+    local width,height,y,h,top=dimensions(w.map,fh)
+    if width<340 or h<fh+6 or height+y>w.map.height then return end
+    w.mapW,w.mapH,w.paused,w.fh=w.map.width,w.map.height,Layout.pauseVisible(),fh
+    w.h,w.top,w.labels,w.zones=h,top,{},{}
+    w:setY(y)
+    if w.setWidth then w:setWidth(width) else w.width=width end
+    if w.setHeight then w:setHeight(height) else w.height=height end
+    local box=w.rgbBox
+    box:setY(top+5*h)
+    if box.setWidth then box:setWidth(math.floor(width*.56)) else box.width=math.floor(width*.56) end
+    if box.setHeight then box:setHeight(h-5) else box.height=h-5 end
+end
 local function build()
     if Panel then return Panel end
     Panel=ISPanel:derive("CML_AuthorStylePanel")
@@ -128,6 +209,15 @@ local function build()
     function Panel:changed(finish)
         if finish then self:bind() end
         updateInheritance(self)
+        if self.live and self.live.preview then
+            local props=previewProps(self,self.live.mult)
+            self.map._cmlLabelPreviewFrame=nil
+            if not Renderer.updatePreview(self.map,self.live.preview[1],props) then
+                self.live=nil
+                Engine.markDirty(false)
+            end
+            return
+        end
         Sample.change(self,finish)
     end
     function Panel:flush()
@@ -142,7 +232,7 @@ local function build()
     function Panel:setAlways(value)
         if self.always==value then return end
         self.always=value
-        self.live=nil
+        self.live,self.map._cmlLabelPreviewFrame=nil,nil
         Engine.markDirty(false)
     end
     function Panel:useValue(k,s)
@@ -235,7 +325,7 @@ local function build()
             self.labels[self.slot]=cached
         end
         Layout.hint(self,x,y,w,self.h-5,cached.fit,t)
-        Workbench.text(self,cached.fit,x+4,y+4,ink or Theme.current().colors.fgPrimary)
+        Workbench.text(self,cached.fit,x+4,y+math.max(0,math.floor((self.h-5-self.fh)/2)),ink or Theme.current().colors.fgPrimary)
     end
     function Panel:button(x,y,w,t,k,arg,on)
         local h=self.h-5
@@ -295,7 +385,8 @@ local function build()
             self:label(x,y+6*h,w,tr("RangeHint"))
         end
         if self.tab=="Color" then
-            local info=self.rec.scope=="vanilla" and "Native" or (Options.getColorMode()==2 and "Layer" or "Hint")
+            local info=self.rec.scope=="vanilla" and (self.owner.preferencesOnly and "NativePersonal" or "Native")
+                or (Options.getColorMode()==2 and "Layer" or "Hint")
             self:label(x,y+6*h,w,tr(info))
         end
         self:button(x,y+7*h,bw,tr("Jump"),"Jump")
@@ -345,12 +436,21 @@ function Author.open(owner,rec,fh,fit)
     if CustomMapLabels.authorStyleBusy and CustomMapLabels.authorStyleBusy(ui) then return false,tr("Busy") end
     local symbol=baseSymbol(rec,owner.boundRow)
     if not symbol then return false,tr("Invalid") end
-    local h=math.max(28,fh+12)
-    local width=math.min(ui.width-160,math.max(440,fh*20))
-    if width<340 or h*12+40>ui.height then return false,tr("Screen") end
+    local width,height,y,h,top=dimensions(ui,fh)
+    if width<340 or h<fh+6 or height+y>ui.height then return false,tr("Screen") end
     local cls=build()
-    local w=ISPanel.new(cls,10,10,width,h*12+20)
+    local w=ISPanel.new(cls,10,y,width,height)
     ThemeControls.window(w)
+    local paint=w.prerender
+    function w:prerender()
+        if not self.gesture and not self.drag then
+            local pixels=Layout.getFontHeight(UIFont.Small)
+            if ui.width~=self.mapW or ui.height~=self.mapH or Layout.pauseVisible()~=self.paused or pixels~=self.fh then
+                resizePanel(self,pixels)
+            end
+        end
+        paint(self)
+    end
     w.owner,w.map,w.rec=owner,ui,rec
     w.explicitInk=rec.explicitInk
     if w.explicitInk==nil then w.explicitInk=hasInk(rec.label) or hasInk(owner.boundRow and owner.boundRow.rawLabel) end
@@ -359,7 +459,8 @@ function Author.open(owner,rec,fh,fit)
     w.model,w.fit,w.tab=Style.new({symbol}),fit,"Color"
     w.always=true
     w.zoomLo,w.zoomHi=Templates.bounds(rec.label.type)
-    w.h,w.top,w.labels=h,h*2+10,{}
+    w.h,w.top,w.labels=h,top,{}
+    w.mapW,w.mapH,w.paused,w.fh=ui.width,ui.height,Layout.pauseVisible(),fh
     if w.backgroundColor then w.backgroundColor.a=0.97 end
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
     owner:closeOwnedCombo()

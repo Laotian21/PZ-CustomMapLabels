@@ -1,6 +1,7 @@
 -- The persisted model contains only editable world data, never UI references.
 local Json=require("CML_Json")
 local Shapes=require("CML_CanvasShapes")
+local Scale=require("CML_CanvasScale")
 local Model={FORMAT="CML_CANVAS_V1",MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
 local function range(v,a,b) return type(v)=="number" and v>=a and v<=b end
 local function integer(v) return range(v,0,Model.MAX_REVISION) and v==math.floor(v) end
@@ -38,6 +39,7 @@ local function color(v)
     return true
 end
 local limits={width={.1,128},alpha={0,1},scale={.05,16},fontSize={4,256},minZoom={0,24},maxZoom={0,24},
+    referenceScale={Scale.MIN,Scale.MAX},
     rotation={-360,360},padding={0,64},wrapWidth={1,4096},lineHeight={1,512},smoothing={0,1},fillAlpha={0,1},dashPhase={-4096,4096}}
 local colors=keys("ink halo background backgroundBorder fill color")
 local function validStyle(s,isText)
@@ -54,7 +56,7 @@ local function validStyle(s,isText)
         elseif k=="dash" then
             if v~="solid" and v~="dashed" and v~="dotted" and not (list(v,2) and range(v[1],.5,1024) and range(v[2],.5,1024)) then return false end
         elseif k=="arrow" then if v~="both" and v~="start" and v~="end" then return false end
-        elseif k=="visible" then if type(v)~="boolean" then return false end
+        elseif k=="visible" or (isText and k=="fixedSize") then if type(v)~="boolean" then return false end
         elseif k=="align" then if v~="left" and v~="center" and v~="right" then return false end
         elseif k=="lineColors" then
             if not list(v,256,true) then return false end

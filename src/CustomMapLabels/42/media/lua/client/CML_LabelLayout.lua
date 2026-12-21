@@ -49,6 +49,9 @@ end
 local function symbols(api)
     return api:getSymbolsAPIv2()
 end
+function Layout.canRotate(ui)
+    return ui and not ui._cmlNoGround and ui.javaObject~=nil and type(ui.javaObject.DrawTextSdfRotated)=="function"
+end
 function Layout.camera(c,ui,api,affine)
     local world
     if api.getWorldScale then
@@ -66,7 +69,7 @@ function Layout.camera(c,ui,api,affine)
         end
     end
     c.ground=false
-    c.mapFont=not ui._cmlNoGround and ui.javaObject~=nil and type(ui.javaObject.DrawTextSdfRotated)=="function"
+    c.mapFont=Layout.canRotate(ui)
     if not world or not affine or not c.mapFont then return end
     local side=16384*world
     local ux,uy,vx,vy=(c.u-c.x)/side,(c.v-c.y)/side,(c.p-c.x)/side,(c.q-c.y)/side
@@ -97,11 +100,17 @@ function Layout.place(c,rec)
     if not rec.scaleGroup then return end
     local h=height(c,rec)
     local ground=c.ground and rec.matchPerspective
-    local sdf=c.mapFont and rec.fills.sdf
+    local mapFont=c.mapFont and (rec.fills.sdf or rec.angle~=0)
     local ux,uy,vx,vy=1,0,0,1
     if ground then ux,uy,vx,vy=c.ux,c.uy,c.vx,c.vy end
-    if rec.h==h and rec.ground==ground and rec.useSdf==sdf and rec.ux==ux and rec.uy==uy and rec.vx==vx and rec.vy==vy then return end
-    rec.useSdf=sdf
+    -- UIWorldMap.getAbsolutePosition rotates local glyphs before projecting
+    -- the map plane. Positive degrees point upwards on the flat screen.
+    if rec.angle~=0 then
+        local co,si=rec.cosAngle,rec.sinAngle
+        ux,uy,vx,vy=ux*co-vx*si,uy*co-vy*si,ux*si+vx*co,uy*si+vy*co
+    end
+    if rec.h==h and rec.ground==ground and rec.useMapFont==mapFont and rec.ux==ux and rec.uy==uy and rec.vx==vx and rec.vy==vy then return end
+    rec.useMapFont=mapFont
     rec.h,rec.ground,rec.ux,rec.uy,rec.vx,rec.vy=h,ground,ux,uy,vx,vy
     local radius=math.min(5,rec.haloScale*h)
     local titleW,titleH=0,0
@@ -110,7 +119,7 @@ function Layout.place(c,rec)
         row.skip=row.sub and row.height<10
         row.scale=row.height/row.fh
         row.mapScale=row.height/row.mapHeight
-        row.width=(ground or sdf) and row.mapWidth*row.mapScale or row.fw*row.scale
+        row.width=(ground or mapFont) and row.mapWidth*row.mapScale or row.fw*row.scale
         row.radius=row.sub and radius*.55 or radius
         row.y=titleH
         if not row.sub then

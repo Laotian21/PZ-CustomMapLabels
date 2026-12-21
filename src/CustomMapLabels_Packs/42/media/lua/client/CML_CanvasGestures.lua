@@ -4,18 +4,26 @@ local M=require("CML_CanvasModel")
 local Geo=require("CML_CanvasGeometry")
 local Shapes=require("CML_CanvasShapes")
 local Layout=require("CML_TextLayout")
+local Scale=require("CML_CanvasScale")
 local Arrange=require("CML_CanvasArrange")
 local Theme=require("CML_Theme")
 local G={}
 local closed={rect=true,square=true,circle=true,ellipse=true,triangle=true,regular=true,polygon=true}
 -- Snapshot committed defaults at the start of creation. Controller:create also
 -- handles duplicates, so applying defaults there would recolor old objects.
-function G.creationStyle(tool,style)
+function G.creationStyle(tool,style,referenceScale)
     local out=M.clone(style)
+    local text=tool=="text" or tool=="note"
+    if referenceScale then
+        out=out or {}
+        out.referenceScale=referenceScale
+        if text and not out.fontSize then
+            out.fontSize=math.max(4,math.min(256,Layout.getFontHeight(UIFont and UIFont.Small)))
+        end
+    end
     local palette=Theme.getCanvasPalette and Theme.getCanvasPalette()
     if not palette then return out end
     out=out or {}
-    local text=tool=="text" or tool=="note"
     -- Text stroke is a numeric outline width. For paths it is an RGB color.
     local primary=(tool=="note" and palette.noteInk) or (not text and palette.stroke) or palette.ink
     if primary and not (out.color or out.r or out.g or out.b or (text and out.ink) or (not text and out.stroke)) then
@@ -67,7 +75,9 @@ local function camera(u)
     local p,q=R.project(u,16384,0)
     local r,t=R.project(u,0,16384)
     local z=a.getZoomF and a:getZoomF() or 0
-    if x and p and r and finite(z) and (p-x)*(t-y)~=(q-y)*(r-x) then return {z,x,y,p,q,r,t,u.width,u.height} end
+    if x and p and r and finite(z) and (p-x)*(t-y)~=(q-y)*(r-x) then
+        return {z,x,y,p,q,r,t,u.width,u.height,Scale.current(u) or false}
+    end
 end
 local function frame(s)
     local ok,f=pcall(camera,s.ui)
@@ -160,7 +170,7 @@ local function handles(s)
             local x,y=r.x2+3+(cache.shiftX or 0),r.y2+3+(cache.shiftY or 0)
             if not inside(s,x,y) then return out end
             local t=r.text
-            out[1]={x=x,y=y,anchor=pt(v.x,v.y),w=t.width,h=t.height,
+            out[1]={x=x,y=y,anchor=pt(v.x,v.y),w=t.width*r.ratio,h=t.height*r.ratio,
                 fontSize=style.fontSize or Layout.getFontHeight(t.style.font)}
         end
     elseif v.points and v.kind~="freehand" then
@@ -269,7 +279,7 @@ local function updateSelection(s,d,p)
         -- Text stays screen-aligned even on an isometric map. Project the
         -- pointer delta onto the initial diagonal, independent of reflow.
         local delta=(s.cursor.x-d.x)*h.w+(s.cursor.y-d.y)*h.h
-        local size=math.max(4,math.min(256,h.fontSize*(1+delta/(h.w*h.w+h.h*h.h))))
+        local size=math.max(4,math.min(256,h.fontSize*(1+delta/math.max(1e-12,h.w*h.w+h.h*h.h))))
         local ok=c:transformTo(size/h.fontSize)
         if ok then
             -- Preserve exact limits and the native font height used by unsized text.
@@ -298,7 +308,7 @@ function G.down(s,x,y,blocked)
     a=snapCreation(s,a,k)
     local d={tool=k,a=a,b=a,frame=f,doc=c.doc,revision=c.doc.revision,sides=s.sides or 6}
     if k~="select" and k~="marquee" and k~="eraser" then
-        d.style=s.pen and s.pen.style or G.creationStyle(k,s.style or {width=2})
+        d.style=s.pen and s.pen.style or G.creationStyle(k,s.style or {width=2},f[10])
     end
     d.x,d.y,d.previous,d.priorClick=x,y,pt(x,y),s.textClick
     s.textClick=nil
@@ -313,7 +323,7 @@ function G.down(s,x,y,blocked)
         if ok then ok=c:addFreehandPoint(a.x,a.y);d.last=pt(x,y) end
     elseif k=="eraser" then
         ok,err=c:beginEraser(x,y,{radius=s.radius or 8,whole=s.whole,selectedOnly=s.selectedOnly,layerId=c.activeLayerId,
-            zoom=f[1],project=function(wx,wy) return R.project(s.ui,wx,wy) end})
+            zoom=f[1],worldScale=f[10],project=function(wx,wy) return R.project(s.ui,wx,wy) end})
     end
     if not ok then return abort(s,err or "invalid gesture") end
     d.layer,d.gesture,d.selected,d.lookup=c.activeLayerId,c.gesture,c.selectedId,c:selectionSet()
@@ -569,7 +579,7 @@ function G.draw(s)
         local v=c:selected();local ps={}
         for i,p in ipairs(v.points) do ps[i]=p end
         table.insert(ps,d.handle.index+1,d.newPoint)
-        preview[1]={kind=v.kind,points=ps,style={color="#20DDFF",width=2}}
+        preview[1]={kind=v.kind,points=ps,style={color="#20DDFF",width=2,referenceScale=d.frame[10] or nil}}
     elseif d then preview[1]=shape(d,d.b) end
     if #preview>0 then
         R.draw(u,{items=preview,layers=doc.layers},{noCache=true,outlineOnly=s.pen~=nil})

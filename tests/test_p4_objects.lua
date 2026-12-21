@@ -93,6 +93,18 @@ end
 local function click(i) assert(p:onMouseDown(32,p.top+(i-1)*p.row+2)) end
 local oldPause=isGamePaused
 isGamePaused=function() return true end
+local oldText=getText
+local names={UI_CML_CanvasObjects_All="Select all matches",UI_CML_CanvasObjects_Clear="Clear checks",
+    UI_CML_BoardBar_lock="Lock",UI_CML_BoardBar_unlock="Unlock",UI_CML_BoardBar_locate="Locate",
+    UI_CML_BoardBar_done="Done",UI_CML_CanvasObjects_Select="Select objects"}
+getText=function(k) return names[k] or oldText(k) end
+fh=34;bar:render();open()
+assert(p.pageSize>=2 and p.buttons.done.y==p.buttons.lock.y)
+assert(p.buttons.all.width>p.buttons.prev.width and not p.buttons.all.tooltip)
+for _,b in pairs(p.buttons) do assert(not b.tooltip,"clipped control "..b.key) end
+assert(p.statusY>=p.top+p.pageSize*p.row and p.y>=134)
+p.buttons.done:press()
+getText=oldText;fh=28;bar:render()
 open()
 assert(p.y>=129 and p.pageSize>=2 and p.entry.y+p.entry.height<=p.top)
 isGamePaused=oldPause

@@ -1,0 +1,139 @@
+if package and package.path then package.path="src/CustomMapLabels/42/media/lua/client/?.lua;src/CustomMapLabels_Packs/42/media/lua/client/?.lua;"..package.path end
+UIFont={Small="Small"}
+function getText(k) return k end
+function getTextManager() return {getFontHeight=function() return 28 end,MeasureStringX=function(_,font,s) return #s*15 end} end
+local function noop() end
+ISPanel={initialise=noop,instantiate=noop,drawText=noop}
+function ISPanel:new(x,y,w,h)
+    return setmetatable({x=x,y=y,width=w,height=h,children={},visible=true},{__index=self})
+end
+function ISPanel:addChild(child) self.children[child]=true end
+function ISPanel:removeChild(child) self.children[child]=nil end
+function ISPanel:setVisible(b) self.visible=b end
+function ISPanel:setCapture(b) self.captured=b end
+function ISPanel:setScrollHeight(h) self.total=h end
+function ISPanel:getMouseX() return self.mx end
+function ISPanel:getMouseY() return self.my end
+function ISPanel:drawRect(x,y,width,height)
+    assert(x>=-6 and y>=-6 and x+width<=self.width+6 and y+height<=self.height+6 and width>=0 and height>=0)
+end
+ISPanel.drawRectBorder=ISPanel.drawRect
+ISButton={}
+function ISButton:new(x,y,w,h,title,target,fn)
+    local b=ISPanel:new(x,y,w,h)
+    function b:setTitle(t) self.title=t end
+    function b:click() fn(target,self) end
+    return b
+end
+ISTextEntryBox={}
+function ISTextEntryBox:new(title,x,y,w,h)
+    local b=ISPanel:new(x,y,w,h)
+    b.value=title
+    b.setMultipleLine,b.setMaxLines,b.setMaxTextLength=noop,noop,noop
+    function b:setText(v) self.value=v end
+    function b:getInternalText() return self.value end
+    function b:focus() self.focused=true end
+    function b:unfocus() self.focused=false end
+    return b
+end
+local Props=require("CML_CanvasProperties")
+local Controller=require("CML_CanvasController")
+local Model=require("CML_CanvasModel")
+local c=assert(Controller.new(Model.new("colors")))
+local ui=ISPanel:new(0,0,800,600)
+local w
+local function form()
+    local ok
+    ok,w=Props.open(ui,c)
+    assert(ok and w.width<=800 and w.height<=600)
+end
+local function pick(k)
+    local b=w.buttons["pick_"..k]
+    local box=w.boxes[k]
+    assert(box.x+box.width<b.x and b.x+b.width<=w.inner)
+    b:render()
+    b:click()
+    local p=w.picker
+    assert(p and not w.body.visible and not w.buttons.Apply.visible and w:onMouseWheel(1))
+    assert(p:onMouseWheel(-1))
+    p:render()
+    p:render()
+    assert(#p.zones==3)
+    return p
+end
+local function drag(p,id,u,v)
+    local z=p.zones[id]
+    assert(p:onMouseDown(z.x,z.y) and p.captured)
+    p.mx,p.my=z.x+u*(z.w-1),z.y+v*(z.h-1)
+    p:onMouseMoveOutside()
+    assert(p:onMouseUpOutside() and not p.gesture and not p.captured)
+end
+local function red(p)
+    drag(p,2,0,0)
+    drag(p,1,2,-1)
+    p.buttons.Apply:click()
+    assert(not w.picker and w.body.visible and w.buttons.Apply.visible)
+end
+local a=.35712345
+assert(c:create({kind="note",text="A\nB",x=3,y=5,style={ink={r=0,g=.2,b=.6,a=a},halo="#332211"}}))
+local id=c:selected().id
+local rev=c.doc.revision
+form()
+local p=pick("color")
+assert(not w.boxes.text.focused)
+drag(p,1,2,-1)
+assert(Props.key(ui,1,false) and Props.key(ui,1,true) and not w.picker and Props.isOpen(ui))
+assert(w.boxes.color.value==w.boxes.color.initial and c.doc.revision==rev)
+red(pick("color"))
+assert(w.boxes.color.value=="#FF00005B" and c.doc.revision==rev)
+p=pick("lineColors")
+p.buttons.Next:click()
+assert(p.index==2)
+red(p)
+assert(w.boxes.lineColors.value=="#FF0000 #FF0000")
+pick("halo").buttons.Clear:click()
+p=pick("background")
+drag(p,3,.5,0)
+red(p)
+w.buttons.Apply:click()
+local s=c:selected().style
+assert(s.ink.a==a and s.ink.r==1 and s.halo.a==0 and s.lineColors[2].r==1 and s.background.a==128/255)
+form()
+red(pick("halo"))
+w.buttons.Apply:click()
+assert(c:selected().style.halo.a==.9 and c:selected().style.halo.r==1)
+assert(c:create({kind="rect",x1=0,x2=3,y1=1,y2=2,style={alpha=.5,fill="#112233"}}))
+form()
+red(pick("fill"))
+w.boxes.color:setText("#22446677")
+red(pick("color"))
+w.buttons.Apply:click()
+assert(c:selected().style.stroke.a==119/255 and c:selected().style.fill.a==nil)
+form()
+pick("fill").buttons.Clear:click()
+w.buttons.Apply:click()
+assert(not c:selected().style.fill)
+assert(c:create({kind="freehand",points={{x=2,y=1},{x=4,y=3}},style={color={r=.2,g=.2,b=.5,a=.61}}}))
+local fid=c:selected().id
+form()
+red(pick("color"))
+w.buttons.Apply:click()
+assert(c:selected().style.stroke.a==.61 and c:selected().style.stroke.r==1)
+assert(c:setSelection({id,fid},id))
+form()
+p=pick("color")
+drag(p,2,.5,0)
+drag(p,1,1,0)
+p.buttons.Apply:click()
+assert(w.boxes.color.value=="#00FFFF")
+w.buttons.Apply:click()
+assert(w.confirm)
+w.buttons.Apply:click()
+assert(c.doc.items[1].style.ink.a==a and c.doc.items[3].style.color.a==.61)
+form()
+p=pick("color")
+p:onMouseDown(16,w.rh+9)
+assert(p.captured)
+Props.close(ui)
+assert(not p.captured and not p.visible and not Props.isOpen(ui))
+print("R6 CANVAS COLOR PASS")

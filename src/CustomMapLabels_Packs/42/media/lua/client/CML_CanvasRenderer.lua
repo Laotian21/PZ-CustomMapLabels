@@ -1,6 +1,7 @@
 -- B42 map-local drawing. Derived data lives on the UI, never in the document.
 local Geometry=require("CML_CanvasGeometry")
 local Stroke=require("CML_CanvasStroke")
+local Scale=require("CML_CanvasScale")
 local Shapes=require("CML_CanvasShapes")
 local CanvasText=require("CML_CanvasText")
 local Layout=require("CML_TextLayout")
@@ -102,10 +103,10 @@ local function viewport(ui)
 end
 local function inView(r,view,bleed)
     if not view or not r.wx1 then return true end
-    -- Pixel widths stay constant under zoom. Allow for rounding at each edge.
+    -- Test the actual projected stroke, including wings and rounding.
     local pad=r.width*.5+3+bleed
     if r.item.kind=="arrow" or (r.item.style and r.item.style.arrow) then
-        pad=pad+4+r.width*.75
+        pad=pad+4*r.ratio+r.width*.75
     end
     local dx,dy=pad*view.dx,pad*view.dy
     return r.wx2>=view.x1-dx and r.wy2>=view.y1-dy and r.wx1<=view.x2+dx and r.wy1<=view.y2+dy
@@ -138,14 +139,14 @@ local function prepare(item,r)
     end
     return r
 end
-local function arrowWings(pts,index,step,wings,width)
+local function arrowWings(pts,index,step,wings,width,ratio)
     local tip=pts[index]
     local b=pts[index+step]
     while b and tip.x==b.x and tip.y==b.y do index=index+step b=pts[index+step] end
     if not b then return end
     local dx,dy=b.x-tip.x,b.y-tip.y
     local len=math.sqrt(dx*dx+dy*dy)
-    local scale=math.min(.45,(8+width*1.5)/len)
+    local scale=math.min(.45,(8*ratio+width*1.5)/len)
     dx,dy=dx*scale,dy*scale
     for side=-1,1,2 do
         wings[#wings+1]={tip=tip,x=tip.x+dx-side*dy*.5,y=tip.y+dy+side*dx*.5}
@@ -189,9 +190,9 @@ local function projectItem(ui,r)
     if r.text then
         local x,y=Renderer.project(ui,item.x,item.y)
         if not x then return false end
-        local t=r.text:setPosition(x,y)
-        local pad=math.max(t.style.background and t.style.padding or 0,t.style.stroke)
-        r.x1,r.y1,r.x2,r.y2=x-pad,y-pad,x+t.width+pad,y+t.height+pad
+        local t=r.text:setPosition(x,y,r.ratio)
+        local pad=math.max(t.style.background and t.style.padding or 0,t.style.stroke)*r.ratio
+        r.x1,r.y1,r.x2,r.y2=x-pad,y-pad,t.bounds.right+pad,t.bounds.bottom+pad
         return true
     end
     if item.kind=="circle" or item.kind=="ellipse" then return ellipse(ui,r) end
@@ -209,8 +210,8 @@ local function projectItem(ui,r)
     local direction=(item.style and item.style.arrow) or (item.kind=="arrow" and "end")
     if direction then
         r.wings={}
-        if direction=="start" or direction=="both" then arrowWings(pts,1,1,r.wings,r.width) end
-        if direction=="end" or direction=="both" then arrowWings(pts,#pts,-1,r.wings,r.width) end
+        if direction=="start" or direction=="both" then arrowWings(pts,1,1,r.wings,r.width,r.ratio) end
+        if direction=="end" or direction=="both" then arrowWings(pts,#pts,-1,r.wings,r.width,r.ratio) end
         for _,wing in ipairs(r.wings) do
             x1,y1,x2,y2=math.min(x1,wing.x),math.min(y1,wing.y),math.max(x2,wing.x),math.max(y2,wing.y)
         end
@@ -237,9 +238,9 @@ end
 local defaultDot={r=1,g=1,b=1,a=1}
 -- Anchor geometry and colors are independent of the camera. Reproject the
 -- original world anchors, never a previously rounded or simplified path.
-local function makeOverview(ui,doc,x,y,u,v,p,q,z,cloud)
+local function makeOverview(ui,doc,x,y,u,v,p,q,z,cloud,worldScale)
     local cache={doc=doc,items=doc.items,revision=doc.revision,objects={},visible={},
-        x=x,y=y,u=u,v=v,p=p,q=q,zoom=z,w=ui.width,h=ui.height,view=nil,
+        x=x,y=y,u=u,v=v,p=p,q=q,zoom=z,w=ui.width,h=ui.height,view=nil,worldScale=worldScale,
         -- Keep the same edge protection as the detailed cache.  Overview
         -- points are deliberately cheap, so retaining a wider guard band
         -- avoids a visible blank strip during small pans.
@@ -296,7 +297,7 @@ local function projectRange(ui,cache,previous,deadline)
             local reused=previous and previous[item]
             local r=reused or cache.objects[item]
             if not r then
-                r={item=item,width=Stroke.screenWidth(item.style and item.style.width)}
+                r={item=item,baseWidth=Stroke.screenWidth(item.style and item.style.width)}
                 -- Text has screen-space extents and may reach in from outside.
                 if item.kind~="text" and item.kind~="note" then
                     r.wx1,r.wy1,r.wx2,r.wy2=Geometry.bounds(item)
@@ -314,6 +315,8 @@ local function projectRange(ui,cache,previous,deadline)
             r.locked=item.locked or (layer and layer.locked)
             if not reused then
                 r.projected=false
+                r.ratio=Scale.factor(item.style,cache.worldScale)
+                r.width=r.baseWidth*r.ratio
                 if inView(r,view,bleed) then
                     if not r.ink then prepare(item,r) end
                     r.projected=projectItem(ui,r)
@@ -363,10 +366,11 @@ local function frame(ui,doc,noCache,replay,slice)
         return nil
     end
     local z=ui.mapAPI.getZoomF and ui.mapAPI:getZoomF() or 0
+    local worldScale=Scale.current(ui)
     local cache=ui._cmlCanvasCache
     local compatible=cache and cache.doc==doc and cache.items==doc.items and cache.revision==doc.revision
     local cloud=compatible and cache.cloud or nil
-    local sized=compatible and cache.zoom==z and cache.w==ui.width and cache.h==ui.height
+    local sized=compatible and cache.zoom==z and cache.worldScale==worldScale and cache.w==ui.width and cache.h==ui.height
     local dx,dy=0,0
     if sized then dx,dy=x-cache.x,y-cache.y end
     local translated=sized and math.abs(dx)<=cache.bleed and math.abs(dy)<=cache.bleed
@@ -386,7 +390,7 @@ local function frame(ui,doc,noCache,replay,slice)
         -- Compare against the last displayed camera, not the original anchor.
         -- A moving camera never starts a fresh detail job on alternate frames.
         if not translated or not cache.overview then
-            cache=makeOverview(ui,doc,x,y,u,v,p,q,z,cloud)
+            cache=makeOverview(ui,doc,x,y,u,v,p,q,z,cloud,worldScale)
             dx,dy=0,0
         end
         cache.shiftX,cache.shiftY=dx,dy
@@ -398,7 +402,7 @@ local function frame(ui,doc,noCache,replay,slice)
     if cache and cache.overview then
         if slice and compatible then preview=cache end
         local job=preview and preview.pending
-        if job and fontsMatch(job) then
+        if job and job.worldScale==worldScale and fontsMatch(job) then
             local ready=advance(ui,job,getTimestampMs()+buildMs)
             if not ready then return preview,dx,dy end
             ui._cmlCanvasCache=job
@@ -409,7 +413,7 @@ local function frame(ui,doc,noCache,replay,slice)
     end
     if not fontsMatch(cache) then cache=nil end
     local sameView=not noCache and cache and cache.x==x and cache.y==y and cache.u==u and cache.v==v
-        and cache.p==p and cache.q==q and cache.zoom==z and cache.w==ui.width and cache.h==ui.height
+        and cache.p==p and cache.q==q and cache.zoom==z and cache.worldScale==worldScale and cache.w==ui.width and cache.h==ui.height
     local bleed=replay and #doc.items>=48 and 128 or 0
     local previous,view
     if sameView then view=cache.view
@@ -431,6 +435,7 @@ local function frame(ui,doc,noCache,replay,slice)
     cache.expensive=false
     cache.x,cache.y,cache.u,cache.v,cache.p,cache.q=x,y,u,v,p,q
     cache.zoom,cache.w,cache.h,cache.view=z,ui.width,ui.height,view
+    cache.worldScale=worldScale
     cache.visible=nil
     if slice then
         cache.cloud=cloud
@@ -440,7 +445,7 @@ local function frame(ui,doc,noCache,replay,slice)
             return cache,0,0
         end
         cache.slowBuild=true
-        preview=preview or makeOverview(ui,doc,x,y,u,v,p,q,z,cloud)
+        preview=preview or makeOverview(ui,doc,x,y,u,v,p,q,z,cloud,worldScale)
         cache.cloud=preview.cloud
         preview.pending,preview.waiting=cache,nil
         ui._cmlCanvasCache=preview
@@ -487,14 +492,15 @@ local function segment(ui,r,a,b,phase,on,gap)
     local len=math.sqrt(dx*dx+dy*dy)
     if len<=0 or not finite(len) then return phase end
     local extra=ui._cmlBleed or 0
-    local lo,hi=slab(0,1,a.x+extra,dx,ui.width+2*extra)
-    lo,hi=slab(lo,hi,a.y+extra,dy,ui.height+2*extra)
-    if lo>=hi and ui.setStencilRect and ui.clearStencilRect then
-        -- A thick stroke can touch the map even if its centreline never does.
-        local pad=r.width*.5+extra
-        lo,hi=slab(0,1,a.x+pad,dx,ui.width+2*pad)
-        lo,hi=slab(lo,hi,a.y+pad,dy,ui.height+2*pad)
+    local px,py=extra,extra
+    if ui.setStencilRect and ui.clearStencilRect then
+        -- Clipping just the centreline chops a triangle out of a thick
+        -- diagonal even when its centre does cross the viewport edge.
+        local half=r.width*.5/len
+        px,py=extra+math.abs(dy)*half,extra+math.abs(dx)*half
     end
+    local lo,hi=slab(0,1,a.x+px,dx,ui.width+2*px)
+    lo,hi=slab(lo,hi,a.y+py,dy,ui.height+2*py)
     local ink=r.ink
     if lo<hi then
         dx,dy=dx/len,dy/len
@@ -550,10 +556,16 @@ local function paintPath(ui,r,allowFill)
     local s=r.item.style or {}
     local on,gap
     if s.dash=="dashed" then on,gap=8,5
-    elseif s.dash=="dotted" then on,gap=1,math.max(3,r.width+1)
+    elseif s.dash=="dotted" then on,gap=1,math.max(3,r.baseWidth+1)
     elseif type(s.dash)=="table" then on,gap=bounded(s.dash[1],8,.5,100000),bounded(s.dash[2],5,.5,100000) end
+    if on then
+        on,gap=on*r.ratio,gap*r.ratio
+        -- Subpixel periods alias to a solid line. Avoid splitting them into
+        -- thousands of quads on the way out to the world view.
+        if on+gap<1 then on,gap=nil,nil end
+    end
     if not on and ui.drawPolygon and #pts>2 then joinPath(r) end
-    local phase=bounded(s.dashPhase,0,-100000,100000)
+    local phase=bounded(s.dashPhase,0,-100000,100000)*r.ratio
     for i=2,#pts do
         if ui._cmlFull then return end
         phase=segment(ui,r,pts[i-1],pts[i],phase,on,gap)
@@ -783,7 +795,11 @@ local function hitRank(r,x,y,margin)
             if Geometry.distanceToSegment2(x,y,wing.tip.x,wing.tip.y,wing.x,wing.y)<=limit then return 1 end
         end
     end
-    if #pts==1 and Geometry.distance2(x,y,pts[1].x,pts[1].y)<=limit then return 1 end
+    if #pts==1 then
+        local dx=math.max(0,math.abs(x-pts[1].x)-r.width*.5)
+        local dy=math.max(0,math.abs(y-pts[1].y)-r.width*.5)
+        if dx*dx+dy*dy<=margin*margin then return 1 end
+    end
     for j=1,#pts do
         local a,b=pts[j],pts[j+1] or (r.closed and pts[1])
         if b and Geometry.distanceToSegment2(x,y,a.x,a.y,b.x,b.y)<=limit then return 1 end

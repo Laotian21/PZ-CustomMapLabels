@@ -3,7 +3,7 @@
 local uiText=require("CML_GlyphFallback").translate
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
-local Layout=require("CML_TextLayout")
+local Layout=require("CML_Packs_UIUtil")
 local Geometry=require("CML_CanvasGeometry")
 local Objects={}
 local function tr(k) return uiText("UI_CML_CanvasObjects_"..k) end
@@ -21,6 +21,8 @@ local function query(p)
 end
 local function close(p)
     if p.bar.popup~=p then return end
+    Layout.dismissButtonHints(p.buttons)
+    p:releasePopup()
     p.bar.popup=nil
     p.entry:unfocus()
     p:setVisible(false)
@@ -116,7 +118,7 @@ local function sync(p)
 end
 local function valid(p)
     local s=p.bar.state
-    return sync(p) and not p.controller.gesture and not s.modal and
+    return not p.dragging and sync(p) and not p.controller.gesture and not s.modal and
         (not s.validateContext or s:validateContext()) and p.bar.popup==p
 end
 local function action(p,b)
@@ -158,39 +160,65 @@ local function bounds(w,x,y,width,height)
     w:setX(x);w:setY(y);w:setWidth(width);w:setHeight(height)
 end
 local function layout(p)
+    Layout.dismissButtonHints(p.buttons)
     for _,b in pairs(p.buttons) do p:removeChild(b) end
     p.buttons={}
     local map=p.bar.map
     local fh=Layout.getFontHeight(UIFont.Small)
     local h=math.max(32,fh+12,Theme.density().controlHeight)
-    local width,height=math.min(980,map.width-16),math.min(820,map.height-16)
+    local maxW,preferred=Layout.canvasPanelRoom(map,fh)
+    local width,height=math.min(980,maxW),math.min(820,map.height-16)
     local step,inner=h+4,width-24
     local row=fh*2+12
     local top=12+fh+6+step
-    local y0
-    y0,height=Layout.mapPanelBounds(map,fh,height,top+3*step+fh+22+row)
-    local room=height-top-3*step-fh-22
+    local actions={{"lock",tool("lock")},{"unlock",tool("unlock")},{"locate",tool("locate")},
+        {"done",tool("done")},{"select",tr("Select"),"primary"}}
+    local needed=-4
+    for _,d in ipairs(actions) do
+        d.width=Layout.calcButtonWidth(d[2],h,18)
+        needed=needed+d.width+4
+    end
+    -- Keep more than one result on a short screen when all actions fit.
+    local compact=needed<=inner and preferred<top+3*step+fh+22+3*row
+    local rows=compact and 2 or 3
+    local fixed=top+rows*step+fh+22
+    local _,bounded=Layout.mapPanelBounds(map,fh,height,fixed+row)
+    local room=bounded-fixed
     if room<row or inner<240 then close(p);return end
     p.fh,p.row,p.top,p.pageSize=fh,row,top,math.floor(room/row)
-    bounds(p,math.floor((map.width-width)/2),y0,width,height)
+    -- Only reclaim unused space below the last complete result row.
+    height=bounded-math.min(room%row,math.max(0,bounded-preferred))
+    p:popupBounds(width,height)
     bounds(p.entry,12,top-step,inner,h)
-    local function cells(y,defs)
-        local span=(inner+4)/#defs
+    local function cells(y,defs,left,space,extra)
+        local x=left or 0
+        local span=((space or inner)+4)/#defs
         for i,d in ipairs(defs) do
-            local x=math.floor((i-1)*span)
-            local w=math.floor(i*span)-x-4
-            local b=ISButton:new(12+x,y,w,h,Layout.truncateText(UIFont.Small,d[2],w-14),p,action)
+            local w
+            if extra then
+                w=d.width+math.floor(i*extra/#defs)-math.floor((i-1)*extra/#defs)
+            else
+                w=math.floor(i*span)-math.floor((i-1)*span)-4
+            end
+            local shown=Layout.truncateText(UIFont.Small,d[2],w-14)
+            local b=ISButton:new(12+x,y,w,h,shown,p,action)
             b.key=d[1];b:initialise()
-            if b.setTooltip then b:setTooltip(d[2]) else b.tooltip=d[2] end
+            Layout.captionHint(b,shown,d[2])
             Controls.paint(b,d[3] or "flat")
             p:addChild(b);p.buttons[d[1]]=b
+            x=x+w+4
         end
     end
-    local y=height-3*step-8
+    local y=height-rows*step-8
     p.statusY=y-fh-6
-    cells(y,{{"prev","<"},{"next",">"},{"all",tr("All")},{"clear",tr("Clear")}})
-    cells(y+step,{{"lock",tool("lock")},{"unlock",tool("unlock")},{"locate",tool("locate")}})
-    cells(y+step*2,{{"done",tool("done")},{"select",tr("Select"),"primary"}})
+    local arrows=2*math.min(math.floor((inner-12)/4),Layout.calcButtonWidth(">",h,16))+4
+    cells(y,{{"prev","<"},{"next",">"}},0,arrows)
+    cells(y,{{"all",tr("All")},{"clear",tr("Clear")}},arrows+4,inner-arrows-4)
+    if compact then cells(y+step,actions,0,inner,inner-needed)
+    else
+        cells(y+step,{actions[1],actions[2],actions[3]})
+        cells(y+step*2,{actions[4],actions[5]})
+    end
     page(p,p.page or 1)
 end
 local function draw(p,text,x,y,color)
@@ -200,7 +228,7 @@ local function render(p)
     sync(p)
     if p.bar.popup~=p then return end
     local c=Theme.current().colors
-    draw(p,Layout.truncateText(UIFont.Small,tr("Search"),p.width-24),12,12,c.fgPrimary)
+    p:drawGrip("  /  "..tr("Search"))
     if #p.matches==0 then draw(p,Layout.truncateText(UIFont.Small,tr("Empty"),p.width-24),12,p.top,c.fgSecondary) end
     local zoom=currentZoom(p)
     for i,v in ipairs(p.shown) do
@@ -248,6 +276,7 @@ function Objects.open(bar)
         return true
     end
     Controls.window(p)
+    bar.makeMovable(p,"objects")
     bar.popup=p;bar.map:addChild(p)
     local entry=ISTextEntryBox:new("",12,12,120,32)
     entry:initialise();entry:instantiate();p:addChild(entry);p.entry=entry

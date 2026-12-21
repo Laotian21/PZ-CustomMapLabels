@@ -139,12 +139,15 @@ function CanvasText:_rebuild(fontHeight)
     end
     prepareColors(self)
     self.height=#self.lines*s.lineHeight*s.scale
-    return self:setPosition(self.x,self.y)
+    return self:setPosition(self.x,self.y,self.ratio)
 end
-function CanvasText:setPosition(x,y)
-    self.x,self.y=x,y
+-- Layout is measured at the authored size. Camera changes only adjust the
+-- output transform, never the wrap points, source colors or stored font.
+function CanvasText:setPosition(x,y,ratio)
+    ratio=ratio or 1
+    self.x,self.y,self.ratio=x,y,ratio
     local bounds=self.bounds or {}
-    bounds.left,bounds.right,bounds.top,bounds.bottom=x,x+self.width,y,y+self.height
+    bounds.left,bounds.right,bounds.top,bounds.bottom=x,x+self.width*ratio,y,y+self.height*ratio
     self.bounds=bounds
     return self
 end
@@ -155,35 +158,45 @@ end
 function CanvasText:draw(ui,z)
     if not ui or not self:visibleAt(z) then return 0 end
     local s,drawn=self.style,0
-    local width,pad=self.width,s.padding
+    local ratio=self.ratio
+    local width,pad=self.width*ratio,s.padding*ratio
+    local scale=s.scale*ratio
     if s.background and ui.drawRect then
         local bg=s.background
-        ui:drawRect(self.x-pad,self.y-pad,width+pad*2,self.height+pad*2,bg.a,bg.r,bg.g,bg.b)
-        if s.backgroundBorder and ui.drawRectBorder then
+        local x,y,w,h=self.x-pad,self.y-pad,width+pad*2,self.height*ratio+pad*2
+        ui:drawRect(x,y,w,h,bg.a,bg.r,bg.g,bg.b)
+        if s.backgroundBorder then
             local b=self.border
-            ui:drawRectBorder(self.x-pad,self.y-pad,width+pad*2,self.height+pad*2,b.a,b.r,b.g,b.b)
+            if ratio==1 and ui.drawRectBorder then ui:drawRectBorder(x,y,w,h,b.a,b.r,b.g,b.b)
+            else
+                local t=math.min(ratio,w*.5,h*.5)
+                ui:drawRect(x,y,w,t,b.a,b.r,b.g,b.b)
+                ui:drawRect(x,y+h-t,w,t,b.a,b.r,b.g,b.b)
+                ui:drawRect(x,y+t,t,h-2*t,b.a,b.r,b.g,b.b)
+                ui:drawRect(x+w-t,y+t,t,h-2*t,b.a,b.r,b.g,b.b)
+            end
         end
     end
     local lines,inks=self.lines,self.inks
     local zoomed,plain=ui.drawTextZoomed,ui.drawText
-    local halo,stroke=s.halo,s.stroke
+    local halo,stroke=s.halo,s.stroke*ratio
     local outlined=stroke>0 and halo.a>0
     for i=1,#lines do
         local line=lines[i]
         local left=self.x
-        if s.align=="center" then left=left+(width-self.widths[i])/2
-        elseif s.align=="right" then left=left+width-self.widths[i] end
-        local top=self.y+(i-1)*s.lineHeight*s.scale
+        if s.align=="center" then left=left+(width-self.widths[i]*ratio)/2
+        elseif s.align=="right" then left=left+width-self.widths[i]*ratio end
+        local top=self.y+(i-1)*s.lineHeight*scale
         local ink=inks and inks[self.sourceLines[i]] or s.ink
         if zoomed then
             if outlined then
                 for j=1,#offsets do
                     local d=offsets[j]
-                    zoomed(ui,line,left+d[1]*stroke,top+d[2]*stroke,s.scale,halo.r,halo.g,halo.b,halo.a,s.font)
+                    zoomed(ui,line,left+d[1]*stroke,top+d[2]*stroke,scale,halo.r,halo.g,halo.b,halo.a,s.font)
                 end
                 drawn=drawn+#offsets
             end
-            zoomed(ui,line,left,top,s.scale,ink.r,ink.g,ink.b,ink.a,s.font)
+            zoomed(ui,line,left,top,scale,ink.r,ink.g,ink.b,ink.a,s.font)
             drawn=drawn+1
         elseif plain then
             plain(ui,line,left,top,ink.r,ink.g,ink.b,ink.a,s.font)

@@ -28,13 +28,14 @@ local function panel(map)
     return p
 end
 local function clear(p)
+    Util.dismissButtonHints(p.buttons)
     for _,b in ipairs(p.buttons) do b._cmlDetached=true;p:removeChild(b) end
     p.buttons={}
 end
 local function click(owner,b)
     local bar=owner.bar or owner
     if bar.map._cmlCanvasProps or bar.state.modal or bar.map._cmlCanvasToolbar~=bar or (bar.popup or bar)~=owner or bar.state.controller.gesture then return end
-    if b._cmlDetached or b.enable==false or b.enabled==false then return end
+    if owner.dragging or b._cmlDetached or b.enable==false or b.enabled==false then return end
     if b.key=="discard" and b.confirmation~=bar.state.reload then return end
     if bar.state.validateContext and not bar.state:validateContext() then return end
     owner:dispatch(b.key,b.arg)
@@ -44,13 +45,29 @@ local function button(p,key,title,x,y,w,h,role,arg,enabled)
     local b=ISButton:new(x,y,w,h,shown,p,click)
     b.key,b.arg=key,arg
     b:initialise();p:addChild(b)
-    if b.setTooltip then b:setTooltip(title) end
+    Util.captionHint(b,shown,title)
     if enabled==false then b:setEnable(false) end
     Controls.paint(b,role or "flat")
     p.buttons[#p.buttons+1]=b
     return b
 end
+local function popupBounds(p,w,h)
+    local bar=p.bar
+    p:setWidth(w);p:setHeight(h)
+    Util.placeMapPanel(p,bar.map,bar.fontH,p.moved and p.x or math.floor((bar.map.width-w)/2),p.moved and p.y)
+end
+local function movable(p,title)
+    Util.dismissButtonHints(p.bar.buttons)
+    p.popupBounds=popupBounds
+    Util.dragMapPanel(p,p.bar.map,function() return p.bar.fontH+8 end,function() return p.bar.popup==p end)
+    function p:drawGrip(extra)
+        self:checkDrag()
+        line(self,"=  "..tr(title)..(extra or "").."  /  "..tr("drag"),4)
+    end
+end
 local function dispose(map,p)
+    Util.dismissButtonHints(p.buttons)
+    if p.releasePopup then p:releasePopup() end
     if p.entry then p.entry:unfocus() end
     p:setVisible(false);map:removeChild(p)
 end
@@ -128,23 +145,30 @@ local function popupLayout(p)
     if not l then dismiss(bar);return end
     local h=bar.row
     local w=math.min(680,map.width-16)
-    local step=h+4
-    local height=7*step+bar.fontH+16
-    local y=Util.mapPanelBounds(map,bar.fontH,height,height)
-    bounds(p,math.floor((map.width-w)/2),math.max(0,y),w,height)
+    local start=bar.fontH+12
+    local _,room=Util.canvasPanelRoom(map,bar.fontH)
+    local step=math.min(h+4,math.max(bar.fontH+10,math.floor((room-bar.fontH-start-8)/7)))
+    h=step-4
+    local height=7*step+bar.fontH+start+8
+    if height>map.height then
+        step=math.floor((map.height-bar.fontH-start-8)/7)
+        if step<bar.fontH+6 then dismiss(bar);return end
+        h=step-4;height=7*step+bar.fontH+start+8
+    end
+    popupBounds(p,w,height)
     local inner=w-16
     local function cell(row,col,cols,key,title,role,arg,enabled)
         local size=(inner+4)/cols
         local x=math.floor((col-1)*size)
         local width=math.floor(col*size)-x-4
-        button(p,key,title,8+x,8+row*step,width,h,role,arg,enabled)
+        button(p,key,title,8+x,start+row*step,width,h,role,arg,enabled)
     end
     local active=c.activeLayerId==l.id
     cell(0,1,4,"browse","<",nil,-1,#c.doc.layers>1)
     cell(0,2,4,"use",index.."/"..#c.doc.layers,active and "selected" or "flat",nil,false)
     cell(0,3,4,"browse",">",nil,1,#c.doc.layers>1)
     cell(0,4,4,"dismiss",tr("done"),"primary")
-    bounds(p.entry,8,8+step,inner,h)
+    bounds(p.entry,8,start+step,inner,h)
     cell(2,1,3,"add",tr("add"),nil,nil,#c.doc.layers<256)
     cell(2,2,3,"rename",tr("rename"))
     cell(2,3,3,"use",tr(active and "active" or "use"),active and "selected" or "primary",nil,not active)
@@ -170,13 +194,14 @@ local function popupLayout(p)
     cell(5,1,3,"object","<",nil,-1,count>1)
     cell(5,2,3,"locate",tr("locate"),"primary",nil,count>0 and l.visible~=false)
     cell(5,3,3,"object",">",nil,1,count>1)
-    p.objectY=8+6*step+math.floor((h-bar.fontH)/2)
-    p.statusY=8+7*step
+    p.objectY=start+6*step+math.floor((h-bar.fontH)/2)
+    p.statusY=start+7*step
 end
 local function showLayers(bar)
     if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
     local p=panel(bar.map)
     bar.popup=p;p.bar=bar;p.layout=popupLayout;p.dispatch=popupAction
+    movable(p,"layers")
     local entry=ISTextEntryBox:new("",8,8,100,bar.row)
     entry:initialise();entry:instantiate();p:addChild(entry);p.entry=entry
     entry.onOtherKey=function(_,key)
@@ -189,6 +214,7 @@ local function showLayers(bar)
     browse(p,Layers.find(c.doc,c.activeLayerId) or c.doc.layers[1])
     p:layout()
     function p:render()
+        self:drawGrip()
         local item=self.objects[self.objectIndex]
         local label=tr("empty")
         if item then
@@ -212,7 +238,8 @@ local function arrangeLayout(p)
     end
     local n=p.units
     local h,fh=bar.row,bar.fontH
-    local step,width=h+4,math.min(800,map.width-16)
+    local maxW,preferred=Util.canvasPanelRoom(map,fh)
+    local step,width=h+4,math.min(800,maxW)
     local inner=width-24
     local twoRows=inner<7*Util.calcButtonWidth("100",h,16)+24
     local hint=p.message or tr("arrangeHint")
@@ -228,13 +255,16 @@ local function arrangeLayout(p)
         -- Keep the seven numeric grid steps on one line if they fit.
         local cellW=math.floor((inner+4)/7)-4
         if cellW>=Util.measureTextWidth(UIFont.Small,"100")+14 then
-            twoRows=false;height=height-step
+            twoRows=false;height=height-step;rows=6
         end
     end
+    if height>preferred then
+        local trim=math.min(h-fh-6,math.ceil((height-preferred)/rows))
+        h,step,height=h-trim,step-trim,height-rows*trim
+    end
     if height>map.height-8 then dismiss(bar);return end
-    local y0=Util.mapPanelBounds(map,fh,height,height)
-    bounds(p,math.floor((map.width-width)/2),y0,width,height)
-    local y=12
+    popupBounds(p,width,height)
+    local y=12+fh+6
     p.lines={}
     local function caption(text)
         p.lines[#p.lines+1]={text=text,y=y}
@@ -245,7 +275,6 @@ local function arrangeLayout(p)
         local x=math.floor((i-1)*span)
         button(p,key,title,12+x,y,math.floor(i*span)-x-4,h,role,arg,enabled)
     end
-    caption(tr("arrange").."  /  "..tr("selectedCount").." "..c:selectionCount())
     for _,modes in ipairs({{"left","centerX","right"},{"top","centerY","bottom"},{"distributeX","distributeY"}}) do
         for i,mode in ipairs(modes) do
             cell(i,#modes,"arrange",mode,tr(mode),"flat",n>=(#modes==2 and 3 or 2))
@@ -271,6 +300,7 @@ end
 local function showArrange(bar)
     local p=panel(bar.map)
     bar.popup=p;p.bar=bar;p.layout=arrangeLayout
+    movable(p,"arrange")
     function p:dispatch(key,arg)
         if key=="dismiss" then dismiss(bar);return end
         local s=bar.state
@@ -287,11 +317,49 @@ local function showArrange(bar)
         self:layout()
     end
     function p:render()
+        self:drawGrip("  /  "..tr("selectedCount").." "..bar.state.controller:selectionCount())
         for _,l in ipairs(self.lines) do line(self,l.text,l.y) end
     end
     p:layout()
 end
-local function commands(state)
+local function selected(state)
+    local c=state.controller
+    if (state.tool=="select" or state.tool=="marquee") and c:selectionCount()>0 then return c:selectionSet() end
+end
+local function current(bar,t)
+    local s=bar.state
+    return t and s.controller==t.controller and selected(s)==t.selection and s.tool==t.tool
+        and t.revision==s.controller.doc.revision
+end
+local function confirmDelete(bar,t)
+    local p=panel(bar.map)
+    bar.popup=p;p.bar=bar
+    movable(p,"deleteSelected")
+    function p:layout()
+        clear(self)
+        if not current(bar,t) then dismiss(bar);return end
+        local w,h=math.min(480,bar.map.width-16),bar.row
+        local y=2*bar.fontH+24
+        popupBounds(self,w,y+h+8)
+        local half=math.floor((w-20)/2)
+        button(self,"dismiss",uiText("UI_CML_CanvasProps_Cancel"),8,y,half,h)
+        button(self,"confirmDelete",tr("confirmDelete"),12+half,y,half,h,"danger")
+    end
+    function p:render()
+        self:drawGrip()
+        line(self,tr("selectedCount").." "..t.count,bar.fontH+14)
+    end
+    function p:dispatch(key)
+        if bar.popup~=self then return end
+        dismiss(bar)
+        if key=="confirmDelete" and current(bar,t) then
+            bar.state:action("deleteSelected",{controller=t.controller,selection=t.selection,
+                revision=t.revision,tool=t.tool,confirmed=true})
+        end
+    end
+    p:layout()
+end
+local function commands(state,selection)
     local list={}
     local function add(key,title,arg,selected)
         list[#list+1]={key=key,title=title or tr(key),arg=arg,role=selected and "selected" or "flat"}
@@ -301,6 +369,12 @@ local function commands(state)
         if state.tool=="polyline" then add("closePath") end
         add("back")
     elseif state.tool=="select" or state.tool=="marquee" then
+        if selection then
+            local c=state.controller
+            add("deleteSelected",nil,{controller=c,selection=selection,revision=c.doc.revision,
+                tool=state.tool,count=c:selectionCount()})
+            list[#list].role="danger"
+        end
         add("multi",nil,nil,state.multi)
         add("marquee",nil,nil,state.tool=="marquee")
         add("properties")
@@ -350,7 +424,10 @@ local function layout(bar)
     -- rows and the usable drawing area even at 800x600 with large fonts.
     local pages={{}}
     local x,row=0,1
-    for _,def in ipairs(commands(state)) do
+    local selection=selected(state)
+    if selection and selection~=bar.selection then bar.page=1 end
+    bar.selection,bar.selectionRevision=selection,selection and state.controller.doc.revision
+    for _,def in ipairs(commands(state,selection)) do
         local size=math.min(inner,Util.calcButtonWidth(def.title,h,20))
         while true do
             local gap=overlaps(8+row*step,h)
@@ -403,6 +480,13 @@ local function layout(bar)
     if bar.popup then bar.popup:layout() end
 end
 local function dispatch(bar,key,arg)
+    if key=="deleteSelected" then
+        if bar.popup or bar.state.middlePan or not current(bar,arg) then return end
+        if arg.count>1 then
+            if bar.state:beforeLayers() then confirmDelete(bar,arg) end
+            return
+        end
+    end
     if key=="arrange" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         showArrange(bar);return
@@ -433,10 +517,13 @@ function Toolbar.open(map,state)
     local bar=panel(map)
     map._cmlCanvasToolbar=bar
     bar.map,bar.state,bar.page,bar.dispatch=map,state,1,dispatch
+    bar.makeMovable=movable
     layout(bar)
     function bar:render()
         local s=self.state
+        local selection=selected(s)
         if self.paused~=Util.pauseVisible() or self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
+            or self.selection~=selection or (selection and self.selectionRevision~=s.controller.doc.revision)
             or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly or self.multi~=s.multi
             or self.conflict~=s.conflict or self.reload~=s.reload then layout(self) end
         local layer=Layers.find(s.controller.doc,s.controller.activeLayerId)

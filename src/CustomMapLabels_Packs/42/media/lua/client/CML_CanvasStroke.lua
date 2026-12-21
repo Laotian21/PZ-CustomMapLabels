@@ -1,6 +1,7 @@
 -- CustomMapLabels_Packs P4 -- freehand canvas strokes and eraser transactions.
 -- Pure ASCII Lua. This module performs no storage and never mutates caller data.
 local Stroke = {}
+local Scale=require("CML_CanvasScale")
 local HUGE = math.huge or (1 / 0)
 local function finite(n) return type(n) == "number" and n == n and n ~= HUGE and n ~= -HUGE end
 function Stroke.screenWidth(width)
@@ -178,8 +179,26 @@ function Stroke.sortedCuts(cuts,intervals)
     end
     return cuts
 end
-local function splitOne(src,screen,sweep,r,whole)
+-- The renderer draws one-sample pencil taps as squares. A swept disk hits
+-- their interior or one of the four edges, including the visible corners.
+local function hitSquare(p,half,sweep,r)
+    local x,y=p.x,p.y
+    if math.abs(sweep[1].x-x)<=half and math.abs(sweep[1].y-y)<=half then return true end
+    local corners={point(x-half,y-half),point(x+half,y-half),point(x+half,y+half),point(x-half,y+half)}
+    for i=1,math.max(1,#sweep-1) do
+        for j=1,4 do
+            local lo,hi=capsule(corners[j],corners[j%4+1],sweep[i],sweep[i+1] or sweep[i],r)
+            if lo<=hi then return true end
+        end
+    end
+    return false
+end
+local function splitOne(src,screen,sweep,r,whole,half)
     if #src==1 then
+        if half and half>0 then
+            if hitSquare(screen[1],half,sweep,r-half) then return {} end
+            return nil
+        end
         if distanceToSweep2(screen[1],sweep)<=r*r then return {} end
         return nil
     end
@@ -243,7 +262,7 @@ function Stroke.erase(strokes,sweep,radius,opts)
         local src=stroke.points or stroke
         local width=(type(stroke.style)=="table" and stroke.style.width) or stroke.width or (stroke.kind=="freehand" and 2 or 0)
         if type(src)~="table" or #src==0 or not finite(width) or width<0 then return nil,"invalid stroke" end
-        if stroke.kind=="freehand" then width=Stroke.screenWidth(width) end
+        if stroke.kind=="freehand" then width=Stroke.screenWidth(width)*Scale.factor(stroke.style,opts.worldScale) end
         local screen=src
         if opts.project then screen={} end
         for i,p in ipairs(src) do
@@ -254,7 +273,7 @@ function Stroke.erase(strokes,sweep,radius,opts)
                 screen[i]=point(x,y)
             end
         end
-        local pieces=splitOne(src,screen,sweep,radius+width/2,opts.whole==true)
+        local pieces=splitOne(src,screen,sweep,radius+width/2,opts.whole==true,stroke.kind=="freehand" and width/2)
         if not pieces then result[#result+1]=stroke
         elseif #pieces==0 then removed[#removed+1]={index=index,stroke=stroke}
         else

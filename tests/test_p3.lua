@@ -1476,8 +1476,9 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         local rawBase = assert(Json.encode(basePack))
         assertTrue(PackManager.importFromJson(rawBase, { allowOverwrite = false }), "imported 2-region base pack")
 
-        -- Player drew 2 notes in Muldraugh:
-        --   (10680.6, 9850.4) -> within 1.25 of "Old Warehouse" (REPLACES it!)
+        -- Player drew 2 notes in Muldraugh. The changed text remains distinct
+        -- because proximity alone cannot prove the authored source was edited.
+        --   (10680.6, 9850.4) -> nearby, changed body (COEXISTS)
         --   (10710, 9860)     -> brand new note (ADDS it!)
         mapSymbols = {
             makeSym("text", 10680.6, 9850.4, { tran = "Updated Warehouse v2" }),
@@ -1516,8 +1517,8 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         modal:onCycleSourceMode()
         assertEq(modal:readBoxText(modal.authorBox),"Mapper","source credit suggested")
         assertEq(modal.sourceMode, "merge_pack")
-        assertEq(modal.scan.replacedCount, 1)
-        assertEq(modal.scan.addedCount, 1)
+        assertEq(modal.scan.replacedCount, 0, "changed nearby text is retained")
+        assertEq(modal.scan.addedCount, 2, "changed and new text coexist")
         modal:onCycleSourceMode()
         modal:onCycleTargetRegion()
         assertEq(modal:readBoxText(modal.packIdBox), originalId)
@@ -1555,10 +1556,10 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         assertEq(modal.sourceMode, "merge_pack", "defaulted to merge_pack mode")
         assertEq(modal.exportVersion, "1.2.4", "patch version auto-bumped 1.2.3 -> 1.2.4")
         assertEq(modal.scan.baseCount, 3, "base region had 3 symbols")
-        assertEq(modal.scan.replacedCount, 1, "1 old symbol replaced within 1.25 tolerance")
-        assertEq(modal.scan.addedCount, 1, "1 new symbol added")
-        assertEq(modal.scan.keptCount, 2, "2 untouched base symbols kept")
-        assertEq(modal.scan.exportedCount, 4, "merged region total = 4")
+        assertEq(modal.scan.replacedCount, 0, "changed nearby text is not assumed to be an edit")
+        assertEq(modal.scan.addedCount, 2, "changed and new text coexist")
+        assertEq(modal.scan.keptCount, 3, "all original base symbols are retained")
+        assertEq(modal.scan.exportedCount, 5, "merged region total = 5")
 
         -- Copy JSON and verify BOTH muldraugh (updated) AND west_point (preserved untouched + icon mod kept!)
         clipboardVal = ""
@@ -1567,7 +1568,7 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         assertEq(parsed.version, "1.2.4", "exported version is 1.2.4")
         assertEq(#parsed.regions, 2, "unmodified west_point region preserved!")
         assertEq(parsed.regions[1].id, "muldraugh", "region 1 is muldraugh")
-        assertEq(#parsed.regions[1].symbols, 4, "muldraugh updated to 4 symbols")
+        assertEq(#parsed.regions[1].symbols, 5, "muldraugh keeps the nearby changed text")
         assertEq(parsed.regions[2].id, "west_point", "region 2 west_point preserved intact")
         assertEq(#parsed.regions[2].symbols, 2, "west_point kept its 2 symbols")
         assertTrue(parsed.requiredIconMods ~= nil and #parsed.requiredIconMods == 1, "west_point icon mod attribution preserved")
@@ -1906,7 +1907,14 @@ runTest("10. P3.5a.1 release gates: B1 consecutive region updates, B2 no silent 
 
         local savedLocal = assert(Json.decode(memFiles["api_multi_local.json"]))
         assertEq(savedLocal.version, "1.2.5", "P3.5a.2 B2 version is 1.2.5")
-        assertEq(savedLocal.regions[1].symbols[1].text, "Updated Warehouse v2", "P3.5a.2 B2 region 1 update PRESERVED after save #2!")
+        local sawOldWarehouse, sawUpdatedWarehouse = false, false
+        for _, symbol in ipairs(savedLocal.regions[1].symbols) do
+            if symbol.text == "Old Warehouse" then sawOldWarehouse = true end
+            if symbol.text == "Updated Warehouse v2" then sawUpdatedWarehouse = true end
+        end
+        assertEq(#savedLocal.regions[1].symbols, 2, "P3.5a.2 B2 region 1 keeps both ambiguous-origin labels after save #2")
+        assertTrue(sawOldWarehouse, "P3.5a.2 B2 original region 1 label remains")
+        assertTrue(sawUpdatedWarehouse, "P3.5a.2 B2 new region 1 label remains after save #2")
         assertEq(savedLocal.regions[2].id, "renamed_r2", "P3.5a.2 I1 renamed_r2 saved")
         assertEq(modalApi:getSelectedBaseRegion().id, "renamed_r2", "P3.5a.2 I1 rebound to renamed_r2 (NOT r1!)")
         clipboardVal = ""
@@ -6415,14 +6423,15 @@ runTest("30. Whole-map default, coverage, source choices and repeated incrementa
     win:onToggleTargetMode()
     if win:getSelectedBasePackEntry().packId~="full_map_pack" then win:onCycleTargetPack() end
     assertEq(win:collectMeta().author,"Me")
-    assertEq(win.scan.replacedCount,1)
-    assertEq(win.scan.addedCount,1)
+    assertEq(win.scan.replacedCount,0)
+    assertEq(win.scan.addedCount,2)
+    assertEq(win.scan.keptCount,1)
     win:render()
     assertFalse(win:onSaveLocal())
     assertTrue(win.pendingOverwrite~=nil)
     assertTrue(win:onSaveLocal(),win.statusMsg)
     local updated=PackManager.getPack("full_map_pack")
-    assertEq(updated.symbolCount,2)
+    assertEq(updated.symbolCount,3)
     assertEq(updated.version,"1.0.1")
     assertEq(updated.regions[1].scope.type,"global")
     assertEq(updated.author,"Me")

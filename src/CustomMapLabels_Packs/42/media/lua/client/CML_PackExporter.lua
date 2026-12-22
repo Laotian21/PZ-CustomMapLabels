@@ -14,6 +14,7 @@ local Registry = require("CML_Registry")
 local MapNames = require("CML_MapNames")
 local Engine = require("CML_Engine")
 local SymbolTracker = require("CML_SymbolTracker")
+local Conflicts = require("CML_PackConflicts")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -1260,71 +1261,98 @@ function Exporter.packSymbolToSnapshot(sym, index)
     return snap
 end
 
-local function isSameMergeKind(a, b)
-    if a.kind ~= b.kind then
-        return false
+-- Copies only merge-relevant provenance and mutability hints. IDs and array
+-- order are intentionally excluded from source evidence.
+local function copyMergeMeta(dst,src)
+    if type(src)~="table" then return dst end
+    for _,k in ipairs({"sourceKey","originKey","sourceId","originId","provenanceKey","provenance",
+        "regionId","regionID","targetRegionId","areaId","locked","readOnly","readonly","canClientModify","lockedBy"}) do
+        local v=src[k]
+        if type(v)=="string" or type(v)=="number" or type(v)=="boolean" or type(v)=="table" then dst[k]=v end
     end
-    if a.kind == "texture" then
-        return a.symbolId == b.symbolId
-    end
-    local la = (type(a.layerID) == "string" and a.layerID ~= "") and a.layerID or "text-note"
-    local lb = (type(b.layerID) == "string" and b.layerID ~= "") and b.layerID or "text-note"
-    return la == lb
+    return dst
 end
 
--- Merges base region symbols with player-drawn items using EPSILON coordinate tolerance (player wins on match).
--- When `opts.ops` is provided (partial selection), base symbols OUTSIDE `ops` are kept untouched,
--- and only base symbols inside `ops` are eligible for tolerance replacement.
+-- Merges base region symbols with player-drawn items conservatively.
+-- Automatic replacement requires exact text/layer or icon identity, one nearby
+-- unclaimed candidate, compatible optional source/region evidence, and an
+-- optional revalidation callback. Conflicts default to coexist and remain
+-- inspectable in result.decisions. IDs and export order never prove origin.
 function Exporter.mergeSymbols(baseRegionSymbols, playerItems, opts)
     opts = opts or {}
     local eps = (isFinite(opts.epsilon) and opts.epsilon >= 0) and opts.epsilon or Exporter.MERGE_EPSILON
-    local epsSq = eps * eps
     local ops = (type(opts.ops) == "table" and #opts.ops > 0) and opts.ops or nil
 
     local baseSnaps = {}
     local baseEligible = {}
+    local skippedBase = {}
     for i = 1, #(baseRegionSymbols or {}) do
         local snap = Exporter.packSymbolToSnapshot(baseRegionSymbols[i], i)
         -- Incremental edits retain out-of-area points. A new pack copies only the selection.
         if snap and (not opts.clipBase or (ops and Exporter.containsPoint(ops, snap.x, snap.y))) then
+            copyMergeMeta(snap, baseRegionSymbols[i])
             local idx = #baseSnaps + 1
             baseSnaps[idx] = snap
             baseEligible[idx] = (not ops) or Exporter.containsPoint(ops, snap.x, snap.y)
+        elseif baseRegionSymbols[i] ~= nil then
+            skippedBase[#skippedBase + 1] = { baseSourceIndex = i, reason = "invalid_or_clipped_base" }
         end
     end
 
-    local replaced = {}
-    local merged = {}
-    local addedCount = 0
-    local replacedCount = 0
+    -- The conflict planner receives only eligible base candidates. This keeps
+    -- clipBase behavior unchanged while making every decision deterministic.
+    local eligibleBase = {}
+    local eligibleToOriginal = {}
+    for j = 1, #baseSnaps do
+        if baseEligible[j] then
+            eligibleBase[#eligibleBase + 1] = baseSnaps[j]
+            eligibleToOriginal[#eligibleBase] = j
+        end
+    end
+    local planOpts = {}
+    for k,v in pairs(opts) do planOpts[k]=v end
+    planOpts.epsilon = eps
+    local plan = Conflicts.merge(eligibleBase, playerItems or {}, planOpts)
 
-    for i = 1, #(playerItems or {}) do
-        local p = playerItems[i]
-        local bestIdx = nil
-        local bestD2 = epsSq + 1e-9
-        for j = 1, #baseSnaps do
-            if not replaced[j] and baseEligible[j] and isSameMergeKind(baseSnaps[j], p) then
-                local dx = baseSnaps[j].x - p.x
-                local dy = baseSnaps[j].y - p.y
-                local d2 = dx * dx + dy * dy
-                if d2 <= epsSq and d2 < bestD2 then
-                    bestD2 = d2
-                    bestIdx = j
+    -- Translate planner candidate indexes back to the normalized base array.
+    local used = {}
+    local decisions = {}
+    local incoming = {}
+    for _,d in ipairs(plan.decisions or {}) do
+        if d.baseIndex then
+            local normalized = eligibleToOriginal[d.baseIndex]
+            d.baseEligibleIndex = d.baseIndex
+            d.baseIndex = normalized
+            if d.base then d.base = baseSnaps[normalized] end
+            if normalized and d.action == Conflicts.ACTION_REPLACE then used[normalized] = true end
+        end
+        if type(d.candidates) == "table" then
+            local candidateEligibleIndices = {}
+            local candidateBaseIndices = {}
+            local candidateSourceIndices = {}
+            for _, eligibleIndex in ipairs(d.candidates) do
+                candidateEligibleIndices[#candidateEligibleIndices + 1] = eligibleIndex
+                local baseIndex = eligibleToOriginal[eligibleIndex]
+                if baseIndex then
+                    candidateBaseIndices[#candidateBaseIndices + 1] = baseIndex
+                    candidateSourceIndices[#candidateSourceIndices + 1] = baseSnaps[baseIndex].index
                 end
             end
+            d.candidateEligibleIndices = candidateEligibleIndices
+            d.candidateBaseIndices = candidateBaseIndices
+            d.candidates = candidateSourceIndices
         end
-        if bestIdx then
-            replaced[bestIdx] = true
-            replacedCount = replacedCount + 1
-        else
-            addedCount = addedCount + 1
+        decisions[#decisions + 1] = d
+        if d.player and (d.action == Conflicts.ACTION_REPLACE or d.action == Conflicts.ACTION_COEXIST) then
+            incoming[#incoming + 1] = d.player
         end
-        merged[#merged + 1] = p
     end
 
+    local merged = {}
+    for _,p in ipairs(incoming) do merged[#merged + 1] = p end
     local keptCount = 0
     for j = 1, #baseSnaps do
-        if not replaced[j] then
+        if not used[j] then
             keptCount = keptCount + 1
             merged[#merged + 1] = baseSnaps[j]
         end
@@ -1357,6 +1385,10 @@ function Exporter.mergeSymbols(baseRegionSymbols, playerItems, opts)
     end
     table.sort(customIcons)
 
+    local replacedCount = plan.replaced or 0
+    local addedCount = #plan.accepted
+    local skippedCount = plan.skipped or 0
+    local coexistCount = plan.coexist or 0
     return {
         ok = true,
         complete = true,
@@ -1370,10 +1402,18 @@ function Exporter.mergeSymbols(baseRegionSymbols, playerItems, opts)
         matchedTotal = #merged,
         exportedCount = #items,
         overLimit = overLimit,
-        truncated = overLimit,
+        truncated = truncated,
         readErrorCount = 0,
         customIcons = customIcons,
         center = Exporter.computeSelectionCenter(ops, items),
+        decisions = decisions,
+        conflicts = decisions,
+        decisionCount = #decisions,
+        coexistCount = coexistCount,
+        skippedCount = skippedCount,
+        automaticReplacedCount = plan.automaticReplaced or 0,
+        explicitReplacedCount = plan.explicitReplaced or 0,
+        skippedBase = skippedBase,
     }
 end
 
@@ -1517,25 +1557,25 @@ local function trimStr(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+-- Shared by the comparison card and the wire encoder. A dense-map minimum
+-- may also raise the maximum for a short-range item.
+function Exporter.standardBounds(it,applyRecommended,minimum)
+    local minZ,maxZ=it.minZoom or 0,it.maxZoom or 24
+    local limit=tonumber(minimum) or Exporter.RECOMMENDED_MIN_ZOOM
+    if applyRecommended and minZ<limit then minZ=limit;maxZ=math.max(maxZ,minZ) end
+    return roundNumber(it.x,2),roundNumber(it.y,2),roundNumber(minZ,2),roundNumber(maxZ,2)
+end
 local function buildSymbolsArrayDto(items, applyRecMinZoom, recMinZoom)
     local symbolsArr = Json.array()
     local textIdx = 0
     local iconIdx = 0
     for i = 1, #(items or {}) do
         local it = items[i]
-        local minZ = it.minZoom or 0.0
-        local maxZ = it.maxZoom or 24.0
-        if applyRecMinZoom and minZ < recMinZoom then
-            minZ = recMinZoom
-            if maxZ < minZ then
-                maxZ = minZ
-            end
-        end
-
+        local x,y,minZ,maxZ=Exporter.standardBounds(it,applyRecMinZoom,recMinZoom)
         local symDto = Json.object({
             kind = it.kind,
-            x = roundNumber(it.x, 2),
-            y = roundNumber(it.y, 2),
+            x = x,
+            y = y,
             scale = it.scale or 1.0,
         })
 
@@ -1711,7 +1751,7 @@ local function buildSingleRegionDto(regionId, nameEn, nameCn, scopeType, modIds,
     }), nil
 end
 
-local function mergeRequiredIconModsForRegions(regionsArr, baseReqMods, extraReqMods)
+local function mergeRequiredIconModsForRegions(regionsArr, baseReqMods, extraReqMods,canvasItems)
     local usedIcons = {}
     for i = 1, #regionsArr do
         local syms = regionsArr[i].symbols or {}
@@ -1723,6 +1763,9 @@ local function mergeRequiredIconModsForRegions(regionsArr, baseReqMods, extraReq
         end
     end
 
+    for _,it in ipairs(canvasItems or {}) do
+        if it.kind=="icon" and it.symbolId and not Exporter.VANILLA_SYMBOL_IDS[it.symbolId] then usedIcons[it.symbolId]=true end
+    end
     local byModId = {}
     local function ingest(list)
         if type(list) ~= "table" then return end
@@ -1833,7 +1876,7 @@ function Exporter.buildPackDto(items, meta)
             return nil, "no symbols selected for export"
         end
     else
-        if type(items) ~= "table" or #items == 0 then
+        if type(items) ~= "table" or (#items==0 and not (meta.guideItems and #meta.guideItems>0)) then
             return nil, "no symbols selected for export"
         end
         local newRegDto, regErr = buildSingleRegionDto(
@@ -1901,7 +1944,7 @@ function Exporter.buildPackDto(items, meta)
     end
 
     local baseReq = (type(meta.basePack) == "table") and meta.basePack.requiredIconMods or nil
-    local reqArr = mergeRequiredIconModsForRegions(regionsArr, baseReq, meta.requiredIconMods)
+    local reqArr = mergeRequiredIconModsForRegions(regionsArr, baseReq, meta.requiredIconMods,meta.guideItems)
     if #reqArr > 0 then
         dto.requiredIconMods = reqArr
     end

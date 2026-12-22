@@ -1352,8 +1352,8 @@
     "en": "Whole map or area"
   },
   "UI_CML_Guide_Export1": {
-    "cn": "全图扫描各地的自绘标记。只分享一个城镇时，用「框选导出」圈住目标。单包最多 2,000 条，超限请缩小范围。",
-    "en": "Full Map scans personal marks everywhere. Use Export Area for one town. Select a smaller area if the pack would exceed 2,000 marks."
+    "cn": "全图扫描各地的自绘标记。只分享一个城镇时，用「框选导出」圈住目标。单包最多 2,000 个标准标记，超限请缩小范围。",
+    "en": "Full Map scans your drawings everywhere. Use Export Area for one town. Narrow the area if the pack would exceed 2,000 standard marks."
   },
   "UI_CML_Guide_Export2Title": {
     "cn": "导出来源",
@@ -1384,20 +1384,20 @@
     "en": "The default merge updates one region and keeps the others. Full Map brings drawings from everywhere into that one region. Select an area to update a single town."
   },
   "UI_CML_Guide_Update2Title": {
-    "cn": "合并不等于查重",
-    "en": "Merge rules"
+    "cn": "同一位置也能保留多层说明",
+    "en": "Keep different floors at one point"
   },
   "UI_CML_Guide_Update2": {
-    "cn": "距离不超过 1.25 格时，新点替换最近的匹配旧点。文字看图层，图标看图标 ID。文字内容不同也可能被替换。",
-    "en": "Within 1.25 squares, a drawing replaces the nearest match. Text matches by layer, icons by icon ID. Different wording can still replace a note."
+    "cn": "同点异文、近邻和多个候选默认并存。只有完全重复或来源唯一且能核实时才自动合并。点「审阅冲突」定位，选择保留两者、替换或跳过。",
+    "en": "Different floor labels, nearby marks and ambiguous matches stay separate by default. Only exact duplicates or verified unique sources merge automatically. Open Review conflicts to locate, keep both, replace or skip."
   },
   "UI_CML_Guide_Update3Title": {
     "cn": "注意「仅玩家自绘」",
     "en": "Player drawings only"
   },
   "UI_CML_Guide_Update3": {
-    "cn": "增量更新时切到「仅玩家自绘」会重建整个目标地区。确认覆盖前核对地区、来源和标记数量。",
-    "en": "This source replaces the entire target region during an update. Check the region, source and counts before confirming an overwrite."
+    "cn": "单独导出标准标记时，选「仅玩家自绘」会重建目标地区的标准标记。原有随包画板会保留。覆盖前核对地区、来源和数量。",
+    "en": "In a standard update, Player drawings only rebuilds the standard marks in the target region. Existing guide artwork stays. Check the region, source and counts before confirming."
   },
   "UI_CML_Guide_Edit": {
     "cn": "编辑回退",
@@ -2600,8 +2600,8 @@
     "cn": "已复制 v1 包，画板未变。"
   },
   "UI_CML_Sel_Combined": {
-    "en": "Share canvas + v1",
-    "cn": "分享画板 + v1"
+    "en": "Export guide",
+    "cn": "导出完整攻略"
   },
   "UI_CML_Sel_Canvas": {
     "en": "Share canvas",
@@ -2612,8 +2612,8 @@
     "cn": "复制轮廓到画板"
   },
   "UI_CML_CanvasShareUI_ScopeLocked": {
-    "cn": "附带 v1 时锁定画板范围",
-    "en": "Canvas scope locked while v1 is attached"
+    "cn": "与标准标记共用选区",
+    "en": "Uses the same area as the standard markers"
   },
   "UI_CML_CanvasShareUI_PackRegions": {
     "cn": "整包地区数",
@@ -3712,8 +3712,8 @@
     "en": "Recipients need a version of CML that supports V3 shares."
   },
   "UI_CML_CanvasShareUI_GroupPolicy": {
-    "cn": "只分享成员齐全的编组。对象锁定状态仅保留在本地。",
-    "en": "Only complete groups are shared. Object locks stay on this board."
+    "cn": "只分享成员齐全的编组。对象和图层的锁定状态仅保留在本地。",
+    "en": "Only complete groups are shared. Item and layer locks stay on this board."
   },
   "UI_CML_CanvasProps_RowStyle": {
     "cn": "样式",
@@ -4179,8 +4179,700 @@
     "cn": "复制画板",
     "en": "Copy art"
   },
+  "UI_CML_Mix_Output": {
+    "cn": "导出内容",
+    "en": "Export content"
+  },
+  "UI_CML_Mix_board": {
+    "cn": "仅画板",
+    "en": "Canvas only"
+  },
+  "UI_CML_Mix_guide": {
+    "cn": "完整攻略",
+    "en": "Guide pack"
+  },
+  "UI_CML_Mix_standard": {
+    "cn": "标准包 · 原文",
+    "en": "Standard · originals"
+  },
+  "UI_CML_Mix_simplify": {
+    "cn": "标准包 · 简化",
+    "en": "Standard · simplified"
+  },
+  "UI_CML_Mix_boardHint": {
+    "cn": "仅复制所选画板作品，不携带原笔记、替换关系或写回权限。",
+    "en": "Copy only selected artwork. Original notes, local links and write permissions stay here."
+  },
+  "UI_CML_Mix_guideHint": {
+    "cn": "勾选来源和画板图层。原件和关联稿都入选时，只保留已核实的画板稿。",
+    "en": "Choose sources and canvas layers. When both sides of a verified link are selected, only the canvas version is sent."
+  },
+  "UI_CML_Mix_standardHint": {
+    "cn": "只导出选中的原版标记和地区标记，画板改稿不替换正文。",
+    "en": "Keep selected original and region marks. Canvas edits do not replace the original text."
+  },
+  "UI_CML_Mix_simplifyHint": {
+    "cn": "将所选文字与图标转为标准标记。确认前可对照正文和样式，原件不会被修改。",
+    "en": "Convert selected text and icons to standard marks. Review text and style changes before exporting. Originals stay unchanged."
+  },
+  "UI_CML_Mix_ToClipboard": {
+    "cn": "输出到剪贴板 · 点击改为保存到本机",
+    "en": "Clipboard · switch to local file"
+  },
+  "UI_CML_Mix_ToRegion": {
+    "cn": "更新本机已选地区 · 点击改为复制",
+    "en": "Update local region · switch to clipboard"
+  },
+  "UI_CML_Mix_ToFile": {
+    "cn": "保存到本机 · 点击改为复制",
+    "en": "Save locally · switch to clipboard"
+  },
+  "UI_CML_Mix_Save": {
+    "cn": "保存到本机",
+    "en": "Save locally"
+  },
+  "UI_CML_Mix_Confirm": {
+    "cn": "确认写入",
+    "en": "Confirm save"
+  },
+  "UI_CML_Mix_Review": {
+    "cn": "查看简化对比",
+    "en": "Review changes"
+  },
+  "UI_CML_Mix_Invalid": {
+    "cn": "无法生成预览。请核对包名、地区、标记数量和样式。",
+    "en": "Cannot build a preview. Check names, region, mark limits and styles."
+  },
+  "UI_CML_Mix_UpdateNeedsBase": {
+    "cn": "更新攻略时须选中原文件的地区，保留包和地区 ID。另存时请新建标签包。",
+    "en": "For updates, select the original local region and keep both IDs. Create a new pack to save separately."
+  },
+  "UI_CML_Mix_Long": {
+    "cn": "文字超出标准包限制或无法表示。请缩短正文或改用完整攻略。",
+    "en": "Text exceeds the standard format or cannot be represented. Shorten it or export a guide."
+  },
+  "UI_CML_Mix_ChooseRegion": {
+    "cn": "画板需要明确的地区归属。请关闭按地图分组，或分地区导出。",
+    "en": "Canvas items need one explicit region. Turn off automatic grouping or export one region at a time."
+  },
+  "UI_CML_Mix_Summary": {
+    "cn": "随包画板 %1 项，合并关联 %2 对，跳过 %3 项。",
+    "en": "Canvas items %1 · Verified pairs merged %2 · Skipped %3"
+  },
+  "UI_CML_Mix_OneSide": {
+    "cn": "仅选中原件 %1 项，仅选中画板稿 %2 项。未选中的另一侧不会随包发送。",
+    "en": "Original only %1 · Canvas only %2. Unselected counterparts stay out."
+  },
+  "UI_CML_Mix_Unverified": {
+    "cn": "有 %1 项关联无法核实，所选版本均予保留。",
+    "en": "Could not verify %1 links. Selected versions will be kept separately."
+  },
+  "UI_CML_Mix_GuideOnly": {
+    "cn": "其中 %1 项须导入完整攻略才可见，单独提取标准包不含这些作品。",
+    "en": "%1 items require the full guide. Extracting only the standard pack excludes them."
+  },
+  "UI_CML_Mix_Increment": {
+    "cn": "更新地区 %1，保留其他 %2 个地区和未选中的画板作品。",
+    "en": "Update region %1. Keep the other %2 regions and unselected artwork."
+  },
+  "UI_CML_Mix_Existing": {
+    "cn": "原包 %1 有 %2 个地区、%3 个标准标记。",
+    "en": "Current pack %1 has %2 regions and %3 standard marks."
+  },
+  "UI_CML_Mix_Replace": {
+    "cn": "将整包覆盖 %1。旧包有 %2 个地区、%3 个标准标记。",
+    "en": "Replace all of %1. The old pack has %2 regions and %3 standard marks."
+  },
+  "UI_CML_Mix_OverwriteArt": {
+    "cn": "随包画板将从 %1 项变为 %2 项。请再次确认写入。",
+    "en": "Pack artwork changes from %1 to %2 items. Confirm to save."
+  },
+  "UI_CML_Mix_ConfirmRegion": {
+    "cn": "再次点击以更新 %1 的选定地区。",
+    "en": "Confirm to update the selected region of %1."
+  },
+  "UI_CML_Mix_ConfirmFile": {
+    "cn": "再次点击将覆盖整个 %1。",
+    "en": "Confirm to replace all of %1."
+  },
+  "UI_CML_Mix_RequiresV4": {
+    "cn": "包含图标、贴地或锚点属性，需要支持画板 V4 的版本。",
+    "en": "Icons or perspective and anchor settings require canvas V4 support."
+  },
+  "UI_CML_Mix_LockUnknown": {
+    "cn": "无法读取地区编辑锁。请先在标签包管理器中检查编辑状态。",
+    "en": "Cannot read the region editing lock. Check the editing status in the pack manager first."
+  },
+  "UI_CML_ExportReview_Title": {
+    "cn": "导出预览 %1/%2",
+    "en": "Export %1/%2"
+  },
+  "UI_CML_ExportReview_Page": {
+    "cn": "页 %1/%2",
+    "en": "Page %1/%2"
+  },
+  "UI_CML_ExportReview_Item": {
+    "cn": "画布项目 %1 / %2：%3",
+    "en": "Canvas item %1 / %2: %3"
+  },
+  "UI_CML_ExportReview_Skipped": {
+    "cn": "跳过的项目：%1",
+    "en": "Skipped items: %1"
+  },
+  "UI_CML_ExportReview_Original": {
+    "cn": "原件",
+    "en": "Original"
+  },
+  "UI_CML_ExportReview_Simplified": {
+    "cn": "简化后",
+    "en": "Simplified"
+  },
+  "UI_CML_ExportReview_None": {
+    "cn": "无",
+    "en": "None"
+  },
+  "UI_CML_ExportReview_Text": {
+    "cn": "文本",
+    "en": "Text"
+  },
+  "UI_CML_ExportReview_Graphic": {
+    "cn": "图形",
+    "en": "Graphic"
+  },
+  "UI_CML_ExportReview_Layer": {
+    "cn": "图层",
+    "en": "Layer"
+  },
+  "UI_CML_ExportReview_True": {
+    "cn": "是",
+    "en": "Yes"
+  },
+  "UI_CML_ExportReview_False": {
+    "cn": "否",
+    "en": "No"
+  },
+  "UI_CML_ExportReview_OtherField": {
+    "cn": "其他样式",
+    "en": "Other style"
+  },
+  "UI_CML_ExportReview_ComplexValue": {
+    "cn": "复合样式",
+    "en": "Complex style"
+  },
+  "UI_CML_ExportReview_EmptyValue": {
+    "cn": "空值",
+    "en": "Empty"
+  },
+  "UI_CML_ExportReview_MoreValues": {
+    "cn": "更多内容",
+    "en": "More values"
+  },
+  "UI_CML_ExportReview_ValueIndex": {
+    "cn": "第 %1 项",
+    "en": "Value %1"
+  },
+  "UI_CML_ExportReview_FieldKind": {
+    "cn": "类型",
+    "en": "Type"
+  },
+  "UI_CML_ExportReview_FieldText": {
+    "cn": "文字",
+    "en": "Text"
+  },
+  "UI_CML_ExportReview_FieldGraphic": {
+    "cn": "图形标识",
+    "en": "Graphic ID"
+  },
+  "UI_CML_ExportReview_FieldLayer": {
+    "cn": "图层",
+    "en": "Layer"
+  },
+  "UI_CML_ExportReview_FieldPosition": {
+    "cn": "位置",
+    "en": "Position"
+  },
+  "UI_CML_ExportReview_FieldScale": {
+    "cn": "字号/比例",
+    "en": "Font size / scale"
+  },
+  "UI_CML_ExportReview_FieldColor": {
+    "cn": "颜色 RGBA",
+    "en": "Color RGBA"
+  },
+  "UI_CML_ExportReview_FieldDirection": {
+    "cn": "方向",
+    "en": "Direction"
+  },
+  "UI_CML_ExportReview_FieldAnchor": {
+    "cn": "锚点",
+    "en": "Anchor"
+  },
+  "UI_CML_ExportReview_FieldZoom": {
+    "cn": "随缩放变化",
+    "en": "Apply zoom"
+  },
+  "UI_CML_ExportReview_FieldMinZoom": {
+    "cn": "最小缩放",
+    "en": "Minimum zoom"
+  },
+  "UI_CML_ExportReview_FieldMaxZoom": {
+    "cn": "最大缩放",
+    "en": "Maximum zoom"
+  },
+  "UI_CML_ExportReview_FieldPerspective": {
+    "cn": "匹配透视",
+    "en": "Match perspective"
+  },
+  "UI_CML_ExportReview_FieldFontSize": {
+    "cn": "字号",
+    "en": "Font size"
+  },
+  "UI_CML_ExportReview_FieldInk": {
+    "cn": "文字颜色",
+    "en": "Ink color"
+  },
+  "UI_CML_ExportReview_FieldShadow": {
+    "cn": "阴影",
+    "en": "Shadow"
+  },
+  "UI_CML_ExportReview_FieldStrength": {
+    "cn": "强度",
+    "en": "Strength"
+  },
+  "UI_CML_ExportReview_FieldWidth": {
+    "cn": "宽度",
+    "en": "Width"
+  },
+  "UI_CML_ExportReview_FieldAlpha": {
+    "cn": "透明度",
+    "en": "Opacity"
+  },
+  "UI_CML_ExportReview_FieldRed": {
+    "cn": "红色",
+    "en": "Red"
+  },
+  "UI_CML_ExportReview_FieldGreen": {
+    "cn": "绿色",
+    "en": "Green"
+  },
+  "UI_CML_ExportReview_FieldBlue": {
+    "cn": "蓝色",
+    "en": "Blue"
+  },
+  "UI_CML_ExportReview_FieldSmoothing": {
+    "cn": "平滑度",
+    "en": "Smoothing"
+  },
+  "UI_CML_ExportReview_FieldReferenceScale": {
+    "cn": "参考比例",
+    "en": "Reference scale"
+  },
+  "UI_CML_ExportReview_FieldLeader": {
+    "cn": "引线",
+    "en": "Leader line"
+  },
+  "UI_CML_ExportReview_FieldNumbered": {
+    "cn": "编号",
+    "en": "Numbering"
+  },
+  "UI_CML_ExportReview_FieldPadding": {
+    "cn": "内边距",
+    "en": "Padding"
+  },
+  "UI_CML_ExportReview_FieldOpacity": {
+    "cn": "不透明度",
+    "en": "Opacity"
+  },
+  "UI_CML_ExportReview_FieldAlignment": {
+    "cn": "对齐",
+    "en": "Alignment"
+  },
+  "UI_CML_ExportReview_FieldLineSpacing": {
+    "cn": "行距",
+    "en": "Line spacing"
+  },
+  "UI_CML_ExportReview_FieldBold": {
+    "cn": "粗体",
+    "en": "Bold"
+  },
+  "UI_CML_ExportReview_FieldFixedSize": {
+    "cn": "固定字号",
+    "en": "Fixed size"
+  },
+  "UI_CML_ExportReview_FieldWrapWidth": {
+    "cn": "换行宽度",
+    "en": "Wrap width"
+  },
+  "UI_CML_ExportReview_FieldLineHeight": {
+    "cn": "行高",
+    "en": "Line height"
+  },
+  "UI_CML_ExportReview_FieldFillAlpha": {
+    "cn": "填充透明度",
+    "en": "Fill opacity"
+  },
+  "UI_CML_ExportReview_FieldDashPhase": {
+    "cn": "虚线相位",
+    "en": "Dash phase"
+  },
+  "UI_CML_ExportReview_FieldHalo": {
+    "cn": "光晕",
+    "en": "Halo"
+  },
+  "UI_CML_ExportReview_FieldBackground": {
+    "cn": "背景",
+    "en": "Background"
+  },
+  "UI_CML_ExportReview_FieldBackgroundBorder": {
+    "cn": "背景边框",
+    "en": "Background border"
+  },
+  "UI_CML_ExportReview_FieldFill": {
+    "cn": "填充",
+    "en": "Fill"
+  },
+  "UI_CML_ExportReview_FieldFont": {
+    "cn": "字体",
+    "en": "Font"
+  },
+  "UI_CML_ExportReview_FieldFontVersion": {
+    "cn": "字体版本",
+    "en": "Font version"
+  },
+  "UI_CML_ExportReview_FieldGlow": {
+    "cn": "发光",
+    "en": "Glow"
+  },
+  "UI_CML_ExportReview_FieldStroke": {
+    "cn": "描边",
+    "en": "Stroke"
+  },
+  "UI_CML_ExportReview_FieldLineStyles": {
+    "cn": "分行样式",
+    "en": "Line styles"
+  },
+  "UI_CML_ExportReview_FieldLayout": {
+    "cn": "布局",
+    "en": "Layout"
+  },
+  "UI_CML_ExportReview_FieldTitleSize": {
+    "cn": "标题字号",
+    "en": "Title size"
+  },
+  "UI_CML_ExportReview_FieldTitleInk": {
+    "cn": "标题颜色",
+    "en": "Title color"
+  },
+  "UI_CML_ExportReview_FieldColumnGap": {
+    "cn": "列间距",
+    "en": "Column gap"
+  },
+  "UI_CML_ExportReview_FieldBracket": {
+    "cn": "括号",
+    "en": "Bracket"
+  },
+  "UI_CML_ExportReview_FieldDash": {
+    "cn": "虚线",
+    "en": "Dash"
+  },
+  "UI_CML_ExportReview_FieldX": {
+    "cn": "横坐标",
+    "en": "X position"
+  },
+  "UI_CML_ExportReview_FieldY": {
+    "cn": "纵坐标",
+    "en": "Y position"
+  },
+  "UI_CML_ExportReview_FieldLine": {
+    "cn": "行号",
+    "en": "Line"
+  },
+  "UI_CML_ExportReview_Note": {
+    "cn": "便签",
+    "en": "Note"
+  },
+  "UI_CML_ExportReview_LayoutList": {
+    "cn": "列表",
+    "en": "List"
+  },
+  "UI_CML_ExportReview_LayoutVertical": {
+    "cn": "纵向",
+    "en": "Vertical"
+  },
+  "UI_CML_ExportReview_LayoutColumns": {
+    "cn": "分栏",
+    "en": "Columns"
+  },
+  "UI_CML_ExportReview_BracketLeft": {
+    "cn": "左侧",
+    "en": "Left"
+  },
+  "UI_CML_ExportReview_BracketRight": {
+    "cn": "右侧",
+    "en": "Right"
+  },
+  "UI_CML_ExportReview_BracketBoth": {
+    "cn": "两侧",
+    "en": "Both"
+  },
+  "UI_CML_ExportReview_ReasonEstimatedScale": {
+    "cn": "字号已换算为比例",
+    "en": "Font size converted to scale"
+  },
+  "UI_CML_ExportReview_ReasonEstimatedIconScale": {
+    "cn": "图标大小按原版比例估算，显示尺寸可能变化",
+    "en": "Icon size is estimated. The native layer can show a different size."
+  },
+  "UI_CML_ExportReview_ReasonWhitespace": {
+    "cn": "空白与换行已合并",
+    "en": "Whitespace and line breaks normalized"
+  },
+  "UI_CML_ExportReview_ReasonNote": {
+    "cn": "便签转换为普通文本",
+    "en": "Note converted to plain text"
+  },
+  "UI_CML_ExportReview_ReasonLeader": {
+    "cn": "不支持引线",
+    "en": "Leader lines are unsupported"
+  },
+  "UI_CML_ExportReview_ReasonNumbering": {
+    "cn": "不支持编号",
+    "en": "Numbering is unsupported"
+  },
+  "UI_CML_ExportReview_ReasonStyle": {
+    "cn": "标准包不支持此画板样式",
+    "en": "Standard packs do not support this canvas style"
+  },
+  "UI_CML_ExportReview_ReasonOther": {
+    "cn": "标准包不支持此属性",
+    "en": "Standard packs do not support this property"
+  },
+  "UI_CML_ExportReview_Loss": {
+    "cn": "降级：%1（%2），原值 %3，结果 %4",
+    "en": "Loss: %1 (%2), original %3, result %4"
+  },
+  "UI_CML_ExportReview_Empty": {
+    "cn": "没有可显示的降级项目。",
+    "en": "There are no simplifications to review."
+  },
+  "UI_CML_ExportReview_PreviousItem": {
+    "cn": "上项",
+    "en": "Prev item"
+  },
+  "UI_CML_ExportReview_NextItem": {
+    "cn": "下项",
+    "en": "Next item"
+  },
+  "UI_CML_ExportReview_PreviousPage": {
+    "cn": "上页",
+    "en": "Prev page"
+  },
+  "UI_CML_ExportReview_NextPage": {
+    "cn": "下页",
+    "en": "Next page"
+  },
+  "UI_CML_ExportReview_Confirm": {
+    "cn": "确认",
+    "en": "Accept"
+  },
+  "UI_CML_ExportReview_Close": {
+    "cn": "取消",
+    "en": "Cancel"
+  },
+  "UI_CML_Conflict_Review": {
+    "cn": "审阅冲突（%1）",
+    "en": "Review conflicts (%1)"
+  },
+  "UI_CML_Conflict_Previous": {
+    "cn": "上一个冲突",
+    "en": "Previous conflict"
+  },
+  "UI_CML_Conflict_Next": {
+    "cn": "下一个冲突",
+    "en": "Next conflict"
+  },
+  "UI_CML_Conflict_LocatePlayer": {
+    "cn": "定位新标记",
+    "en": "Locate new symbol"
+  },
+  "UI_CML_Conflict_PreviousTarget": {
+    "cn": "上一候选",
+    "en": "Prev candidate"
+  },
+  "UI_CML_Conflict_NextTarget": {
+    "cn": "下一候选",
+    "en": "Next candidate"
+  },
+  "UI_CML_Conflict_LocateTarget": {
+    "cn": "定位原标记",
+    "en": "Locate current"
+  },
+  "UI_CML_Conflict_Replace": {
+    "cn": "替换原标记",
+    "en": "Replace"
+  },
+  "UI_CML_Conflict_Skip": {
+    "cn": "跳过新标记",
+    "en": "Skip new"
+  },
+  "UI_CML_Conflict_Coexist": {
+    "cn": "保留两者",
+    "en": "Keep both"
+  },
+  "UI_CML_Conflict_Close": {
+    "cn": "返回导出",
+    "en": "Back to export"
+  },
+  "UI_CML_Conflict_Empty": {
+    "cn": "没有可审阅的冲突。",
+    "en": "There are no conflicts to review."
+  },
+  "UI_CML_Conflict_Item": {
+    "cn": "新标记 %1 / %2：%3（%4）",
+    "en": "New symbol %1 / %2: %3 (%4)"
+  },
+  "UI_CML_Conflict_Target": {
+    "cn": "原标记 %1 / %2：%3",
+    "en": "Current %1 / %2: %3"
+  },
+  "UI_CML_Conflict_Reason_no_exact_payload": {
+    "cn": "没有可自动匹配的内容",
+    "en": "No exact matching content"
+  },
+  "UI_CML_Conflict_Reason_same_payload_unique": {
+    "cn": "内容唯一匹配",
+    "en": "Unique content match"
+  },
+  "UI_CML_Conflict_Reason_proven_source_unique": {
+    "cn": "来源明确且唯一",
+    "en": "Unique confirmed source"
+  },
+  "UI_CML_Conflict_Reason_ambiguous_candidate": {
+    "cn": "附近有多个候选",
+    "en": "Multiple nearby candidates"
+  },
+  "UI_CML_Conflict_Reason_source_mismatch": {
+    "cn": "来源不一致",
+    "en": "Source mismatch"
+  },
+  "UI_CML_Conflict_Reason_source_unproven": {
+    "cn": "来源无法确认",
+    "en": "Source is unverified"
+  },
+  "UI_CML_Conflict_Reason_region_unproven": {
+    "cn": "区域无法确认",
+    "en": "Region is unverified"
+  },
+  "UI_CML_Conflict_Reason_cross_region": {
+    "cn": "区域不一致",
+    "en": "Region mismatch"
+  },
+  "UI_CML_Conflict_Reason_locked": {
+    "cn": "基础标记已锁定",
+    "en": "Base symbol is locked"
+  },
+  "UI_CML_Conflict_Reason_revision_changed": {
+    "cn": "来源内容已变化",
+    "en": "Source content changed"
+  },
+  "UI_CML_Conflict_Reason_style_mismatch": {
+    "cn": "样式不一致",
+    "en": "Style mismatch"
+  },
+  "UI_CML_Conflict_Reason_position_mismatch": {
+    "cn": "位置不一致",
+    "en": "Position mismatch"
+  },
+  "UI_CML_Conflict_Reason_base_already_claimed": {
+    "cn": "基础标记已被占用",
+    "en": "Base symbol already claimed"
+  },
   "UI_CML_Bridge_Angle": {
     "cn": "%1°",
     "en": "%1°"
+  },
+  "UI_CML_Mix_Counts": {
+    "cn": "标准标记 %1 · 画板 %2 · 跨界 %3",
+    "en": "Standard %1 · Canvas %2 · Crossing %3"
+  },
+  "UI_CML_ExportReview_Draft": {
+    "cn": "画板原稿",
+    "en": "Canvas draft"
+  },
+  "UI_CML_ExportReview_Omitted": {
+    "cn": "%1（%2）原值 %3",
+    "en": "%1 (%2). Original value %3"
+  },
+  "UI_CML_Guide_Export4Title": {
+    "cn": "一起分享图标和画板",
+    "en": "Share symbols and artwork together"
+  },
+  "UI_CML_Guide_Export4": {
+    "cn": "点「导出完整攻略」选图层和来源。原件与关联稿都选中且能核实时，只分享画板稿。独立副本会保留。选「标准包 · 简化」可先核对文字、图标和会丢失的样式。",
+    "en": "Choose Export guide and check layers and sources. When both linked versions are selected and verified, only the artwork travels. Independent copies stay separate. Preview simplification to check text, icons and lost styles."
+  },
+  "UI_CML_Guide_Update4Title": {
+    "cn": "整包更新和个人副本",
+    "en": "Guide updates and personal copies"
+  },
+  "UI_CML_Guide_Update4": {
+    "cn": "在管理器导入同 ID 攻略会整包替换，先核对地区和画板数量。只更新一处时，请从导出窗口选原包与地区。已独立复制到个人画板的作品不随攻略变化。",
+    "en": "Importing a guide with the same ID replaces the whole pack. Check region and artwork counts first. To update just one region, select it in the export window. Independent personal copies do not follow guide updates."
+  },
+  "UI_CML_CanvasTutorial_MapNotes": {
+    "cn": "把地图笔记带进画板",
+    "en": "Edit a map note on the canvas"
+  },
+  "UI_CML_CanvasTutorial_MapNotesA": {
+    "cn": "用选择工具点「地图笔记 → 点选地图来源」，再点地图上的私人文字、地名或包内标记。独立复制会同时显示两份。选「在本存档替换显示」可暂时隐藏原件，删除或隐藏个人版即可恢复。",
+    "en": "With Select active, choose Map notes and Pick a map source. Click a private note, place name or pack mark. A copy shows alongside the original. Replace in this save temporarily hides the original until you hide or remove your version."
+  },
+  "UI_CML_CanvasTutorial_MapNotesB": {
+    "cn": "选中画板文字后，在「地图笔记」中预览写回或另存。只可写回重新核实的私人笔记。原版为单行，最多 45 字符，须有可用的笔，写回还需橡皮。确认后，画板撤销不会撤销原版修改。",
+    "en": "Select canvas text and open Map notes to preview an update or a new note. Only verified private notes can be updated. The game accepts one line of up to 45 characters. Bring a pen and, for updates, an eraser. Canvas undo leaves confirmed game edits intact."
+  },
+  "UI_CML_CanvasTutorial_GuidePack": {
+    "cn": "分享和安装完整攻略",
+    "en": "Share and install a guide"
+  },
+  "UI_CML_CanvasTutorial_GuidePackA": {
+    "cn": "框选或全图导出时，点「导出完整攻略」。选中原件和已核实的关联稿，只发送画板成品。选「标准包 · 原文」保留原标记，选「标准包 · 简化」可先查看差异。分享不会写回笔记。",
+    "en": "Use Export guide in an area or full-map export. Selecting both verified linked versions sends only the artwork. Standard originals keep the map marks. Simplify lets you review changes first. Sharing never writes back to notes."
+  },
+  "UI_CML_CanvasTutorial_GuidePackB": {
+    "cn": "在管理器或画板粘贴分享码，确认整包安装，再启用包和地区。图标和路线会一起显示。要单独修改路线，点「地图笔记」独立复制，或在管理器点地区旁的「复制画板」。",
+    "en": "Paste the code in the manager or canvas, confirm installation, then enable the pack and region. Icons and routes appear together. Make an independent copy with Map notes, or choose Copy art beside a region in the manager."
+  },
+  "UI_CML_Conflict_Point": {
+    "cn": "%1  (%2, %3)",
+    "en": "%1  (%2, %3)"
+  },
+  "UI_CML_Conflict_Return": {
+    "cn": "返回冲突审阅",
+    "en": "Back to review"
+  },
+  "UI_CML_Conflict_Unavailable": {
+    "cn": "标记已不可用",
+    "en": "Mark unavailable"
+  },
+  "UI_CML_Conflict_Reason_explicit_replace": {
+    "cn": "已选替换",
+    "en": "Replace selected"
+  },
+  "UI_CML_Conflict_Reason_explicit_coexist": {
+    "cn": "已选保留两者",
+    "en": "Keeping both"
+  },
+  "UI_CML_Conflict_Reason_explicit_skip": {
+    "cn": "已选跳过新标记",
+    "en": "Skipping new mark"
+  },
+  "UI_CML_Conflict_Reason_target_not_candidate": {
+    "cn": "候选已变化，保留两者",
+    "en": "Candidate changed, keeping both"
+  },
+  "UI_CML_Conflict_Reason_replace_target_required": {
+    "cn": "请选择原标记",
+    "en": "Choose a current mark"
   }
 }

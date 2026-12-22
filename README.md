@@ -11,7 +11,7 @@
 
 ## 安装、升级与恢复
 
-**只需要大地名**时启用 `CustomMapLabels`。使用地图画板或管理、导入、编辑和导出标记包时，再启用 `CustomMapLabels_Packs`。两个模组在同一工坊项目内。[B42.23 更新说明](https://projectzomboid.com/blog/news/2026/12/build-42-23-released/)介绍了 ModStorage。建议使用 42.23 或更新版本。旧版缺少该接口时，个人大标签等本机功能可能不可用。
+**只需要大地名或私人笔记换字体**时启用 `CustomMapLabels`。使用地图画板或管理、导入、编辑和导出标记包时，再启用 `CustomMapLabels_Packs`。两个模组在同一工坊项目内。[B42.23 更新说明](https://projectzomboid.com/blog/news/2026/12/build-42-23-released/)介绍了 ModStorage。建议使用 42.23 或更新版本。旧版缺少该接口时，个人大标签等本机功能可能不可用。
 
 1. 升级前在原存档、原角色完成或放弃正在编辑的地区，再退出游戏。**单独备份存档和本机模组数据**。主模组目录为 `Zomboid/mod_storage/custommaplabels/`，拓展为 `Zomboid/mod_storage/custommaplabels_packs/`。旧测试版还需保留 `Zomboid/Lua/CustomMapLabels/` 和 `Zomboid/Lua/CustomMapLabels_Packs/`（如有）。本机偏好跨存档共用。
 2. **手动安装**时，将旧版模组安装目录移到游戏扫描范围之外，把新版放入干净目录。直接覆盖 1.0 会留下旧脚本，可能导致地名或选项重复。保留存档和本机数据，避免同时加载同一 ID 的开发副本和订阅版。
@@ -34,6 +34,8 @@ Test a copy with the core first, then the addon. Check vanilla names, coverage f
 - **工具**　主模组提供个人大标签、点选查询、全图诊断和重载地图标签。启用坐标采集或调试时可打开作者工作台。加装拓展后，还可打开标签包管理器、地图画板和框选导出，或用「点选查询与编辑」查看指定地点。
 - **显示**　切换地名、原版接管、覆盖过滤、自动补名、覆盖网格和拓展图钉。勾选后即时生效。覆盖网格只在本次游戏显示，其他开关与模组选项联动，长期设置请在模组选项中应用。
 - **主题与标签**　从菜单底部切换界面。纯原版风格固定使用原版纸面印刷，保留全部核心工具。切回现代界面会恢复之前的外观偏好。用下拉框预览主题，拖动主题工坊右下角可调整窗口大小。仅在简体中文下选择「现代描边」时可开启英文副标，默认关闭。
+- **地图文字字体**　在现代界面的「主题工坊」选择地图字体或四款内置字体。大地名仍按类别和样式开关显示。「私人文字笔记使用现代字体」和「标签包文字使用现代字体」可以分别开启，默认均关闭。切回纯原版、使用原版符号工具时会交还原件。共享笔记始终由游戏处理。换字体不改写正文。
+- **旋转与贴地**　沿路地名保留原方向、锚点和贴地设置。缺字、字体尚未载入或当前视角无法使用指定字体时，受影响的文字优先使用地图字体。若仍无法绘制，则按原有规则显示原件。切换字体不会强行开启贴地。
 
 ### 查找和编辑大标签
 
@@ -63,14 +65,18 @@ Test a copy with the core first, then the addon. Check vanilla names, coverage f
 - **撤销和重做**　单个已有对象的每项修改都能独立撤销。点顶栏、属性窗口或色板里的「撤销」「重做」，也可以按 Ctrl+Z、Ctrl+Y。输入框有焦点时优先编辑文字。新建对象和批量修改仍需确认。编辑结束后，点画板顶栏的「保存」写入本机。
 - **画笔和橡皮**　拖动滑块或输入 1–128 调整下一笔的宽度或橡皮半径，单位为屏幕像素。拖动橡皮可擦掉手绘、直线和折线的一部分，按住 Shift 可临时整笔擦除。箭头、文字和便签整件擦除。封闭图形要擦到轮廓才会整件删除，经过填充内部不会误删。一次拖擦可一步撤销。
 - **路线标注**　在「文字」中选「连续编号」，从已有最大编号接着标点。选「引线便签」，从目标拖到空白处输入说明。之后可分别拖动两个端点，或拖动主体整体移动。用「更多 → 样式吸管与预设」取样，套用到同类对象或下一笔，也可以存入三个本机样式槽。
+- **地图笔记**　切到选择工具，点「地图笔记 → 点选地图来源」，再点一条私人笔记、地名或包内标记。「独立复制到画板」保留两份显示。「在本存档替换显示」仅在个人版可用时隐藏原件。隐藏、删除个人版或撤销替换后，原件仍遵守原来的地图、地区和缩放设置。来源发生变化时，先核对再重新点选。关联记录只留在本机。
+- **写回和另存**　选中画板文字或便签，再点「地图笔记」。可预览并确认写回已关联的私人笔记，或把独立文字另存为一条新笔记。原版只接收单行、最多 45 个字符和一种可用笔色。角色需要识字和可用的笔，修改原件还需要橡皮。换行会合并，超长时须先缩短。逐行样式、字体和效果会留在画板稿中。取消预览不会改动原件。**画板撤销不会撤销已确认的原版写入。** 重进存档后写回前需重新点选，遇到同点多条时请先核对。地名、包内原件和共享笔记都不能写回。
 - **攻略排版**　在「文字」中选「攻略清单」「竖排店招」或「括号说明」。清单第一行写标题，按回车添加正文。点行末的「样式」调整颜色、字号、字体与加粗，也可以插行、删除、调序或恢复继承。自动折行沿用原行样式。文字和便签可分别调节描边、投影和柔光。竖排会把 `10L`、`-1F` 排在一起。括号说明每行另起一列，在同一列里用 `<br>` 换行。从入口拖到清单或说明的位置可添加直角引线。三个空白模板不占用本机样式槽。
 - **画板字体**　双击文字或便签，点「展开字体」，可在游戏原版、鸿蒙黑体、糯楷、霞鹜文楷与霞鹜新晰黑之间切换。四款字体随主模组安装，无需另行订阅。原版仍为默认。画板按需加载所选字体，遇到缺字或不支持的版本时，没有行样式的标注整条暂用游戏字体，有行样式的标注仅在受影响的行回退。原文和所选字体保留。实际能否显示罕见字取决于游戏字体的字形覆盖。
 - **导出和分享**　单选矩形或闭合多边形，点「更多 → 转为选区」进入框选导出。默认只导出框内对象。点「分享」可只导出所选对象，或逐组补全框外成员。补全仍遵守图层、来源和可见性筛选，跨界对象需单独确认。只有完整导出且一次全部新增的组才会在接收方重新编组。作者的锁定状态不会传递，增量更新保留接收方的编组和锁定状态。使用新版排版、括号、直角引线或内置字体时，画板会采用新版格式。请让接收方一并更新主模组和拓展。分享只携带字体标识与版本，原版符号包格式保持不变。
 - **旧画板恢复**　已有旧版存档画板首次保存新版内容前会保留升级前的画板和导入记录。可在「更多 → 恢复升级前的画板」中确认恢复。此操作会移除升级后的编辑，无法撤销，请先分享导出需要保留的内容。
 
-**字体声明**　本软件使用 HarmonyOS Sans Fonts。Copyright 2021 Huawei Device Co., Ltd. 四款字体的来源、许可和新晰黑的替换说明随[主模组字体资源](src/CustomMapLabels/42/media/cmlfonts)提供。在「主题工坊」中可分别设置现代界面的自绘文字和新画板文字的默认字体。画板默认值保存后才生效，已有作品、导入对象和取样的文字样式保持原样。输入框、经典界面、游戏全局字体、原生笔记和旋转贴地的大地名沿用原有渲染方式。
+**字体声明**　本软件使用 HarmonyOS Sans Fonts。Copyright 2021 Huawei Device Co., Ltd. 四款字体的来源、许可和新晰黑的替换说明随[主模组字体资源](src/CustomMapLabels/42/media/cmlfonts)提供。在「主题工坊」中可分别设置现代界面、地图文字和新画板文字的字体。画板默认值保存后才生效，已有作品、导入对象和取样的文字样式保持原样。输入框、纯原版界面和游戏全局字体保持不变。
 
-**Canvas fonts**　This software uses HarmonyOS Sans Fonts. The main mod includes all four canvas fonts. With the Packs extension enabled, double-click a text item or note and choose **Show fonts**. The game font remains the default. In Theme Studio, you can preview a font for the modern interface and choose a separate default for new canvas text. Saving these settings leaves existing drawings and imported text unchanged. Text inputs, the classic interface and rotated map labels keep their native rendering. Update both mods before opening guides that use the new layouts or fonts.
+**Canvas fonts**　This software uses HarmonyOS Sans Fonts. The main mod includes all four canvas fonts. With the Packs extension enabled, double-click a text item or note and choose **Show fonts**. The game font remains the default. Theme Studio has separate settings for the modern interface, map lettering and new canvas text. Rotation and perspective take priority over the selected font. Private notes and pack text each have an opt-in switch. Shared notes, text inputs and the classic interface keep their native rendering. Existing drawings and imported text keep their own fonts.
+
+**Map notes and guides**　Use **Select → Map notes → Pick a map source** to copy a mark or replace its display in this save. Only a confirmed update can change the linked private note. The game accepts one line of up to 45 characters. Canvas undo cannot reverse a confirmed game edit. **Export guide** brings map symbols and artwork together. Install the guide in the manager and enable its region. Choose **Copy art** to edit a personal copy. For nearby floor labels, use **Review conflicts** to keep both, replace one or skip the new mark. Update both mods before opening a guide.
 
 ### 覆盖查询与全图诊断
 
@@ -84,10 +90,13 @@ Test a copy with the core first, then the addon. Check vanilla names, coverage f
 
 - **标签包管理器**　从 CML → 工具 → 标签包管理器进入。「暂停」表示该地区已勾选，打开所属标签包后才显示。悬停包或地区可查看名称和 ID。导入、导出或管理器底部的长提示可悬停展开。
 - **标签包拓展**　按地区开关标记，点击缺失图标的模组名称复制名称与 ID。支持剪贴板导入、框选或全图导出，以及解锁地区后使用原版工具编辑。框选和钢笔模式下按住鼠标中键拖图，松开即可继续选点。
+- **安装完整攻略**　从管理器或画板粘贴同一份分享码，核对地区、标准标记、画板数量和缺失图标，再确认安装。新包默认关闭。启用包和地区后，图标、说明、路线一起显示。随包画板为只读。点地区旁的「复制画板」可将该地区作品导入个人画板，也可在地图上只复制一支箭头。更新或移除攻略不会自动改动独立副本。旧组合分享若有多个地区且没有归属，标准标记和画板仍分开提取。
+- **导出完整攻略**　框选或全图导出后，可选择「完整攻略」「标准包 · 原文」「标准包 · 简化」或「仅画板」。先筛选来源、图层和范围。完整攻略同时选中原件和已核实的关联稿时，仅发送画板稿。只选一侧就只发该侧，独立复制的作品仍保留。标准原文保留选中的源标记。简化会把可转换的文字和图标换成标准标记，跳过无法表示的图形，确认前可逐项比较。需要保留线条、区域框或逐行样式时请用完整攻略或仅画板。导出不会写回私人笔记。
 - **游戏内说明**　在标签包管理器中点「说明」，拖动顶栏可移动窗口。在「整理」中点「说明」会直接打开包内去重页。用滚轮或左右箭头翻页，Esc 返回原窗口。
 - **导出归属**　下拉列表用单行显示地图译名和 ID，名称太长时悬停可看全名。显示方式不改变导出的地图 ID，也不会删除地图上地名的换行。
 - **全图导出**　新建时默认只取玩家自绘，归属为「全图通用」。即使标记集中在浣熊市，包也不会自动绑定该模组。地区启用后，在地图覆盖区也能显示。可手动切换为原版地图、模组地图，或勾选自动分组。分享含「全图通用」地区的包时，接收方也需要支持该归属的新版拓展。
-- **增量更新**　默认将自绘标记合入选中的一个地区，保留其他地区。全图模式会纳入各地的自绘标记，只更新某个城镇时建议框选。改选「仅玩家自绘」会替换目标地区的旧标记。确认覆盖前请核对包 ID、地区和数量。
+- **增量更新**　作者可将自绘合入原包的一个地区，其他地区保留。全图模式会纳入各地自绘，只更新单个城镇时建议框选。单独更新标准标记时，改选「仅玩家自绘」会替换目标地区的标准标记，保留已有随包画板。为已有攻略增补画板作品时，须来自同一作者画板，未选中的作品保留。管理器导入同 ID 的包是整包覆盖，确认前请核对地区和随包画板的变化。
+- **审阅冲突**　同一栋楼的「1F 药房」和「2F 仓库」默认并存。相邻标记、样式有差异或附近有多个候选时，点「审阅冲突」定位新旧标记，可保留两者、替换选中的旧标记或跳过新标记。定位会临时放大地图并用十字标出位置，按 Esc 或点顶部返回会恢复视角和当前候选。只有完全重复或唯一可核实的来源才会自动合并。
 - **密集选区**　框选大量标记时，顶部显示扫描进度。命中超过 32 条后，地图以最多 160 个采样点代替逐条描边。点「导出」会重新读取整个选区，即使预览仍在扫描也可操作。新建包最多导出 2,000 条，请留意截断提示，必要时分区导出。
 - **新建包取材**　在导出窗口点击「导出来源」切换为「仅所选包标记」或「所选包 + 玩家自绘」，再选来源包和地区。新包独立命名。框选只取选区内的点。
 - **编辑标记属性**　在标签包管理器中点「整理」，勾选本地文件包中的一个地区，再点「属性」。可从列表单选、多选或在地图上框选。支持拖动选色、输入 `#RRGGBB` 或 `R,G,B`、调整透明度、大小、旋转、锚点和缩放显示范围。单选可输入坐标或拖动定位。第三方注册包请先「另存新包」。

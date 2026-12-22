@@ -39,7 +39,7 @@ function Guide.select(w,index)
     local key=topics[index]
     local width=w.width-w.left-28
     local capacity=math.max(2,math.floor((w.height-2*w.h-38)/w.lineH))
-    local sections=key=="Keys" and 5 or key=="Coverage" and 4 or 3
+    local sections=key=="Keys" and 5 or (key=="Coverage" or key=="Export" or key=="Update") and 4 or 3
     for i=1,sections do
         local heading=wrap(tr(key..i.."Title"),width)
         local body=wrap(tr(key..i),width)

@@ -6,8 +6,8 @@ local Assets=require("CML_ThemeAssets")
 local wrap=require("CML_PackGuide").wrap
 local uiText=require("CML_GlyphFallback").translate
 local Tutorial={}
-local topics={"Start","Shape","Properties","Ink","Text","Layouts","Fonts","Leaders","Select","Align","Style","Share"}
-local icons={"arrow","square","edit","eraser","callout","text","edit","arrow","select","measure","styles","export"}
+local topics={"Start","Shape","Properties","Ink","Text","Layouts","Fonts","Leaders","Select","MapNotes","Align","Style","Share","GuidePack"}
+local icons={"arrow","square","edit","eraser","callout","text","edit","arrow","select","note","measure","styles","export","layers"}
 local function tr(key) return uiText("UI_CML_CanvasTutorial_"..key) end
 local function live(p)
     return p.bar.popup==p and p.bar.map._cmlCanvasToolbar==p.bar

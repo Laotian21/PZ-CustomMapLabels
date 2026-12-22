@@ -20,7 +20,7 @@ MODULES = {
         WorkbenchUI CanvasText CanvasFonts ProjectedFonts generated/ProjectedReed generated/ProjectedRice generated/ProjectedSlate generated/ModLabelsData generated/TemplatesData generated/VanillaData
         generated/VanillaRewritesData generated/VanillaSites Locale""",
     PACKS: """CoverageAreas CoverageStore CanvasAnnotations CanvasArrange CanvasAssist CanvasColor CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasHistory CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasOverview CanvasSources CanvasRenderer CanvasProjection MapSources NoteBridge NoteBridgeUI NoteBridgeWrite NoteLinks CanvasRows CanvasProperties CanvasScale CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasStyles CanvasToolbar CanvasTutorial Guide GuideImport GuideLayer Json NoteOverlap PackChanges PackMaintenance PackDesk PackEditor
-        PackExporter PackGuide PackManager PackManagerUI PackSchema PackTools Packs_Bootstrap
+        MixedExport ExportPreview ExportReview PackConflicts ConflictUI PackExporter PackGuide PackManager PackManagerUI PackSchema PackTools Packs_Bootstrap
         Packs_Options Packs_UIUtil SelectionTool Storage StyleEditor StylePreview""",
 }
 

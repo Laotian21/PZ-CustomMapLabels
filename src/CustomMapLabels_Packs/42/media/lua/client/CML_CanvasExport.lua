@@ -478,14 +478,21 @@ end
 -- Editor groups and item locks belong to the local board. Direct encodes
 -- (including combined shares) must obey the same rule as scoped exports.
 local function portable(doc)
+    local copy
     for _,item in ipairs(doc.items) do
         if item.groupId~=nil or item.locked~=nil then
-            local copy=Model.clone(doc)
+            copy=Model.clone(doc)
             for _,v in ipairs(copy.items) do v.groupId,v.locked=nil,nil end
-            return copy
+            break
         end
     end
-    return doc
+    for i,layer in ipairs(doc.layers or {}) do
+        if layer.locked==true then
+            copy=copy or Model.clone(doc)
+            copy.layers[i].locked=false
+        end
+    end
+    return copy or doc
 end
 -- Return the validated envelope alongside the bytes for combined shares.
 -- Never decode a large document just to add the separate v1 pack string.

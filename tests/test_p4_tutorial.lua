@@ -68,7 +68,7 @@ for _,dims in ipairs({{800,600,34},{800,600,28},{1280,720,18}}) do
         topics[page.topic]=true
         p:render();p:onMouseWheel(1)
     end
-    assert(#topics==12 and not p.next.enable)
+    assert(#topics==14 and not p.next.enable)
     p.prev.onclick(p,p.prev);assert(p.page==#p.pages-1)
     local close=p.buttons[3];close.onclick(p,close)
     assert(not bar.popup and not Tutorial.close(bar))

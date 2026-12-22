@@ -12,6 +12,8 @@ local Visibility = require("CML_MapVisibility")
 -- Pure ASCII source code. All user-facing Chinese/English labels come from Translate/{CN,EN}/UI.json via getText().
 
 local Exporter = require("CML_PackExporter")
+local ConflictUI = require("CML_ConflictUI")
+local Mixed = require("CML_MixedExport")
 local Json = require("CML_Json")
 local PackManager = require("CML_PackManager")
 local Storage = require("CML_Storage")
@@ -40,6 +42,11 @@ local function tr(key, ...)
         end
     end
     return key
+end
+
+local function buildError(why)
+    if type(why)=="string" and why:sub(1,7)=="UI_CML_" then return tr(why) end
+    return tr("UI_CML_Export_ErrBuild", tostring(why))
 end
 
 local function nowMs()
@@ -162,7 +169,7 @@ end
 
 function SelectionTool.isExportModalOpen(mapUI)
     local s = getSession(mapUI)
-    return s ~= nil and (s.sharing==true or (s.exportModal ~= nil and s.exportModal:isVisible() == true))
+    return s ~= nil and (s.sharing==true or (s.exportModal ~= nil and (s.exportModal:isVisible() == true or ConflictUI.isLocating(s.exportModal))))
 end
 
 local function canvasBusy(ui)
@@ -836,6 +843,7 @@ local function buildExportModalClass()
         local useUpdate = (self.targetMode == "update" and baseEntry ~= nil)
         local srcMode = self.sourceMode
         self:syncSourceAuthor(baseEntry)
+        ConflictUI.prepare(self,baseEntry,baseReg)
 
         self.multiRegions = nil
 
@@ -891,6 +899,9 @@ local function buildExportModalClass()
             if not self.fullMapMode and self.session and #(self.frozenOps or self.session.ops or {}) > 0 then
                 mergeOpts.ops = self.frozenOps or self.session.ops
             end
+            if useUpdate then
+                mergeOpts.decisionsByPlayer = ConflictUI.getDecisions(self)
+            end
             local merged = Exporter.mergeSymbols(baseReg.symbols or {}, ps.items, mergeOpts)
             -- B2: Preserve upstream playerScan.truncated & block incremental overwrite whenever truncated or over pack cap!
             if ps.truncated then
@@ -900,6 +911,7 @@ local function buildExportModalClass()
             if merged.overLimit or merged.truncated then
                 merged.incrementalBlocked = true
             end
+            ConflictUI.refresh(self,merged)
             self.scan = merged
             self:updateIconAnalysis(merged.items, baseEntry)
             return
@@ -1044,6 +1056,7 @@ local function buildExportModalClass()
             tostring(self.applyRecommendedMinZoom),
             tostring(self:readBoxText(self.extraIconWidBox)),
             tostring(self.scan and self.scan.exportedCount or 0),
+            tostring(ConflictUI.revision(self)),
         }, "|")
     end
 
@@ -1069,6 +1082,7 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:handleEscape()
+        if ConflictUI.handleEscape(self) then return true end
         for _,box in ipairs(self.textBoxes or {}) do
             if box.isFocused and box:isFocused() then box:unfocus(); return true end
         end
@@ -1085,6 +1099,13 @@ local function buildExportModalClass()
         end
         self:close()
         return true
+    end
+
+    function ExportPackWindow:onOpenConflictReview()
+        if self.targetMode~="update" or self.sourceMode~="merge_pack" then return false end
+        self:unfocusAllTextBoxes()
+        self:closeOwnedComboPopup()
+        return ConflictUI.open(self)
     end
 
     function ExportPackWindow:attachEntryBox(parent, x, y, w, h, initialVal)
@@ -1294,6 +1315,11 @@ local function buildExportModalClass()
         self.targetRegionBtn:initialise()
         formParent:addChild(self.targetRegionBtn)
         y = regBtnY + gap
+        self.conflictReviewBtn = ISButton:new(fieldX,y,fieldW,rowH,tr("UI_CML_Conflict_Review",0),self,self.onOpenConflictReview)
+        self.conflictReviewBtn:initialise()
+        UIUtil.paint(self.conflictReviewBtn,"flat")
+        formParent:addChild(self.conflictReviewBtn)
+        y = y + gap
 
         local function addRow(keyName, initialVal)
             addLabel(keyName)
@@ -1510,6 +1536,7 @@ local function buildExportModalClass()
                 self.targetRegionBtn:setEnable(false)
             end
         end
+        ConflictUI.syncButton(self)
 
         local grouped=self.autoGroupFullMap and not usesPack
         local modScope=not grouped and self.scopeType=="mod"
@@ -1600,7 +1627,10 @@ local function buildExportModalClass()
             pcall(function() self.extraIconWidBox:setEditable(hasUnattr == true) end)
         end
         if self.copyJsonBtn then self.copyJsonBtn:setEnable(canExport) end
-        if self.combinedBtn then self.combinedBtn:setEnable(canExport) end
+        -- A guide can contain only a board. Let the picker select layers even
+        -- when this area has no standard symbols; do not enable v1-only saves.
+        if self.combinedBtn then self.combinedBtn:setEnable(canExport or (self.scan and self.scan.ok and self.scan.complete
+            and not self.scan.truncated and not self.scan.incrementalBlocked and self.scan.exportedCount==0 and self.sourceMode=="player_only") or false) end
         if self.saveLocalBtn then self.saveLocalBtn:setEnable(canExport) end
     end
 
@@ -1870,10 +1900,10 @@ local function buildExportModalClass()
         local live=Exporter.scanSymbols(api,ops,{fullMap=full,includeShared=shared,skipFingerprint=true})
         if not live or not live.ok or not live.complete or live.truncated or #live.items~=#items then return false end
         for i,item in ipairs(live.items) do
-            for k,v in pairs(items[i]) do if k~="index" and item[k]~=v then return false end end
-            for k,v in pairs(item) do if k~="index" and items[i][k]~=v then return false end end
+            for k,v in pairs(items[i]) do if k~="index" and k~="fp" and item[k]~=v then return false end end
+            for k,v in pairs(item) do if k~="index" and k~="fp" and items[i][k]~=v then return false end end
         end
-        return true
+        return true,live
     end
 
     function ExportPackWindow:checkNativeSource()
@@ -1881,7 +1911,6 @@ local function buildExportModalClass()
         local ps=self.playerScan
         local client=Exporter.clientMode()
         if ps and client~=nil and ps.clientMode==client then
-            if not client then return true end
             local api=Engine._resolveMapSymbolsAPI(self.mapUI)
             if sameNative(api,self.frozenOps,self.fullMapMode,self.includeShared,ps.items) then return true end
         end
@@ -1916,9 +1945,9 @@ local function buildExportModalClass()
             self.statusIsError = true
             return false
         end
-        local jsonStr, err = Exporter.exportToJson(self.scan.items, meta)
+        local jsonStr, err = Mixed.standard(self.scan.items, meta, self:getSelectedBasePackEntry())
         if not jsonStr then
-            self.statusMsg = tr("UI_CML_Export_ErrBuild", tostring(err))
+            self.statusMsg = buildError(err)
             self.statusIsError = true
             return false
         end
@@ -1963,11 +1992,8 @@ local function buildExportModalClass()
 
     function ExportPackWindow:openSources(combined)
         if self.session.exportModal~=self or not self:isVisible() then return false end
-        if combined and (not self.scan or (self.scan.exportedCount or 0)==0) then
-            self.statusMsg=tr("UI_CML_Export_ErrEmpty")
-            self.statusIsError=true
-            return false
-        end
+        local boardGuide=combined and self.scan and self.scan.exportedCount==0 and self.sourceMode=="player_only"
+        if combined and not self.scan then return false end
         if combined and (not self.scan.ok or not self.scan.complete or self.scan.truncated or self.scan.incrementalBlocked) then
             self.statusMsg=tr("UI_CML_Export_ErrIncrementalOverLimit")
             self.statusIsError=true
@@ -2043,7 +2069,7 @@ local function buildExportModalClass()
                     {otherAreasNameCn=tr("UI_CML_Export_OtherAreas")})
             end
             local raw,err=Exporter.exportToJson(items,meta)
-            if not raw then return nil,tr("UI_CML_Export_ErrBuild",tostring(err)) end
+            if not raw then return nil,buildError(err) end
             cache[key]=raw
             return raw
         end
@@ -2059,11 +2085,52 @@ local function buildExportModalClass()
                 and sameNative(api,ops,full,shared,native)
         end
         local raw,err=sources.build(sources.native,sources.pack)
-        if combined and (not raw or (sources.pack and not PackManager.sourceIsCurrent(origin))) then
+        if combined and not boardGuide and (not raw or (sources.pack and not PackManager.sourceIsCurrent(origin))) then
             self.statusMsg=err or tr(raw and "UI_CML_Export_ErrBasePackStale" or "UI_CML_Export_ErrEmpty")
             self.statusIsError=true
             return false
         end
+        -- Rebuild from the live selection on the final click. Never infer that
+        -- two marks belong together from rounded coordinates or text alone.
+        local ctx={entry=selected,region=reg,ops=ops,full=full,update=self.targetMode=="update",initialGuide=boardGuide,
+            shareId=sources.shareId,grouped=full and self.autoGroupFullMap,
+            decisions=base and self.sourceMode=="merge_pack" and ConflictUI.getDecisions(self) or nil}
+        function ctx.valid(w)
+            if w.map~=self.mapUI or self.session.exportModal~=self or getSession(self.mapUI)~=self.session
+                or self.includeShared~=shared or self:computeFormSignature()~=form
+                or self:getSelectedBasePackEntry()~=base or not scope or Json.encode(w.opts.region or {})~=scope then return false end
+            return not (w.native or w.regionPack) or ((not not w.full)==(not not full))
+        end
+        function ctx.scan()
+            if not ps or not ps.ok or not ps.complete or ps.truncated or ps.clientMode==nil
+                or ps.clientMode~=Exporter.clientMode() then return end
+            local ok,live=sameNative(Engine._resolveMapSymbolsAPI(self.mapUI),ops,full,shared,native)
+            if ok then return live end
+        end
+        function ctx.group(items)
+            return Exporter.groupItemsByKnownRegions(items,Engine.buildActivatedModsIndex(),
+                {otherAreasNameCn=tr("UI_CML_Export_OtherAreas")})
+        end
+        function ctx.meta(items,pack,updating)
+            local entry=pack and selected or nil
+            local meta=self:collectMeta({origin=entry,analysis=analyzeIcons(items,entry)})
+            if not pack and base and meta.author==(base.pack.author or "") then
+                meta.author=self.playerAuthor or ""
+            elseif pack and not base and meta.author=="" then meta.author=selected.pack.author or "" end
+            if not updating then meta.basePack,meta.targetRegionId=nil,nil end
+            return meta
+        end
+        function ctx.saved(result)
+            if getSession(self.mapUI)~=self.session or self.session.exportModal~=self then return end
+            Engine.markDirty()
+            Engine.sync(self.mapUI)
+            local manager=self.mapUI._cmlPackManagerWin
+            if manager then manager:refreshData(result.packId) end
+            self:refreshExistingPacksAfterSave(result.packId,result.regionId)
+            self.statusMsg=tr("UI_CML_Export_SavedOk",result.packId)
+            self.statusIsError=false
+        end
+        sources.mixed=ctx
         return self:shareSnapshot(raw,validatePack,sources)
     end
 
@@ -2117,9 +2184,9 @@ local function buildExportModalClass()
             self.statusIsError = true
             return false
         end
-        local jsonStr, buildErr = Exporter.exportToJson(self.scan and self.scan.items or {}, meta)
+        local jsonStr, buildErr = Mixed.standard(self.scan and self.scan.items or {}, meta, self:getSelectedBasePackEntry())
         if not jsonStr then
-            self.statusMsg = tr("UI_CML_Export_ErrBuild", tostring(buildErr))
+            self.statusMsg = buildError(buildErr)
             self.statusIsError = true
             return false
         end
@@ -2171,7 +2238,9 @@ local function buildExportModalClass()
                 UIUtil.paint(self.saveLocalBtn,"danger")
             end
             local isEnabled = PackManager.isPackEnabled(preview.packId)
-            if isEnabled then
+            if (preview.previousCanvasCount or 0)>0 then
+                self.statusMsg=tr("UI_CML_Mix_OverwriteArt",tostring(preview.previousCanvasCount),tostring(preview.canvasCount or 0))
+            elseif isEnabled then
                 self.statusMsg = tr("UI_CML_Export_OverwriteEnabledWarn", tostring(preview.existingFilename))
             else
                 self.statusMsg = tr("UI_CML_Export_OverwriteConfirmHint", tostring(preview.existingFilename))
@@ -2206,7 +2275,9 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:render()
+        -- Always finish the native window's stencil before the next UI layer.
         ISCollapsableWindow.render(self)
+        if ConflictUI.isOpen(self) then return end
         local pad = self.layoutPad or 16
         local font = UIFont and UIFont.Small
         local fontH = getFontHeight(font)
@@ -2303,6 +2374,7 @@ local function buildExportModalClass()
 
     function ExportPackWindow:close()
         self:unfocusAllTextBoxes()
+        ConflictUI.close(self)
         self:closeOwnedComboPopup()
         if self.session and self.session.exportModal == self then
             self.session.exportModal = nil

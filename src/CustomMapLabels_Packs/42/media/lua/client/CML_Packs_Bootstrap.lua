@@ -112,6 +112,7 @@ local vectorPacksProvider = {
         -- Ownership references belong to the old world/API. The persisted
         -- lock stays on disk for conservative cross-session recovery.
         PackEditor.resetSessionRefs()
+        GuideLayer.reset()
         PackManagerUI.invalidateQuickPinCache()
         packsLoadedOnce = false
         loggedMissingByPack = {}
@@ -131,6 +132,14 @@ local vectorPacksProvider = {
         local packTextRendered = 0
         local packTextureRendered = 0
         local packIconsMissing = 0
+        local function missingIcon(pid,id)
+            packIconsMissing=packIconsMissing+1
+            local seen=missingSets[pid] or {}
+            if seen[id] then return end
+            seen[id]=true;missingSets[pid]=seen
+            local list=missingByPack[pid] or {}
+            list[#list+1]=id;missingByPack[pid]=list
+        end
         local packSymbolsFailed = 0
         local rollbackFailures = ctx.stats.rollbackFailures or 0
 
@@ -151,13 +160,7 @@ local vectorPacksProvider = {
 
                 if s.kind == "texture" then
                     if not ctx.isTextureSymbolDefined(s.symbolId) then
-                        packIconsMissing = packIconsMissing + 1
-                        missingSets[item.packId] = missingSets[item.packId] or {}
-                        if not missingSets[item.packId][s.symbolId] then
-                            missingSets[item.packId][s.symbolId] = true
-                            missingByPack[item.packId] = missingByPack[item.packId] or {}
-                            table.insert(missingByPack[item.packId], s.symbolId)
-                        end
+                        missingIcon(item.packId,s.symbolId)
                     else
                         local okTx, txErr, rbFailed = ctx.tracker:applyTransaction(ctx.symAPI, function(tx)
                             local sym = tx.createTexture(s.symbolId, s.x, s.y, meta)
@@ -248,13 +251,17 @@ local vectorPacksProvider = {
             end
         end
 
+        for _,row in ipairs(GuideLayer.sync(ctx.mapUI,ctx.activatedIndex,ctx.masterOn)) do
+            if row.item.kind=="icon" and not ctx.isTextureSymbolDefined(row.item.symbolId) then
+                missingIcon(row.packId,row.item.symbolId)
+            end
+        end
         ctx.stats.packTextRendered = (ctx.stats.packTextRendered or 0) + packTextRendered
         ctx.stats.packTextureRendered = (ctx.stats.packTextureRendered or 0) + packTextureRendered
         ctx.stats.packIconsMissing = (ctx.stats.packIconsMissing or 0) + packIconsMissing
         ctx.stats.packSymbolsFailed = (ctx.stats.packSymbolsFailed or 0) + packSymbolsFailed
         ctx.stats.rollbackFailures = rollbackFailures
 
-        GuideLayer.sync(ctx.mapUI,ctx.activatedIndex,ctx.masterOn)
         StylePreview.render(ctx)
         ctx.setMissingIcons(missingByPack)
         logMissingIconsIfChanged(missingByPack)
@@ -314,7 +321,7 @@ function Bootstrap.installHooks()
     local function drawCanvas(self, ...)
         if isInGameSession() then
             local st=MapText.get(self)
-            if not Visibility.paused(self) and not pcall(GuideLayer.render,self,st and st.guideFilter,st) then
+            if not Visibility.paused(self) and not pcall(GuideLayer.render,self,st and st.guideFilter) then
                 GuideLayer.reset(self)
                 if st and st.guideFilter then MapText.pause(self) end
             end

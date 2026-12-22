@@ -1,6 +1,8 @@
 local uiText=require("CML_GlyphFallback").translate
 -- Modal share preview. Only the footer action can apply the displayed snapshot.
 local Share=require("CML_CanvasShare")
+local Mixed=require("CML_MixedExport")
+local Review=require("CML_ExportReview")
 local GuideImport=require("CML_GuideImport")
 local Sources=require("CML_CanvasSources")
 local Overview=require("CML_CanvasOverview")
@@ -30,6 +32,7 @@ function UI.isOpen(ui) return ui~=nil and ui.cmlCanvasShareUI~=nil end
 function UI.close(ui)
     if not UI.isOpen(ui) then return end
     local w=ui.cmlCanvasShareUI
+    Review.close(w)
     ui.cmlCanvasShareUI=nil
     unfocus(w,true)
     w:setVisible(false)
@@ -42,13 +45,14 @@ function UI.key(ui,key,release)
     if not UI.isOpen(ui) then return false end
     if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         local w=ui.cmlCanvasShareUI
+        if Review.handleEscape(w) then return true end
         if w.focus then unfocus(w) else UI.close(ui) end
     end
     return true
 end
 local function button(w,parent,key,text,x,y,width,role,action)
     local b=ISButton:new(x,y,width,w.rh-4,Layout.truncateText(UIFont.Small,text,width-14),w,function()
-        if w.map.cmlCanvasShareUI==w and (parent==w.focus or (not w.focus and (parent==w or parent==w.body)))
+        if w.map.cmlCanvasShareUI==w and not Review.isOpen(w) and (parent==w.focus or (not w.focus and (parent==w or parent==w.body)))
             and (not w.state.validateContext or w.state:validateContext()) then
             if key~="Cancel" and key~="Back" and key~="Apply" and stale(w) then refresh(w,true,true);return end
             action()
@@ -318,6 +322,7 @@ local function previewImport(w)
     if d.packJson then
         packLabel(w,d.packJson)
         line(w,tr("Separate"))
+        if #d.doc.items>0 then line(w,uiText("UI_CML_Mix_GuideOnly",#d.doc.items),true) end
         row(w,"Extract",tr("Extract"),false,function() clipboard(w,d.packJson,"Extracted") end)
     end
     for _,k in ipairs({"copy","merge"}) do
@@ -473,11 +478,78 @@ local function previewGroups(w,groups)
         else line(w,label) end
     end
 end
+local function mix(key,...) return uiText("UI_CML_Mix_"..key,...) end
+local function footerAction(w)
+    local b=w.buttons.Apply
+    local title=tr(w.importing and "Apply" or "ExportCopy")
+    if not w.importing and w.opts.sources and w.opts.sources.mixed then
+        if w.saveMix then title=mix(w.confirmMix and "Confirm" or "Save") end
+        if w.frozenMix and #w.frozenMix.differences>0 and not w.confirmMix then title=mix("Review") end
+    end
+    b.tooltip=title
+    b:setTitle(Layout.truncateText(UIFont.Small,title,b.width-14))
+    Controls.paint(b,w.confirmMix and "danger" or "primary")
+end
+local function mixOptions(w)
+    local entries={"board","guide","standard","simplify"}
+    local span=math.floor((w.inner-6)/2)
+    local paired=true
+    for _,mode in ipairs(entries) do
+        if Layout.measureTextWidth(UIFont.Small,mix(mode))+18>span then paired=false;break end
+    end
+    line(w,mix("Output"))
+    for i,mode in ipairs(entries) do
+        local value=mode
+        local selected=w.exportMode==value
+        local col=paired and (i-1)%2 or 0
+        button(w,w.body,"mode:"..value,mix(value),col*(span+6),w.cursorY,paired and span or w.inner,
+            selected and "selected" or "flat",function()
+                if selected then return end
+                w.exportMode=value
+                if value=="board" then w.native,w.regionPack,w.pack,w.saveMix=false,false,false,false end
+                refresh(w,true)
+            end)
+        if col==1 or not paired then w.cursorY=w.cursorY+w.rh end
+    end
+    line(w,mix(w.exportMode.."Hint"))
+    if w.exportMode~="board" then
+        local ctx=w.opts.sources.mixed
+        row(w,"saveMix",mix(w.saveMix and (ctx.update and "ToRegion" or "ToFile") or "ToClipboard"),w.saveMix,function()
+            w.saveMix=not w.saveMix
+            if w.saveMix and ctx.update and ctx.entry then w.regionPack,w.pack=true,true;w.full=ctx.full==true;resetEdges(w) end
+            refresh(w)
+        end)
+    end
+end
+local function mixPreview(w,ctx,reflow)
+    if not reflow or not w.frozenMix then
+        w.frozenMix,w.mixError=Mixed.preview(ctx,w,w.exportMode,w.saveMix)
+    end
+    local result=w.frozenMix
+    w.previewPackJson=result and result.standard or nil
+    if not result then
+        w.error=true;w.status=uiText(w.mixError or "UI_CML_Mix_Invalid")
+        line(w,w.status,true)
+        return
+    end
+    packLabel(w,result.standard)
+    line(w,mix("Summary",result.artCount,result.merged,result.skipped))
+    if result.nativeOnly>0 or result.artOnly>0 then line(w,mix("OneSide",result.nativeOnly,result.artOnly)) end
+    if result.unverified>0 then line(w,mix("Unverified",result.unverified),true) end
+    if result.artCount>0 then line(w,mix("GuideOnly",result.artCount)) end
+    if result.update then line(w,mix("Increment",result.regionId,result.otherRegions),true)
+    elseif not result.save and ctx.shareId then line(w,tr("SeparateId"),true) end
+    if result.overwrite then
+        line(w,mix(result.update and "Existing" or "Replace",result.packId,result.previousRegions,result.previousSymbols),true)
+        line(w,mix("OverwriteArt",result.previousArt,result.totalArt),true)
+    end
+end
 local function previewExport(w,reflow)
     local opts=w.opts
     local sources=opts.sources
-    line(w,tr("PersonalSeparate"))
-    if sources then
+    local mixed=sources and sources.mixed
+    if mixed then mixOptions(w) else line(w,tr("PersonalSeparate")) end
+    if sources and (not mixed or w.exportMode~="board") then
         line(w,tr("NativePack"))
         if sources.nativeCount>0 then line(w,tr(sources.includeShared and "SharedOn" or "SharedOff"),sources.includeShared) end
         if (sources.sharedExcluded or 0)>0 then line(w,tr("SharedExcluded").." "..sources.sharedExcluded) end
@@ -517,7 +589,15 @@ local function previewExport(w,reflow)
     else line(w,tr("Full")) end
     if out then areaFilters(w,r) end
     if out and not w.full then row(w,"ImportSelection",tr("ImportSelection"),false,function() switchMode(w,true) end) end
-    if sources then
+    if mixed then
+        if w.exportMode=="board" then
+            w.frozenMix,w.previewPackJson=nil,nil
+            if out then
+                local n=Mixed.onlyArt(w)
+                if n>0 then line(w,mix("OneSide",0,n)) end
+            end
+        elseif out then mixPreview(w,mixed,reflow) end
+    elseif sources then
         if not reflow then w.previewPackJson,w.buildError=sources.build(w.native,w.regionPack) end
         local text,err=w.previewPackJson,w.buildError
         if text then
@@ -542,9 +622,16 @@ local function previewExport(w,reflow)
         if w.previewPackJson then packLabel(w,w.previewPackJson) line(w,tr("WholePack"),true) end
     end
     if out and w.report then
-        w.status=tr("Selected").." "..#r.selected.."   "..tr("Crossing").." "..#r.crossed
-        local version=r.source.groups and 3 or Model.wireVersion(out)
-        if version==3 then line(w,tr("RequiresV3"),true)
+        if not w.error then
+            if mixed and w.frozenMix then
+                local m=w.frozenMix
+                w.status=mix("Counts",m.symbolCount,m.totalArt or m.artCount,#r.crossed)
+            else w.status=tr("Selected").." "..#r.selected.."   "..tr("Crossing").." "..#r.crossed end
+        end
+        local version=math.max(r.source.groups and 3 or 1,Model.wireVersion(out))
+        if mixed and (w.exportMode=="standard" or w.exportMode=="simplify") then version=1 end
+        if version==4 then line(w,mix("RequiresV4"),true)
+        elseif version==3 then line(w,tr("RequiresV3"),true)
         elseif version==2 then line(w,tr("RequiresV2"),true) end
         previewGroups(w,r.groups)
         exclusionSummary(w,r)
@@ -585,7 +672,7 @@ local function receipts(s) return s.session and s.session.receipts or {} end
 local function sourceState(opts)
     local source=opts.sources
     if not source then return nil end
-    return {build=source.build,packLabel=source.packLabel,nativeCount=source.nativeCount,
+    return {build=source.build,mixed=source.mixed,packLabel=source.packLabel,nativeCount=source.nativeCount,
         native=source.native,pack=source.pack,shareId=source.shareId,
         includeShared=source.includeShared,sharedExcluded=source.sharedExcluded}
 end
@@ -600,6 +687,7 @@ end
 refresh=function(w,resetScroll,invalidated,reflow)
     local offset=0
     local rebuild=not w.body
+    if not reflow then w.frozenMix,w.confirmMix,w.mixError=nil,nil,nil end
     if w.body then
         if not resetScroll and w.body.getYScroll then offset=w.body:getYScroll() end
         w:removeChild(w.body)
@@ -607,6 +695,7 @@ refresh=function(w,resetScroll,invalidated,reflow)
         -- changes the presentation, never the selected geometry.
         if invalidated then
             w.layers={} resetEdges(w) w.pack=false w.native=false w.regionPack=false w.changed=true
+            w.exportMode,w.saveMix="board",false
             w.importCache,w.detailFilter,w.detailPage=nil,nil,1
             rebuild=true;offset=0
             local region=w.opts.region
@@ -661,7 +750,11 @@ refresh=function(w,resetScroll,invalidated,reflow)
         line(w,uiText("UI_CML_Canvas_PreviousHelp"),true)
     end
     if w.importing then previewImport(w) else previewExport(w,reflow) end
-    if w.buttons.Apply.setEnable then w.buttons.Apply:setEnable(w.report~=nil) end
+    local mixed=not w.importing and w.opts.sources and w.opts.sources.mixed
+    if mixed then footerAction(w) end
+    if w.buttons.Apply.setEnable then
+        w.buttons.Apply:setEnable(w.report~=nil and (not mixed or w.exportMode=="board" or w.frozenMix~=nil))
+    end
     body:contentHeight(w.cursorY+4)
     if body.setYScroll then body:setYScroll(math.max(math.min(0,body.height-w.cursorY-4),offset)) end
     if w.changed then w.status=tr("Changed") w.error=true w.changed=nil end
@@ -698,6 +791,25 @@ local function stillVisible(w)
     end
     return true
 end
+local function submitMixed(w,frozen)
+    if w.map.cmlCanvasShareUI~=w or w.importing or w.frozenMix~=frozen then return end
+    if w.state.validateContext and not w.state:validateContext() then return end
+    if stale(w) or not stillVisible(w) then refresh(w,true,true);return end
+    if frozen.overwrite and w.confirmMix~=frozen then
+        w.confirmMix=frozen;w.error=true
+        w.status=mix(frozen.update and "ConfirmRegion" or "ConfirmFile",frozen.packId)
+        footerAction(w);return
+    end
+    local ctx=w.opts.sources.mixed
+    local value,why=Mixed.confirm(ctx,w,frozen)
+    if not value then
+        w.confirmMix=nil;w.error=true;w.status=uiText(why or "UI_CML_Mix_Invalid");footerAction(w);return
+    end
+    if frozen.save then
+        UI.close(w.map)
+        ctx.saved(frozen)
+    else clipboard(w,value) end
+end
 local function apply(w)
     if stale(w) then refresh(w,true,true) return end
     if not w.report then return end
@@ -725,6 +837,12 @@ local function apply(w)
     elseif not stillVisible(w) then
         refresh(w,true,true)
         return
+    elseif w.opts.sources and w.opts.sources.mixed and w.exportMode~="board" then
+        local preview=w.frozenMix
+        if not preview then w.error=true;w.status=uiText(w.mixError or "UI_CML_Mix_Invalid");return end
+        if #preview.differences>0 and not w.confirmMix then
+            if not Review.open(w,preview,function() submitMixed(w,preview) end) then w.error=true;w.status=mix("Invalid") end
+        else submitMixed(w,preview) end
     elseif #w.output.items==0 and (w.selectedOnly or not (w.opts.sources and w.previewPackJson)) then w.error=true w.status=tr("Empty")
     else
         if w.previewPackJson and w.validatePack then
@@ -759,6 +877,8 @@ function UI.open(ui,state,opts)
     w.validatePack=opts.validatePack
     if opts.sources then w.native,w.regionPack=opts.sources.native,opts.sources.pack end
     w.pack=not w.importing and opts.includePack==true and type(opts.packJson)=="string" and opts.packJson~=""
+    local boardGuide=opts.sources and opts.sources.mixed and opts.sources.mixed.initialGuide
+    w.exportMode,w.saveMix=(w.pack or boardGuide) and "guide" or "board",false
     w.full=not opts.region or opts.region.fullMap or opts.region.kind=="full"
     w.rh,w.fh,w.inner,w.buttons,w.layers=rh,fh,width-46,{},{}
     w:initialise()
@@ -767,13 +887,16 @@ function UI.open(ui,state,opts)
     ui:addChild(w)
     ui.cmlCanvasShareUI=w
     function w:render()
+        -- B42 calls a parent's render after its children. Never overpaint
+        -- the modal with the share summary, especially at large font sizes.
+        if Review.isOpen(self) then return end
         local p=Theme.current().colors
         local c=p.fgPrimary
         self:drawText(Layout.truncateText(UIFont.Small,tr(self.importing and "Import" or "Export"),width-28),14,math.floor((rh-fh)/2),c.r,c.g,c.b,1,UIFont.Small)
         c=self.error and p.danger or p.fgSecondary
         Layout.footer(self,self.status or "",14,height-2*rh,width-28,rh-4,1,c.r,c.g,c.b)
     end
-    function w:onMouseWheel(d) return self.body:onMouseWheel(d) end
+    function w:onMouseWheel(d) return Review.isOpen(self) or self.body:onMouseWheel(d) end
     local half=math.floor((width-34)/2)
     button(w,w,"Cancel",tr("Close"),14,height-rh-5,half,"flat",function() UI.close(ui) end)
     button(w,w,"Apply",tr(w.importing and "Apply" or "ExportCopy"),20+half,height-rh-5,half,"primary",function() apply(w) end)
@@ -788,6 +911,7 @@ function UI.open(ui,state,opts)
             if nw then
                 self:setX(math.floor((mapW-nw)/2));self:setY(ny)
                 if nw~=width or nh~=height then
+                    Review.close(self)
                     width,height,half=nw,nh,math.floor((nw-34)/2)
                     self:setWidth(width);self:setHeight(height);self.inner=width-46
                     local function footer(b,x,title)

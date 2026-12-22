@@ -114,6 +114,26 @@ function UIUtil.captionHint(b,shown,full)
     if b.setTooltip then b:setTooltip(hint) else b.tooltip=hint end
 end
 
+-- A scroll view can erase a parent stencil on B42. Keep its form alive but
+-- stop it drawing or taking input while the modal card owns the window.
+-- Restore only children that were visible when this card was opened.
+function UIUtil.coverForm(owner,card)
+    local hidden={}
+    for k,v in pairs(owner.children or {}) do
+        local child=type(v)=="table" and v or k
+        if child~=card and type(child)=="table" and child.isVisible and child.setVisible and child:isVisible() then
+            hideHint(child)
+            child:setVisible(false)
+            hidden[#hidden+1]=child
+        end
+    end
+    card._cmlCovered=hidden
+end
+function UIUtil.uncoverForm(card)
+    for _,child in ipairs(card._cmlCovered or {}) do child:setVisible(true) end
+    card._cmlCovered=nil
+end
+
 -- Leave room for a drag in both directions on a paused, narrow map.
 -- Content minimums and whole rows take precedence over this margin.
 function UIUtil.canvasPanelRoom(map,fh)

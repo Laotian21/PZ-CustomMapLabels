@@ -111,6 +111,8 @@ assert(#assert(Export.inspect(board,{kind="full"},{layerId="default"})).included
 assert(#assert(Export.inspect(board,nil,{fullMap=true,layerIds={"locked"}})).included==1)
 assert(#assert(Export.inspect(board,{fullMap=true},{layerIds={secret=true},includeHidden=true})).included==1)
 local data=assert(Export.encode(exported,preview.source))
+assert(exported.layers[2].locked and board.layers[3].locked)
+assert(not assert(Export.decode(data)).layers[2].locked and not data:find('"locked":true',1,true))
 assert(not data:find("hidden") and not data:find("secretLayer"))
 -- The same allowlists govern canvas data and provenance in both envelopes.
 local pack=[[{"schemaVersion":1,"packId":"roads","name":"Roads","regions":[{"id":"west","name":{"en":"West"},"scope":{"type":"global"},"symbols":[{"kind":"text","x":2,"y":3,"text":"Hi","id":"one"}]}]}]]

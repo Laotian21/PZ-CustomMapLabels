@@ -58,8 +58,10 @@ region.ops[1].rect.x1=-10 region.ops[2].points[1].x=-10
 assert(s.ops[1].rect.x1==1 and s.ops[2].points[1].x==12)
 s.ops[3]=E.makeRectOp("sub",5,5,7,7)
 local modal=assert(S.openExportModal(ui))
-assert(modal.canvasBtn and not modal.combinedBtn.enabled and modal.scan.exportedCount==0)
-assert(not modal:onShareCombined() and not S.openExportModal(ui) and not S.undo(ui) and not S.clear(ui))
+assert(modal.canvasBtn and modal.combinedBtn.enabled and not modal.saveLocalBtn.enabled and modal.scan.exportedCount==0)
+assert(modal:onShareCombined() and opts.sources.mixed.initialGuide and not opts.packJson)
+assert(not S.openExportModal(ui) and not S.undo(ui) and not S.clear(ui))
+opts.onClose()
 s.ops[1].rect.x1=-20
 assert(modal.canvasBtn:click() and not modal:isVisible() and S.isExportModalOpen(ui))
 assert(not opts.packJson and opts.region.ops[1].rect.x1==1 and opts.region.ops[3].mode=="sub")
@@ -91,9 +93,14 @@ modal:writeBoxText(modal.packIdBox,"example") modal:writeBoxText(modal.regionIdB
 assert(modal:onShareCombined(),modal.statusMsg)
 assert(opts.includePack and Json.decode(opts.packJson).schemaVersion==1 and opts.region.ops[1].rect.x1==1)
 assert(Share.encode(board,report.source,opts.packJson))
+local mixed=require("CML_MixedExport")
+local w={map=ui,doc=doc,output=board,report=report,native=true,opts=opts,full=false}
+local frozen=assert(mixed.preview(opts.sources.mixed,w,"guide",false))
+assert(frozen.symbolCount==1 and frozen.artCount==1 and not frozen.raw:find("removed",1,true))
+assert(mixed.confirm(opts.sources.mixed,w,frozen)==frozen.raw)
 local function valid() return opts.validatePack(opts.packJson,opts.region) end
 assert(valid())
-sym.text="changed" assert(not valid()) sym.text="native" assert(valid())
+sym.text="changed" assert(not valid() and not mixed.confirm(opts.sources.mixed,w,frozen)) sym.text="native" assert(valid())
 sym.getWorldX=constant(6) assert(not valid()) sym.getWorldX=constant(2)
 api.getSymbolByIndex=noop assert(not valid()) api.getSymbolByIndex=constant(sym)
 opts.region.ops[1].rect.x1=0 assert(not valid()) opts.region.ops[1].rect.x1=1

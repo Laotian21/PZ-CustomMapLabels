@@ -4,6 +4,7 @@ local uiText=require("CML_GlyphFallback").translate
 local Theme=require("CML_Theme")
 local Store=require("CML_ThemeStore")
 local Controls=require("CML_ThemeControls")
+local Frame=require("CML_DialogFrame")
 local Assets=require("CML_ThemeAssets")
 local Text=require("CML_TextLayout")
 local Options=require("CML_Options")
@@ -16,6 +17,7 @@ local Choices=require("CML_ThemeChoices")
 local Presets=require("CML_ThemePicker")
 local Registry=require("CML_ThemeRegistry")
 local function tr(k,v)
+    if k=="Discard" then return uiText("UI_CML_Draft_DiscardConfirm") end
     if v~=nil then return uiText("UI_CML_Studio_"..k,v) end
     return uiText("UI_CML_Studio_"..k)
 end
@@ -63,7 +65,7 @@ local function label(panel,s,x,y,c,font)
     panel:drawText(s,x,y,c.r,c.g,c.b,1,font or UIFont.Small)
 end
 local function caption(b,title)
-    b:setTitle(Text.truncateText(UIFont.Small,title,b.width-18))
+    b:setTitle(Text.truncateText(UIFont.Small,title,b.width-(b._cmlSetting and 64 or 18)))
     b:setTooltip(title)
 end
 local function button(parent,w,x,y,width,title,fn,role)
@@ -81,11 +83,23 @@ local function release(w)
 end
 local function newPage(w)
     local body=Controls.viewport(w,16,w.top,w.contentWidth,w.footer-w.top-w.fh-10)
-    body.cursor,body.lines=4,{}
+    body.cursor,body.lines,body.rows=4,{},{}
+    body.scrollStep=w.bh+6
     body.inner=body.width-22
     function body:paintContent()
         local c=Theme.current().colors
-        for _,r in ipairs(self.lines) do label(self,r.text,4,r.y,c[r.color]) end
+        for _,r in ipairs(self.lines) do
+            if Controls.rowVisible(self,r.y,w.fh) then label(self,r.text,4,r.y,c[r.color]) end
+        end
+        -- The scrollbar can stop between rows. Clip the hit target as well
+        -- as the label, while leaving the tall colour picker scrollable.
+        for _,b in ipairs(self.rows) do
+            local clipped=not Controls.rowVisible(self,b.y,b.height)
+            if b._cmlClipped~=clipped then
+                b._cmlClipped=clipped
+                b:setVisible(not clipped)
+            end
+        end
     end
     function body:note(s,width,color)
         for _,v in ipairs(Text.wrapTextLines(UIFont.Small,s,width or self.inner-8,32)) do
@@ -96,7 +110,13 @@ local function newPage(w)
     end
     function body:action(title,fn,role)
         local b=button(self,w,0,self.cursor,self.inner,title,fn,role)
+        self.rows[#self.rows+1]=b
         self.cursor=self.cursor+w.bh+6
+        return b
+    end
+    function body:setting(fn)
+        local b=self:action("",fn,"flat")
+        b._cmlSetting=true
         return b
     end
     function body:toggle(title,field,group,source,bucket,targetField)
@@ -108,6 +128,7 @@ local function newPage(w)
             owner:refresh(false)
         end)
         self:addChild(b)
+        self.rows[#self.rows+1]=b
         w.toggles[field]={control=b,group=group,source=source,bucket=bucket,targetField=targetField}
         self.cursor=math.max(self.cursor,y+w.bh+6)
     end
@@ -153,13 +174,19 @@ local function colorPicker(w,body,source,field)
         local x=w.opacityX
         local ink=source and self.model:current() or c.accent
         local title=source and w.colorTitle or w.accentText
-        label(self,title,4,1,c.fgPrimary)
-        self:drawRect(self.width-54,2,50,bh-8,1,ink.r,ink.g,ink.b)
+        if Controls.rowVisible(body,self.y,bh) then
+            label(self,title,4,1,c.fgPrimary)
+            self:drawRect(self.width-54,2,50,bh-8,1,ink.r,ink.g,ink.b)
+        end
         Picker.palette(self,6,bh,self.width-12,bh*2)
-        Picker.slider(self,6,bh*3+6,self.width-12,bh,"hue",self.hue)
+        if Controls.rowVisible(body,self.y+bh*3+6,bh) then
+            Picker.slider(self,6,bh*3+6,self.width-12,bh,"hue",self.hue)
+        end
         if source then return end
-        label(self,w.opacityText,4,bh*4+12,c.fgPrimary)
-        Picker.slider(self,x,bh*4+9,self.width-x-6,bh,"a",w.displayOpacity)
+        if Controls.rowVisible(body,self.y+bh*4+9,bh) then
+            label(self,w.opacityText,4,bh*4+12,c.fgPrimary)
+            Picker.slider(self,x,bh*4+9,self.width-x-6,bh,"a",w.displayOpacity)
+        end
     end
     function picker:onMouseDown(x,y) return Picker.down(self,x,y) end
     function picker:onMouseMove()
@@ -298,12 +325,12 @@ local function pages(w)
     surface.beforeScroll=function() release(w) end
     surface:toggle(tr("Frame"),"useNinePatch")
     surface:toggle(tr("Texture"),"useBgTexture")
-    w.densityBtn=surface:action("",function(owner)
+    w.densityBtn=surface:setting(function(owner)
         owner.draft.density=advance({"compact","standard","comfortable"},owner.draft.density)
         owner:refresh(false)
     end)
     local function fontButton(key)
-        return surface:action("",function(owner)
+        return surface:setting(function(owner)
             owner.draft[key]=advance(Theme.data.fontIds,owner.draft[key])
             owner:refresh(false)
         end)
@@ -316,7 +343,9 @@ local function pages(w)
     function surface:paintContent()
         paintSurface(self)
         local color=Theme.current().colors.fgPrimary
-        Fonts.sample(self,w.draft.canvasFont,sample,4,sampleY,color,UIFont.Small)
+        if Controls.rowVisible(self,sampleY,w.fh) then
+            Fonts.sample(self,w.draft.canvasFont,sample,4,sampleY,color,UIFont.Small)
+        end
     end
     surface.cursor=sampleY+w.fh+6
     surface:note(tr("FontHelp"))
@@ -327,8 +356,10 @@ local function pages(w)
         local c=Theme.current().colors
         local ink=w.bad and c.danger or c.fgSecondary
         local msg=w.noticeKey and tr(w.noticeKey) or w.unavailableText or tr("Preview")
-        self:drawRect(0,1,self.inner,w.fh+6,.14,ink.r,ink.g,ink.b)
-        label(self,Text.truncateText(UIFont.Small,msg,self.inner-14),7,4,ink)
+        if Controls.rowVisible(self,1,w.fh+6) then
+            self:drawRect(0,1,self.inner,w.fh+6,.14,ink.r,ink.g,ink.b)
+            label(self,Text.truncateText(UIFont.Small,msg,self.inner-14),7,4,ink)
+        end
     end
     share:note(tr("SlotHelp"))
     w.slotBtn=share:action("",function(owner)
@@ -380,6 +411,7 @@ local function build()
     local Panel=ISPanel:derive("CMLThemeStudioPanel")
     function Panel:notice(key,bad)
         self.noticeKey,self.bad=key,bad
+        self.discardSnapshot=nil
         self.pending=nil
         if bad and key~="Overwrite" and key~="ChangedSlot" and key~="ReplaceDraft" and self.tab==3 and self.pages[3].setYScroll then
             self.pages[3]:setYScroll(0)
@@ -526,16 +558,26 @@ local function build()
         if self.mapUI._cmlThemeGuide~=self then return end
         endDrag(self,true)
         release(self)
+        Frame.remember(self)
+        Frame.dispose(self)
         Theme.preview(nil)
         self:setVisible(false)
         self.mapUI:removeChild(self)
         self.mapUI._cmlThemeGuide=nil
     end
-    function Panel:escapeStudio()
+    function Panel:escapeStudio(closeAll)
         if endDrag(self,true) or Presets.close(self.themeButton) then return end
         if self.pending then self:notice(nil);return end
         if self.picker.gesture or (self.labelPicker and self.labelPicker.gesture) then release(self);return end
+        -- A draft that cannot be serialized must still be dismissible.
+        local snapshot=Store.encodeTheme(self.draft) or false
+        if snapshot~=self.initialDraft and snapshot~=self.discardSnapshot then
+            self:notice("Discard",true)
+            self.discardSnapshot=snapshot
+            return
+        end
         self:close()
+        if closeAll then return end
         local g=self.guide
         self.mapUI:addChild(g)
         self.mapUI._cmlThemeGuide=g
@@ -571,7 +613,7 @@ local function build()
         release(self)
         local scroll={}
         for i,p in ipairs(self.pages) do scroll[i]=p.getYScroll and p:getYScroll() or 0 end
-        local pending,msg,bad=self.pending,self.noticeKey,self.bad
+        local pending,msg,bad,discard=self.pending,self.noticeKey,self.bad,self.discardSnapshot
         if self.clearChildren then self:clearChildren() else self.children={} end
         setBounds(self,x,y,width,height)
         layout(self)
@@ -579,6 +621,9 @@ local function build()
             if p.setYScroll then p:setYScroll(math.min(0,math.max(scroll[i],p.height-p.cursor-8))) end
         end
         if msg then self:notice(msg,bad) end
+        -- A layout-only rebuild must not consume the first close request.
+        -- escapeStudio still compares the current draft with this snapshot.
+        if msg=="Discard" then self.discardSnapshot=discard end
         if pending then
             self.pending=pending
             local b=pending.action=="load" and self.loadBtn or pending.action=="import" and self.importBtn or self.saveBtn
@@ -696,6 +741,9 @@ local function build()
         if self.fontRevision~=revision and not self.windowDrag and not self.picker.gesture
             and not (self.labelPicker and self.labelPicker.gesture) then
             self.fontRevision=revision
+            self.fh=Text.getFontHeight(UIFont.Small)+4
+            self.mh=Text.getFontHeight(UIFont.Medium)+4
+            self.bh=math.max(Theme.density().controlHeight,self.fh+8)
             self:resizeStudio(self.width,self.height,true)
         end
         if self.mapUI.width~=self.screenW or self.mapUI.height~=self.screenH then
@@ -761,7 +809,9 @@ layout=function(w)
     w.tabs,w.toggles={},{}
     w.labelLayout,w.previewPreset,w.previewTitle,w.labelPicker=nil,nil,nil,nil
     local closeW=math.min(math.floor(width*.2),math.max(bh,Text.calcButtonWidth(tr("Close"))))
-    w.closeBtn=button(w,w,width-16-closeW,(w.headerH-bh)/2,closeW,tr("Close"),w.close,"light")
+    w.closeBtn=button(w,w,width-16-closeW,(w.headerH-bh)/2,closeW,tr("Close"),function(owner)
+        owner:escapeStudio(true)
+    end,"light")
     w.badgeW=math.min(math.floor(width*.34),Text.calcButtonWidth(tr("Dirty"),bh,20))
     w.badgeText=Text.truncateText(UIFont.Small,tr("Dirty"),w.badgeW-18)
     w.heading=Text.truncateText(UIFont.Medium,tr("Title"),w.closeBtn.x-w.badgeW-34)
@@ -787,15 +837,13 @@ layout=function(w)
         owner:refresh(true)
     end)
     w.backBtn=button(w,w,24+bw,y,bw,tr("Cancel"),function(owner)
-        owner:notice(nil)
-        release(owner)
         owner:escapeStudio()
     end,"light")
     w.applyBtn=button(w,w,width-32-bw,y,bw,tr("Apply"),w.applyChoice,"primary")
     pages(w)
     w.opacityX=math.min(w.picker.width-110,math.max(115,w.opacityWidth))
     w.sourceNames={tr("Vanilla"),tr("Mod")}
-    w.exampleActions={tr("ExampleApply"),tr("Cancel")}
+    w.exampleActions={tr("ExamplePrimary"),tr("ExampleSecondary")}
     w.sampleButtonWidth=math.max(Text.calcButtonWidth(w.exampleActions[1]),Text.calcButtonWidth(w.exampleActions[2]))
     w.sampleWidths={}
     w.samples={vanilla={tr("SampleTown")},mod={tr("SampleMod")}}
@@ -835,8 +883,11 @@ function Studio.open(guide)
     if guide.density then w.draft.density=guide.density end
     if guide.sourceProfiles then w.draft.sourceProfiles=Theme.copy(guide.sourceProfiles) end
     w.draft.bigLabelStyle,w.draft.showBilingualSubtitle=guide.labelStyle,guide.bilingual
+    w.initialDraft=Store.encodeTheme(w.draft)
     w.surfaces={}
     w:initialise()
+    Frame.track(w,{key="themeStudio",session=ui,space="map"})
+    Frame.restore(w,{x=8,y=top,w=ui.width-16,h=ui.height-top-8})
     Fonts.attach(w)
     w.fontRevision=Fonts.revision()
     w.screenW,w.screenH=ui.width,ui.height

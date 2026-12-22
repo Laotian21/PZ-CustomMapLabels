@@ -46,6 +46,30 @@ function Editor.prepare(row)
     end
 end
 
+-- Compare the raw controls so invalid input is protected too. The author
+-- draft baseline deliberately excludes these personal preferences.
+local function fingerprint(w)
+    local values={tostring(w.groundOverride),w.myKind or "",tostring(w.myMap and w.myMap.selected)}
+    for _,k in ipairs(fields) do
+        local text=w:readBox(w.localBoxes[k])
+        values[#values+1]=#text..":"..text
+    end
+    local style={}
+    for k,v in pairs(w.stylePatch or {}) do style[#style+1]=k.."="..tostring(v) end
+    table.sort(style)
+    return table.concat(values,"|").."|"..table.concat(style,",")
+end
+
+function Editor.mayLeave(w)
+    local now=fingerprint(w)
+    if now~=w.personalBaseline and now~=w.personalDiscard then
+        w.personalDiscard=now
+        return false
+    end
+    w.personalDiscard=nil
+    return true
+end
+
 local function back(w)
     local row=w.boundRow
     if w.localReadFailed then Personal.reload();Mine.reload();w.localReadFailed=nil end
@@ -74,7 +98,7 @@ function Editor.escape(w)
     if w.localResetPending then
         disarm(w)
         w.statusMsg,w.statusIsError=tr("Help"),false
-    else back(w) end
+    elseif w:mayLeaveForm() then back(w) end
 end
 
 local function setupChoices(w,row)
@@ -133,6 +157,7 @@ local function edit(w,row)
     w.localResetBtn:setEnable(row.custom or (row.scope=="mine" and not row.fresh))
     w.previousPick=nil
     w.undoPickBtn:setEnable(false)
+    w.personalBaseline,w.personalDiscard=fingerprint(w),nil
 end
 
 function Editor.open(w)
@@ -299,7 +324,8 @@ function Editor.create(w,pad,bh,fh,fit,measure)
     w.localResetBtn=button(2,"Restore",function(win) commit(win,true) end)
     w.localConfirmText=fit(UIFont.Small,tr("Confirm"),col-16)
     w.localSaveBtn=button(3,"Save",function(win) commit(win,false) end)
-    Workbench.paint(button(4,"Back",back),"light")
+    w.localBackBtn=button(4,"Back",Editor.escape)
+    Workbench.paint(w.localBackBtn,"light")
     Workbench.paint(w.localSaveBtn,"primary")
     Workbench.paint(w.localStyleBtn,"flat")
     w.statusY=bottom-fh-12

@@ -1,6 +1,8 @@
 local uiText=require("CML_GlyphFallback").translate
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
+local Frame=require("CML_DialogFrame")
+local Cards=require("CML_ResultCards")
 local Assets=require("CML_ThemeAssets")
 local Visibility = require("CML_MapVisibility")
 local Pan = require("CML_MapPan")
@@ -217,6 +219,7 @@ function PackManagerUI.missingModsMouseDown(self, x, y)
             end
         end
     end
+    if self._cmlFrame and (not Frame.canDrag(self,x,y) or y>=self:titleBarHeight()) then return true end
     return ISCollapsableWindow.onMouseDown(self, x, y)
 end
 
@@ -258,7 +261,6 @@ local function buildImportPreviewClass()
         return nil
     end
 
-    local Frame=require("CML_DialogFrame")
     ImportPreviewWindow = ISCollapsableWindow:derive("CML_ImportPreviewWindow")
 
     function ImportPreviewWindow:createChildren()
@@ -689,6 +691,14 @@ local function pauseToolbar(win,buttons,keys,top,height,btnH,pad)
     end
 end
 
+local function fullMapWidth()
+    return calcButtonWidth(tr("UI_CML_Btn_ExportFullMap"),100,28)
+end
+
+local function wholeRows(room,h)
+    return room<h and room or math.floor(room/h)*h
+end
+
 local function buildPackManagerClass()
     if PackManagerWindow then
         return PackManagerWindow
@@ -719,7 +729,7 @@ local function buildPackManagerClass()
         local reloadW = calcButtonWidth(tr("UI_CML_Btn_ReloadPacks"), 92, 20)
         local importW = calcButtonWidth(tr("UI_CML_Btn_ImportClipboard"), 100, 20)
         local exportW = calcButtonWidth(tr("UI_CML_Btn_ExportArea"), 92, 20)
-        local fullMapW = calcButtonWidth(tr("UI_CML_Btn_ExportFullMap"), 100, 20)
+        local fullMapW = fullMapWidth()
         local pinsW = math.max(
             calcButtonWidth(tr("UI_CML_Btn_QuickPinsOn"), 96, 20),
             calcButtonWidth(tr("UI_CML_Btn_QuickPinsOff"), 96, 20)
@@ -770,7 +780,7 @@ local function buildPackManagerClass()
         self.guideBtn:initialise()
         self:addChild(self.guideBtn)
 
-        self.closeBtn = ISButton:new(topPos[8].x, topPos[8].y, topPos[8].w, topPos[8].h, tr("UI_CML_Btn_Close"), self, self.close)
+        self.closeBtn = ISButton:new(topPos[8].x, topPos[8].y, topPos[8].w, topPos[8].h, tr("UI_CML_Btn_Close"), self, self.requestExit)
         self.closeBtn:initialise()
         self:addChild(self.closeBtn)
 
@@ -781,8 +791,8 @@ local function buildPackManagerClass()
         self.normalButtons = {self.reloadBtn,self.importBtn,self.exportAreaBtn,self.exportFullMapBtn,
             self.quickPinsBtn,self.closeBtn,self.manageBtn,self.guideBtn}
         for _,b in ipairs(self.normalButtons) do UIUtil.paint(b) end
-        UIUtil.paint(self.importBtn,"selected")
-        UIUtil.paint(self.manageBtn,"selected")
+        UIUtil.paint(self.importBtn,"primary")
+        UIUtil.paint(self.manageBtn,"flat")
         self.toolButtons, self.toolFields = {}, {}
         local actions = {"Compose","Style","Manage","Rename","Remove",1,2,3,"Back","Guide","Overlap"}
         local specs = {}
@@ -820,7 +830,7 @@ local function buildPackManagerClass()
             self.detailsTab=tab(pad+tabW+gap,available-tabW,right,true)
             bodyY=bodyY+btnH+gap
         end
-        local footerH = fontH + 14
+        local footerH = fontH + 20
         local bodyH = math.max(1, self.height - bodyY - footerH - pad)
         local leftW = math.max(220, math.min(360, math.floor((self.width - pad * 2 - 14) * 0.36)))
         local rightX = pad + leftW + 14
@@ -843,12 +853,13 @@ local function buildPackManagerClass()
         self.regionJumpHitW = self.regionJumpBtnW + 22
 
         -- Left: Packs list
-        self.packList = ISScrollingListBox:new(pad, bodyY, leftW, bodyH)
+        local packRowH=math.max(46,fontH*2+16)
+        self.packList = ISScrollingListBox:new(pad, bodyY, leftW, wholeRows(bodyH,packRowH))
         self.packList:initialise()
         self.packList:instantiate()
-        self.packList.itemheight = math.max(46, fontH * 2 + 16)
+        self.packList.itemheight = packRowH
         self.packList.font = fontS
-        self.packList.drawBorder = true
+        self.packList.drawBorder = Theme.isClassic()
         self.packList.doDrawItem = function(listSelf, y, item, alt)
             return self:drawPackListItem(listSelf, y, item, alt)
         end
@@ -933,17 +944,20 @@ local function buildPackManagerClass()
             missingBoxH = math.min(room, math.max(missingBoxH, fontH + lh + 10))
             regListH = remH - missingBoxH - 8
         end
-        self.missingBoxY = regListY + regListH + 8
-        self.missingBoxH = missingBoxH
-
+        local available=rightW-self.regionBadgeColW-self.regionEditBtnW-self.regionJumpBtnW-34
+        self.stackedRegions=available<fontH*8 and regListH>=2*fontH+8
+        local regionRowH=self.stackedRegions and (2*fontH+8) or math.max(32,fontH+12)
+        regListH=wholeRows(regListH,regionRowH)
+        self.missingBoxY=regListY+regListH+8
+        self.missingBoxH=math.max(0,remH-regListH-8)
         self.regionList = ISScrollingListBox:new(rightX, regListY, rightW, regListH)
         self.regionList:initialise()
         self.regionList:instantiate()
-        local available=rightW-self.regionBadgeColW-self.regionEditBtnW-self.regionJumpBtnW-34
-        self.stackedRegions=available<fontH*8 and regListH>=2*fontH+8
-        self.regionList.itemheight=self.stackedRegions and (2*fontH+8) or math.max(32,fontH+12)
+        self.regionList.itemheight=regionRowH
+        Controls.bindList(self,self.regionList)
+        Controls.bindList(self,self.packList)
         self.regionList.font = fontS
-        self.regionList.drawBorder = true
+        self.regionList.drawBorder = Theme.isClassic()
         self.regionList.doDrawItem = function(listSelf, y, item, alt)
             return self:drawRegionListItem(listSelf, y, item, alt)
         end
@@ -1004,8 +1018,8 @@ local function buildPackManagerClass()
         self.togglePackBtn:setVisible(details and not self.toolMode)
         self.deletePackBtn:setVisible(details and not self.toolMode)
         self.copyWorkshopBtn:setVisible(details and not self.toolMode and self.selectedWorkshopUrl~=nil)
-        UIUtil.paint(self.listTab,not details and "selected" or "flat")
-        UIUtil.paint(self.detailsTab,details and "selected" or "flat")
+        Controls.setSelected(self.listTab,not details)
+        Controls.setSelected(self.detailsTab,details)
         self.missingArea=nil
     end
 
@@ -1014,7 +1028,7 @@ local function buildPackManagerClass()
             return
         end
         local on = PacksOptions.areQuickTogglePinsEnabled()
-        UIUtil.paint(self.quickPinsBtn,on and "selected" or nil)
+        Controls.setSelected(self.quickPinsBtn,on)
         local title=on and tr("UI_CML_Btn_QuickPinsOn") or tr("UI_CML_Btn_QuickPinsOff")
         if self.pauseHalf then
             title=truncateText(UIFont.Small,tr(on and "UI_CML_Manager_PinsOn" or "UI_CML_Manager_PinsOff"),self.quickPinsBtn.width-10)
@@ -1182,15 +1196,7 @@ local function buildPackManagerClass()
         local fontH = self.layoutFontH or getFontHeight(fontS)
         local listW = listSelf:getWidth()
         local pal=Theme.current().colors
-        local bg,edge=pal.content4,pal.accent
-        if listSelf.selected == item.index then
-            listSelf:drawRect(0,y,listW,h,1,bg.r,bg.g,bg.b)
-            listSelf:drawRect(0,y,3,h,1,edge.r,edge.g,edge.b)
-        elseif alt then
-            listSelf:drawRect(0, y, listW, h, 0.12, 1, 1, 1)
-        end
-
-
+        Cards.background(listSelf,item,y,h,true,alt)
         local enabled = PackManager.isPackEnabled(entry.packId)
         local badge = enabled and self.badges.on or self.badges.off
         local ink=enabled and pal.success or pal.fgSecondary
@@ -1232,9 +1238,7 @@ local function buildPackManagerClass()
         local fontH = self.layoutFontH or getFontHeight(fontS)
         local listW = listSelf:getWidth()
         local textY = y + math.max(2, math.floor((h - fontH) / 2))
-        if alt then
-            listSelf:drawRect(0, y, listW, h, 0.1, 1, 1, 1)
-        end
+        Cards.background(listSelf,item,y,h,not self.toolMode,alt)
         local pal=Theme.current().colors
         local fg=pal.fgPrimary
 
@@ -1286,22 +1290,15 @@ local function buildPackManagerClass()
         if reg.canvasCount then editTxt=truncateText(fontS,tr(reg.canvasCount>0 and "UI_CML_Guide_Copy" or "UI_CML_Guide_View"),editW-8) end
         local eTxtW = measureTextWidth(fontS, editTxt)
         local eTxtX = ex + math.max(4, math.floor((editW - eTxtW) / 2))
-        if isEditing then
-            listSelf:drawRect(ex, y + 4, editW, h - 8, 0.78, 0.58, 0.38, 0.10)
-            listSelf:drawRectBorder(ex, y + 4, editW, h - 8, 0.95, 1.0, 0.80, 0.30)
-        else
-            listSelf:drawRect(ex, y + 4, editW, h - 8, 0.58, 0.36, 0.28, 0.14)
-            listSelf:drawRectBorder(ex, y + 4, editW, h - 8, 0.8, 0.86, 0.68, 0.32)
-        end
-        listSelf:drawText(editTxt, eTxtX, textY, 1.0, 0.96, 0.85, 1, fontS)
+        local editInk=Desk.surface(listSelf,ex,y+4,editW,h-8,"flat",isEditing,false)
+        listSelf:drawText(editTxt,eTxtX,textY,editInk.r,editInk.g,editInk.b,1,fontS)
 
         if hasJump then
             local jumpTxt = tr("UI_CML_Btn_Jump")
             local jTxtW = measureTextWidth(fontS, jumpTxt)
             local jTxtX = jx + math.max(4, math.floor((jumpW - jTxtW) / 2))
-            listSelf:drawRect(jx, y + 4, jumpW, h - 8, 0.6, 0.2, 0.35, 0.55)
-            listSelf:drawRectBorder(jx, y + 4, jumpW, h - 8, 0.8, 0.5, 0.75, 1.0)
-            listSelf:drawText(jumpTxt, jTxtX, textY, 0.95, 0.98, 1.0, 1, fontS)
+            local jumpInk=Desk.surface(listSelf,jx,y+4,jumpW,h-8,"primary",false,false)
+            listSelf:drawText(jumpTxt,jTxtX,textY,jumpInk.r,jumpInk.g,jumpInk.b,1,fontS)
         end
         return y + h
     end
@@ -1453,6 +1450,28 @@ local function buildPackManagerClass()
         return (tostring(value or ""):gsub("^%s+",""):gsub("%s+$",""))
     end
 
+    local function toolState(w)
+        local id,name=boxValue(w.outputId),boxValue(w.outputName)
+        local parts={#id..":"..id,#name..":"..name}
+        for _,pick in ipairs(w.picks or {}) do
+            parts[#parts+1]=pick.entry.packId..":"..pick.regionId
+        end
+        return table.concat(parts,"|")
+    end
+
+    function PackManagerWindow:mayLeaveTools()
+        if not self.toolMode then return true end
+        local state=toolState(self)
+        if state~=self.toolBaseline and state~=self.toolDiscard then
+            self.toolDiscard=state
+            self:setStatus(tr("UI_CML_Draft_DiscardConfirm"),true)
+            if self.isCollapsed then self.title=self.statusMsg end
+            return false
+        end
+        self.toolDiscard=nil
+        return true
+    end
+
     function PackManagerWindow:blurTools()
         for _, box in ipairs(self.toolFields or {}) do
             if box.unfocus then box:unfocus() end
@@ -1463,6 +1482,7 @@ local function buildPackManagerClass()
         if self:isBlockedByModal() then return end
         self:blurTools()
         self.toolMode = value
+        if not value then self.title=tr("UI_CML_Packs_Title") end
         self.confirmDeletePackId = nil
         self.picks = {}
         for _, button in ipairs(self.normalButtons) do button:setVisible(not value) end
@@ -1476,6 +1496,7 @@ local function buildPackManagerClass()
             if self.outputId then self.outputId:setText(id) end
             if self.outputName then self.outputName:setText("") end
         end
+        self.toolBaseline,self.toolDiscard=value and toolState(self) or nil,nil
         self:refreshSelectedPackDetails()
         self:showPage(value==true)
         self:setStatus(value and tr("UI_CML_ToolsHint") or "", false)
@@ -1508,7 +1529,10 @@ local function buildPackManagerClass()
             if not ok then self:setStatus(message(err),true) end
             return
         end
-        if action == "Back" then self:setToolMode(false); return end
+        if action == "Back" then
+            if self:mayLeaveTools() then self:setToolMode(false) end
+            return
+        end
         local preview, why
         local entry = self:getSelectedPackEntry()
         if type(action) == "number" then
@@ -1718,27 +1742,26 @@ local function buildPackManagerClass()
             -- Missing icons panel
             local my = self.missingBoxY
             local mh = self.missingBoxH
-            self:drawRect(rx, my, rw, mh, 0.55, 0.06, 0.07, 0.09)
-            self:drawRectBorder(rx, my, rw, mh, 0.65, 0.45, 0.48, 0.54)
+            Assets.drawNinePatch(self,"media/ui/cml/widgets/btn_round_b42_9patch.png",rx,my,rw,mh,pal.content1)
 
             local boxInnerW = math.max(80, rw - 16)
             if self.toolMode then
                 local lines = wrapTextLines(fontS,tr("UI_CML_ToolsHelp"),boxInnerW,3)
                 for i, line in ipairs(lines) do
-                    if i*lh <= mh then self:drawText(line,rx+8,my+3+(i-1)*lh,0.86,0.9,1,1,fontS) end
+                    if i*lh <= mh then self:drawText(line,rx+8,my+3+(i-1)*lh,muted.r,muted.g,muted.b,1,fontS) end
                 end
             elseif self.selectedMissingIds and #self.selectedMissingIds > 0 then
                 PackManagerUI.drawMissingMods(self, self.selectedMissingMods or {}, #self.selectedMissingIds,
                     rx + 8, my + 6, boxInnerW, my + mh - 4, fontS, fontH, lh)
             elseif entry then
                 local okMsg = truncateText(fontS, tr("UI_CML_MissingIcons_None"), boxInnerW)
-                self:drawText(okMsg, rx + 8, my + 8, 0.55, 0.88, 0.6, 1, fontS)
+                self:drawText(okMsg, rx + 8, my + 8, pal.success.r,pal.success.g,pal.success.b,1,fontS)
             end
 
         end
 
         -- Footer status & diagnostics
-        local fy = self.height - fontH - 10
+        local fy = self.height - fontH - 12
         local diagCount = self.diagnosticsCache and #self.diagnosticsCache or 0
         local statusTxt = self.statusMsg or ""
         if statusTxt == "" and diagCount > 0 then
@@ -1751,7 +1774,13 @@ local function buildPackManagerClass()
         end
     end
 
+    function PackManagerWindow:requestExit()
+        if self:isBlockedByModal() or (self.worldMap and self.worldMap._cmlStyle) then return end
+        if self:mayLeaveTools() then self:close() end
+    end
+
     function PackManagerWindow:close()
+        Cards.dispose(self)
         if self.worldMap and self.worldMap._cmlDesk then self.worldMap._cmlDesk:close() end
         if self.previewModal and self.previewModal.returnDesk then
             self.previewModal.returnDesk:removeFromUIManager()
@@ -1771,7 +1800,9 @@ local function buildPackManagerClass()
 
     function PackManagerWindow:new(x, y, width, height, worldMap)
         local o = ISCollapsableWindow.new(self, x, y, width, height)
-        Controls.window(o)
+        Controls.window(o,{key="packManager",session=worldMap,
+            footerHeight=function(w) return (w.layoutFontH or getFontHeight(UIFont.Small))+20 end,
+            onClose=function(w) w:requestExit() end})
         o.title = tr("UI_CML_Packs_Title")
         o.resizable = false
         o.worldMap = worldMap
@@ -1809,6 +1840,7 @@ function PackManagerUI.open(worldMap)
             existing.previewModal:bringToTop()
             return existing
         end
+        if not existing:mayLeaveTools() then return existing end
         local visible = existing:isVisible()
         existing:close()
         if visible then return nil end
@@ -1825,7 +1857,7 @@ function PackManagerUI.open(worldMap)
     local topNeedW = calcButtonWidth(tr("UI_CML_Btn_ReloadPacks"), 92, 20)
         + calcButtonWidth(tr("UI_CML_Btn_ImportClipboard"), 100, 20)
         + calcButtonWidth(tr("UI_CML_Btn_ExportArea"), 92, 20)
-        + calcButtonWidth(tr("UI_CML_Btn_ExportFullMap"), 100, 20)
+        + fullMapWidth()
         + math.max(
             calcButtonWidth(tr("UI_CML_Btn_QuickPinsOn"), 96, 20),
             calcButtonWidth(tr("UI_CML_Btn_QuickPinsOff"), 96, 20)
@@ -1945,8 +1977,8 @@ function PackManagerUI.handleEscapeKey(mapUI)
             return true
         end
         if win.singleColumn and win.detailsPage then win:showPage(false); return true end
-        if win.toolMode then win:setToolMode(false); return true end
-        win:close()
+        if win.toolMode then win:runTool("Back"); return true end
+        win:requestExit()
         return true
     end
     return false

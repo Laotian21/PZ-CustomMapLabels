@@ -1293,11 +1293,23 @@ runTest("8. Adaptive large-font layout: 800x600 flow-wrap & scroll, truncated wa
 
     local modal = SelectionTool.openExportModal(wm)
     assertTrue(modal ~= nil, "export modal opened at 800x600 under large font")
+    assertTrue(modal._cmlFrame and modal._cmlFrame.native,"export uses the shared native frame")
     assertTrue(modal.optionTickBox ~= nil, "native ISTickBox used for export options")
     assertTrue(modal.modCombo ~= nil, "native ISComboBox used for mod map selection")
     assertTrue(modal.formScrollPanel ~= nil, "I2 scrollable form panel created")
     assertTrue(modal.formScrollPanel._hasScrollBars == true, "I2 scrollbars enabled when 800x600 viewport clamps modal height")
     assertTrue(modal.formScrollPanel.y + modal.formScrollPanel.height <= modal.dividerY, "I2 form panel never overlaps footer divider/status")
+    local form,field=modal.formScrollPanel,modal.packIdBox
+    local originalId=field:getText()
+    form:setYScroll(-field.y-1)
+    form:prerender()
+    assertFalse(field:isVisible(),"partly clipped export input is not interactive")
+    form:setYScroll(-field.y)
+    form:prerender()
+    assertTrue(field:isVisible(),"input returns as a complete row")
+    assertEq(field:getText(),originalId,"scrolling does not change export data")
+    form:setYScroll(0)
+    form:prerender()
 
     -- Verify zero label/field overlap and zero button overlap under vanilla ISButton min-width rule at 800x600!
     assertEq(modal.packIdBox.x,modal.layoutPad,"full-width field")
@@ -3327,7 +3339,13 @@ runTest("15. Author list, actual mod settings, preview and per-site native edits
     panel:finish(false)
     win:showList("extra")
     assertTrue(#win.labelList.items >= 19, "vanilla extras")
+    local oldScroll=win.labelList.vscroll
+    win.labelList.vscroll={setHeight=function(s,h) s.height=h end,
+        setAnchorBottom=function(s,b) s.bottom=b end}
     win:showList("vanilla")
+    assertEq(win.labelList.vscroll.height,win.labelList.height)
+    assertEq(win.labelList.vscroll.bottom,false)
+    win.labelList.vscroll=oldScroll
     assertEq(#win.labelList.items, 2, "only two genuine river locations")
     for i, item in ipairs(win.labelList.items) do
         if item.item.id == "12511_6734" then win.labelList.selected = i end
@@ -5358,6 +5376,10 @@ runTest("26. Template guide, native combo and current map label limits",function
     assertEq(win.templateId,"Forest")
     assertFalse(chart.visible)
     assertTrue(win.stacked and win.formScrollPanel._hasScrollBars and win.safetyLines[1])
+    win.keyBox:setText("changed_before_reopening")
+    assertTrue(not DebugTool.openModLabelWorkbench(wm,11557,12988) and wm._cmlDraftWindow==win,
+        "opening another workbench location protects the current form")
+    assertEq(win.keyBox:getText(),"changed_before_reopening")
     win:close()
     local localWin=DebugTool.openModLabelWorkbench(wm,11556,12987,true)
     assertFalse(localWin.batchBtn)
@@ -6309,6 +6331,8 @@ runTest("29. Per-player label visibility, no draft, safe storage and native rest
         assertTrue(win.statusIsError and not win.browsing)
         files["personal_labels_0.json"]=original
         win:handleEscape()
+        assertTrue(not win.browsing and win.statusIsError)
+        win:handleEscape()
         assertTrue(win.browsing)
         edit()
         restore()
@@ -7088,6 +7112,8 @@ runTest("34. Private creations: exact directory, duplicate names, offline recove
     Map.invalidate(false)
     win.localSaveBtn.onclick(win)
     assertTrue(not win.browsing and win.statusIsError,"changed automatic map needs review")
+    win:handleEscape()
+    assertTrue(not win.browsing and win.statusIsError)
     win:handleEscape()
     local good=saved
     saved={["my_labels_0.json"]="{",["my_labels_1.json"]="{"}

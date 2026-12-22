@@ -1,6 +1,7 @@
 -- Presentation filters never change a draft binding or its dirty signature.
 local Search=require("CML_LabelSearch")
 local UI=require("CML_WorkbenchUI")
+local Controls=require("CML_ThemeControls")
 local Text=require("CML_TextLayout")
 local Names=require("CML_MapNames")
 local Registry=require("CML_Registry")
@@ -102,7 +103,7 @@ function Browse.doubleClick(win,list)
             return true
         end
         if not win.browsing or win.isCollapsed or not win.searchRows then return true end
-        if x<0 or x>=self.width then return true end
+        if x<0 or x>=self.width or y<0 or y>=self.height then return true end
         local index=self:rowAt(x,y)
         local item=self.items[index]
         if item and identity(item.item) then
@@ -152,7 +153,7 @@ local function refreshMods(win)
     local title=tr(win.allMods and "AllMods" or "MapsOnly")
     btn:setTitle(Text.truncateText(UIFont.Small,title,btn.width-16))
     btn:setTooltip(tr("MapFilterHelp"))
-    UI.paint(btn,win.allMods and "flat" or "selected")
+    Controls.setSelected(btn,not win.allMods)
     Browse.syncCandidate(win)
 end
 

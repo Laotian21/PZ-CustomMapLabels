@@ -11,7 +11,9 @@ local Fonts=require("CML_CanvasFonts")
 local Style=require("CML_Style")
 local Picker=require("CML_CanvasColor")
 local Rows=require("CML_CanvasRows")
+local Frame=require("CML_DialogFrame")
 local Props={}
+local icons={undo="undo",redo="redo",Apply="check",Duplicate="copy",Delete="trash",RowEdit="edit",RowAdd="plus",RowDelete="trash"}
 local bracketKeys={left="bracketLeft",right="bracketRight",both="bracketBoth"}
 local bracketValues={bracketLeft="left",bracketRight="right",bracketBoth="both"}
 local function tr(k) return uiText("UI_CML_CanvasProps_"..k) end
@@ -59,7 +61,7 @@ local function finish(w,changed)
     if w.sliding then w.sliding:stop(false) end
     Picker.close(w)
     w.preview=nil
-    w:releasePopup()
+    Frame.dispose(w,"close")
     Layout.dismissButtonHints(w.buttons)
     ui._cmlCanvasProps=nil
     for _,box in pairs(w.boxes) do box:unfocus() end
@@ -91,20 +93,25 @@ end
 local function bounds(b,x,y,width,height)
     b:setX(x);b:setY(y);b:setWidth(width);b:setHeight(height)
 end
-local function button(w,parent,key,label,x,y,width,role,action)
+local function button(w,parent,key,label,x,y,width,role,action,checked)
     local full=tr(label)
     local shown=Layout.truncateText(UIFont.Small,full,width-14)
     if w.buttons[key] then
         local b=w.buttons[key]
         if not w.syncFields then bounds(b,x,y,width,w.rh-4) end
-        b:setTitle(shown)
+        if checked~=nil then b:setSelected(checked) else b:setTitle(shown) end
         Layout.captionHint(b,shown,full)
         return b
     end
-    local b=ISButton:new(x,y,width,w.rh-4,shown,w,action)
-    b:initialise()
+    local b
+    if checked~=nil then
+        b=Controls.newToggle(x,y,width,w.rh-4,checked,w,action,true)
+    else
+        b=ISButton:new(x,y,width,w.rh-4,shown,w,action)
+        b:initialise()
+        Controls.paint(b,role or "flat",icons[label] and {icon=icons[label]} or nil)
+    end
     Layout.captionHint(b,shown,full)
-    Controls.paint(b,role or "flat")
     parent:addChild(b)
     w.buttons[key]=b
     return b
@@ -225,7 +232,7 @@ local function entry(w,key,title,value,rows)
     local stacked=Layout.measureTextWidth(UIFont.Small,title)>x-6
     if rows or stacked then
         label(w,title,y,w.inner)
-        x,y=0,y+w.fh+5
+        x,y=0,y+w.rh
     else label(w,title,y+4,x-6) end
     local h=(rows or 1)*w.rh-5
     local color=key=="color" or key=="lineColors" or key=="titleInk" or key=="halo" or key=="background" or key=="fill"
@@ -256,7 +263,7 @@ local function entry(w,key,title,value,rows)
             if existing.slider then bounds(existing.slider,sx,y,sw,h) end
             if color then bounds(w.buttons["pick_"..key],w.inner-w.rh,y,w.rh,w.rh-4) end
         end
-        w.nextY=y+h+6
+        w.nextY=y+h+5
         fieldVisible(w,w.boxes[key])
         fieldVisible(w,existing.slider)
         if color then fieldVisible(w,w.buttons["pick_"..key]) end
@@ -307,7 +314,7 @@ local function entry(w,key,title,value,rows)
         if not rows then box.onCommandEntered=box.onLostFocus end
     end
     w.body:addChild(box)
-    w.nextY=y+h+6
+    w.nextY=y+h+5
     w.boxes[key]=box
     w.fieldOrder[#w.fieldOrder+1]=key
     box.initial=raw(box)
@@ -325,12 +332,17 @@ local function cycle(w,key,title,initial,values)
     end
     if stacked then
         label(w,name,w.nextY,w.inner)
-        x,w.nextY=0,w.nextY+w.fh+5
+        x,w.nextY=0,w.nextY+w.rh
     else label(w,name,w.nextY+4,x-6) end
     if not w.buttons[key] or w.syncFields or (w.rowReload and (key=="rowFont" or key=="rowBold")) then
         w.choices[key],w.initial[key]=initial,initial
     end
-    button(w,w.body,key,w.choices[key],x,w.nextY,w.inner-x,"flat",function(_,b)
+    local toggle=key=="visible" or key=="shadow" or key=="glow" or key=="fillState"
+    local function checked()
+        if toggle then return w.choices[key]=="shown" or w.choices[key]=="fillOn" end
+    end
+    local width=toggle and math.min(76,w.inner-x) or w.inner-x
+    local b=button(w,w.body,key,w.choices[key],toggle and w.inner-width or x,w.nextY,width,"flat",function(_,b)
         if w.map._cmlCanvasProps~=w or w.picker then return end
         local reflow=key=="layout" or key=="shadow" or key=="glow"
         if reflow and w.live and not w:flushFields() then return end
@@ -343,13 +355,19 @@ local function cycle(w,key,title,initial,values)
             if reflow then w:reflow() end
             w:previewColors({})
         end
+        if toggle then
+            b:setSelected(checked())
+            Layout.captionHint(b,"",tr(w.choices[key]))
+            return
+        end
         local full=tr(w.choices[key])
         local shown=Layout.truncateText(UIFont.Small,full,b.width-14)
         b:setTitle(shown)
         Layout.captionHint(b,shown,full)
-    end)
+    end,checked())
+    if toggle then Layout.captionHint(b,"",tr(w.choices[key])) end
     fieldVisible(w,w.buttons[key])
-    w.nextY=w.nextY+w.rh+1
+    w.nextY=w.nextY+w.rh
 end
 local function readPoints(input)
     local ps={}
@@ -639,11 +657,13 @@ local function startSection(w,key)
     local b=button(w,w.body,"fold"..key,(open and "Less" or "More")..key,
         0,w.nextY,w.inner,"flat",function() w:toggleSection(key) end)
     Controls.paint(b,open and "selected" or "flat")
-    w.nextY=w.nextY+w.rh+1
+    w.nextY=w.nextY+w.rh
     w.section,w.sectionY,w.sectionLabels=key,w.nextY,#w.labels
 end
 local function endSection(w)
-    if not w.sections[w.section] then
+    if w.sections[w.section] then
+        w.groups[#w.groups+1]={y=w.sectionY-w.rh,h=w.nextY-w.sectionY+w.rh-4}
+    else
         w.nextY=w.sectionY
         for i=#w.labels,w.sectionLabels+1,-1 do w.labels[i]=nil end
     end
@@ -668,7 +688,7 @@ local function fontChoices(w,s)
     for i,id in ipairs(fontOrder) do
         specs[i]={w=math.min(w.inner,Layout.measureTextWidth(UIFont.Small,tr(fontNames[id]))+24)}
     end
-    local cells,h=Layout.layoutButtonRows(specs,0,w.nextY,w.inner,w.rh-4,6,5)
+    local cells,h=Layout.layoutButtonRows(specs,0,w.nextY,w.inner,w.rh-4,6,4)
     for i,choice in ipairs(fontOrder) do
         local id,p=choice,cells[i]
         local name=fontNames[id]
@@ -687,11 +707,11 @@ local function fontChoices(w,s)
         Controls.paint(b,w.choices.fontId==id and "selected" or "flat")
         fieldVisible(w,b)
     end
-    w.nextY=w.nextY+h+5
+    w.nextY=w.nextY+h+4
     if w.sections.Fonts then
         for _,line in ipairs(Layout.wrapTextLines(UIFont.Small,tr("FontNotice"),w.inner,8)) do
             label(w,line,w.nextY,w.inner)
-            w.nextY=w.nextY+w.fh+3
+            w.nextY=w.nextY+w.rh
         end
     end
     endSection(w)
@@ -826,6 +846,7 @@ local function buildSingle(w)
     endSection(w)
 end
 local function buildForm(w)
+    w.groups={}
     if w.ids then
         entry(w,"dx",tr("BatchMoveX"))
         entry(w,"dy",tr("BatchMoveY"))
@@ -843,7 +864,7 @@ local function buildForm(w)
             if i%2==0 then w.nextY=w.nextY+w.rh end
         end
     end
-    w.body:contentHeight(w.nextY+4)
+    w.body:contentHeight(w.nextY-2)
 end
 local function same(a,b)
     if a==b then return true end
@@ -1007,6 +1028,10 @@ function Props.open(ui,c,onClose,draft)
         local height=math.min(ui.height-16,rh*16)
         local _,h=Layout.mapPanelBounds(ui,fh,height,rh*6)
         h=math.min(h,math.max(8*rh,preferred))
+        local bar=ui._cmlCanvasToolbar
+        local rect=bar and bar.avoidRect and bar:avoidRect()
+        local free=rect and ui.height-rect.y-rect.h-12
+        if free and free>=6*rh then h=math.min(h,free) end
         return width,h,Layout.canvasPanelY(ui,fh,h)
     end
     local width,height,y0=dimensions()
@@ -1057,13 +1082,25 @@ function Props.open(ui,c,onClose,draft)
     w.boxes,w.labels,w.buttons,w.choices,w.initial={},{},{},{},{}
     w:initialise()
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
-    Controls.window(w)
+    local footerRows=batch and 2 or 1
+    Controls.window(w,{popup=true,key="canvas.properties",session=ui,space="map",placement="free",
+        headerHeight=function() return rh end,footerHeight=function() return rh*(footerRows+1)+4 end,
+        getTitle=function() return w.ids and (tr("BatchTitle").." "..#w.ids) or tr("Title") end,
+        onClose=function()
+            if ui._cmlCanvasProps==w then Props.key(ui,(Keyboard and Keyboard.KEY_ESCAPE) or 1,false) end
+        end})
     ui:addChild(w)
     ui._cmlCanvasProps=w
     Layout.dragMapPanel(w,ui,function() return rh end,
         function() return ui._cmlCanvasProps==w and not w.sliding and not (w.picker and w.picker.gesture) end)
-    local footerRows=batch and 2 or 1
-    local body=Controls.viewport(w,14,rh+4,width-28,height-rh*(2+footerRows)-14)
+    local function viewportHeight() return math.floor((height-rh*(2+footerRows)-12)/rh)*rh end
+    local body=Controls.viewport(w,14,rh+4,width-28,viewportHeight())
+    function body:onMouseWheel(d)
+        if not w.picker and not w.sliding and self.setYScroll and self.getYScroll then
+            self:setYScroll((math.floor(self:getYScroll()/rh+.5)-d)*rh)
+        end
+        return true
+    end
     w.body=body
     w.sections={}
     function w:reflow()
@@ -1072,7 +1109,7 @@ function Props.open(ui,c,onClose,draft)
         self.labels,self.nextY,self.reflowing={},2,true
         buildForm(self)
         self.reflowing=nil
-        if body.setYScroll then body:setYScroll(math.min(0,math.max(scroll,body.height-self.nextY-4))) end
+        if body.setYScroll then body:setYScroll(math.min(0,math.max(scroll,body.height-self.nextY+2))) end
     end
     function w:toggleSection(key)
         if self.picker or ui._cmlCanvasProps~=self then return end
@@ -1084,7 +1121,15 @@ function Props.open(ui,c,onClose,draft)
     end
     function body:paintContent()
         local fg=Theme.current().colors.fgSecondary
-        for _,l in ipairs(w.labels) do self:drawText(l.text,0,l.y,fg.r,fg.g,fg.b,1,UIFont.Small) end
+        if self.drawRect and not Theme.isClassic() then
+            local c=Theme.current().colors.content3
+            for _,group in ipairs(w.groups) do
+                self:drawRect(0,group.y,w.inner,group.h,.52,c.r,c.g,c.b)
+            end
+        end
+        for _,l in ipairs(w.labels) do
+            if Controls.rowVisible(self,l.y,w.fh) then self:drawText(l.text,0,l.y,fg.r,fg.g,fg.b,1,UIFont.Small) end
+        end
     end
     local function form()
         buildForm(w)
@@ -1119,7 +1164,7 @@ function Props.open(ui,c,onClose,draft)
         w.rh,w.fh,w.inner,w.split,w.nextY=rh,fh,width-46,math.floor((width-46)*.4),2
         w.labels={}
         local scroll=body.getYScroll and body:getYScroll() or 0
-        bounds(body,14,rh+4,width-28,height-rh*(2+footerRows)-14)
+        bounds(body,14,rh+4,width-28,viewportHeight())
         form()
         if body.setYScroll then
             for _,box in pairs(w.boxes) do
@@ -1128,7 +1173,7 @@ function Props.open(ui,c,onClose,draft)
                     break
                 end
             end
-            body:setYScroll(scroll)
+            body:setYScroll(math.floor(scroll/rh+.5)*rh)
         end
         if w.picker then w.picker:resize() end
     end
@@ -1158,14 +1203,6 @@ function Props.open(ui,c,onClose,draft)
             end
         end
         local palette=Theme.current().colors
-        local fg=palette.fgPrimary
-        local title=self.ids and (tr("BatchTitle").." "..#self.ids) or tr("Title")
-        title=title.."  /  "..uiText("UI_CML_BoardBar_drag")
-        if self.lastTitle~=title or self.titleWidth~=width or self.titleHeight~=fh then
-            self.lastTitle,self.titleWidth,self.titleHeight=title,width,fh
-            self.shortTitle=Layout.truncateText(UIFont.Small,title,width-28)
-        end
-        self:drawText(self.shortTitle,14,math.floor((rh-fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
         local col=self.status and palette.danger or palette.fgSecondary
         self.fontHint=fontHint(self)
         Layout.footer(self,self.status or self.fontHint or tr(self.ids and "BatchHint" or (self.live and "LiveHint" or "Hint")),14,height-rh*(1+footerRows),

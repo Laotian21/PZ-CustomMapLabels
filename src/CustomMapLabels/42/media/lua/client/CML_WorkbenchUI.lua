@@ -65,7 +65,7 @@ function UI.actions(win,pad,inner,h,top,fit,measure)
     local nw=math.min(cap,math.max(100,width(new)))
     local cw=math.min(cap,math.max(112,width(copy)))
     win.listBtn=btn(pad,top,lw,list,win.openList,"light")
-    win.newBtn=btn(pad+lw+8,top,nw,new,win.onNewLabel)
+    win.newBtn=btn(pad+lw+8,top,nw,new,win.requestNewLabel)
     win.newBtn:setEnable(#win.candidates>0)
     win.copyBtn=btn(pad+inner-cw,top,cw,copy,win.onCopyEntry)
     local left=pad+lw+nw+16
@@ -76,7 +76,7 @@ function UI.actions(win,pad,inner,h,top,fit,measure)
     local styleW=math.min(math.floor(inner*0.33),math.max(128,width(style)))
     local saveW=math.min(inner-closeW-styleW-20,math.max(180,width(save)))
     win.styleBtn=btn(pad,bottom,styleW,style,win.onStyle,"flat")
-    win.closeBtn=btn(pad+inner-saveW-closeW-8,bottom,closeW,close,win.close)
+    win.closeBtn=btn(pad+inner-saveW-closeW-8,bottom,closeW,close,win.requestExit)
     win.saveBtn=btn(pad+inner-saveW,bottom,saveW,save,win.onSaveDraft,"primary")
 end
 

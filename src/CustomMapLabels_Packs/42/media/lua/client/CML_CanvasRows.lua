@@ -251,7 +251,9 @@ function Rows.layout(w,button,field,cycle,hex,tr)
     field("rowInk","RowInk",hex(row.ink))
     w.boxes.rowSize.cmlInactive,w.boxes.rowInk.cmlInactive=not w.rowOpen,not w.rowOpen
     w.conditional=nil
-    if not w.rowOpen then
+    if w.rowOpen then
+        w.groups[#w.groups+1]={y=y,h=w.nextY-y-4}
+    else
         w.nextY=y
         for i=#w.labels,labels+1,-1 do w.labels[i]=nil end
     end

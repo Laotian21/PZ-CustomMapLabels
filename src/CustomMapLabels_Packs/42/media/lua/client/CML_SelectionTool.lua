@@ -1,6 +1,7 @@
 local uiText=require("CML_GlyphFallback").translate
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
+local Frame=require("CML_DialogFrame")
 local Visibility = require("CML_MapVisibility")
 -- CustomMapLabels_Packs P3b + P3c -- Interactive Area Selection Overlay, Toolbar & Export Pack Modal
 -- Features:
@@ -411,7 +412,7 @@ local function computeExportModalMetrics(sw, sh, fullMapMode)
     local tickItemH = math.max(tickBoxSize, fontH)
     local optBlockH = useTickBox and (tickItemH * optCount + (optCount - 1) * 10 + 10) or (rowH * optCount + (optCount - 1) * 6 + 6)
 
-    local estTitleH = math.max(24, fontH + 8)
+    local estTitleH = Theme.isClassic() and math.max(24, fontH + 8) or math.max(32, fontH + 12)
     local formContentH = 10 + #EXPORT_LABEL_KEYS * (rowGap + fontH + 5) + 4 + optBlockH + 10
     local summaryBlockH = lh * 3 + 8
     local statusBlockH = lh * 2 + 6
@@ -1152,7 +1153,8 @@ local function buildExportModalClass()
 
     function ExportPackWindow:createChildren()
         ISCollapsableWindow.createChildren(self)
-        Controls.window(self)
+        Controls.window(self,{key=self.fullMapMode and "fullExport" or "areaExport",session=self.mapUI,
+            onClose=function(owner) owner:handleEscape() end})
         ensureOptionalISUI()
 
         local m = self.metrics or computeExportModalMetrics(self.width + 40, self.height + 40)
@@ -1198,9 +1200,11 @@ local function buildExportModalClass()
             fp.background = false
             fp.borderColor = { r = 0, g = 0, b = 0, a = 0 }
             fp.modalOwner = self
+            Controls.bindList(self,fp)
             local modal = self
             fp.prerender = function(pSelf)
                 ISPanel.prerender(pSelf)
+                modal:syncFormRows(pSelf)
                 if type(pSelf.setStencilRect) == "function" then
                     pSelf:setStencilRect(0, 0, pSelf.width, pSelf.height)
                 end
@@ -1217,7 +1221,7 @@ local function buildExportModalClass()
                     modal:closeOwnedComboPopup()
                 end
                 if type(pSelf.getYScroll) == "function" and type(pSelf.setYScroll) == "function" then
-                    pSelf:setYScroll(pSelf:getYScroll() - del * 36)
+                    pSelf:setYScroll(pSelf:getYScroll() - del * m.rowGap)
                 end
                 return true
             end
@@ -1446,6 +1450,13 @@ local function buildExportModalClass()
 
         if self.formScrollPanel then
             self.formContentActualH = y
+            -- Only track form fields. Native scroll bars are added afterwards.
+            self.formFields = {}
+            for _,child in pairs(self.formScrollPanel.children or {}) do
+                if type(child)=="table" and child.setVisible and child.height and child.y and child.scrollWithParent~=false then
+                    self.formFields[#self.formFields+1]=child
+                end
+            end
             if y > formViewH then
                 if type(self.formScrollPanel.addScrollBars) == "function" then
                     pcall(function() self.formScrollPanel:addScrollBars() end)
@@ -1474,7 +1485,8 @@ local function buildExportModalClass()
         UIUtil.paint(self.saveLocalBtn,"primary")
         self:addChild(self.saveLocalBtn)
 
-        self.cancelBtn = ISButton:new(btnPos[3].x, btnPos[3].y, btnPos[3].w, btnPos[3].h, tr("UI_CML_Btn_Cancel"), self, self.close)
+        self.cancelBtn = ISButton:new(btnPos[3].x, btnPos[3].y, btnPos[3].w, btnPos[3].h, tr("UI_CML_Btn_Cancel"), self,
+            function(owner) Frame.requestClose(owner,"cancel") end)
         self.cancelBtn:initialise()
         UIUtil.paint(self.cancelBtn,"")
         self:addChild(self.cancelBtn)
@@ -2279,12 +2291,33 @@ local function buildExportModalClass()
         return false
     end
 
+    function ExportPackWindow:syncFormRows(panel)
+        local scroll=panel.getYScroll and panel:getYScroll() or 0
+        if self.formScrollY==scroll and self.formViewHeight==panel.height then return end
+        if self.formScrollY~=nil then self:closeOwnedComboPopup() end
+        self.formScrollY,self.formViewHeight=scroll,panel.height
+        for _,field in ipairs(self.formFields or {}) do
+            local show=field.height>panel.height or Controls.rowVisible(panel,field.y,field.height)
+            if show and field._cmlClipped then
+                field._cmlClipped=nil
+                field:setVisible(true)
+            elseif not show and not field._cmlClipped and (not field.isVisible or field:isVisible()) then
+                if field.isFocused and field.unfocus and field:isFocused() then field:unfocus() end
+                field._cmlClipped=true
+                field:setVisible(false)
+            end
+        end
+    end
+
     function ExportPackWindow:drawFormLabels(panel)
         local color=Theme.current().colors.fgSecondary
         local step=getFontHeight(UIFont.Small)+3
         for _,row in ipairs(self.formLabels) do
             for n,label in ipairs(row.lines) do
-                panel:drawText(label,self.layoutPad,row.y+(n-1)*step,color.r,color.g,color.b,1,UIFont.Small)
+                local top=row.y+(n-1)*step
+                if Controls.rowVisible(panel,top,step-3) then
+                    panel:drawText(label,self.layoutPad,top,color.r,color.g,color.b,1,UIFont.Small)
+                end
             end
         end
     end
@@ -2292,7 +2325,7 @@ local function buildExportModalClass()
     function ExportPackWindow:render()
         -- Always finish the native window's stencil before the next UI layer.
         ISCollapsableWindow.render(self)
-        if ConflictUI.isOpen(self) then return end
+        if self.isCollapsed or ConflictUI.isOpen(self) then return end
         local pad = self.layoutPad or 16
         local font = UIFont and UIFont.Small
         local fontH = getFontHeight(font)
@@ -2390,6 +2423,7 @@ local function buildExportModalClass()
     function ExportPackWindow:close()
         if self._cmlDisposed then return end
         self._cmlDisposed=true
+        Frame.dispose(self,"close")
         self:unfocusAllTextBoxes()
         ConflictUI.dispose(self)
         self:closeOwnedComboPopup()

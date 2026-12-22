@@ -35,6 +35,7 @@ local Workbench=require("CML_WorkbenchUI")
 local Browse=require("CML_WorkbenchSearch")
 local Theme=require("CML_Theme")
 local ThemeControls=require("CML_ThemeControls")
+local Frame=require("CML_DialogFrame")
 local Layout=require("CML_TextLayout")
 DebugTool.TEMPLATE_ORDER = Templates.order
 
@@ -1145,7 +1146,13 @@ local function buildDraftWindowClass()
         o.moveWithMouse = true
         o.backgroundColor=Theme.copy(Theme.current().colors.content2)
         o.borderColor=Theme.copy(Theme.current().colors.borderStrong)
-        ThemeControls.window(o)
+        ThemeControls.window(o,{key=preferencesOnly and "personal" or "author",session=mapUI,
+            footerHeight=function(w)
+                if w.resultStrip then return 0 end
+                if w.browsing then return w.listFooterH or 0 end
+                return w.statusY and w.height-w.statusY+6 or 0
+            end,
+            onClose=function(w) w:requestExit() end})
         local draw=o.prerender
         function o:prerender()
             Workbench.syncCollapse(self)
@@ -1193,17 +1200,34 @@ local function buildDraftWindowClass()
         return false
     end
 
+    -- Only user exits consult the draft guard. Map teardown still calls close().
+    function ModLabelDraftWindow:mayLeaveForm()
+        if self.preferencesOnly then
+            if self.browsing or Editor.mayLeave(self) then return true end
+        elseif Sources.maySwitch(self,"close") then return true end
+        self.statusMsg,self.statusIsError=tr("UI_CML_Draft_DiscardConfirm"),true
+        if self.browsing or self.isCollapsed then self.title=self.statusMsg end
+        return false
+    end
+
+    function ModLabelDraftWindow:requestExit()
+        if self.mapUI and self.mapUI._cmlAuthorStyle then return end
+        if self.resultStrip then Cards.restore(self);return end
+        if self:closeOwnedCombo() then return end
+        if self:mayLeaveForm() then self:close() end
+    end
+
     function ModLabelDraftWindow:handleEscape(source)
         if self.mapUI then self.mapUI._cmlDraftEscCloseMs=nowCoreMs() end
         if self.resultStrip then Cards.restore(self);return true end
         if self:closeOwnedCombo() then return true end
-        if self.isCollapsed then self:close();return true end
+        if self.isCollapsed then self:requestExit();return true end
         if Browse.escape(self,source) then return true end
         if self.resetAction then self:showList(self.listScope,true)
         elseif self.preferencesOnly and not self.browsing then Editor.escape(self)
-        elseif self.preferencesOnly then self:close()
+        elseif self.preferencesOnly then self:requestExit()
         elseif self.removal then self:showList(self.listScope)
-        elseif self.browsing then self:showForm() else self:close() end
+        elseif self.browsing then self:showForm() else self:requestExit() end
         return true
     end
 
@@ -1273,6 +1297,10 @@ local function buildDraftWindowClass()
         Sources.remember(self)
         if row.textCn == "" or row.textEn == "" then self.statusMsg = tr("UI_CML_Draft_ReadOnly") end
         if self.formScrollPanel then self.formScrollPanel:setYScroll(0) end
+    end
+
+    function ModLabelDraftWindow:requestNewLabel()
+        if Sources.maySwitch(self,"new") then self:onNewLabel() end
     end
 
     function ModLabelDraftWindow:onNewLabel()
@@ -1388,7 +1416,8 @@ local function buildDraftWindowClass()
         if ISComboBox and ISComboBox.new then
             self.sourceCombo=add(ISComboBox:new(pad,listY,width-pinW-8,bh,self,Sources.chooseFilter))
         end
-        self.listTop,self.listHeight=listY,bottom-listY-8
+        self.listFooterH=pad+bh+8
+        self.listTop,self.listHeight=listY,bottom-listY-14
         local list = add(ISScrollingListBox:new(pad, listY, width, bottom - listY - 8))
         self.labelList = list
         Browse.attachList(self,pad,listY,width,bh)
@@ -1416,7 +1445,7 @@ local function buildDraftWindowClass()
         end)
         self.backBtn = button(self.preferencesOnly and 5 or 4, bottom, "Back", function(win)
             if win.resetAction then win:showList(win.listScope,true)
-            elseif win.preferencesOnly then win:close() elseif win.removal then win:showList(win.listScope) else win:showForm() end
+            elseif win.preferencesOnly then win:requestExit() elseif win.removal then win:showList(win.listScope) else win:showForm() end
         end)
         if self.preferencesOnly then
             self.personalEditBtn=button(2,bottom,"PersonalEdit",Editor.open)
@@ -1436,7 +1465,7 @@ local function buildDraftWindowClass()
         Workbench.paint(self.confirmRemovalBtn,"danger")
         if self.preferencesOnly then
             Workbench.paint(self.myAdd,"primary")
-            Workbench.paint(self.personalEditBtn,"selected")
+            Workbench.paint(self.personalEditBtn,"primary")
             Workbench.paint(self.confirmResetBtn,"danger")
         end
     end
@@ -1448,6 +1477,7 @@ local function buildDraftWindowClass()
         self.templatePage=nil
         for _,button in ipairs(self.guideButtons or {}) do button:setVisible(false) end
         self.browsing = browse
+        Frame.invalidate(self,"page")
         self.loadConfirm=nil
         self.removal=nil
         for _, widget in ipairs(self.formWidgets) do widget:setVisible(not browse) end
@@ -1693,8 +1723,18 @@ local function buildDraftWindowClass()
         Browse.listMode(self,searchable,self.listTop+offset)
         if searchable then offset=offset+self.pinBtn.height+8 end
         self.labelList:setY(self.listTop+offset)
-        if self.labelList.setHeight then self.labelList:setHeight(self.listHeight-offset)
-        else self.labelList.height=self.listHeight-offset end
+        local room=math.max(1,self.listHeight-offset)
+        local rowH=self.labelList.itemheight
+        if room>=rowH then room=math.floor(room/rowH)*rowH end
+        if self.labelList.setHeight then self.labelList:setHeight(room)
+        else self.labelList.height=room end
+        -- B42 creates the scrollbar at the original list height. This list
+        -- changes height independently of the window as filters appear.
+        local scroll=self.labelList.vscroll
+        if scroll and scroll.setHeight then
+            if scroll.setAnchorBottom then scroll:setAnchorBottom(false) end
+            scroll:setHeight(room)
+        end
         if self.preferencesOnly then
             self.title=tr("UI_CML_Draft_PinTitle")
             self.editBtn:setVisible(false)
@@ -2126,6 +2166,7 @@ local function buildDraftWindowClass()
                 self.modCycleBtn:setTitle((c.isCataloged and "" or tr("UI_CML_Draft_Unlisted").." ") .. tostring(c.name))
             end
         end
+        if not self.sourceBaseline then Sources.remember(self) end
     end
 
     function ModLabelDraftWindow:onModComboChanged(combo)
@@ -2370,7 +2411,7 @@ local function buildDraftWindowClass()
             and self.pinSelection~=self.labelList.selected then self:refreshPin() end
         if self.templatePage and not self.isCollapsed then Templates.draw(self,fontS,fontH,fitListLine,measureCoreTextW) end
         if self.browsing or self.isCollapsed then return end
-        if self.dividerY and self.drawRect then
+        if Theme.isClassic() and self.dividerY and self.drawRect then
             Workbench.rect(self,pad,self.dividerY,self.width-pad*2,1,c.borderStrong)
         end
 
@@ -2381,6 +2422,7 @@ local function buildDraftWindowClass()
     end
 
     function ModLabelDraftWindow:close()
+        Cards.dispose(self)
         Workbench.dismissInputs(self)
         if self.mapUI and self.mapUI._cmlAuthorStyle then self.mapUI._cmlAuthorStyle:finish(false,true) end
         for _, box in ipairs(self.textBoxes or {}) do
@@ -2424,6 +2466,8 @@ end
 
 function DebugTool.openModLabelWorkbench(mapUI, worldX, worldY, preferencesOnly)
     local targetMap = mapUI or ISWorldMap_instance
+    local previous=targetMap and targetMap._cmlDraftWindow
+    if previous and previous.mayLeaveForm and not previous:mayLeaveForm() then return nil end
     if targetMap and targetMap._cmlTextDiagnostics then targetMap._cmlTextDiagnostics:close() end
     if targetMap and targetMap._cmlCoverage then targetMap._cmlCoverage:close() end
     if targetMap and targetMap._cmlDraftWindow then

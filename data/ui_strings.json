@@ -1191,6 +1191,10 @@
     "en": "Unsaved changes. Select again to switch.",
     "cn": "表单有未保存的修改，再选一次以切换。"
   },
+  "UI_CML_Draft_DiscardConfirm": {
+    "en": "Unsaved changes. Repeat this action to discard them.",
+    "cn": "有未保存的修改，再次操作将放弃修改。"
+  },
   "UI_CML_Draft_WrongId": {
     "en": "Logical ID belongs to another mod.",
     "cn": "逻辑 ID 已属于其他地图，请更改。"
@@ -2255,9 +2259,13 @@
     "en": "Label pack",
     "cn": "标签包"
   },
-  "UI_CML_Studio_ExampleApply": {
-    "en": "Apply",
-    "cn": "应用"
+  "UI_CML_Studio_ExamplePrimary": {
+    "en": "Primary",
+    "cn": "主按钮"
+  },
+  "UI_CML_Studio_ExampleSecondary": {
+    "en": "Secondary",
+    "cn": "次按钮"
   },
   "UI_CML_Studio_Resize": {
     "en": "Drag this corner to resize",

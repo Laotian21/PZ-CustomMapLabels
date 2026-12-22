@@ -22,12 +22,7 @@ local function query(p)
 end
 local function close(p)
     if p.bar.popup~=p then return end
-    Layout.dismissButtonHints(p.buttons)
-    p:releasePopup()
-    p.bar.popup=nil
-    p.entry:unfocus()
-    p:setVisible(false)
-    p.bar.map:removeChild(p)
+    p:closePanel()
 end
 local function index(p)
     local doc=p.controller.doc
@@ -161,6 +156,11 @@ end
 local function bounds(w,x,y,width,height)
     w:setX(x);w:setY(y);w:setWidth(width);w:setHeight(height)
 end
+local icons={lock="lock",unlock="unlock",locate="search",select="check",clear="clearSelection"}
+local function toolbarBottom(p)
+    local rect=p.bar.avoidRect and p.bar:avoidRect()
+    return rect and rect.y+rect.h+6 or 0
+end
 local function layout(p)
     Layout.dismissButtonHints(p.buttons)
     for _,b in pairs(p.buttons) do p:removeChild(b) end
@@ -171,7 +171,7 @@ local function layout(p)
     local maxW,preferred=Layout.canvasPanelRoom(map,fh)
     local width,height=math.min(980,maxW),math.min(820,map.height-16)
     local step,inner=h+4,width-24
-    local row=fh*2+12
+    local row=fh*2+10
     local top=12+fh+6+step
     local actions={{"lock",tool("lock")},{"unlock",tool("unlock")},{"locate",tool("locate")},
         {"done",tool("done")},{"select",tr("Select"),"primary"}}
@@ -185,6 +185,9 @@ local function layout(p)
     local rows=compact and 2 or 3
     local fixed=top+rows*step+fh+22
     local _,bounded=Layout.mapPanelBounds(map,fh,height,fixed+row)
+    p.toolbarBottom=toolbarBottom(p)
+    local free=map.height-p.toolbarBottom-4
+    if free>=fixed+row then bounded=math.min(bounded,free) end
     local room=bounded-fixed
     if room<row or inner<240 then close(p);return end
     p.fh,p.row,p.top,p.pageSize=fh,row,top,math.floor(room/row)
@@ -206,7 +209,7 @@ local function layout(p)
             local b=ISButton:new(12+x,y,w,h,shown,p,action)
             b.key=d[1];b:initialise()
             Layout.captionHint(b,shown,d[2])
-            Controls.paint(b,d[3] or "flat")
+            Controls.paint(b,d[3] or "flat",icons[d[1]] and {icon=icons[d[1]]} or nil)
             p:addChild(b);p.buttons[d[1]]=b
             x=x+w+4
         end
@@ -227,6 +230,11 @@ local function draw(p,text,x,y,color)
     p:drawText(text,x,y,color.r,color.g,color.b,1,UIFont.Small)
 end
 local function render(p)
+    if p.bar.popup~=p then return end
+    if not p.dragging and toolbarBottom(p)~=p.toolbarBottom then
+        layout(p)
+        if p.bar.popup~=p then return end
+    end
     sync(p)
     if p.bar.popup~=p then return end
     local c=Theme.current().colors

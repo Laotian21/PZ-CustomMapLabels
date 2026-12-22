@@ -20,6 +20,8 @@ function ISCollapsableWindow:new(x,y,w,h) return base(x,y,w,h) end
 function ISCollapsableWindow:createChildren() end
 function ISCollapsableWindow:setResizable(v) self.resizable=v end
 function ISCollapsableWindow:titleBarHeight() return fh+6 end
+function ISCollapsableWindow:onMouseUp() self.moving=false;return true end
+function ISCollapsableWindow:prerender() self.nativeDraws=(self.nativeDraws or 0)+1 end
 function ISCollapsableWindow:addToUIManager() self:createChildren() end
 function ISCollapsableWindow:removeFromUIManager() self.removed=true end
 ISButton={}
@@ -93,11 +95,18 @@ local function finish(w)
     error("scan failed")
 end
 local function layout(w)
-    assert(w.x+w.width<=m.width and w.y+w.height<=m.height)
+    assert(w.x>=(m.x or 0) and w.y>=(m.y or 0))
+    assert(w.x+w.width<=m.width+(m.x or 0) and w.y+w.height<=m.height+(m.y or 0))
     assert(w.list.height>=2*w.fh)
     for _,b in ipairs(w.children) do
-        assert(b.x>=0 and b.y>=0 and b.x+b.width<=w.width and b.y+b.height<=w.height)
-        if b.title then assert(tm:MeasureStringX(nil,b.title)+10<=b.width) end
+        if b.visible then
+            assert(b.x>=0 and b.y>=0 and b.x+b.width<=w.width and b.y+b.height<=w.height)
+            if b.title then
+                assert(tm:MeasureStringX(nil,b.title)+10<=b.width)
+                assert(b.height>=fh+8)
+                assert(b.y+b.height<=w.list.y or b.y>=w.list.y+w.list.height)
+            end
+        end
     end
     local y=0
     for _,item in ipairs(w.list.items) do y=w.list:doDrawItem(y,item,false) end
@@ -107,6 +116,8 @@ local oldPause=isGamePaused
 isGamePaused=function() return true end
 local w=assert(UI.open(m))
 assert(w.y>=132 and w.y+w.height<=m.height and w.list.height>=2*fh)
+assert(w._cmlFrame.native and w._cmlFrame.spec.session==m and w._cmlFrame.spec.key=="diagnostics.text")
+assert(w.btn.summary._cmlSelected and not w.btn.summary.enable and not w.btn.left.enable)
 isGamePaused=oldPause
 assert(closed==1 and w.state=="running" and reads==0)
 w:update()
@@ -127,6 +138,7 @@ layout(w)
 assert(UI.handleEscape(m) and w.page==2 and not w.slot and not w.closed)
 click(w,"left");assert(w.page==1)
 click(w,"overlaps");assert(w.pages==17)
+assert(w.btn.overlaps._cmlSelected and w.btn.overlaps.enable and not w.btn.summary._cmlSelected)
 w.list:setYScroll(-34)
 selectRow(w,2);assert(w.slot==1 and w.btn.right.enable and not a.focus)
 local center=a.centerOn
@@ -135,6 +147,7 @@ click(w,"right");assert(not w.resultStrip and w.list.visible and w.slot==1)
 a.centerOn=center
 click(w,"right")
 assert(w.resultStrip and not w.list.visible and m._cmlTextDiagnostics==w and a.focus.x==502 and a.focus.y==420)
+assert(w.resultStrip.actions[4]._cmlSelected and not w.resultStrip.actions[3]._cmlSelected)
 local blue,orange=0,0
 m.drawRect=function(_,x,y,width,height,alpha,r,g,b) if r>b then orange=orange+1 else blue=blue+1 end end
 w:update();w:drawLocator();assert(blue==4 and orange>4)
@@ -143,7 +156,40 @@ w:drawLocator();assert(blue==4 and orange>4,"skip old frames after a camera even
 for i=1,4 do w:update() end
 w:drawLocator();assert(blue==8 and w.resultStrip and w.stats.viewChanged)
 w.resultStrip.actions[3].onclick(w);assert(a.focus.x==501 and w.resultStrip)
+assert(w.resultStrip.actions[3]._cmlSelected and not w.resultStrip.actions[4]._cmlSelected)
 w.resultStrip.actions[5].onclick(w);assert(w.list.visible and w.list.scroll==-34 and w.slot==1)
+do
+    local Frame=require("CML_DialogFrame")
+    local target=w.target
+    m.x,m.y=62,37
+    m.buttonPanel={y=550,visible=true}
+    w:prerender()
+    assert(w.y+w.height<=m.y+m.buttonPanel.y-6)
+    assert(Frame.canDrag(w,15,8) and not Frame.canDrag(w,w.width-12,8))
+    w.x,w.y,w.moving=92,55,true
+    assert(w:onMouseUp())
+    local cached=m._cmlPositions["diagnostics.text"]
+    assert(cached and cached.x==92 and cached.y==m.y+8)
+    click(w,"fold")
+    local strip=w.resultStrip
+    assert(strip and strip.actions[5].visible and w.y+w.height<m.y+m.buttonPanel.y)
+    fh,m.width=34,720
+    w:prerender()
+    for _,b in ipairs(strip.actions) do
+        assert(b.height>=fh+8 and b.x+b.width<=w.width and b.y+b.height<=w.height)
+    end
+    assert(m._cmlPositions["diagnostics.text"]==cached,"locator must not replace free window position")
+    assert(UI.handleEscape(m) and w.target==target and w.slot==1 and w.list.scroll==-34)
+    layout(w)
+    assert(Theme.preview({uiMode="classic"}))
+    w:prerender()
+    assert(w:titleBarHeight()==fh+6 and w.nativeDraws>0)
+    layout(w)
+    Theme.preview(nil)
+    fh,m.width,m.x,m.y,m.buttonPanel=28,800,nil,nil,nil
+    w:prerender()
+    layout(w)
+end
 local target=w.target
 w.list.smoothScrollY,w.list.smoothScrollTargetY=-34,-48
 w:onCMLFontChanged()
@@ -153,9 +199,11 @@ selectRow(w,13);assert(not w.boxA and not w.target)
 click(w,"next");assert(w.page==2 and w.slot==1)
 click(w,"prev");assert(w.page==1 and w.slot==12)
 w:close()
+assert(w._cmlFrame.disposed and not w._cmlFrame.spec.session)
 local doneReads=reads
 w:update();assert(reads==doneReads)
 w=assert(UI.open(m));finish(w)
+assert(w.x==92,"reopen restores a user-dragged position in this map session")
 click(w,"symbols");selectRow(w,2)
 data[2]=secret;a.focus=nil
 click(w,"left")

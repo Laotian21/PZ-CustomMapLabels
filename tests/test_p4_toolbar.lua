@@ -140,7 +140,16 @@ state.pending=false;reach("arrange")
 local arrange=bar.popup;check(arrange)
 assert(not find(arrange,"arrange","left") and not find(arrange,"arrange","distributeX"))
 local oldGrid=find(arrange,"grid")
+local snap=find(arrange,"snap")
+local captions={}
+for _,l in ipairs(arrange.lines) do if l.x then captions[l.text]=l end end
+assert(captions.grid.x+captions.grid.limit<oldGrid.x and captions.snap.x>=oldGrid.x+oldGrid.width)
+assert(captions.snap.x+captions.snap.limit<snap.x and captions.grid.y==captions.snap.y)
+assert(not oldGrid:isSelected() and not snap:isSelected())
+state.modal=true;press(arrange,"grid");state.modal=nil
+assert(not oldGrid:isSelected() and not state.grid,"rejected switch must stay in sync")
 press(arrange,"grid");assert(state.grid and not state.snap)
+assert(find(arrange,"grid"):isSelected() and not find(arrange,"snap"):isSelected())
 oldGrid.onclick(arrange,oldGrid);assert(state.grid,"old button cannot toggle twice")
 press(arrange,"snap");press(arrange,"grid");assert(not state.grid and state.snap)
 for _,value in ipairs({1,2,5,10,25,50,100}) do

@@ -2,6 +2,7 @@
 local Model=require("CML_TextDiagnostics")
 local Engine=require("CML_Engine")
 local Controls=require("CML_ThemeControls")
+local Theme=require("CML_Theme")
 local Layout=require("CML_TextLayout")
 local Glyph=require("CML_GlyphFallback")
 local Visibility=require("CML_MapVisibility")
@@ -57,7 +58,7 @@ local function build()
         for _,k in ipairs({"summary","symbols","overlaps"}) do
             local b=self.btn[k]
             b:setEnable(ready)
-            Controls.paint(b,self.group==k and "selected" or "flat")
+            Controls.setSelected(b,self.group==k)
         end
         local function action(k,key,enabled)
             local b=self.btn[k]
@@ -71,9 +72,9 @@ local function build()
         action("right",detail and "JumpB" or "Next",paging and
             ((detail and self.group=="overlaps") or (not detail and self.page<self.pages)))
         action("refresh",self.state=="running" and "Cancel" or "Refresh",true)
-        if self.list.setHeight and not self.resultStrip then
+        if not self.resultStrip then
             local height=detail and self.selectedHeight or self.normalHeight
-            if height~=self.list.height then self.list:setHeight(height) end
+            Cards.listHeight(self.list,height)
         end
         local pair=self.group=="overlaps"
         local pos=(self.page-1)*PAGE+(self.slot or 0)
@@ -112,6 +113,7 @@ local function build()
     function Window:close()
         if self.closed then return end
         self.closed=true
+        Cards.dispose(self)
         self:clearTarget()
         if self.job then self.job:cancel() end
         self.job,self.stats,self.slot=nil,nil,nil
@@ -195,6 +197,36 @@ local function build()
             self.target,self.second,self.boxA,self.boxB=target,second,a,b
         end)
     end
+    function Window:layoutCards(rect,fh)
+        self.fh=fh
+        local width=math.floor(math.min(rect.w-8,math.max(440,math.min((rect.w+16)*.55,fh*30),fh*19)))
+        local height=math.min(rect.h,fh*26+100)
+        Cards.bounds(self,self.x,self.y,width,height)
+        local top=self:titleBarHeight()+8
+        local h,g=math.max(fh+12,Theme.density().controlHeight),6
+        local bottom=height-h-10
+        local nav=bottom-h-g
+        local extra=nav-h-g
+        local b=self.btn
+        Cards.row(self,{b.summary,b.symbols,b.overlaps},top,h)
+        Cards.row(self,{b.prev,b.fold,b.next},extra,h)
+        Cards.row(self,{b.left,b.middle,b.right},nav,h)
+        Cards.row(self,{b.refresh,b.close},bottom,h)
+        for _,k in ipairs({"summary","symbols","overlaps"}) do Cards.caption(b[k],tr(k)) end
+        Cards.caption(b.close,tr("Close"))
+        Cards.caption(b.fold,Cards.tr("Fold"))
+        local y=top+h+g
+        self.selectedHeight,self.normalHeight=extra-y-g,nav-y-g
+        Cards.bounds(self.list,10,y,width-20,self.normalHeight)
+        self.list.itemheight=fh+8
+        self.baseTitle=fit(tr("Title"),width-108)
+        if not self.slot then self.title=self.baseTitle end
+        if self.state=="done" then self:onCMLFontChanged()
+        elseif self.state then
+            self:buttons()
+            if self.state~="running" then self:clearList();self:paragraph(tr(self.state),true) end
+        end
+    end
     function Window:travel(dir)
         if not self.slot then return end
         local index=(self.page-1)*PAGE+self.slot+dir
@@ -218,6 +250,10 @@ local function build()
         if r then title=title.."   "..point(r.a and (self.second and r.b or r.a) or r) end
         self.stripCaption=title
         Cards.fold(self,self.ui,title,function(d) self:travel(d) end,i>1,i<total,pair,function(b) self:jump(b) end)
+        if pair then
+            Controls.setSelected(self.resultStrip.actions[3],not self.second)
+            Controls.setSelected(self.resultStrip.actions[4],self.second==true)
+        end
     end
     function Window:jump(second)
         if not self.slot or self.closed then return end
@@ -236,6 +272,7 @@ local function build()
         end
         self.title=fit(tr(self.group).."  "..((self.page-1)*PAGE+self.slot).." / "..(row.b and self.stats.listed or self.stats.publicRows)
             .."   "..point(target),self.width-108)
+        if self.resultStrip then self.resultStrip.title=self.title end
         self.target,self.second=row,second
         self.lastStatus=nil
         self:fold()
@@ -376,7 +413,7 @@ local function build()
             local b=Layout.newButton(x,y,width,h,fit(tr(key),width-16),self,click)
             b:initialise()
             b:setTooltip(tr(key))
-            Controls.paint(b,"flat")
+            Controls.paint(b,k=="refresh" and "primary" or k=="close" and "light" or "flat")
             self:addChild(b)
             self.btn[k]=b
         end
@@ -425,6 +462,7 @@ local function build()
             return py+rh
         end
         self:addChild(l)
+        Cards.initialLayout(self)
         self:refresh()
     end
     return Window
@@ -464,7 +502,7 @@ function UI.open(ui)
     cls.__index=cls
     win.ui,win.fh,win.title,win.resizable=ui,fh,fit(tr("Title"),w-108),false
     win.baseTitle=win.title
-    Controls.window(win)
+    Cards.window(win,"diagnostics.text")
     win:initialise()
     win:addToUIManager()
     if win.setAlwaysOnTop then win:setAlwaysOnTop(true) end

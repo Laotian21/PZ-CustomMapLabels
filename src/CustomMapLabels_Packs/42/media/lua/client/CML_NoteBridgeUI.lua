@@ -68,15 +68,22 @@ local function page(bar,hits,reselect)
             self:actions("Cancel")
         end
         if self.problem then self:line(tr(self.problem)) end
-        self.top,self.step=fh+14,fh+4
-        local room=math.floor((u.height-32-self.top-#self.ops*(h+4))/self.step)
+        self.top,self.step=math.max(32,fh+12)+6,fh+4
+        local fixed=self.top+#self.ops*(h+4)+12
+        local rect=bar.avoidRect and bar:avoidRect()
+        local available=u.height-16
+        if rect and u.height-rect.y-rect.h-10>=fixed+self.step then
+            available=math.min(available,u.height-rect.y-rect.h-10)
+        end
+        local room=math.floor((available-fixed)/self.step)
         self.count=math.min(#self.rows,math.max(1,room))
         self.offset=math.max(0,math.min(self.offset,#self.rows-self.count))
         local y=self.top+self.step*self.count+6
         self:popupBounds(w,y+#self.ops*(h+4)+6)
         for _,op in ipairs(self.ops) do
             local half=math.floor((w-20)/2)
-            self:addButton(op[1],tr(op[1]),8,y,op[2] and half or w-16,h)
+            local last=op[1]=="Cancel" and not op[2]
+            self:addButton(op[1],tr(op[1]),last and 12+half or 8,y,(op[2] or last) and half or w-16,h)
             if op[2] then self:addButton(op[2],tr(op[2]),12+half,y,half,h,op[3]) end
             y=y+h+4
         end

@@ -97,12 +97,15 @@ w:onMouseDown(12,6);w:onMouseMove(9999,9999);w:onMouseUpOutside()
 assert(w.x>800)
 resize(800,600,28)
 assert(w.boxes.text==text and text.focused and text.value=="Pending\nDraft" and w.choices.sizeMode=="screenSize")
-assert(w.boxes.color:onMouseWheel(1) and w.body:getYScroll()==-40)
+-- The panel moves by a complete UI row, the native entry by its own 40px step.
+local step=w.rh
+assert(step>=fh and w.body.height%step==0)
+assert(w.boxes.color:onMouseWheel(1) and w.body:getYScroll()==-step)
 text.total=text.height+40
-assert(text:onMouseWheel(1) and text:getYScroll()==-40 and w.body:getYScroll()==-40)
-assert(text:onMouseWheel(1) and w.body:getYScroll()==-80)
-assert(text:onMouseWheel(-1) and text:getYScroll()==0 and w.body:getYScroll()==-80)
-assert(text:onMouseWheel(-1) and w.body:getYScroll()==-40)
+assert(text:onMouseWheel(1) and text:getYScroll()==-40 and w.body:getYScroll()==-step)
+assert(text:onMouseWheel(1) and w.body:getYScroll()==-2*step)
+assert(text:onMouseWheel(-1) and text:getYScroll()==0 and w.body:getYScroll()==-2*step)
+assert(text:onMouseWheel(-1) and w.body:getYScroll()==-step)
 w.buttons.pick_lineColors:click()
 local p=w.picker
 assert(not p.buttons.Apply.tooltip)

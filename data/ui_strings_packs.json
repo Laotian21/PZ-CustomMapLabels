@@ -388,8 +388,8 @@
     "cn": "扫描不完整（发生 %1 处读取异常），已禁止导出/覆盖，请重新扫描。"
   },
   "UI_CML_Btn_ExportFullMap": {
-    "en": "Export Full Map...",
-    "cn": "导出全图标记..."
+    "en": "Export map",
+    "cn": "全图导出"
   },
   "UI_CML_Export_FullMapModalTitle": {
     "en": "Export Whole-Map Annotations as Label Pack",

@@ -120,6 +120,9 @@ local function buttonText(w,font,title)
         w._cmlCaptionTip=nil
     end
     saved={revision=serial,title=title,font=font,width=w.width,text=fitted,multiline=line~=title}
+    if w._cmlDrawCaptionIcon and fitted==line and line~="" then
+        saved.labelWidth=layout.measureTextWidth(font,line)
+    end
     if fitted~=title then saved.x=(w.width-layout.measureNativeWidth(font,fitted))/2 end
     w._cmlCaption=saved
     return saved
@@ -135,11 +138,21 @@ local function draw(w,original,align,text,x,y,r,g,b,a,font,id)
         r,g,b,a=c.r,c.g,c.b,c.a
     end
     local caption=buttonTitle and not w.iconTexture and not w.isJoypad
+    local iconOffset=0
     if caption and layout and w.width and type(text)=="string" then
         local fitted=buttonText(w,f,text)
         text=fitted.text
         if fitted.x and not w.titleLeft then x=fitted.x end
         if fitted.multiline and w.height then y=(w.height-height(f))/2+(w.yoffset or 0) end
+        if fitted.labelWidth and w.height and not w.titleLeft then
+            local room=w.width-fitted.labelWidth
+            local size=w.height>=34 and room>=42 and 24 or 16
+            local left=math.floor((room-size-6)/2)
+            if left>=6 and w.height>=size+4 and w:_cmlDrawCaptionIcon(left,size) then
+                iconOffset=(size+6)/2
+                x=left+size+6
+            end
+        end
     end
     local run=entry(faceId,f,text)
     if not run or run.face.id=="ink" and not w.drawSubTexture then return original(w,text,x,y,r,g,b,a,font) end
@@ -147,7 +160,7 @@ local function draw(w,original,align,text,x,y,r,g,b,a,font,id)
     if align=="centre" then x=x-run.width/2
     elseif align=="right" then x=x-run.width
     elseif caption and not w.titleLeft then
-        x=(w.width-run.width)/2
+        x=(w.width-run.width)/2+iconOffset
     end
     w._cmlDrawingFont=true
     local ok=pcall(paint,w,run,text,x,y,r,g,b,a,f)

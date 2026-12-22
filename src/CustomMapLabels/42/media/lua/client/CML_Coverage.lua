@@ -9,6 +9,7 @@ local Names = require("CML_MapNames")
 local Options = require("CML_Options")
 local Cards=require("CML_ResultCards")
 local Controls=require("CML_ThemeControls")
+local Theme=require("CML_Theme")
 local Coverage = {}
 
 local function tr(key,...)
@@ -159,7 +160,9 @@ local function windowClass()
     Window = ISCollapsableWindow:derive("CML_CoverageWindow")
 
     function Window:close()
-        Cards.dismiss(self.list)
+        if self.closed then return end
+        self.closed=true
+        Cards.dispose(self)
         self.focus,self.selectedRow=nil,nil
         if self.ui._cmlCoverage==self then self.ui._cmlCoverage=nil end
         self:setVisible(false)
@@ -186,9 +189,7 @@ local function windowClass()
         self.copy:setTitle(self.fit(UIFont.Small,tr("Copy"),self.copy.width-16))
         self.textDiagnostics:setVisible(self.report~=nil)
         if self.areaButton then self.areaButton:setVisible(not self.report) end
-        if self.list.setHeight then
-            self.list:setHeight(self.report and self.diagHeight or self.pointHeight)
-        end
+        self:layoutFooter()
         if self.areaButton and not self.report and self.focus and self.focus.x==self.wx and self.focus.y==self.wy then
             local target=Map.areaTarget(self.wx,self.wy)
             self.areaTarget=target
@@ -215,6 +216,39 @@ local function windowClass()
             -- B42 uses item.height both for hit tests and smooth scrolling.
             self.list.items[#self.list.items].height=(1+#lines)*self.fh+14
         end
+        Cards.listHeight(self.list,self.report and self.diagHeight or self.pointHeight)
+    end
+
+    function Window:layoutFooter()
+        local h,g=math.max(self.fh+12,Theme.density().controlHeight),6
+        local bottom=self.height-h-10
+        local toggle=bottom-h-g
+        local extra=toggle-h-g
+        local final={self.refreshBtn}
+        if self.focus then final[#final+1]=self.repick end
+        final[#final+1]=self.copy;final[#final+1]=self.locateBtn
+        Cards.row(self,final,bottom,h)
+        Cards.row(self,{self.switch,self.pins},toggle,h)
+        Cards.row(self,{self.textDiagnostics},extra,h)
+        if self.areaButton then Cards.row(self,{self.areaButton},extra,h) end
+        Cards.caption(self.refreshBtn,tr("Refresh"))
+        Cards.caption(self.repick,tr("Repick"))
+        Cards.caption(self.copy,tr("Copy"))
+        Cards.caption(self.locateBtn,Cards.tr("Locate"))
+        Cards.caption(self.pins,tr("Pins"))
+        Cards.caption(self.switch,self.switch.tooltip or tr("Overview"))
+        Cards.caption(self.textDiagnostics,uiText("UI_CML_TextDiag_Title"))
+        self.pointHeight=(self.areaButton and extra or toggle)-self.list.y-g
+        self.diagHeight=extra-self.list.y-g
+    end
+    function Window:layoutCards(rect,fh)
+        self.fh=fh
+        local width=math.floor(math.min(rect.w-8,math.max(440,math.min((rect.w+16)*.48,fh*32),fh*19)))
+        local height=math.min(rect.h,fh*24+118)
+        Cards.bounds(self,self.x,self.y,width,height)
+        local y=self:titleBarHeight()+8
+        Cards.bounds(self.list,10,y,width-20,math.max(1,height-y-10))
+        self:onCMLFontChanged()
     end
 
     function Window:onCMLFontChanged()
@@ -338,6 +372,7 @@ local function windowClass()
             self.switch:setTooltip(tr("InspectPoint"))
             self.pins:setEnable(true)
             self.repick:setVisible(true)
+            self:layoutFooter()
         elseif self.areaButton then
             -- A row locator can move the crosshair away from the inspected
             -- point. Require an explicit inspection before changing targets.
@@ -436,12 +471,12 @@ local function windowClass()
             local c,selected=Cards.background(box,item,y,h,link,alt)
             local edge=data.style=="warn" and c.warning or data.style=="review" and c.info
                 or (data.style=="info" or data.style=="header" or link) and c.accent
-            if edge then box:drawRect(0,y+3,3,h-6,1,edge.r,edge.g,edge.b) end
+            if edge and not selected then box:drawRect(2,y+5,2,h-10,.78,edge.r,edge.g,edge.b) end
             local fg=data.toggle and c.accent or c.fgPrimary
             box:drawText(item.text,9,y+4,fg.r,fg.g,fg.b,1,UIFont.Small)
             local note=(selected or data.style=="winner") and c.fgPrimary or c.fgSecondary
             for i,text in ipairs(data.lines) do
-                box:drawText(text,9,y+i*fh+7,note.r,note.g,note.b,1,UIFont.Small)
+                box:drawText(text,9,y+i*self.fh+7,note.r,note.g,note.b,1,UIFont.Small)
             end
             return y+h
         end
@@ -458,13 +493,14 @@ local function windowClass()
         self.locateBtn=Cards.button(self,10+3*(w+8),bottom,w,fh+14,Cards.tr("Locate"),function(win)
             win:locate(win.selectedRow)
         end,"primary")
-        button(10,"Refresh",Window.refresh)
+        self.refreshBtn=button(10,"Refresh",Window.refresh)
         self.repick=button(w+18,"Repick",Window.pickPoint,"primary")
         self.copy=button(2*w+26,"Copy",Window.copyReport)
         Controls.paint(self.pins,"flat")
         Controls.paint(self.switch,"flat")
         Controls.setSelected(self.switch,true)
         if self.areaButton then Controls.paint(self.areaButton,"primary") end
+        Cards.initialLayout(self)
         self:refresh()
     end
     return Window
@@ -489,7 +525,7 @@ function Coverage.open(ui,x,y,fit,overview)
     o.title,o.ui,o.wx,o.wy,o.fit,o.fh=tr("Title"),ui,x,y,fit,fh
     if overview then o.title,o.report=tr("Overview"),{} end
     o.resizable=false
-    Controls.window(o,{key=overview and "coverage.overview" or "coverage.query",session=ui})
+    Cards.window(o,overview and "coverage.overview" or "coverage.query")
     o:initialise()
     o:addToUIManager()
     if o.setAlwaysOnTop then o:setAlwaysOnTop(true) end

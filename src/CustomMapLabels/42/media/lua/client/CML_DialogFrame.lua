@@ -260,6 +260,16 @@ local function attach(w,spec,native)
     if native then
         f.nativeHeight=w.titleBarHeight
         w.titleBarHeight=Frame.titleHeight
+        local down=w.onMouseDown
+        if down and ISCollapsableWindow and down==ISCollapsableWindow.onMouseDown then
+            function w:onMouseDown(x,y,...)
+                if not Theme.isClassic() and not Frame.canDrag(self,x,y) then
+                    if self.bringToTop then self:bringToTop() end
+                    return true
+                end
+                return down(self,x,y,...)
+            end
+        end
     end
     local pre,post=w.prerender,w.render
     function w:prerender(...)

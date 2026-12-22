@@ -20,6 +20,17 @@ function Controls.iconColor(b)
     refresh(b)
     return b._cmlButtonStyle.icon
 end
+-- The label keeps priority. Reserve space only if the entire caption fits
+-- and the mask is available for the current theme.
+local function drawCaptionIcon(b,left,size)
+    if Theme.isClassic() or not b._cmlIcon or b._cmlToggle~=nil then return false end
+    return Assets.drawIcon(b,b._cmlIcon,left,math.floor((b.height-size)/2),size,Controls.iconColor(b))
+end
+function Controls.rowVisible(body,y,h)
+    if not body or not body.height then return true end
+    local top=y+(body.getYScroll and body:getYScroll() or 0)
+    return top>=0 and top+h<=body.height
+end
 function Controls.setSelected(b,value)
     if b and b._cmlSelected~=(value==true) then
         b._cmlSelected=value==true
@@ -30,7 +41,10 @@ end
 function Controls.paint(b,role,options)
     if not b then return end
     b._cmlRole=role
-    if options then b._cmlShort=options.short;b._cmlIcon=options.icon;b._cmlCaption=nil end
+    if options then
+        b._cmlShort=options.short;b._cmlIcon=options.icon;b._cmlCaption=nil
+        b._cmlDrawCaptionIcon=options.icon and drawCaptionIcon or nil
+    end
     restyle(b)
     if b._cmlThemePre then return b end
     b._cmlThemePre=true
@@ -51,7 +65,13 @@ function Controls.paint(b,role,options)
             else
                 local c=not self._cmlDisabled and ((self.pressed and self.backgroundColorPressed)
                     or (self.mouseOver and self.backgroundColorMouseOver)) or self.backgroundColor
-                if c.a>0 then
+                if self._cmlSetting then
+                    local key="media/ui/cml/widgets/btn_round_b42_9patch.png"
+                    local edge=self.mouseOver and not self._cmlDisabled and Theme.current().colors.accent or style.border
+                    Assets.drawNinePatch(self,key,0,0,self.width,self.height,edge)
+                    Assets.drawNinePatch(self,key,1,1,self.width-2,self.height-2,c)
+                    Assets.drawIcon(self,"chevron_right",self.width-26,math.floor((self.height-16)/2),16,style.icon)
+                elseif c.a>0 then
                     local key=self._cmlPill and "pill_track" or "btn_round"
                     Assets.drawNinePatch(self,"media/ui/cml/widgets/"..key.."_b42_9patch.png",
                         0,0,self.width,self.height,c,{fallbackColor=c})
@@ -75,11 +95,15 @@ function Controls.paint(b,role,options)
     end
     return b
 end
-local function choice(x,y,w,h,title,value,target,change,field)
+local function choice(x,y,w,h,title,value,target,change,field,controlled)
     if not ISButton then return end
     local b=ISButton:new(x,y,w,h,title,target,function(owner,button)
-        button:setSelected(not button:isSelected())
-        if change then change(owner,button,button:isSelected()) end
+        if disabled(button) then return end
+        local nextValue=not button:isSelected()
+        -- Transactional forms repaint from the accepted model. A stale
+        -- click or a failed field validation must not flip the switch.
+        if not controlled then button:setSelected(nextValue) end
+        if change then change(owner,button,nextValue) end
     end)
     b:initialise()
     function b:setSelected(v)
@@ -90,8 +114,8 @@ local function choice(x,y,w,h,title,value,target,change,field)
     b:setSelected(value)
     return b
 end
-function Controls.newToggle(x,y,w,h,checked,target,change)
-    return choice(x,y,w,h,"",checked,target,change,"_cmlToggle")
+function Controls.newToggle(x,y,w,h,checked,target,change,controlled)
+    return choice(x,y,w,h,"",checked,target,change,"_cmlToggle",controlled)
 end
 function Controls.newChip(x,y,w,h,title,selected,target,change)
     return choice(x,y,w,h,title,selected,target,change,"_cmlChip")
@@ -144,7 +168,7 @@ function Controls.viewport(parent,x,y,w,h)
     function body:render() if self.clearStencilRect then self:clearStencilRect() end end
     function body:onMouseWheel(d)
         if self.beforeScroll then self:beforeScroll() end
-        if self.setYScroll and self.getYScroll then self:setYScroll(self:getYScroll()-d*40) end
+        if self.setYScroll and self.getYScroll then self:setYScroll(self:getYScroll()-d*(self.scrollStep or 40)) end
         return true
     end
     function body:contentHeight(total)

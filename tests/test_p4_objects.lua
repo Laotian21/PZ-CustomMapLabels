@@ -99,7 +99,7 @@ local names={UI_CML_CanvasObjects_All="Select all matches",UI_CML_CanvasObjects_
     UI_CML_BoardBar_done="Done",UI_CML_CanvasObjects_Select="Select objects"}
 getText=function(k) return names[k] or oldText(k) end
 fh=34;bar:render();open()
-assert(p.pageSize>=2 and p.buttons.done.y==p.buttons.lock.y)
+assert(p.pageSize>=2 and p.buttons.done.y==p.buttons.lock.y,table.concat({p.pageSize,p.top,p.row,p.height,p.toolbarBottom,p.buttons.done.y,p.buttons.lock.y},","))
 assert(p.buttons.all.width>p.buttons.prev.width and not p.buttons.all.tooltip)
 for _,b in pairs(p.buttons) do assert(not b.tooltip,"clipped control "..b.key) end
 assert(p.statusY>=p.top+p.pageSize*p.row and p.y>=134)

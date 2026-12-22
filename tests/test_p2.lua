@@ -1645,6 +1645,17 @@ runTest("7. UI polish gates: B1 no ModOptions:save, B2 overwrite banner visible,
         local win = PackManagerUI.open(wm)
         getText=oldText
         assertTrue(win.singleColumn and win.packList.visible and not win.regionList.visible,"pack page at 800px")
+        assertTrue(win.listTab._cmlSelected and not win.detailsTab._cmlSelected)
+        assertEq(win.packList.height%win.packList.itemheight,0,"whole pack rows")
+        assertEq(win.regionList.height%win.regionList.itemheight,0,"whole region rows")
+        assertEq(win.exportFullMapBtn.title,captions.Btn_ExportFullMap)
+        assertTrue(win.exportFullMapBtn.width>=UIUtil.measureTextWidth(UIFont.Small,captions.Btn_ExportFullMap)+20)
+        assertTrue(win._cmlFrame.spec.session==wm and win._cmlFrame.spec.key=="packManager")
+        win.previewModal={isVisible=function() return true end}
+        win.closeBtn.onclick(win)
+        require("CML_DialogFrame").requestClose(win,"closeButton")
+        assertTrue(wm._cmlPackManagerWin==win,"background close cannot remove the active preview")
+        win.previewModal=nil
         win:onSelectPack(win.packList.items[1].item)
         assertTrue(win.regionList.visible and not win.packList.visible and win.togglePackBtn.visible,"details page")
         win.selectedMissingIds={"a","b"}
@@ -2027,6 +2038,17 @@ runTest("CML menu, outside click, ESC, settings and pagination",function()
     manager.toolButtons[11].onclick(manager)
     desk.overlap=overlap
     assertTrue(called,"drawing overlap stays accessible through the manager")
+    manager.picks={{entry={packId="test"},regionId="unsaved"}}
+    assertTrue(require("CML_PackManagerUI").open(wm)==manager and manager.toolMode,
+        "reopening the manager cannot silently discard pending picks")
+    manager.picks[1].regionId="another"
+    manager:runTool("Back")
+    assertTrue(manager.toolMode and manager.statusIsError,"first back keeps unsaved tool input")
+    manager.picks[1].regionId="changed"
+    require("CML_DialogFrame").requestClose(manager,"closeButton")
+    assertTrue(wm._cmlPackManagerWin==manager,"changed picks require a fresh confirmation")
+    manager:runTool("Back")
+    assertFalse(manager.toolMode,"same input can be discarded from another exit")
     assertFalse(wm._cmlMenu)
     getTextManager=tm
     wm:close()
@@ -2195,7 +2217,16 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     g.studioBtn.onclick(g)
     local w=ui._cmlThemeGuide
     assertTrue(w.wide and w.guide==g and w.samples.mod[2])
+    assertTrue(w.densityBtn._cmlSetting and w.uiFontBtn._cmlSetting and w.canvasFontBtn._cmlSetting)
+    assertTrue(w.exampleActions[1]~=w.applyBtn.title and w.exampleActions[2]~=w.applyBtn.title)
     w:prerender();w:render();w.picker:prerender();w.pages[1]:prerender()
+    local labelDraw,draws=w.picker.drawText,0
+    w.picker.drawText=function(_,text) if text==w.accentText then draws=draws+1 end end
+    w.pages[1]:setYScroll(-w.picker.y-5)
+    w.picker:prerender();assertEq(draws,0)
+    w.pages[1]:setYScroll(0)
+    w.picker:prerender();assertEq(draws,1)
+    w.picker.drawText=labelDraw
     local b=w.themeButton
     assertTrue(#b.options>=4 and w.width>760 and w.height>560)
     b:pick(4)
@@ -2302,6 +2333,10 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     assertTrue(not w.pending and w.draft.panelOpacity==0)
     assertTrue(w.draft.haloCategories.Forest)
     Guide.handleEscape(ui)
+    assertTrue(ui._cmlThemeGuide==w and w.noticeKey=="Discard","protect uncommitted theme edits")
+    w:resizeStudio(w.width-20,w.height-20)
+    assertTrue(w.noticeKey=="Discard" and w.discardSnapshot==Store.encodeTheme(w.draft),"reflow preserves the pending discard")
+    Guide.handleEscape(ui)
     assertTrue(ui._cmlThemeGuide==g and Theme.current().id==preview)
     Guide.handleEscape(ui)
     assertTrue(not ui._cmlThemeGuide and Theme.current().id==base.modernTheme)
@@ -2314,6 +2349,11 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     g.studioBtn.onclick(g)
     w=ui._cmlThemeGuide
     assertTrue(not w.wide and w.width<=800 and w.height<=600)
+    local look=w.pages[1]
+    look:prerender()
+    assertTrue(w.canvasFontBtn._cmlClipped,"offscreen settings must not be clickable")
+    look:setYScroll(math.min(0,look.height-look.total));look:prerender()
+    assertTrue(not w.canvasFontBtn._cmlClipped,"last setting is fully reachable")
     for i,p in ipairs(w.pages) do
         w:switch(i);p:prerender();w:prerender();w:render()
         assertTrue(p.y+p.height<=w.footer and (p.total<=p.height or p.vscroll))
@@ -2333,7 +2373,17 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     w=ui._cmlThemeGuide
     assertTrue(not w.dirty and not w.wide)
     w.resetBtn.onclick(w);w.closeBtn.onclick(w)
+    assertTrue(ui._cmlThemeGuide==w and w.noticeKey=="Discard")
+    w.closeBtn.onclick(w)
     assertTrue(not ui._cmlThemeGuide and Theme.current().id=="stealth" and Store.load().haloThicknessPreset=="bold")
+    g=Guide.open(ui,false);g.studioBtn.onclick(g)
+    w=ui._cmlThemeGuide
+    w.draft.basePreset="missing_preset"
+    assertTrue(not Store.encodeTheme(w.draft))
+    w.closeBtn.onclick(w)
+    assertTrue(ui._cmlThemeGuide==w and w.noticeKey=="Discard")
+    w.closeBtn.onclick(w)
+    assertTrue(not ui._cmlThemeGuide and Store.load().haloThicknessPreset=="bold","invalid drafts must be dismissible without saving")
     g=Guide.open(ui,false);g.studioBtn.onclick(g)
     w=ui._cmlThemeGuide
     -- Missing community references must stay sparse through unrelated edits,

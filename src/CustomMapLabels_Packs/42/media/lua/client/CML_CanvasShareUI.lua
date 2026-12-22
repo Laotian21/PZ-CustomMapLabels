@@ -11,6 +11,7 @@ local Export=require("CML_CanvasExport")
 local Json=require("CML_Json")
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
+local Frame=require("CML_DialogFrame")
 local Layout=require("CML_TextLayout")
 local Geometry=require("CML_CanvasGeometry")
 local Renderer=require("CML_CanvasRenderer")
@@ -33,6 +34,7 @@ function UI.close(ui)
     if not UI.isOpen(ui) then return end
     local w=ui.cmlCanvasShareUI
     Review.close(w)
+    Frame.dispose(w,"close")
     ui.cmlCanvasShareUI=nil
     unfocus(w,true)
     w:setVisible(false)
@@ -50,30 +52,45 @@ function UI.key(ui,key,release)
     end
     return true
 end
-local function button(w,parent,key,text,x,y,width,role,action)
-    local b=ISButton:new(x,y,width,w.rh-4,Layout.truncateText(UIFont.Small,text,width-14),w,function()
+local function button(w,parent,key,text,x,y,width,role,action,checked)
+    local function run()
         if w.map.cmlCanvasShareUI==w and not Review.isOpen(w) and (parent==w.focus or (not w.focus and (parent==w or parent==w.body)))
             and (not w.state.validateContext or w.state:validateContext()) then
             if key~="Cancel" and key~="Back" and key~="Apply" and stale(w) then refresh(w,true,true);return end
             action()
         end
-    end)
-    b:initialise()
+    end
+    local b
+    if checked~=nil then
+        b=Controls.newToggle(x,y,width,w.rh-4,checked,w,run,true)
+    else
+        b=ISButton:new(x,y,width,w.rh-4,Layout.truncateText(UIFont.Small,text,width-14),w,run)
+        b:initialise()
+        local icon=key=="Read" and "refresh" or key=="Extract" and "copy" or key:match("^locate:") and "search"
+        Controls.paint(b,role,{icon=icon})
+    end
     b.tooltip=Layout.itemHint(text,"",math.min(480,w.map.width-64))
-    Controls.paint(b,role)
     parent:addChild(b)
     w.buttons[key]=b
 end
 local function row(w,key,text,active,action)
-    button(w,w.body,key,text,0,w.cursorY,w.inner,active and "selected" or "flat",action)
+    local toggle=key=="SelectionOnly" or key=="Crossing" or key:match("^layer:") or key:match("^source:") or key:match("^group:")
+    text=text:gsub("^%[[x ]%] ","")
+    if toggle then
+        local width=math.min(76,math.floor(w.inner/3))
+        local label=Layout.truncateText(UIFont.Small,text,w.inner-width-8)
+        w.lines[#w.lines+1]={text=label,y=w.cursorY}
+        button(w,w.body,key,text,w.inner-width,w.cursorY,width,"flat",action,active==true)
+    else
+        button(w,w.body,key,text,0,w.cursorY,w.inner,active and "selected" or "flat",action)
+    end
     w.cursorY=w.cursorY+w.rh
 end
 local function line(w,text,warning)
     for _,s in ipairs(Layout.wrapTextLines(UIFont.Small,text,w.inner,5)) do
         w.lines[#w.lines+1]={text=s,y=w.cursorY,warning=warning}
-        w.cursorY=w.cursorY+w.fh+4
+        w.cursorY=w.cursorY+w.rh
     end
-    w.cursorY=w.cursorY+4
 end
 local function layerName(l)
     return (l.name or (l.nameKey=="UI_CML_Canvas_LayerDefault" and uiText(l.nameKey)) or l.id):gsub("%c"," ")
@@ -300,9 +317,6 @@ local function previewImport(w)
     row(w,"Read",tr("Read"),false,function() read(w) refresh(w,true) end)
     local input,d=w.input,w.decoded
     local p=input and input.preview
-    local b=w.buttons.Apply
-    b.tooltip=w.managed and uiText(p and p.conflictType=="overwrite_file" and "UI_CML_Import_ConfirmOverwrite" or "UI_CML_Guide_Confirm") or tr("Apply")
-    b:setTitle(Layout.truncateText(UIFont.Small,b.tooltip,b.width-14))
     if not input then w.error=true w.status=tr("Invalid") return end
     if input.kind=="split" then line(w,uiText("UI_CML_Guide_Split"),true) end
     if input.error then line(w,uiText(input.error),true) end
@@ -482,13 +496,18 @@ local function mix(key,...) return uiText("UI_CML_Mix_"..key,...) end
 local function footerAction(w)
     local b=w.buttons.Apply
     local title=tr(w.importing and "Apply" or "ExportCopy")
-    if not w.importing and w.opts.sources and w.opts.sources.mixed then
+    if w.importing and w.managed then
+        local p=w.input and w.input.preview
+        title=uiText(p and p.conflictType=="overwrite_file" and "UI_CML_Import_ConfirmOverwrite" or "UI_CML_Guide_Confirm")
+    elseif not w.importing and w.opts.sources and w.opts.sources.mixed then
         if w.saveMix then title=mix(w.confirmMix and "Confirm" or "Save") end
         if w.frozenMix and #w.frozenMix.differences>0 and not w.confirmMix then title=mix("Review") end
     end
     b.tooltip=title
     b:setTitle(Layout.truncateText(UIFont.Small,title,b.width-14))
-    Controls.paint(b,w.confirmMix and "danger" or "primary")
+    local review=not w.importing and w.frozenMix and #w.frozenMix.differences>0 and not w.confirmMix
+    local icon=w.importing and "check" or review and "eye" or w.saveMix and "save" or "copy"
+    Controls.paint(b,w.confirmMix and "danger" or "primary",{icon=icon})
 end
 local function mixOptions(w)
     local entries={"board","guide","standard","simplify"}
@@ -737,13 +756,22 @@ refresh=function(w,resetScroll,invalidated,reflow)
     end
     w.report,w.status,w.error=nil,nil,false
     w.cursorY,w.lines,w.buttons=2,{},{Cancel=w.buttons.Cancel,Apply=w.buttons.Apply}
-    local body=Controls.viewport(w,14,w.rh+4,w.width-28,w.height-w.rh*3-14)
+    local height=math.floor((w.height-w.rh*3-14)/w.rh)*w.rh
+    local body=Controls.viewport(w,14,w.rh+4,w.width-28,height)
+    function body:onMouseWheel(d)
+        if self==w.body and not Review.isOpen(w) and self.setYScroll and self.getYScroll then
+            self:setYScroll((math.floor(self:getYScroll()/w.rh+.5)-d)*w.rh)
+        end
+        return true
+    end
     w.body=body
     function body:paintContent()
         local p=Theme.current().colors
         for _,l in ipairs(w.lines) do
             local c=l.warning and p.danger or p.fgSecondary
-            self:drawText(l.text,0,l.y,c.r,c.g,c.b,1,UIFont.Small)
+            if Controls.rowVisible(self,l.y,w.rh-4) then
+                self:drawText(l.text,0,l.y+math.floor((w.rh-4-w.fh)/2),c.r,c.g,c.b,1,UIFont.Small)
+            end
         end
     end
     if w.session and w.session.previousBoard and w.session.generation==0 then
@@ -751,12 +779,12 @@ refresh=function(w,resetScroll,invalidated,reflow)
     end
     if w.importing then previewImport(w) else previewExport(w,reflow) end
     local mixed=not w.importing and w.opts.sources and w.opts.sources.mixed
-    if mixed then footerAction(w) end
+    footerAction(w)
     if w.buttons.Apply.setEnable then
         w.buttons.Apply:setEnable(w.report~=nil and (not mixed or w.exportMode=="board" or w.frozenMix~=nil))
     end
-    body:contentHeight(w.cursorY+4)
-    if body.setYScroll then body:setYScroll(math.max(math.min(0,body.height-w.cursorY-4),offset)) end
+    body:contentHeight(w.cursorY-2)
+    if body.setYScroll then body:setYScroll(math.max(math.min(0,body.height-w.cursorY+2),math.floor(offset/w.rh+.5)*w.rh)) end
     if w.changed then w.status=tr("Changed") w.error=true w.changed=nil end
 end
 -- Even an unversioned visibility change must not publish an old preview.
@@ -854,10 +882,18 @@ local function apply(w)
         if text then clipboard(w,text) else w.error=true w.status=tr("EncodeError") end
     end
 end
-local function bounds(ui,fh,rh)
+local function toolbarBottom(ui)
+    local bar=ui._cmlCanvasToolbar
+    local r=bar and bar.avoidRect and bar:avoidRect()
+    return r and r.y+r.h+6 or 0
+end
+local function bounds(ui,fh,rh,bottom)
     local width,height=math.min(ui.width-16,math.max(460,fh*26)),math.min(ui.height-16,rh*15)
     if width<260 or height<rh*5 then return end
     local y,h=Layout.mapPanelBounds(ui,fh,height,rh*5)
+    if bottom>y and ui.height-bottom-8>=rh*5 then
+        y,h=bottom,math.min(h,ui.height-bottom-8)
+    end
     return width,h,y
 end
 function UI.open(ui,state,opts)
@@ -867,7 +903,8 @@ function UI.open(ui,state,opts)
     opts=opts or {}
     local fh=Layout.getFontHeight(UIFont.Small)
     local rh=math.max(fh+13,Theme.density().controlHeight+4)
-    local width,height,y0=bounds(ui,fh,rh)
+    local bottom=toolbarBottom(ui)
+    local width,height,y0=bounds(ui,fh,rh,bottom)
     if not width then return false,"UI_CML_CanvasShareUI_Unavailable" end
     local w=ISPanel:new(math.floor((ui.width-width)/2),y0,width,height)
     w.map,w.state,w.opts,w.importing=ui,state,opts,opts.import==true
@@ -883,7 +920,11 @@ function UI.open(ui,state,opts)
     w.rh,w.fh,w.inner,w.buttons,w.layers=rh,fh,width-46,{},{}
     w:initialise()
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
-    Controls.window(w)
+    Controls.window(w,{popup=true,key="canvasShare",session=ui,space="map",placement="anchored",
+        getTitle=function() return tr(w.importing and "Import" or "Export") end,
+        headerHeight=rh,footerHeight=2*rh+4,onClose=function()
+            if ui.cmlCanvasShareUI==w then UI.key(ui,(Keyboard and Keyboard.KEY_ESCAPE) or 1,false) end
+        end})
     ui:addChild(w)
     ui.cmlCanvasShareUI=w
     function w:render()
@@ -891,9 +932,7 @@ function UI.open(ui,state,opts)
         -- the modal with the share summary, especially at large font sizes.
         if Review.isOpen(self) then return end
         local p=Theme.current().colors
-        local c=p.fgPrimary
-        self:drawText(Layout.truncateText(UIFont.Small,tr(self.importing and "Import" or "Export"),width-28),14,math.floor((rh-fh)/2),c.r,c.g,c.b,1,UIFont.Small)
-        c=self.error and p.danger or p.fgSecondary
+        local c=self.error and p.danger or p.fgSecondary
         Layout.footer(self,self.status or "",14,height-2*rh,width-28,rh-4,1,c.r,c.g,c.b)
     end
     function w:onMouseWheel(d) return Review.isOpen(self) or self.body:onMouseWheel(d) end
@@ -904,10 +943,11 @@ function UI.open(ui,state,opts)
     local mapW,mapH,paused=ui.width,ui.height,Layout.pauseVisible()
     local paint=w.prerender
     function w:prerender()
-        local pause=Layout.pauseVisible()
-        if mapW~=ui.width or mapH~=ui.height or paused~=pause then
+        local pause,barBottom=Layout.pauseVisible(),toolbarBottom(ui)
+        if mapW~=ui.width or mapH~=ui.height or paused~=pause or bottom~=barBottom then
             mapW,mapH,paused=ui.width,ui.height,pause
-            local nw,nh,ny=bounds(ui,fh,rh)
+            bottom=barBottom
+            local nw,nh,ny=bounds(ui,fh,rh,bottom)
             if nw then
                 self:setX(math.floor((mapW-nw)/2));self:setY(ny)
                 if nw~=width or nh~=height then

@@ -96,7 +96,7 @@
     "UI_CML_Export_ErrBuild": "Export validation failed: %1",
     "UI_CML_Export_ErrScanFailed": "Map symbol scan failed: %1",
     "UI_CML_Export_ErrIncomplete": "Scan incomplete (%1 read error(s)); re-scan before exporting or overwriting.",
-    "UI_CML_Btn_ExportFullMap": "Export Full Map...",
+    "UI_CML_Btn_ExportFullMap": "Export map",
     "UI_CML_Export_FullMapModalTitle": "Export Whole-Map Annotations as Label Pack",
     "UI_CML_Export_Field_Target": "Destination:",
     "UI_CML_Export_Field_Source": "Symbol Source:",

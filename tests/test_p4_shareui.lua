@@ -82,17 +82,27 @@ do
     local builds=0
     local src={native=true,nativeCount=1,build=function() builds=builds+1;return pack end}
     local win=open({region=opts.region,sources=src})
+    assert(win.body.height%win.rh==0 and win.buttons["layer:default"]._cmlToggle==false)
     win.buttons["layer:default"]:click();win.buttons.Crossing:click()
+    assert(win.buttons["layer:default"]._cmlToggle and win.buttons.Crossing._cmlToggle)
     win:onMouseWheel(1)
     local out,report,oldButton,n=win.output,win.report,win.buttons.Crossing,builds
-    assert(win.body:getYScroll()==-40 and #report.selected==2)
+    assert(win.body:getYScroll()==-win.rh and #report.selected==2)
     resize(win,800,600)
     oldButton:click()
+    assert(oldButton:isSelected() and win.buttons.Crossing:isSelected(),"rejected callback cannot flip the stale or current switch")
     assert(win.output==out and win.report==report and win.crossing and win.layers.default and win.native)
-    assert(win.body:getYScroll()==-40 and builds==n and win.previewPackJson==pack)
+    assert(win.body:getYScroll()==-win.rh and builds==n and win.previewPackJson==pack)
     local body=win.body
     resize(win,800,600);assert(win.body==body)
-    resize(win,1920,1080);assert(win.body:getYScroll()==-40 and builds==n)
+    ui._cmlCanvasToolbar={avoidRect=function() return {x=10,y=8,w=780,h=120} end}
+    resize(win,800,600)
+    assert(win.y>=134 and win.y+win.height<=592 and win.output==out and win.report==report)
+    body=win.body
+    resize(win,800,600);assert(win.body==body)
+    ui._cmlCanvasToolbar=nil
+    resize(win,800,600);assert(win.y<134 and win.output==out and win.report==report)
+    resize(win,1920,1080);assert(win.body:getYScroll()==-win.rh and builds==n)
     opts.region.x2=9
     resize(win,800,600)
     assert(win.error and not win.crossing and not win.native and not win.layers.default and clip=="old")
@@ -186,9 +196,9 @@ assert(w.pack and w.previewPackJson==pack and w.packId=="roads")
 assert(not w.buttons.Scope and w.regionCount==1 and w.symbolCount==1)
 w.buttons.Pack:click() w.buttons.Scope:click() assert(w.full)
 w.buttons.Pack:click() assert(not w.full and not w.buttons.Scope and not w.crossing)
-assert(w:onMouseWheel(1) and w.body:getYScroll()==-40)
+assert(w:onMouseWheel(1) and w.body:getYScroll()==-w.rh)
 w.buttons["layer:default"]:click()
-assert(w.body:getYScroll()==-40 and w.y==8)
+assert(w.body:getYScroll()==-w.rh and w.y==8)
 clip="unchanged"
 w.buttons.Apply:click() assert(clip=="unchanged" and w.error and w.status=="UI_CML_CanvasShareUI_PackChanged")
 valid="error"

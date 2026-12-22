@@ -1,4 +1,4 @@
-local Visibility = require("CML_MapVisibility")
+local Frame = require("CML_DialogFrame")
 -- CustomMapLabels v3.0 Core -- Zero-Flicker ISWorldMap Lifecycle Hooks
 -- Uses global sentinels on CustomMapLabels to prevent duplicate wrapping or event registration.
 -- Avoids unconditional invalidation on idempotent initDataAndStyle() calls, and uses anchor
@@ -61,6 +61,7 @@ function Hooks.install()
         function ISWorldMap:close(...)
             if self._cmlThemeGuide then self._cmlThemeGuide:close() end
             Menu.close(self)
+            Frame.clearSession(self)
             if MapText.pause(self) then Engine.markDirty(false) end
             return close(self,...)
         end

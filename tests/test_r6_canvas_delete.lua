@@ -155,6 +155,43 @@ end
 -- With the B42 pause notice the old list could only move 8px down, and
 -- a redundant "Lower" tooltip obscured the next action in the layer dialog.
 local Util=require("CML_Packs_UIUtil")
+local Frame=require("CML_DialogFrame")
+do
+    local map=widget(85,71,1000,700)
+    local visible=false
+    local toolbar=widget(0,0,1000,90)
+    map._cmlCanvasToolbar=toolbar
+    function toolbar:avoidRect()
+        if visible then return {x=self.x,y=self.y,w=self.width,h=self.height} end
+    end
+    local function open(owner,key)
+        local panel=widget(0,0,1,1)
+        Util.dragMapPanel(panel,owner,function() return 42 end,function() return true end,key)
+        panel:setWidth(200);panel:setHeight(120)
+        Util.placeMapPanel(panel,owner,fh,100,160)
+        return panel
+    end
+    local p=open(map,"layers")
+    p:onMouseDown(16,8);p:onMouseMoveOutside(630,-155);p:onMouseUpOutside()
+    assert(p.x==730 and p.y==5 and not p.captured)
+    p=open(map,"layers")
+    assert(p.moved and p.x==730 and p.y==5,"restore map-local drag after reopen")
+    p=open(map,"objects")
+    assert(not p.moved and p.x==100 and p.y==160,"separate popup positions")
+    local other=widget(85,71,1000,700)
+    assert(open(other,"layers").x==100,"position escaped map session")
+    visible=true
+    p=open(map,"layers")
+    assert(p.y>=90 and p.y+p.height<=map.height,"restored position covered toolbar")
+    map.width,map.height=480,330
+    Util.placeMapPanel(p,map,fh,p.x,p.y)
+    assert(p.x>=0 and p.x+p.width<=map.width and p.y>=90 and p.y+p.height<=map.height)
+    Frame.clearSession(map)
+    assert(open(map,"layers").x==100,"map teardown left a stale position")
+end
+-- The previous drag scenarios intentionally moved every panel to the edge.
+-- Start the default paused-layout assertions with a fresh map session.
+Frame.clearSession(ui)
 ui.width,ui.height,fh=800,600,34
 isGamePaused=function() return true end
 local oldText=getText
@@ -190,10 +227,17 @@ for _,key in ipairs({"layers","arrange","objects"}) do
     elseif key=="objects" then
         assert(p.pageSize>=1 and p.statusY>=p.top+p.pageSize*p.row)
     end
-    p:onMouseDown(16,8);p:onMouseMove(-20,-20);p:onMouseUpOutside()
-    assert(p.x==x-20 and p.y==y-20 and not p.captured)
+    p:onMouseDown(16,8);p:onMouseMove(-20,-20)
+    assert(p.x==x-20 and p.y==y-20 and p.captured)
+    p:onMouseUpOutside()
+    local rect=bar:avoidRect()
+    assert(not p.captured and p.x==x-20)
+    if y-20<rect.y+rect.h and rect.y+rect.h+6+p.height<=ui.height then
+        assert(p.y>=rect.y+rect.h and p.y+p.height<=ui.height,"toolbar covered after release")
+    else assert(p.y==y-20) end
+    local target=math.min(p.y+40,ui.height-p.height)
     p:onMouseDown(16,8);p:onMouseMove(40,40);p:onMouseUpOutside()
-    assert(p.x==x+20 and p.y==y+20)
+    assert(p.x==x+20 and p.y==target and not p.captured)
     local tip
     for _,b in pairs(p.buttons) do if b.tooltip then tip=shownTip(b);break end end
     assert(R.key(ui,1,false) and R.key(ui,1,true) and not bar.popup)

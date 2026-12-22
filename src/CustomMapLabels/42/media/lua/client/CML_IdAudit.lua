@@ -15,10 +15,20 @@ local function group(groups,key)
     return groups[key]
 end
 
-local function workshop(id)
+local function readWorkshop(raw)
+    local info=getModInfoByID(raw)
+    if not info or type(info.getWorkshopID)~="function" then return end
+    return info:getWorkshopID()
+end
+
+local function workshop(id,variants)
     if type(getModInfoByID)~="function" then return end
-    for _,raw in ipairs({id,"\\"..id}) do
-        local ok,w=pcall(function() return getModInfoByID(raw):getWorkshopID() end)
+    local candidates={id,"\\"..id}
+    for raw in pairs(variants or {}) do
+        if raw~=id and raw~=candidates[2] then candidates[#candidates+1]=raw end
+    end
+    for _,raw in ipairs(candidates) do
+        local ok,w=pcall(readWorkshop,raw)
         if ok and type(w)=="string" and w:match("^[0-9]+$") then return w end
     end
 end
@@ -38,7 +48,11 @@ function Audit.inspect()
         local norm=Index.normalizeModId(id)
         if norm~="" then group(live,norm)[id]=true end
     end
-    local visited={}
+    local visited,variants={},{}
+    for raw in pairs(active.exact) do
+        local id=Index.trimLeadingSlash(raw)
+        if raw~=id then group(variants,id)[raw]=true end
+    end
     for _,m in ipairs(Registry.mods) do
         local w=tostring(m.workshopId or "")
         if w:match("^[0-9]+$") then group(projects,w)[m.id]=true
@@ -51,7 +65,7 @@ function Audit.inspect()
             owners[m.id]=true
             if norm~="" then group(normalized,norm)[id]=true end
             if active.trimmed[id] and not visited[id] then
-                visited[id]=workshop(id) or ""
+                visited[id]=workshop(id,variants[id]) or ""
             end
             local found=visited[id]
             if found then

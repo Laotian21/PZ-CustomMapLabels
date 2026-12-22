@@ -419,13 +419,14 @@ function Runtime.copySelection(u,region)
     if not s.controller:create(draft) then restoreClose(u);Toolbar.close(u);return false,"UI_CML_Canvas_Layer" end
     s:changed();s.tool="select";return true
 end
+local DialogFrame=require("CML_DialogFrame")
 function Runtime.close(u,force)
     if not u then return false end
     local s=u._cmlCanvasRuntime
     ShareUI.close(u);Props.close(u)
     if not s then
         restoreClose(u);Toolbar.close(u);u._cmlCanvasReadFailed=nil
-        if force then maps[u]=nil end
+        if force then maps[u]=nil;DialogFrame.clearSession(u) end
         return true
     end
     s:cancelReload()
@@ -433,7 +434,7 @@ function Runtime.close(u,force)
     local ok=not s.dirty or s:save()
     if not ok and not force then return false,s.statusKey end
     restoreClose(u);Toolbar.close(u);s.modal=false;s.middleHeld=false;s.notePick=nil
-    if force then detach(u) end
+    if force then detach(u);DialogFrame.clearSession(u) end
     return ok,s.statusKey
 end
 function Runtime.reset()

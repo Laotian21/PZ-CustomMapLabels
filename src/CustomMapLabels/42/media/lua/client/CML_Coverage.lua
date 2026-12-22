@@ -1,5 +1,4 @@
 local uiText=require("CML_GlyphFallback").translate
-local Theme=require("CML_Theme")
 local Layout=require("CML_TextLayout")
 -- On-demand point inspection. No retained Java objects or per-frame searches.
 local Map = require("CML_MapIndex")
@@ -419,7 +418,7 @@ local function windowClass()
         end)
         self.textDiagnostics:initialise()
         self.textDiagnostics:setTooltip(label)
-        Theme.paint(self.textDiagnostics,"primary")
+        Controls.paint(self.textDiagnostics,"primary")
         self:addChild(self.textDiagnostics)
         self.pointHeight,self.diagHeight=listBottom-top-8,textY-top-8
         local list = ISScrollingListBox:new(10,top,self.width-20,self.pointHeight)
@@ -448,11 +447,11 @@ local function windowClass()
         end
         self:addChild(list)
         local w = math.floor((self.width-44)/4)
-        local function button(x,label,fn)
+        local function button(x,label,fn,role)
             local b=Layout.newButton(x,bottom,w,fh+14,self.fit(UIFont.Small,tr(label),w-16),self,fn)
-            Theme.paint(b)
             b:setTooltip(tr(label))
             b:initialise()
+            Controls.paint(b,role or "flat")
             self:addChild(b)
             return b
         end
@@ -460,13 +459,12 @@ local function windowClass()
             win:locate(win.selectedRow)
         end,"primary")
         button(10,"Refresh",Window.refresh)
-        self.repick=button(w+18,"Repick",Window.pickPoint)
+        self.repick=button(w+18,"Repick",Window.pickPoint,"primary")
         self.copy=button(2*w+26,"Copy",Window.copyReport)
-        Theme.paint(self.pins)
-        Theme.paint(self.switch,"selected")
-        Theme.paint(self.areaButton,"primary")
-        Theme.paint(self.repick,"primary")
-        Theme.paint(self.copy)
+        Controls.paint(self.pins,"flat")
+        Controls.paint(self.switch,"flat")
+        Controls.setSelected(self.switch,true)
+        if self.areaButton then Controls.paint(self.areaButton,"primary") end
         self:refresh()
     end
     return Window
@@ -491,7 +489,7 @@ function Coverage.open(ui,x,y,fit,overview)
     o.title,o.ui,o.wx,o.wy,o.fit,o.fh=tr("Title"),ui,x,y,fit,fh
     if overview then o.title,o.report=tr("Overview"),{} end
     o.resizable=false
-    Controls.window(o)
+    Controls.window(o,{key=overview and "coverage.overview" or "coverage.query",session=ui})
     o:initialise()
     o:addToUIManager()
     if o.setAlwaysOnTop then o:setAlwaysOnTop(true) end

@@ -316,7 +316,11 @@ function Menu.sync(ui)
     local revision=Text.fontRevision()
     if revision~=btn._cmlBrandRevision then
         btn._cmlBrandRevision=revision
-        local width=Text.calcButtonWidth(tr("Brand"),math.max(54,btn.height))
+        local brand=tr("Brand")
+        if btn.title~=brand and btn.setTitle then btn:setTitle(brand) end
+        local height=math.max(ui.buttonPanel.height or 48,Text.getFontHeight(UIFont.Small)+10)
+        if btn.height~=height and btn.setHeight then btn:setHeight(height) end
+        local width=Text.calcButtonWidth(brand,math.max(54,height))
         if btn.width~=width then
             if btn.setWidth then btn:setWidth(width) else btn.width=width end
         end

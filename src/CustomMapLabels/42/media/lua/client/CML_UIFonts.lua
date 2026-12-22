@@ -6,6 +6,7 @@ local Fonts={}
 local layout
 function Fonts.bindLayout(api) layout=api end
 local active=function() return "native" end
+local getDensity,lastDensity,lastLanguage,lastHeight,lastMedium,nextCheck
 local selected,serial,loading,lastPoll="native",0,false,nil
 local metrics,count={},0
 local heights={}
@@ -13,7 +14,24 @@ local function invalidate()
     metrics,count,heights={},0,{}
     serial=serial+1
 end
-function Fonts.bind(getter) active=getter end
+function Fonts.bind(getter,density) active,getDensity=getter,density end
+-- Font size and language changes are rare. Sample once per UI interval, not
+-- once per painted row. Changing an adapter or density takes effect at once.
+local function environment()
+    local density=getDensity and getDensity()
+    local now=getTimestampMs and getTimestampMs()
+    if density==lastDensity and now and nextCheck and now<nextCheck and now>=nextCheck-100 then return end
+    nextCheck=now and now+100
+    local tm=getTextManager and getTextManager()
+    local h=tm and tm.getFontHeight and UIFont and tm:getFontHeight(UIFont.Small)
+    local m=h and UIFont.Medium and tm:getFontHeight(UIFont.Medium)
+    local lang=Translator and Translator.getLanguage and Translator.getLanguage()
+    if lang and lang.name then lang=lang:name() end
+    if lastDensity~=density or lastHeight~=h or lastMedium~=m or lastLanguage~=lang then
+        lastDensity,lastHeight,lastMedium,lastLanguage=density,h,m,lang
+        invalidate()
+    end
+end
 local function current()
     local id=active()
     if id~=selected then selected=id;invalidate() end
@@ -24,6 +42,7 @@ end
 local waiting={}
 function Fonts.revision()
     current()
+    environment()
     if loading then
         local now=getTimestampMs and getTimestampMs()
         if now and lastPoll and now>=lastPoll and now-lastPoll<16 then return serial end
@@ -92,7 +111,14 @@ local function buttonText(w,font,title)
         return saved
     end
     local line=title:gsub("<LINE>"," "):gsub("[\r\n\t]+"," ")
-    local fitted=layout.truncateText(font,line,w.width-10)
+    local fitted=layout.fitCaption(font,line,w._cmlShort,w.width-10)
+    if fitted~=line and (not w.tooltip or w.tooltip==w._cmlCaptionTip) then
+        w._cmlCaptionTip=line:gsub("[<>]"," ")
+        w.tooltip=w._cmlCaptionTip
+    elseif fitted==line and w._cmlCaptionTip then
+        if w.tooltip==w._cmlCaptionTip then w.tooltip=nil end
+        w._cmlCaptionTip=nil
+    end
     saved={revision=serial,title=title,font=font,width=w.width,text=fitted,multiline=line~=title}
     if fitted~=title then saved.x=(w.width-layout.measureNativeWidth(font,fitted))/2 end
     w._cmlCaption=saved
@@ -103,7 +129,12 @@ local function draw(w,original,align,text,x,y,r,g,b,a,font,id)
     if w.isCollapsed or w._cmlDrawingFont then return original(w,text,x,y,r,g,b,a,font) end
     local f=font or (UIFont and UIFont.Small)
     local faceId=id or current()
-    local caption=not align and w._cmlFontButton and text==w.title and not w.iconTexture and not w.isJoypad
+    local buttonTitle=not align and w._cmlFontButton and text==w.title
+    if buttonTitle and (w.enable==false or w.enabled==false) and w._cmlButtonStyle then
+        local c=w._cmlButtonStyle.fg
+        r,g,b,a=c.r,c.g,c.b,c.a
+    end
+    local caption=buttonTitle and not w.iconTexture and not w.isJoypad
     if caption and layout and w.width and type(text)=="string" then
         local fitted=buttonText(w,f,text)
         text=fitted.text
@@ -138,7 +169,7 @@ local function install(w,name,align)
     end
 end
 function Fonts.attach(w,onReady,button)
-    if not w or w==ISWorldMap_instance or w.mapAPI or w.getInternalText or w.isTextEntry then return w end
+    if type(w)~="table" or w==ISWorldMap_instance or w.mapAPI or w.getInternalText or w.isTextEntry then return w end
     if button then w._cmlFontButton=true end
     if not w._cmlNativeText and type(w.drawText)=="function" then
         w._cmlNativeText=w.drawText

@@ -145,6 +145,13 @@ function UIUtil.truncateText(font, text, maxW)
     return out .. ellipsis
 end
 
+-- Keep the complete caption as the source of truth across resize/font swaps.
+function UIUtil.fitCaption(font,full,short,available)
+    if UIUtil.measureTextWidth(font,full)<=available then return full end
+    if short and UIUtil.measureTextWidth(font,short)<=available then return short end
+    return UIUtil.truncateText(font,full,available)
+end
+
 -- ISButton:new grows to fit native text before our local renderer runs.
 -- Set the caption separately to preserve the caller's allocated column.
 function UIUtil.newButton(x,y,w,h,title,target,callback)

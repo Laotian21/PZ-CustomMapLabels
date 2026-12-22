@@ -224,11 +224,12 @@ function Assets.drawPanel(ui,x,y,w,h,opts)
     return drawn
 end
 
-function Assets.drawToggle(ui, x, y, w, h, checked)
+function Assets.drawToggle(ui, x, y, w, h, checked, disabled)
     if classic() then return false end
     local p=preset(); local c=p.colors or {}
     local track=checked and (c.accent or c.content3) or (c.content4 or c.content3)
     local knob=checked and (c.accentFg or c.fgPrimary) or (c.fgSecondary or c.fgPrimary)
+    if disabled then track,knob=c.content3,c.fgSecondary end
     local tw=math.min(w,49); local th=math.min(h,25)
     local tx=x+(w-tw)/2; local ty=y+(h-th)/2
     Assets.drawNinePatch(ui,"media/ui/cml/widgets/pill_track_b42_9patch.png",tx,ty,tw,th,track,{fallbackColor=c.content3})

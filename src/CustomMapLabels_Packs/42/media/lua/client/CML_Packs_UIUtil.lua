@@ -8,6 +8,7 @@ local UIUtil = CML.PacksUIUtil or {}
 
 local Layout=require("CML_TextLayout")
 local ThemeControls=require("CML_ThemeControls")
+local Frame=require("CML_DialogFrame")
 for k,v in pairs(Layout) do UIUtil[k]=v end
 
 -- Flow-wraps button specs ({ w = number, alignRight = bool? }) across rows without ever shrinking below
@@ -151,21 +152,58 @@ end
 
 -- ISPanel children use coordinates relative to the map. A captured drag
 -- must end on a release outside the panel, a lost button, or modal teardown.
+local function freePanel(panel,map)
+    local spec=panel._cmlFrame and panel._cmlFrame.spec
+    return spec and spec.session==map and spec.space=="map" and spec.placement=="free"
+        and panel~=map._cmlCanvasToolbar
+end
 function UIUtil.placeMapPanel(panel,map,fh,x,y)
     local center,low=UIUtil.canvasPanelY(map,fh,panel.height)
+    if freePanel(panel,map) then
+        local bounds={x=0,y=low,w=map.width,h=map.height-low}
+        local restored=false
+        if not panel._cmlFrame.placed then
+            panel._cmlFrame.placed=true
+            restored=Frame.restore(panel,bounds)
+            if restored then panel.moved=true end
+        end
+        if not restored then
+            if panel.x~=x then panel:setX(x) end
+            if panel.y~=(y or center) then panel:setY(y or center) end
+        end
+        -- Do not snap across the toolbar while the pointer is captured.
+        local bar=map._cmlCanvasToolbar
+        local avoid=not panel.dragging and bar and bar.avoidRect and bar:avoidRect()
+        Frame.clamp(panel,bounds,avoid and {avoid} or nil)
+        return
+    end
     panel:setX(math.max(0,math.min(x,map.width-panel.width)))
     panel:setY(math.max(low,math.min(y or center,map.height-panel.height)))
 end
-function UIUtil.dragMapPanel(panel,map,titleHeight,active)
+function UIUtil.dragMapPanel(panel,map,titleHeight,active,key)
+    local properties=map._cmlCanvasProps==panel
+    key=key or panel._cmlDialogKey or panel.kind or (properties and "properties")
+    if key and not panel._cmlFrame and panel~=map._cmlCanvasToolbar and not panel.dropdown then
+        Frame.track(panel,{key="canvas."..key,session=map,space="map",placement="free"})
+    end
+    -- Properties already has its final size. Toolbar popups are still 1x1
+    -- here and receive their first placement from popupBounds after layout.
+    if properties then UIUtil.placeMapPanel(panel,map,Layout.getFontHeight(UIFont.Small),panel.x,panel.y) end
     local down=panel.onMouseDown
     function panel:releasePopup()
-        if self.dragging and self.setCapture then self:setCapture(false) end
+        if not self.dragging then return true end
         self.dragging=nil
+        if self.setCapture then self:setCapture(false) end
+        if self._cmlDragMoved and freePanel(self,map) then
+            Frame.remember(self)
+            UIUtil.placeMapPanel(self,map,Layout.getFontHeight(UIFont.Small),self.x,self.y)
+        end
+        self._cmlDragMoved=nil
         return true
     end
     function panel:onMouseDown(x,y)
         if not active() then return true end
-        if y<0 or y>=titleHeight() or x<0 or x>=self.width then
+        if y<0 or y>=titleHeight() or x<0 or x>=self.width or not Frame.canDrag(self,x,y) then
             if down then down(self,x,y) end
             return true
         end
@@ -178,7 +216,8 @@ function UIUtil.dragMapPanel(panel,map,titleHeight,active)
     function panel:onMouseMove(dx,dy)
         if not self.dragging then return end
         if not active() then return self:releasePopup() end
-        self.moved=true
+        if dx==0 and dy==0 then return true end
+        self.moved,self._cmlDragMoved=true,true
         UIUtil.placeMapPanel(self,map,Layout.getFontHeight(UIFont.Small),self.x+dx,self.y+dy)
         return true
     end

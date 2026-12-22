@@ -30,7 +30,7 @@ end
 -- stock selector keeps the same Mod object and uses its display fields.
 local function refreshListing(id)
     local info = getModInfoByID(id)
-    if not info or info:getId() ~= id then return false end
+    if not info or type(info.getId) ~= "function" or info:getId() ~= id then return false end
     Translator.readModTranslation(info)
     return true
 end

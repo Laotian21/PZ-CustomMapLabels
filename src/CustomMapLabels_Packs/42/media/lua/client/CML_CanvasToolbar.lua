@@ -108,7 +108,7 @@ local function movable(p,title)
     p.popupBounds=popupBounds
     if panels[title] then p.kind=title end
     function p:closePanel() dismiss(self.bar) end
-    Util.dragMapPanel(p,p.bar.map,function() return p.bar.fontH+8 end,function() return p.bar.popup==p end)
+    Util.dragMapPanel(p,p.bar.map,function() return p.bar.fontH+8 end,function() return p.bar.popup==p end,title)
     function p:drawGrip(extra)
         self:checkDrag()
         line(self,"=  "..tr(title)..(extra or "").."  /  "..tr("drag"),4)
@@ -511,7 +511,7 @@ local function drawButton(p,d,x,y,w,h)
         if not history then Util.captionHint(b,"",d.title) end
         function b:render()
             local size=h>=32 and 24 or 16
-            if not Assets.drawIcon(self,d.glyph or d.key,math.floor((w-size)/2),math.floor((h-size)/2),size,self.enable==false and Theme.current().colors.fgSecondary or self.textColor) then
+            if not Assets.drawIcon(self,d.glyph or d.key,math.floor((w-size)/2),math.floor((h-size)/2),size,Controls.iconColor(self)) then
                 renderText(self)
             end
         end
@@ -525,7 +525,7 @@ local function drawButton(p,d,x,y,w,h)
         -- The engine centres the title even when an image is set. Centre
         -- the pair ourselves, then fall back to the native title on a miss.
         function b:render()
-            local c=self.enable==false and Theme.current().colors.fgSecondary or self.textColor
+            local c=Controls.iconColor(self)
             if Assets.drawIcon(self,d.glyph,start,math.floor((h-size)/2),size,c) then
                 self:drawText(d.title,start+size+5,yText,c.r,c.g,c.b,c.a or 1,UIFont.Small)
             else renderText(self) end
@@ -916,6 +916,19 @@ function Toolbar.notePanel(bar)
     p.clearButtons,p.addButton=clear,button
     return p
 end
+-- Read the live map-local bounds without re-entering popup layout.
+local function avoidRect(bar)
+    local map=bar.map
+    if map._cmlCanvasToolbar~=bar or bar.visible==false or (bar.isVisible and not bar:isVisible()) then return nil end
+    local x,y=math.max(0,bar.x),math.max(0,bar.y)
+    local right,bottom=math.min(map.width,bar.x+bar.width),math.min(map.height,bar.y+bar.height)
+    if right<=x or bottom<=y then return nil end
+    return {x=x,y=y,w=right-x,h=bottom-y}
+end
+function Toolbar.avoidRect(map)
+    local bar=map and map._cmlCanvasToolbar
+    if bar then return avoidRect(bar) end
+end
 function Toolbar.open(map,state)
     Toolbar.close(map)
     if not ISPanel then require("ISUI/ISPanel") end
@@ -923,6 +936,7 @@ function Toolbar.open(map,state)
     local bar=panel(map)
     map._cmlCanvasToolbar=bar
     bar.map,bar.state,bar.memory,bar.dispatch=map,state,{},dispatch
+    bar.avoidRect=avoidRect
     bar.makeMovable=movable
     layout(bar)
     function bar:render()

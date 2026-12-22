@@ -206,4 +206,60 @@ assert(not Assets.drawBadge(ui,2,3,20))
 assert(not Assets.drawIcon(ui,"badge",2,3,24))
 assert(not Assets.drawToggle(ui,2,3,44,24,true))
 for k in pairs(requests) do error("classic requested "..k) end
+
+-- P3.21: native disabled text, per-instance wrapping and map-session lifetime.
+do
+    local Frame=require("CML_DialogFrame")
+    local Fonts=require("CML_UIFonts")
+    local Text=require("CML_TextLayout")
+    UIFont={Small="small",Medium="medium"}
+    local fh=25
+    function getTextManager() return {
+        getFontHeight=function() return fh end,
+        MeasureStringX=function(_,font,t) return #t*9 end} end
+    local count,ink,caption=0,nil,nil
+    local b={title="Very long caption",width=70,height=36,enable=true,
+        drawText=function(self,t,x,y,r,g,blue) count=count+1;ink=r;caption=t end,
+        setEnable=function(self,v) self.enable=v;self.borderColorEnabled={};self.backgroundColorEnabled={} end}
+    Controls.paint(b,"light",{short="Open"})
+    local pre=b.prerender
+    for _,theme in ipairs({"obsidian","atlas_dark","atlas_light","stealth","classic_vanilla"}) do
+        assert(Theme.setPreset(theme));b:setEnable(false);b:prerender()
+        local n=count
+        b:drawText(b.title,0,0,.3,.3,.3,1,UIFont.Small)
+        assert(count==n+1 and ink==b.textColor.r and ink~=.3 and caption=="Open" and b.tooltip==b.title)
+        Controls.setSelected(b,true);assert(not b.enable and b._cmlButtonStyle.selected)
+        b:setEnable(true);assert(b.enable and b._cmlButtonStyle.marker=="selected")
+        Controls.setSelected(b,false);assert(b.prerender==pre and b.backgroundColor.a==0)
+    end
+    local rev=Fonts.revision();fh=28;now=now+110
+    assert(Fonts.revision()>rev and Text.getFontHeight(UIFont.Small)==28)
+    b.width=250;b:drawText(b.title,0,0,1,1,1,1,UIFont.Small)
+    assert(caption==b.title and b.tooltip==nil)
+    local m={width=800,height=600}
+    local resume,closed,requests,post=nil,0,0,0
+    local w={x=720,y=180,width=420,height=300,session=m,background=true,drawFrame=true,
+        list=function() error("not a list") end,title="Test",titleBarHeight=function() return 26 end,
+        drawRect=function() end,drawText=function() end,
+        prerender=function(self) assert(self.drawFrame==Theme.isClassic());post=post+1 end,
+        render=function(self) assert(self.drawFrame==Theme.isClassic());post=post+1 end,
+        close=function() closed=closed+1 end}
+    local spec={key="demo",session=m,space="map",rowHeight=31,actions={{title="Left",w=260},{title="Right",w=200}},
+        tryClose=function(self,how,cb) requests=requests+1;resume=cb;return "pending" end}
+    Controls.window(w,spec);Controls.window(w,spec)
+    w:prerender();w:render();assert(post==2 and w:titleBarHeight()==26 and w.x==380)
+    assert(Theme.setPreset("obsidian"));w:prerender();w:render()
+    assert(w.drawFrame and w.background and w:titleBarHeight()==40 and post==4)
+    local l=w._cmlFrame.layout
+    assert(l.body.h%31==0 and l.actionRects[1].y~=l.actionRects[2].y)
+    assert(Frame.canDrag(w,10,10) and not Frame.canDrag(w,l.close.x,10))
+    Frame.requestClose(w,"closeButton");Frame.requestClose(w,"escape")
+    assert(requests==1 and closed==0);resume(false);assert(closed==0)
+    Frame.requestClose(w,"back");resume(true);resume(true);assert(closed==1)
+    Frame.requestClose(w,"escape");Frame.dispose(w,"map");resume(true);assert(closed==1)
+    local broken={x=0,y=0,width=200,height=180,drawFrame=true,background=true,
+        prerender=function() error("old frame failed") end}
+    Frame.attachNative(broken,{session=m,space="map"})
+    assert(not pcall(broken.prerender,broken) and broken.drawFrame and broken.background)
+end
 print("test_p315_controls: ok")

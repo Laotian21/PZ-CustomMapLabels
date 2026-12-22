@@ -116,7 +116,7 @@ function Theme.modernText(kind)
         or (kind=="pack" and prefs.modernPackText) or (kind=="label" and prefs.bigLabelStyle~="vanilla_print")) or false
 end
 function Theme.modernMode() return prefs.uiMode=="modern" end
-Fonts.bind(Theme.getUIFont)
+Fonts.bind(Theme.getUIFont,Theme.density)
 Theme.getPreferences=function() return copy(prefs) end
 Theme.setPreferences=function(partial)
     local next,err=normalize(partial)
@@ -209,26 +209,53 @@ Theme.getBigLabelStyle=function()
     if not committedStyle then committedStyle=Theme.resolveBigLabelStyle(prefs) end
     return committedStyle
 end
-Theme.paint=function(button,role)
+local function mix(a,b,k,alpha)
+    return color(a.r+(b.r-a.r)*k,a.g+(b.g-a.g)*k,a.b+(b.b-a.b)*k,alpha or 1)
+end
+local function luma(c) return .21*c.r+.72*c.g+.07*c.b end
+function Theme.resolveButton(role,state)
+    state=state or {}
+    local c=current().colors
+    local selected=state.selected or role=="selected"
+    local bg,hover,fg,edge,marker=c.content3,c.content4,c.fgPrimary,c.borderStrong,nil
+    if role=="primary" then
+        bg,fg=c.primaryBtnBg,c.primaryBtnFg
+        hover=mix(bg,fg,.09);edge=bg
+    elseif role=="danger" then
+        bg,hover=mix(c.content2,c.danger,.11),mix(c.content2,c.danger,.19)
+        fg,edge,marker=c.danger,c.danger,"danger"
+    elseif role=="light" then
+        bg,hover=mix(c.content4,c.content4,0,0),mix(c.content4,c.content4,0,.78)
+    end
+    if selected then
+        bg,hover=mix(c.content2,c.accent,.16),mix(c.content2,c.accent,.23)
+        fg,edge,marker=c.accent,c.accent,"selected"
+    end
+    if state.disabled then
+        bg,fg=mix(c.content2,c.content4,.36),mix(c.fgSecondary,c.fgPrimary,.14)
+        hover,edge,marker=bg,c.borderSubtle,"disabled"
+    elseif math.abs(luma(fg)-luma(hover))<.39 then
+        fg=math.abs(luma(c.fgPrimary)-luma(hover))>.39 and c.fgPrimary or Data.accentForeground(hover)
+    end
+    return {bg=bg,hover=hover,pressed=state.disabled and bg or mix(hover,fg,.075),
+        fg=fg,border=edge,icon=fg,marker=marker,selected=selected}
+end
+Theme.paint=function(button,role,state)
     if not button then return button end
     Fonts.attach(button,nil,true)
-    local p=current()
-    local colors=p.colors or {}
-    local key=role=="primary" and "primaryBtnBg" or role=="danger" and "danger" or
-        (role=="selected" and "content3" or role=="light" and "content2" or "content2")
-    local bg=colors[key] or colors.content2 or color(0.12,0.14,0.16)
-    local hover=role=="danger" and (colors.danger or bg) or colors.content3 or bg
-    local border=(role=="primary" or role=="selected") and (colors.accent or bg) or colors.borderStrong or bg
-    button.backgroundColor=copy(bg)
-    if role=="light" then button.backgroundColor.a=0 end
-    button.backgroundColorMouseOver=copy(hover)
-    button.borderColor=copy(border)
-    local textColor = role=="primary" and (colors.primaryBtnFg or colors.fgPrimary) or colors.fgPrimary
-    button.textColor=copy(textColor or color(1,1,1))
-    if button.borderColorEnabled then
-        button.borderColorEnabled=copy(button.borderColor)
-        button.backgroundColorEnabled=copy(button.backgroundColor)
+    local style=Theme.resolveButton(role,state)
+    button.backgroundColor=copy(style.bg)
+    button.backgroundColorMouseOver=copy(style.hover)
+    button.backgroundColorPressed=copy(style.pressed)
+    button.borderColor=copy(style.border)
+    button.textColor=copy(style.fg)
+    if button.textureColor then button.textureColor=copy(style.icon) end
+    if button.borderColorEnabled or button.backgroundColorEnabled then
+        local enabled=state and state.disabled and Theme.resolveButton(role,{selected=state.selected}) or style
+        button.borderColorEnabled=copy(enabled.border)
+        button.backgroundColorEnabled=copy(enabled.bg)
     end
+    button._cmlButtonStyle=style
     button._cmlThemeRevision=revision
     return button
 end

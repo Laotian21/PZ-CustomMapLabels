@@ -195,7 +195,7 @@ local function build()
         self:jump()
     end
 
-    function Panel:dock()
+    function Panel:updateDockLayout()
         local left,width,bottom=dockArea(self.map,self.fh)
         local ox=self.map.getAbsoluteX and self.map:getAbsoluteX() or 0
         local oy=self.map.getAbsoluteY and self.map:getAbsoluteY() or 0
@@ -221,7 +221,7 @@ local function build()
         self:blur()
         self.collapsed=value
         self.zones={}
-        self:dock()
+        self:updateDockLayout()
         for _,box in ipairs(self.boxes) do box:setVisible(not value and box.field~=nil) end
     end
 
@@ -356,7 +356,7 @@ local function build()
         Controls.zone(self,x,y,width,h,action,key)
     end
 
-    function Panel:list(x,y,w,h)
+    function Panel:drawMarkerList(x,y,w,h)
         local m=self.model
         local selected={}
         for _,i in ipairs(m.selection) do selected[i]=true end
@@ -455,7 +455,7 @@ local function build()
         if not self.boxes then return end
         self.zones={}
         self.fitIndex=0
-        self:dock()
+        self:updateDockLayout()
         if self.collapsed then
             self:button(6,8,self.width-12,tr("Expand"),"Expand",nil,true)
             Util.showHint(self)
@@ -473,7 +473,7 @@ local function build()
         for i,key in ipairs(tabs) do
             self:button(x+(i-1)*(bw+4),9+h,bw,tr(key),"Tab",key,self.tab==key)
         end
-        if self.tab=="List" then self:list(x,y,w,h)
+        if self.tab=="List" then self:drawMarkerList(x,y,w,h)
         elseif self.tab=="Color" then self:paintColor(x,y,w,h,s)
         elseif self.tab=="Sample" then self:samplePage(x,y,w,h)
         else self:dimensions(x,y,w,h,s) end
@@ -545,7 +545,7 @@ function Editor.open(manager,row)
     if w.backgroundColor then w.backgroundColor.a=0.96 end
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
     w:initialise()
-    w:dock()
+    w:updateDockLayout()
     w:addToUIManager()
     if w.setAlwaysOnTop then w:setAlwaysOnTop(true) end
     w:bringToTop()

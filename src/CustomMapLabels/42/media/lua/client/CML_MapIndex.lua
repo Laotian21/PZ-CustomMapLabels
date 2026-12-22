@@ -98,7 +98,9 @@ local function loadLots(entry)
     local ok, info = pcall(function() return getMapInfo(dir) end)
     entry.title = ok and info and type(info.title) == "string" and info.title ~= "" and info.title or dir
     local mod = lookup(getModInfoByID, entry.raw)
-    local good, wid = pcall(function() return mod:getWorkshopID() end)
+    local good, wid = pcall(function()
+        if mod and type(mod.getWorkshopID) == "function" then return mod:getWorkshopID() end
+    end)
     if good and type(wid) == "string" and wid:match("^[0-9]+$") then entry.workshopId = wid end
 end
 

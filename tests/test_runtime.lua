@@ -885,6 +885,40 @@ do
     assertEq(ids.Town_A,"one")
     assertEq(ids.TownA,"two")
     assertEq(#Registry.mods[1].modIds,4)
+    local savedActive=activeModsList
+    Registry.mods={{id="one",workshopId="123",modIds={"Town_A"}}}
+    activeModsList={"\\\\Town_A"}
+    local function checkUnavailable(lookupInfo)
+        getModInfoByID=lookupInfo
+        local results,warnings=audit.inspect()
+        assertEq(warnings,0)
+        assertEq(#results,1)
+        assertEq(results[1].kind,"Unavailable")
+        assertTrue(results[1].info)
+    end
+    checkUnavailable(function() return nil end)
+    checkUnavailable(function() return {} end)
+    checkUnavailable(function() return {getWorkshopID=false} end)
+    checkUnavailable(function() return {getWorkshopID=function() return "invalid" end} end)
+    checkUnavailable(function() return {getWorkshopID=function() error("unavailable") end} end)
+    checkUnavailable(function() error("lookup failed") end)
+    local calls={}
+    getModInfoByID=function(raw)
+        calls[#calls+1]=raw
+        if raw=="Town_A" then return nil end
+        if raw=="\\Town_A" then return {} end
+        return {getWorkshopID=function() return "123" end}
+    end
+    rows,n=audit.inspect()
+    assertEq(#rows,0)
+    assertEq(n,0)
+    assertEq(table.concat(calls,","),"Town_A,\\Town_A,\\\\Town_A")
+    getModInfoByID=function(raw)
+        return {getWorkshopID=function() return raw=="Town_A" and "" or "123" end}
+    end
+    rows=audit.inspect()
+    assertEq(#rows,0)
+    activeModsList=savedActive
     local getter=getActivatedMods
     getActivatedMods=function() error("read error") end
     rows=audit.inspect()

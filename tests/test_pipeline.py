@@ -125,7 +125,7 @@ class PipelineTests(unittest.TestCase):
     def test_literal_ui_keys_resolve_in_both_languages(self) -> None:
         root = REPO_ROOT / "src"
         optional = {"UI_CML_Packs_Title", "UI_CML_Btn_ExportArea"}
-        pattern = re.compile(r'(?:getText|tr)\(\s*"(UI_CML_\w+)"\s*[,)]')
+        pattern = re.compile(r'(?:getText|tr|uiText|translate)\(\s*"(UI_CML_\w+)"\s*[,)]')
         for language in ("CN", "EN"):
             available = set()
             for mod in (check_release.CORE, check_release.PACKS):

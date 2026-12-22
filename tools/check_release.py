@@ -14,7 +14,7 @@ CORE = "CustomMapLabels"
 PACKS = CORE + "_Packs"
 MODULES = {
     CORE: """AuthorExchange AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates LabelSearch PinyinData WorkbenchSearch ThemePicker ConstantLayers ResultCards TextDiagnostics TextDiagnosticUI ThemeGuide ThemeStudioUI
-        Coverage DataReload DebugTool Diagnostics Engine GlyphFallback Hooks IdAudit JsonCodec LiveSample
+        Coverage DataReload DebugTool DialogFrame Diagnostics Engine GlyphFallback Hooks IdAudit JsonCodec LiveSample
         LocalSnapshots LabelLayout LabelRenderer MapText MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
         PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout UIFonts Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
         WorkbenchUI CanvasText CanvasFonts ProjectedFonts generated/ProjectedReed generated/ProjectedRice generated/ProjectedSlate generated/ModLabelsData generated/TemplatesData generated/VanillaData

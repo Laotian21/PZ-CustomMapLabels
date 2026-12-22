@@ -33,10 +33,18 @@ function UI.rect(panel,x,y,w,h,c,a)
 end
 UI.paint=ThemeControls.paint
 
+local function guardTab(b,key)
+    if b._cmlTabGuard or not b.onclick then return end
+    local click=b.onclick
+    b._cmlTabGuard=true
+    function b.onclick(owner,...)
+        if owner.listScope~=key then return click(owner,...) end
+    end
+end
 function UI.tabs(win,scope)
     for k,b in pairs(win.tabs) do
-        b:setEnable(k~=scope or k=="unknown")
-        UI.paint(b,k==scope and "selected" or "light")
+        guardTab(b,k)
+        ThemeControls.setSelected(b,k==scope)
     end
 end
 

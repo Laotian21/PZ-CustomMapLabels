@@ -548,9 +548,68 @@ runTest("Missing mod clicks and world map focus", function()
     assertTrue(modal:isVisible() and clipboardVal == json, "preview blocks manager and toggle")
     local row = modal.missingArea.rows[1]
     modal:onMouseDown(row.x+2,row.y+4)
+    assertEq(clipboardVal,json,"preview press alone does not copy")
+    modal:onMouseUpOutside()
+    modal:onMouseUp(row.x+2,row.y+4)
+    assertEq(clipboardVal,json,"outside release cancels preview copy")
+    modal:onMouseDown(row.x+2,row.y+4)
+    modal:onMouseUp(row.x+2,row.y+row.h+4)
+    assertEq(clipboardVal,json,"cross-row release does not copy")
+    modal:onMouseDown(row.x+2,row.y+4)
+    modal.isPointOver=function() return false end
+    modal:onMouseUp(row.x+2,row.y+4)
+    modal.isPointOver=nil
+    assertEq(clipboardVal,json,"obscured preview cannot copy")
+    modal:onMouseDown(row.x+2,row.y+4)
+    modal:render()
+    modal:onMouseUp(row.x+2,row.y+4)
     assertEq(clipboardVal, "Extra Map Symbols (Workshop ID: 2701170568)", "preview row copied")
     assertEq(modal.rawJson, json, "frozen import remains intact")
     wm:close()
+end)
+
+runTest("Desk forms leave native entries uncovered and retain page edits", function()
+    local oldEntry=ISTextEntryBox
+    ISTextEntryBox=makeBaseWidget("ISTextEntryBox")
+    function ISTextEntryBox:new(text,x,y,w,h)
+        local box=ISPanel.new(self,x,y,w,h)
+        box.text=text
+        return box
+    end
+    function ISTextEntryBox:setText(v) self.text=v end
+    function ISTextEntryBox:getText() return self.text end
+    function ISTextEntryBox:unfocus() end
+    local ui=makeMockWorldMap()
+    local manager=ISPanel:new(0,0,800,600)
+    manager.worldMap=ui
+    assertTrue(require("CML_PackDesk").manage(manager,{source="file",pack=samplePackTable}))
+    local desk=ui._cmlDesk
+    local function uncovered(self,x,y,w,h)
+        for _,b in ipairs(self.boxes) do
+            if b:isVisible() then
+                assertTrue(x+w<=b.x or b.x+b.width<=x or y+h<=b.y or b.y+b.height<=y,
+                    "post-child paint covers "..self.mode.." / "..b.key)
+            end
+        end
+    end
+    for step,mode in ipairs({"pack","region","new","pack"}) do
+        desk:setPage(mode)
+        desk:prerender()
+        local draw=desk.drawRect
+        desk.drawRect=uncovered
+        desk:render()
+        desk.drawRect=draw
+        local count=0
+        for _,b in ipairs(desk.boxes) do
+            assertEq(b:isVisible(),b.key~=nil,"visible entry must have a field")
+            if b.key then count=count+1 end
+        end
+        assertEq(count,mode=="new" and 5 or 4,"exactly one entry per field")
+        if step==1 then desk.boxes[3]:setText("Draft author") end
+    end
+    assertEq(desk:read().author,"Draft author")
+    desk:close()
+    ISTextEntryBox=oldEntry
 end)
 
 -- Test 3: On-Map Town Quick-Toggle Pins Render & Click Interception

@@ -8,6 +8,11 @@ local function tr(name) return uiText("UI_CML_Guide_"..name) end
 
 -- Keep Latin words together. The shared wrapper handles CJK and long words.
 local function wrap(text,width)
+    -- A Chinese phrase can span many words with only one space before a key
+    -- name. Fill the line before wrapping instead of breaking at that space.
+    for i=1,#text do
+        if string.byte(text,i)>127 then return Util.wrapTextLines(UIFont.Small,text,width,#text+1) end
+    end
     local lines,cur={},""
     local pos=1
     while pos<=#text do
@@ -71,20 +76,19 @@ function Guide.render(w)
     local y=h+16
     local bottom=w.height-h-10
     local pal=Theme.current().colors
-    w:drawRect(1,1,w.width-2,h+5,1,pal.content1.r,pal.content1.g,pal.content1.b)
-    w:label(12,7,w.width-72,tr("Title"))
-    for i=1,3 do
-        w:drawRect(w.width-40,math.floor(h/2)+i*4-6,24,2,0.8,0.68,0.77,0.8)
+    if not Theme.isClassic() then
+        local bg=pal.content1
+        w:drawRect(x,y-4,w.width-x-10,bottom-y-5,1,bg.r,bg.g,bg.b)
     end
-    w:drawRect(12,y-7,w.width-24,1,.7,pal.accent.r,pal.accent.g,pal.accent.b)
     for i,key in ipairs(topics) do
         w:btn(12,y+(i-1)*h,x-28,tr(key),"topic",i,w.topic==i)
     end
-    w:drawRect(x-8,y,1,bottom-y-6,0.6,0.3,0.46,0.52)
+    local edge=pal.borderSubtle
+    w:drawRect(x-8,y,1,bottom-y-6,edge.a,edge.r,edge.g,edge.b)
     for _,line in ipairs(w.guidePages[w.page]) do
         if line.title then
             w:drawRect(x+1,y+2,3,w.lineH-6,1,pal.accent.r,pal.accent.g,pal.accent.b)
-            w:drawText(line.text,x+12,y,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b,1,UIFont.Small)
+            w:drawText(line.text,x+12,y,pal.accent.r,pal.accent.g,pal.accent.b,1,UIFont.Small)
         else
             w:drawText(line.text,x+12,y,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b,1,UIFont.Small)
         end
@@ -121,6 +125,7 @@ function Guide.open(manager,cls,ui)
     w.backgroundColor={r=0.055,g=0.075,b=0.095,a=0.98}
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
     Guide.select(w,manager and manager.toolMode and 3 or 1)
+    w:attachDesk()
     w:initialise()
     w:addToUIManager()
     if w.setAlwaysOnTop then w:setAlwaysOnTop(true) end

@@ -22,6 +22,8 @@ end
 function getTextManager() return manager end
 
 local translations={
+    UI_CML_ExportReview_Heading="Standard pack export preview",
+    UI_CML_ExportReview_Count="Item %1/%2",
     UI_CML_ExportReview_Title="Export %1/%2",
     UI_CML_ExportReview_Page="Page %1/%2",
     UI_CML_ExportReview_Item="Item %1 / %2: %3",
@@ -119,6 +121,12 @@ local function makeOwner(width,height)
     return owner
 end
 
+local function render(p)
+    p:prerender()
+    p.card.drawn,p.card.drawnY={},{}
+    p.card:prerender()
+    p.drawn,p.drawnY=p.card.drawn,p.card.drawnY
+end
 local owner=makeOwner(330,265)
 local longText=string.rep("Long label test text ",24).."END MARKER"
 local result={
@@ -153,12 +161,14 @@ eq(panel.width,owner.width,"full-size overlay catches clicks across owner")
 eq(panel.height,owner.height,"full-size overlay covers owner height")
 assert(panel.onMouseDown() and panel.onRightMouseUp() and panel.onMouseWheel(),"overlay swallows pointer input")
 assert(panel.cardWidth<=owner.width and panel.cardHeight<=owner.height,"review card fits owner")
-panel:prerender()
+render(panel)
 eq(panel.lastRect[5],1,"underlying text cannot bleed into the review")
-assert(#panel.drawn>=2,"title and page indicator are rendered")
+has(panel.drawn[1],"Page ","page indicator rendered in frame title")
+assert(panel.card.closeButton and panel.card._cmlFrame.spec.placement=="anchored")
+assert(panel.confirm.y>panel.nextPage.y+panel.nextPage.height+3,"confirmation has its own footer")
 
 local callsAfterFirst=measureCalls
-for _=1,8 do panel.drawn={};panel:prerender() end
+for _=1,8 do panel.drawn={};render(panel) end
 eq(measureCalls,callsAfterFirst,"steady-state rendering does not remeasure layout")
 
 local pages={}
@@ -167,10 +177,10 @@ local pageCount=0
 repeat
     panel.drawn={}
     panel.drawnY={}
-    panel:prerender()
+    render(panel)
     pageCount=pageCount+1
     pages[#pages+1]=table.concat(panel.drawn,"\n")
-    for lineIndex=3,#panel.drawn do bodyParts[#bodyParts+1]=panel.drawn[lineIndex] end
+    for lineIndex=2,#panel.drawn do bodyParts[#bodyParts+1]=panel.drawn[lineIndex] end
     assert(pageCount<100,"pagination terminates")
 until not Review.stepPage(owner,1)
 local allPages=table.concat(bodyParts,"\n")
@@ -181,7 +191,8 @@ has(flattened,"Original","original label is translated")
 has(flattened,"Result","simplified label is translated")
 assert(not allPages:find("UI_CML_",1,true),"review labels are translated")
 assert(not allPages:find("table: 0x",1,true),"nested values never expose table addresses")
-has(allPages,"\\n","line breaks remain distinguishable in loss details")
+assert(not allPages:find("\\n",1,true),"physical breaks must not turn into escape sequences")
+has(allPages,"\nAfter","loss details retain a physical line break")
 has(flattened,"END MARKER","complete long text remains accessible across pages")
 has(flattened,"Unsupported style","loss reason is localized")
 has(flattened,"Icon size converted to scale","icon scale loss reason is localized")
@@ -194,8 +205,8 @@ local newItemParts={}
 repeat
     panel.drawn={}
     panel.drawnY={}
-    panel:prerender()
-    for lineIndex=3,#panel.drawn do newItemParts[#newItemParts+1]=panel.drawn[lineIndex] end
+    render(panel)
+    for lineIndex=2,#panel.drawn do newItemParts[#newItemParts+1]=panel.drawn[lineIndex] end
 until not Review.stepPage(owner,1)
 local newItemText=table.concat(newItemParts,"\n"):gsub("\n","")
 has(newItemText,"new.graphic","new graphic identifier is shown")
@@ -225,8 +236,8 @@ local emptyPanel=emptyOwner._cmlExportReviewState.panel
 local emptyParts={}
 repeat
     emptyPanel.drawn={}
-    emptyPanel:prerender()
-    for lineIndex=3,#emptyPanel.drawn do emptyParts[#emptyParts+1]=emptyPanel.drawn[lineIndex] end
+    render(emptyPanel)
+    for lineIndex=2,#emptyPanel.drawn do emptyParts[#emptyParts+1]=emptyPanel.drawn[lineIndex] end
 until not Review.stepPage(emptyOwner,1)
 local emptyText=table.concat(emptyParts,"\n"):gsub("\n","")
 has(emptyText,"No simplifications to review","empty state is visible")
@@ -238,17 +249,18 @@ eq(Review.open(shortOwner,result),true,"small high-font review opens")
 local shortPanel=shortOwner._cmlExportReviewState.panel
 for _,button in ipairs({shortPanel.previousItem,shortPanel.nextItem,shortPanel.previousPage,
     shortPanel.nextPage,shortPanel.confirm,shortPanel.closeBtn}) do
-    assert(button.x>=shortPanel.cardX and button.x+button.width<=shortPanel.cardX+shortPanel.cardWidth,
+    assert(button.x>=0 and button.x+button.width<=shortPanel.cardWidth,
         "button remains within card width")
+    assert(button.height>=fontHeight,"large-font controls fit a full line")
     assert(button.y>=0 and button.y+button.height<=shortOwner.height,"button remains within owner height")
 end
 shortPanel.drawn={}
 shortPanel.drawnY={}
-shortPanel:prerender()
+render(shortPanel)
 for _,line in ipairs(shortPanel.drawn) do
     assert(type(line)=="string","large-font content remains textual")
 end
-for index=3,#shortPanel.drawn do
+for index=2,#shortPanel.drawn do
     assert(shortPanel.drawnY[index]+fontHeight<=shortPanel.previousItem.y,
         "short-screen detail text stays above navigation buttons")
 end
@@ -274,10 +286,70 @@ local sample={kind="text",text="Upstairs\nDownstairs",layerID="text-note",rotati
 local after={};for k,v in pairs(sample) do after[k]=v end;after.text="Upstairs Downstairs";after.minZoom=13
 assert(Review.open(fresh,{differences={{fromCanvas=true,itemId="office",original=sample,new=after,
     losses={{field="text",reason="whitespace_normalized",original=sample.text,new=after.text}}}}}))
-local single=fresh._cmlExportReviewState.panel;single:prerender()
+local single=fresh._cmlExportReviewState.panel;render(single)
+assert(single.column and single.card.closeButton,"wide review compares source and output side by side")
 local visible=table.concat(single.drawn,"\n")
 has(visible,"Canvas draft");has(visible,"Min zoom: 0 -> 13");has(visible,"Whitespace normalized")
 assert(not visible:find("Empty",1,true) and not visible:find("Direction",1,true) and not visible:find("Text field",1,true))
 assert(not Review.stepPage(fresh,1));Review.close(fresh)
 
+local literal="L\r\n\r\nRight\\nend\r"
+local raw={kind="text",text=literal}
+local preservation={differences={{itemId="kept",fromCanvas=true,original=raw,new={kind="text",text="plain"}}}}
+assert(Review.open(owner,preservation))
+local narrow=owner._cmlExportReviewState.panel
+local body={}
+repeat
+    render(narrow)
+    for i=2,#narrow.drawn do
+        body[#body+1]=narrow.drawn[i]
+        assert(#narrow.drawn[i]*13<=narrow.bodyWidth-2*narrow.inset,"line fits measured body width")
+    end
+until not Review.stepPage(owner,1)
+has(table.concat(body,"\n"),"L\n\nRight\\nend\n\n","blank lines and literal backslashes survive paging")
+eq(raw.text,literal,"review never changes the source text")
+narrow.card.closeButton:click()
+assert(not Review.isOpen(owner) and narrow.card._cmlFrame.disposed,"header closes and disposes the review")
+assert(Review.open(owner,result,function() accepted=accepted+1 end))
+assert(Review.step(owner,1))
+local old=owner._cmlExportReviewState.panel
+Review.reflow(owner,function() return result end)
+eq(owner._cmlExportReviewState.index,2,"resize preserves the selected item")
+old.confirm:click()
+eq(accepted,1,"old confirmation cannot submit after resize")
+Review.reflow(owner,function() return {} end)
+assert(not Review.isOpen(owner),"a replacement export invalidates the old review")
+-- Force each token across the measured boundary (22 characters in this card).
+local wideToken=string.rep("A",45)
+local sampleText=table.concat({"data", "1234567890123456789 0.2", "1234567890123456789 #002211",
+    "1234567890123456789 pharmacy", "1234567890123456789 text-note", "123456789012345678 (Layer: text-note)",
+    "Test 123; Strength: 0.2",wideToken},"\n")
+local tokenSource={kind="text",text=sampleText}
+assert(Review.open(owner,{differences={{fromCanvas=true,itemId="tokens",original=tokenSource}}}))
+local rows={}
+for _,page in ipairs(owner._cmlExportReviewState.pageCache.pages) do
+    for _,row in ipairs(page) do
+        if row.tone=="draft" then
+            assert(row.w<=owner._cmlExportReviewState.panel.bodyWidth-8,"token wrapping respects available width")
+            assert(row.text:sub(-1)~="(","no dangling opening parenthesis")
+            rows[#rows+1]=row.text
+        end
+    end
+end
+local joined=table.concat(rows,"\n")
+for _,token in ipairs({"0.2","#002211","pharmacy","text-note","(Layer: text-note)","Strength: 0.2"}) do
+    has(joined,"\n"..token.."\n","complete token: "..token)
+end
+has(table.concat(rows,""),wideToken,"oversized identifiers remain complete")
+assert(#rows[#rows]>1,"oversized identifier avoids a one-character final row")
+eq(tokenSource.text,sampleText,"word wrapping leaves the export intact")
+Review.close(owner)
+local Theme=require("CML_Theme")
+assert(Theme.setPreferences({uiMode="classic"}))
+assert(Review.open(fresh,preservation))
+local classic=fresh._cmlExportReviewState.panel
+render(classic)
+assert(classic.confirm.displayBackground and not classic.column and classic.inset==0,"classic uses native buttons and plain text")
+classic.closeBtn:click()
+assert(not Review.isOpen(fresh))
 print("P5 export review translation, pagination, input blocking, layout cache, stale controls, empty state, and large-font bounds passed")

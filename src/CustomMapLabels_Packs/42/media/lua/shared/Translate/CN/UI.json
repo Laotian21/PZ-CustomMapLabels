@@ -1217,5 +1217,13 @@
     "UI_CML_Conflict_Reason_explicit_coexist": "已选保留两者",
     "UI_CML_Conflict_Reason_explicit_skip": "已选跳过新标记",
     "UI_CML_Conflict_Reason_target_not_candidate": "候选已变化，保留两者",
-    "UI_CML_Conflict_Reason_replace_target_required": "请选择原标记"
+    "UI_CML_Conflict_Reason_replace_target_required": "请选择原标记",
+    "UI_CML_Conflict_Title": "增量冲突审阅  %1 / %2",
+    "UI_CML_Conflict_Incoming": "本次新增标记",
+    "UI_CML_Conflict_Existing": "原标记  %1 / %2",
+    "UI_CML_Conflict_Decision": "当前决定：%1",
+    "UI_CML_Conflict_Default": "默认保留两者",
+    "UI_CML_Conflict_ReplaceTarget": "替换原标记 %1",
+    "UI_CML_ExportReview_Heading": "标准包简化导出预览",
+    "UI_CML_ExportReview_Count": "条目 %1/%2"
 }

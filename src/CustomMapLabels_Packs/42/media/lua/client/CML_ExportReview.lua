@@ -1,5 +1,7 @@
 -- Review a standard-pack simplification before the caller commits the export.
 local Review={}
+local Frame=require("CML_DialogFrame")
+local Assets=require("CML_ThemeAssets")
 local Theme=require("CML_Theme")
 local Util=require("CML_Packs_UIUtil")
 local ThemeControls=require("CML_ThemeControls")
@@ -35,8 +37,8 @@ local function valueText(value)
     end
     if type(value)=="number" then return tostring(value) end
     if type(value)=="string" then
-        local safe=value:gsub("\r\n","\\n"):gsub("\n","\\n"):gsub("\r","\\r"):gsub("\t","\\t")
-        return (safe:gsub("[%c]"," "))
+        local safe=value:gsub("\r\n","\n"):gsub("\r","\n"):gsub("\t","    ")
+        return (safe:gsub("%c",function(ch) return ch=="\n" and ch or " " end))
     end
     return tostring(value)
 end
@@ -203,6 +205,7 @@ local function buildLines(difference,number,total,skipped)
         add("maxZoom",old.maxZoom,new.maxZoom)
         add("matchPerspective",old.matchPerspective,new.matchPerspective)
     end
+    lines.lossStart=#lines+1
     for _,loss in ipairs(difference.losses or {}) do
         local reason=reasonLabel(loss.reason)
         if loss.reason=="whitespace_normalized" and old and loss.original==old.text and new and loss.new==new.text then
@@ -217,21 +220,77 @@ local function buildLines(difference,number,total,skipped)
     return lines
 end
 
-local function pagesFor(lines,width,visibleLines)
-    local font=UIFont and UIFont.Small or 0
-    local maxWidth=math.max(1,width-20)
-    local wrapped={}
-    for _,line in ipairs(lines) do
-        local safe=valueText(line)
-        local maxLines=math.max(1,#TextLayout.splitChars(safe)+1)
-        local parts=TextLayout.wrapTextLines(font,safe,maxWidth,maxLines)
-        for _,part in ipairs(parts) do wrapped[#wrapped+1]=part end
+-- Keep short parenthesized labels and the last style property together.
+-- Both UTF-16 game strings and UTF-8 fixtures use the same character splitter.
+local function opening(ch)
+    return ch=="(" or ch=="[" or ch=="{" or ch=="\239\188\136" or string.byte(ch)==0xFF08
+end
+local function word(ch)
+    return ch and (ch=="\\" or ch:find("^[a-zA-Z0-9_#%.%-]$")~=nil)
+end
+local function wrapLine(rows,line,width)
+    local function fits(text) return TextLayout.measureTextWidth(UIFont.Small,text)<=width end
+    if fits(line) then rows[#rows+1]=line;return end
+    local chars=TextLayout.splitChars(line)
+    local first=1
+    while first<=#chars do
+        local last,cut,previous,preferred=first,nil,nil,nil
+        local fitted=chars[first]
+        while last<#chars do
+            local ch,following=chars[last],chars[last+1]
+            if not opening(ch) and not (word(ch) and word(following)) then
+                previous,cut=cut,last
+                if opening(following) or (ch==" " and chars[last-1]==";") then preferred=last end
+            end
+            local candidate=fitted..following
+            if not fits(candidate) then break end
+            fitted=candidate;last=last+1
+        end
+        if last<#chars then
+            -- Prefer a complete suffix only when it fits on the next row.
+            if preferred and fits(table.concat(chars,"",preferred+1,#chars)) then last=preferred
+            elseif cut then
+                last=cut
+                if cut==#chars-1 and previous and fits(table.concat(chars,"",previous+1,#chars)) then
+                    last=previous
+                end
+            elseif last==#chars-1 and last>first and fits(chars[last]..chars[last+1]) then
+                -- An oversized identifier still needs character wrapping.
+                last=last-1
+            end
+            fitted=table.concat(chars,"",first,last)
+        end
+        rows[#rows+1]=fitted;first=last+1
     end
-    local pages={}
-    local page={}
-    for _,line in ipairs(wrapped) do
-        page[#page+1]=line
-        if #page>=visibleLines then pages[#pages+1]=page;page={} end
+end
+-- Normalize only physical line breaks. Empty rows, trailing breaks and
+-- literal player-entered backslashes must survive pagination unchanged.
+local function wrap(text,width)
+    local rows={}
+    for line in (text.."\n"):gmatch("([^\n]*)\n") do wrapLine(rows,line,width) end
+    return rows
+end
+local function pagesFor(lines,panel,visibleLines)
+    local width=panel.bodyWidth
+    local pages,page={},{}
+    local function row(text,tone,right)
+        local w=math.ceil(TextLayout.measureTextWidth(UIFont.Small,text))
+        page[#page+1]={text=text,tone=tone,w=w,right=right}
+        if #page==visibleLines then pages[#pages+1]=page;page={} end
+    end
+    local function append(text,tone)
+        for _,part in ipairs(wrap(text,width-2*panel.inset)) do row(part,tone) end
+    end
+    if not lines.lossStart then append(lines[1]);append(lines[2],"warning")
+    else
+        append(lines[1],"accent")
+        append(lines[2],"warning")
+        if panel.column then
+            local column=panel.column-2*panel.inset
+            local left,right=wrap(lines[3],column),wrap(lines[4],column)
+            for i=1,math.max(#left,#right) do row(left[i] or "","draft",right[i] or "") end
+        else append(lines[3],"draft");append(lines[4],"result") end
+        for i=5,#lines do append(lines[i],i>=lines.lossStart and "warning" or "info") end
     end
     if #page>0 or #pages==0 then pages[#pages+1]=page end
     return pages
@@ -248,6 +307,7 @@ local function closePanel(owner)
     local panel=state.panel
     if not panel then return false end
     state.panel=nil
+    Frame.dispose(panel.card,"close")
     Util.uncoverForm(panel)
     state.generation=(state.generation or 0)+1
     state.result=nil
@@ -271,7 +331,8 @@ function Review.isOpen(owner)
 end
 
 function Review.handleEscape(owner)
-    return Review.close(owner)
+    if not Review.isOpen(owner) then return false end
+    return Frame.requestClose(stateFor(owner).panel.card,"escape")
 end
 
 local function currentPages(owner)
@@ -299,11 +360,11 @@ local function currentPages(owner)
             locale=locale,result=state.result,resultRevision=resultRevision,difference=nil,total=#differences,
             pages=pagesFor({tr("UI_CML_ExportReview_Empty"),
                 tr("UI_CML_ExportReview_Skipped",valueText(state.result.skipped or 0))},
-                panel.cardWidth,state.visibleLines)}
+                panel,state.visibleLines)}
         return state.pageCache.pages
     end
     local pages=pagesFor(buildLines(difference,state.index,#differences,state.result.skipped),
-        panel.cardWidth,state.visibleLines)
+        panel,state.visibleLines)
     state.pageCache={index=state.index,width=panel.cardWidth,visibleLines=state.visibleLines,
         height=panel.cardHeight,fontRevision=fontRevision,fontHeight=fontHeight,
         locale=locale,result=state.result,resultRevision=resultRevision,difference=difference,total=#differences,
@@ -348,14 +409,15 @@ function Review.stepPage(owner,delta)
 end
 
 local function addButton(panel,x,y,width,title,callback,role,titleKey)
-    local button=ISButton:new(x,y,width,panel.buttonHeight,"",panel,callback)
+    local button=ISButton:new(x,y,width,panel.buttonHeight,"",panel.card,callback)
     button:initialise()
     TextLayout.attachFont(button,nil,true)
     button._cmlFullTitle=title
     button._cmlTitleKey=titleKey
     button:setTitle(TextLayout.truncateText(UIFont and UIFont.Small or 0,title,math.max(1,width-14)))
     ThemeControls.paint(button,role or "flat")
-    panel:addChild(button)
+    if button.setTooltip and button.title~=title then button:setTooltip(title) end
+    panel.card:addChild(button)
     return button
 end
 
@@ -369,22 +431,43 @@ local function accept(owner)
     return true
 end
 
-local function makePanel(owner)
+local makePanel
+-- Rebuild above the replacement share form only while its frozen preview is
+-- still current. Disposing the old controls also invalidates queued clicks.
+function Review.reflow(owner,refresh)
+    local state=stateFor(owner)
+    if not state.panel then return end
+    local result,callback,index,page=state.result,state.accept,state.index,state.page
+    closePanel(owner)
+    if refresh and refresh()~=result then return end
+    state.result,state.accept,state.index,state.page=result,callback,index,page
+    if makePanel(owner) then syncButtons(owner) end
+end
+
+makePanel=function(owner)
     if not ISPanel or not ISButton then return nil end
     local ownerW=tonumber(owner.width) or 700
     local ownerH=tonumber(owner.height) or 360
     local font=UIFont and UIFont.Small or 0
     local fontHeight=TextLayout.getFontHeight(font)
-    local lineStep=fontHeight+2
     local width=math.max(1,math.min(640,ownerW-12))
-    local controlGap=3
-    local controlRows=3
-    local gaps=(controlRows-1)*controlGap
-    local available=math.floor((ownerH-2*lineStep-gaps-2)/controlRows)
-    local buttonHeight=math.min(math.max(22,fontHeight+6),math.max(1,available))
-    local controlsH=controlRows*buttonHeight+gaps
-    local minimumHeight=2*lineStep+2+controlsH
-    local height=math.min(math.max(488,minimumHeight),ownerH,math.max(ownerH-24,minimumHeight))
+    local height=math.min(540,ownerH-(ownerH>=340 and 16 or 0))
+    local pad=width<500 and 8 or 12
+    local inner=width-2*pad
+    local gap=width<500 and 6 or 8
+    local top=math.max(32,fontHeight+12)
+    local compact=height<top+5*(fontHeight+8)+40
+    local lineStep=fontHeight+(compact and 2 or 8)
+    local controlGap=compact and 3 or 6
+    local footerGap=compact and 6 or 14
+    local bottom=compact and 3 or pad
+    local bodyY=top+(compact and 1 or gap)
+    local available=height-bodyY-lineStep-controlGap-footerGap-bottom-(compact and 1 or gap)
+    local oneRow=available<3*(fontHeight+2)
+    local rows=oneRow and 2 or 3
+    if oneRow then available=available+controlGap;controlGap=0 end
+    local buttonHeight=math.min(math.max(22,fontHeight+6),math.max(1,math.floor(available/rows)))
+    local controlsY=height-bottom-rows*buttonHeight-controlGap-footerGap
     local x=math.max(0,math.floor((ownerW-width)/2))
     local y=math.max(0,math.floor((ownerH-height)/2))
     -- The full-size transparent panel blocks clicks and wheel input outside
@@ -410,42 +493,52 @@ local function makePanel(owner)
     local function active()
         return state.panel==panel and state.generation==generation and state.result~=nil
     end
-    local gap=4
-    local pad=8
-    local buttonWidth=math.max(1,math.floor((width-pad*2-gap)/2))
-    local controlsY=height-2-controlsH
-    local cardButtonY=y+controlsY
-    panel.previousItem=addButton(panel,x+pad,cardButtonY,buttonWidth,tr("UI_CML_ExportReview_PreviousItem"),
+    local card=ISPanel:new(x,y,width,height)
+    card:initialise();card.background=false;card.border=false
+    panel.card=card;panel:addChild(card)
+    panel.bodyWidth=inner
+    panel.inset=Theme.isClassic() and 0 or (compact and 4 or 8)
+    if not Theme.isClassic() and inner>=math.max(392,19*fontHeight) then
+        panel.column=math.floor((inner-gap)/2)
+    end
+    local function close()
+        if active() then return Review.close(owner) end
+    end
+    local buttonWidth=math.max(1,math.floor((inner-gap)/2))
+    local navWidth=oneRow and math.max(1,math.floor((inner-3*gap)/4)) or buttonWidth
+    local cardButtonY=controlsY
+    local pageY=oneRow and controlsY or controlsY+buttonHeight+controlGap
+    local pageX=oneRow and pad+2*(navWidth+gap) or pad
+    local footerY=pageY+buttonHeight+footerGap
+    panel.previousItem=addButton(panel,pad,cardButtonY,navWidth,tr("UI_CML_ExportReview_PreviousItem"),
         function() if active() then Review.step(owner,-1) end end,nil,"UI_CML_ExportReview_PreviousItem")
-    panel.nextItem=addButton(panel,x+pad+buttonWidth+gap,cardButtonY,buttonWidth,tr("UI_CML_ExportReview_NextItem"),
+    panel.nextItem=addButton(panel,pad+navWidth+gap,cardButtonY,navWidth,tr("UI_CML_ExportReview_NextItem"),
         function() if active() then Review.step(owner,1) end end,nil,"UI_CML_ExportReview_NextItem")
-    panel.previousPage=addButton(panel,x+pad,cardButtonY+buttonHeight+controlGap,buttonWidth,tr("UI_CML_ExportReview_PreviousPage"),
+    panel.previousPage=addButton(panel,pageX,pageY,navWidth,tr("UI_CML_ExportReview_PreviousPage"),
         function() if active() then Review.stepPage(owner,-1) end end,nil,"UI_CML_ExportReview_PreviousPage")
-    panel.nextPage=addButton(panel,x+pad+buttonWidth+gap,cardButtonY+buttonHeight+controlGap,buttonWidth,tr("UI_CML_ExportReview_NextPage"),
+    panel.nextPage=addButton(panel,pageX+navWidth+gap,pageY,navWidth,tr("UI_CML_ExportReview_NextPage"),
         function() if active() then Review.stepPage(owner,1) end end,nil,"UI_CML_ExportReview_NextPage")
-    panel.confirm=addButton(panel,x+pad,cardButtonY+2*(buttonHeight+controlGap),buttonWidth,tr("UI_CML_ExportReview_Confirm"),
+    if oneRow then
+        panel.previousItem:setTitle("<<");panel.nextItem:setTitle(">>")
+        panel.previousPage:setTitle("<");panel.nextPage:setTitle(">")
+    end
+    panel.confirm=addButton(panel,pad+buttonWidth+gap,footerY,buttonWidth,tr("UI_CML_ExportReview_Confirm"),
         function() if active() then return accept(owner) end end,"primary","UI_CML_ExportReview_Confirm")
-    panel.closeBtn=addButton(panel,x+pad+buttonWidth+gap,cardButtonY+2*(buttonHeight+controlGap),buttonWidth,tr("UI_CML_ExportReview_Close"),
-        function() if active() then return Review.close(owner) end end,nil,"UI_CML_ExportReview_Close")
-    state.visibleLines=math.max(1,math.floor((controlsY-(fontHeight+2))/lineStep))
+    panel.closeBtn=addButton(panel,pad,footerY,buttonWidth,tr("UI_CML_ExportReview_Close"),
+        function() if active() then return Frame.requestClose(card,"cancel") end end,nil,"UI_CML_ExportReview_Close")
+    state.visibleLines=math.max(1,math.floor((controlsY-bodyY-(compact and 1 or gap))/lineStep))
     panel._cmlButtonRevision=TextLayout.fontRevision and TextLayout.fontRevision() or 0
     panel._cmlButtonLocale=localeMarker()
+    local themeRevision=Theme.revision()
     panel.prerender=function(p)
         if not active() then return end
         local resizedWidth=tonumber(owner.width) or 700
         local resizedHeight=tonumber(owner.height) or 360
         local resizedFontHeight=TextLayout.getFontHeight(font)
         if resizedWidth~=p._cmlOwnerWidth or resizedHeight~=p._cmlOwnerHeight
-            or resizedFontHeight~=p._cmlFontHeight then
-            local result,callback,index,page=state.result,state.accept,state.index,state.page
-            closePanel(owner)
-            state.result,state.accept,state.index,state.page=result,callback,index,page
-            state.accepted=false
-            local replacement=makePanel(owner)
-            if replacement then
-                state.panel=replacement
-                syncButtons(owner)
-            end
+            or resizedFontHeight~=p._cmlFontHeight or themeRevision~=Theme.revision()
+            or p._cmlButtonRevision~=TextLayout.fontRevision() or p._cmlButtonLocale~=localeMarker() then
+            Review.reflow(owner)
             return
         end
         ISPanel.prerender(p)
@@ -454,50 +547,57 @@ local function makePanel(owner)
             p:drawRect(0,0,ownerW,ownerH,.36,0,0,0)
             p:drawRect(x,y,width,height,1,palette.content1.r,palette.content1.g,palette.content1.b)
         end
-        if type(p.drawRectBorder)=="function" then
-            p:drawRectBorder(x,y,width,height,palette.borderStrong.a,palette.borderStrong.r,
-                palette.borderStrong.g,palette.borderStrong.b)
-        end
-        if not active() then return end
-        local total=#(state.result.differences or {})
-        local pages=currentPages(owner)
-        local current=pages[state.page] or {}
-        local pageCache=state.pageCache
-        local fontRevision=pageCache and pageCache.fontRevision
-            or (TextLayout.fontRevision and TextLayout.fontRevision() or 0)
-        local locale=pageCache and pageCache.locale or localeMarker()
-        if p._cmlButtonRevision~=fontRevision or p._cmlButtonLocale~=locale then
-            p._cmlButtonRevision=fontRevision
-            p._cmlButtonLocale=locale
-            for _,button in ipairs({p.previousItem,p.nextItem,p.previousPage,p.nextPage,p.confirm,p.closeBtn}) do
-                if button._cmlTitleKey then button._cmlFullTitle=tr(button._cmlTitleKey) end
-                button:setTitle(TextLayout.truncateText(font,button._cmlFullTitle,math.max(1,button.width-14)))
+    end
+    local function drawRow(p,text,left,yy,w,tone,measured)
+        local colors=Theme.current().colors
+        local ink=colors.fgPrimary
+        local inset=panel.inset
+        if inset>0 then
+            if tone=="draft" or tone=="result" then
+                local fill=colors.content1
+                p:drawRect(left,yy,w,lineStep,1,fill.r,fill.g,fill.b)
+                local edge=tone=="draft" and colors.accent or colors.success
+                p:drawRect(left,yy,2,lineStep,1,edge.r,edge.g,edge.b)
+            elseif tone and text~="" then
+                local color=colors[tone]
+                local bg={r=color.r,g=color.g,b=color.b,a=.18}
+                Assets.drawNinePatch(p,"media/ui/cml/widgets/pill_track_b42_9patch.png",left,yy,
+                    math.min(w,measured+2*inset),lineStep-2,bg,{fallbackColor=bg})
             end
         end
-        local colors=palette
-        local fontHeight=pageCache and pageCache.fontHeight or TextLayout.getFontHeight(font)
-        local headingKey=table.concat({state.index,total,state.page,#pages,width,fontRevision,fontHeight,locale},":")
-        local headings=state.headingCache
-        if not headings or headings.key~=headingKey then
-            local pageWidth=math.min(math.max(1,width-pad*2),
-                math.ceil(TextLayout.measureTextWidth(font,tr("UI_CML_ExportReview_Page",state.page,#pages))))
-            local titleWidth=math.max(1,width-pad*3-pageWidth)
-            headings={key=headingKey,
-                title=TextLayout.truncateText(font,tr("UI_CML_ExportReview_Title",state.index,total),titleWidth),
-                page=TextLayout.truncateText(font,tr("UI_CML_ExportReview_Page",state.page,#pages),pageWidth),
-                pageWidth=pageWidth}
-            state.headingCache=headings
-        end
-        local title,pageLabel=headings.title,headings.page
-        p:drawText(title,x+pad,y,colors.fgPrimary.r,colors.fgPrimary.g,colors.fgPrimary.b,1,font)
-        p:drawText(pageLabel,x+width-pad-headings.pageWidth,y,
-            colors.fgSecondary.r,colors.fgSecondary.g,colors.fgSecondary.b,1,font)
-        for index,line in ipairs(current) do
-            p:drawText(line,x+pad,y+lineStep+(index-1)*lineStep,
-                colors.fgPrimary.r,colors.fgPrimary.g,colors.fgPrimary.b,1,font)
-        end
-        if p._cmlSyncedPages~=pages then syncButtons(owner) end
+        p:drawText(text,left+inset,yy+math.floor((lineStep-fontHeight)/2),ink.r,ink.g,ink.b,1,font)
     end
+    function card:prerender()
+        if not active() then return end
+        local pages=currentPages(owner)
+        if panel._cmlSyncedPages~=pages then syncButtons(owner) end
+        for index,line in ipairs(pages[state.page] or {}) do
+            local yy=bodyY+(index-1)*lineStep
+            drawRow(self,line.text,pad,yy,line.right and panel.column or inner,line.tone,line.w)
+            if line.right then drawRow(self,line.right,pad+panel.column+gap,yy,panel.column,"result") end
+        end
+    end
+    local function heading()
+        local total=#state.result.differences
+        local pages=currentPages(owner)
+        if panel._cmlSyncedPages~=pages then syncButtons(owner) end
+        local key=table.concat({state.index,total,state.page,#pages},":")
+        if not state.headingCache or state.headingCache.key~=key then
+            local page=tr("UI_CML_ExportReview_Page",state.page,#pages)
+            local count=tr("UI_CML_ExportReview_Count",total==0 and 0 or state.index,total)
+            local title=tr("UI_CML_ExportReview_Heading").."  "..count.."  "..page
+            local room=card._cmlFrame.layout.title.w
+            if TextLayout.measureTextWidth(font,title)>room then
+                title=tr("UI_CML_ExportReview_Title",total==0 and 0 or state.index,total).."  "..page
+            end
+            if TextLayout.measureTextWidth(font,title)>room then title=count.."  "..page end
+            if TextLayout.measureTextWidth(font,title)>room then title=page end
+            state.headingCache={key=key,title=title}
+        end
+        return state.headingCache.title
+    end
+    Frame.attachPopup(card,{key="exportReview",session=owner.map or owner,placement="anchored",
+        pad=pad,getTitle=heading,onClose=close,footerHeight=height-footerY+math.floor(footerGap/2)})
     if type(owner.addChild)~="function" then return nil end
     Util.coverForm(owner,panel)
     owner:addChild(panel)

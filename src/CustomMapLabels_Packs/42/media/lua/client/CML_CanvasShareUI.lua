@@ -911,7 +911,6 @@ function UI.open(ui,state,opts)
             if nw then
                 self:setX(math.floor((mapW-nw)/2));self:setY(ny)
                 if nw~=width or nh~=height then
-                    Review.close(self)
                     width,height,half=nw,nh,math.floor((nw-34)/2)
                     self:setWidth(width);self:setHeight(height);self.inner=width-46
                     local function footer(b,x,title)
@@ -920,12 +919,14 @@ function UI.open(ui,state,opts)
                     end
                     footer(self.buttons.Cancel,14,"Close")
                     footer(self.buttons.Apply,20+half,self.importing and "Apply" or "ExportCopy")
-                    local status,err=self.status,self.error
-                    if stale(self) then refresh(self,true,true)
-                    else
+                    local function reflow()
+                        local status,err=self.status,self.error
+                        if stale(self) then refresh(self,true,true);return nil end
                         refresh(self,false,false,true)
                         self.status,self.error=status,err
+                        return self.frozenMix
                     end
+                    if Review.isOpen(self) then Review.reflow(self,reflow) else reflow() end
                 end
             end
         end

@@ -371,6 +371,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseDownOutside)=="function" then
         local outside=ISWorldMap.onMouseDownOutside
         function ISWorldMap:onMouseDownOutside(x,y,...)
+            if isInGameSession() and SelectionTool.hasReview(self) then return true end
             if isInGameSession() and CanvasRuntime.down(self,x,y,true) then return true end
             return outside(self,x,y,...)
         end
@@ -390,6 +391,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseMoveOutside)=="function" then
         local outside=ISWorldMap.onMouseMoveOutside
         function ISWorldMap:onMouseMoveOutside(dx,dy,...)
+            if isInGameSession() and SelectionTool.hasReview(self) then return true end
             if isInGameSession() and CanvasRuntime.move(self,self:getMouseX(),self:getMouseY(),true) then return true end
             self._cmlOutsideMove=true
             local result=outside(self,dx,dy,...)
@@ -540,6 +542,9 @@ function Bootstrap.installHooks()
                     return true
                 end
                 if SelectionTool.onKeyPress(self, key) then
+                    if not hasOnKeyRelease and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
+                        SelectionTool.onKeyRelease(self,key)
+                    end
                     return true
                 end
                 local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1

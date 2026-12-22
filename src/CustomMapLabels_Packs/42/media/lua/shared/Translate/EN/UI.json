@@ -1175,8 +1175,8 @@
     "UI_CML_Conflict_LocatePlayer": "Locate new symbol",
     "UI_CML_Conflict_PreviousTarget": "Prev candidate",
     "UI_CML_Conflict_NextTarget": "Next candidate",
-    "UI_CML_Conflict_LocateTarget": "Locate current",
-    "UI_CML_Conflict_Replace": "Replace",
+    "UI_CML_Conflict_LocateTarget": "Locate original",
+    "UI_CML_Conflict_Replace": "Replace original",
     "UI_CML_Conflict_Skip": "Skip new",
     "UI_CML_Conflict_Coexist": "Keep both",
     "UI_CML_Conflict_Close": "Back to export",
@@ -1217,5 +1217,13 @@
     "UI_CML_Conflict_Reason_explicit_coexist": "Keeping both",
     "UI_CML_Conflict_Reason_explicit_skip": "Skipping new mark",
     "UI_CML_Conflict_Reason_target_not_candidate": "Candidate changed, keeping both",
-    "UI_CML_Conflict_Reason_replace_target_required": "Choose a current mark"
+    "UI_CML_Conflict_Reason_replace_target_required": "Choose a current mark",
+    "UI_CML_Conflict_Title": "Review conflicts  %1 / %2",
+    "UI_CML_Conflict_Incoming": "New symbol",
+    "UI_CML_Conflict_Existing": "Existing symbol  %1 / %2",
+    "UI_CML_Conflict_Decision": "Decision: %1",
+    "UI_CML_Conflict_Default": "Keep both by default",
+    "UI_CML_Conflict_ReplaceTarget": "Replace original %1",
+    "UI_CML_ExportReview_Heading": "Standard pack export preview",
+    "UI_CML_ExportReview_Count": "Item %1/%2"
 }

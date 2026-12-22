@@ -195,11 +195,10 @@ function Overlap.render(w)
     local api=current(w)
     local j=w.scan
     if api and not j.done then advance(j,api) end
-    local x,y,width,h=12,w.top,w.width-24,w.h
+    local x,y,width,h=12,w.bodyTop,w.width-24,w.h
     local pal=Theme.current().colors
-    w:label(x,y-2*h,width,tr("Title"),{nil,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b})
-    w:btn(x,y+9*h,width*0.46,tr("Refresh"),"refresh")
-    w:btn(x+width*0.54,y+9*h,width*0.46,uiText("UI_CML_Manage_back"),"back")
+    w:btn(x,y+9*h,width*0.46,uiText("UI_CML_Manage_back"),"back")
+    w:btn(x+width*0.54,y+9*h,width*0.46,tr("Refresh"),"refresh")
     if not j then w:label(x,y,width,tr(w.scanError),{nil,pal.warning.r,pal.warning.g,pal.warning.b}); return end
     if not j.done then
         local msg=j.offset<j.n and (tr("Reading").."  "..j.offset.."/"..j.n)
@@ -228,8 +227,15 @@ function Overlap.render(w)
             local prefix=w.sourcePage.."/"..#w.sourceLines.."  "
             w:btn(x,y+5*h,width,prefix..w.sourceLines[w.sourcePage],"source")
         else w:label(x,y+5*h,width,row.b.uid) end
-        w:btn(x,y+6*h,width,"A  "..tr("Note").."  "..point(row.a),"note",row)
-        w:btn(x,y+7*h,width,"B  "..tr("Pack").."  "..point(row.b),"pack",row)
+        local half=math.floor((width-8)/2)
+        local a,b=point(row.a),point(row.b)
+        if not Theme.isClassic() and half>=Util.measureTextWidth(UIFont.Small,a)+20 and half>=Util.measureTextWidth(UIFont.Small,b)+20 then
+            w:comparison(x,y+6*h,half,"A  "..tr("Note"),a,"note",row)
+            w:comparison(x+half+8,y+6*h,half,"B  "..tr("Pack"),b,"pack",row)
+        else
+            w:btn(x,y+6*h,width,"A  "..tr("Note").."  "..a,"note",row)
+            w:btn(x,y+7*h,width,"B  "..tr("Pack").."  "..b,"pack",row)
+        end
         w:label(x,y+8*h,width,tr("Compare"))
     else w:label(x,y+6*h,width,tr("Pick")) end
 end

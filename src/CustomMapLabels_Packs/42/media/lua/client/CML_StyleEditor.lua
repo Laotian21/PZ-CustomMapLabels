@@ -226,6 +226,7 @@ local function build()
     end
 
     function Panel:escape()
+        self.heldZone=nil
         if self.gesture then
             self.gesture,self.model.pending=nil,nil
             if self.setCapture then self:setCapture(false) end
@@ -240,6 +241,7 @@ local function build()
         if self.map._cmlStyle~=self then return end
         if self.setCapture then self:setCapture(false) end
         self:blur()
+        self.heldZone,self.zones=nil,{}
         self.map._cmlStyle=nil
         self.live=nil
         self:setVisible(false)
@@ -264,6 +266,7 @@ local function build()
     end
 
     function Panel:action(action,k)
+        self.heldZone=nil
         local m=self.model
         if self.drag or self.gesture or self.manager.previewModal then return end
         if action=="Expand" then self:fold(false); return end
@@ -273,7 +276,7 @@ local function build()
         if action=="Undo" then self:blur(); m:undo(); self:changed(true); return end
         if not self:flush() then return end
         self.status=nil
-        if action=="Tab" then self.tab=k; self.arm,self.sampling=nil,false; self:bind()
+        if action=="Tab" then self.zones={}; self.tab=k; self.arm,self.sampling=nil,false; self:bind()
         elseif action=="Jump" then self:jump()
         elseif action=="Pick" then
             if self.sampling then
@@ -297,7 +300,7 @@ local function build()
             self:select(list)
         elseif action=="Box" or action=="Move" then
             self.arm=self.arm~=action and action or nil
-        elseif action=="Page" then self.page=k
+        elseif action=="Page" then self.zones={}; self.page=k
         elseif action=="Anchor" then self:apply({anchorX=(k%3)/2,anchorY=math.floor(k/3)/2})
         elseif action=="Current" then self:apply({[k]=self.map.mapAPI:getZoomF()})
         elseif action=="Star" then
@@ -344,15 +347,12 @@ local function build()
     function Panel:button(x,y,width,text,action,key,on)
         local h=self.rh-5
         local hot=self.mx and self.mx>=x and self.mx<x+width and self.my>=y and self.my<y+h
-        local colors=Theme.current().colors
-        local bg=on and colors.primaryBtnBg or (hot and colors.content4 or colors.content3)
-        local fg=on and colors.primaryBtnFg or colors.fgPrimary
-        local border=hot and colors.accent or colors.borderStrong
-        self:drawRect(x,y,width,h,1,bg.r,bg.g,bg.b)
-        if action~="Pick" then self:drawRectBorder(x,y,width,h,hot and 1 or .45,border.r,border.g,border.b) end
-        local s,size=self:fit(text,width-8)
+        local row=action=="Pick"
+        local role=action=="Save" and "primary" or (action=="Cancel" and "light" or "flat")
+        local fg=Desk.surface(self,x,y,width,h,role,on,hot,row)
+        local s,size=self:fit(text,width-(row and 22 or 8))
         Util.hint(self,x,y,width,h,s,text)
-        self:drawText(s,x+math.floor((width-size)/2),y+(self.rh-self.fh)/2-2,fg.r,fg.g,fg.b,1,UIFont.Small)
+        self:drawText(s,x+(row and 11 or math.floor((width-size)/2)),y+(self.rh-self.fh)/2-2,fg.r,fg.g,fg.b,1,UIFont.Small)
         Controls.zone(self,x,y,width,h,action,key)
     end
 
@@ -465,6 +465,11 @@ local function build()
         local s=m:current()
         local h,x,y,w=self.rh,12,self.body,self.width-24
         local bw=(w-16)/5
+        if not Theme.isClassic() then
+            local edge=Theme.current().colors.borderStrong
+            self:drawRect(x,h+6,w,1,edge.a,edge.r,edge.g,edge.b)
+            self:drawRect(x,y+8*h-3,w,1,edge.a,edge.r,edge.g,edge.b)
+        end
         self:drawRect(x,9,h-6,h-6,1,s.r,s.g,s.b)
         local jump,fold=math.min(self.jumpW,math.floor(w*.27)),math.min(self.collapseW,math.floor(w*.32))
         self:label(x+h,9,w-h-jump-fold-12,"["..#m.selection.."]  "..title(s))
@@ -494,7 +499,14 @@ local function build()
         Util.showHint(self)
     end
 
-    function Panel:onMouseDown(x,y) return Controls.down(self,x,y) end
+    function Panel:onMouseDown(x,y)
+        self.heldZone=nil
+        if self.map._cmlStyle~=self or self.manager.previewModal or self.drag or self.gesture then return true end
+        local z=Desk.hit(self,x,y)
+        if z and z.action=="slide" then return Controls.down(self,x,y) end
+        Desk.hold(self,z)
+        return true
+    end
     function Panel:onMouseMove()
         self.mx,self.my=self:getMouseX(),self:getMouseY()
         Controls.move(self,self.mx,self.my)
@@ -504,15 +516,25 @@ local function build()
         self.mx=nil
         if self.gesture then self:onMouseMove() end
     end
-    function Panel:onMouseUp()
+    function Panel:onMouseUp(x,y)
+        if not self.gesture then
+            local z=Desk.release(self,Desk.hit(self,x,y))
+            if z and self.map._cmlStyle==self and not self.manager.previewModal then self:action(z.action,z.key) end
+            return true
+        end
         self.picking=self.gesture and (self.gesture.key=="sv" or self.gesture.key=="hue")
         Controls.release(self)
         self.picking=nil
         return true
     end
-    Panel.onMouseUpOutside=Panel.onMouseUp
+    function Panel:onMouseUpOutside()
+        self.heldZone=nil
+        if self.gesture then self:onMouseUp() end
+        return true
+    end
     function Panel:onMouseWheel(delta)
-        if not self.collapsed and self.tab=="List" then self.page=math.max(1,math.min(math.ceil(#self.model.base/5),self.page+delta)) end
+        self.heldZone=nil
+        if not self.collapsed and self.tab=="List" then self.zones={}; self.page=math.max(1,math.min(math.ceil(#self.model.base/5),self.page+delta)) end
         return true
     end
     return Panel

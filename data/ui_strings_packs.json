@@ -4705,11 +4705,11 @@
   },
   "UI_CML_Conflict_LocateTarget": {
     "cn": "定位原标记",
-    "en": "Locate current"
+    "en": "Locate original"
   },
   "UI_CML_Conflict_Replace": {
     "cn": "替换原标记",
-    "en": "Replace"
+    "en": "Replace original"
   },
   "UI_CML_Conflict_Skip": {
     "cn": "跳过新标记",
@@ -4874,5 +4874,37 @@
   "UI_CML_Conflict_Reason_replace_target_required": {
     "cn": "请选择原标记",
     "en": "Choose a current mark"
+  },
+  "UI_CML_Conflict_Title": {
+    "cn": "增量冲突审阅  %1 / %2",
+    "en": "Review conflicts  %1 / %2"
+  },
+  "UI_CML_Conflict_Incoming": {
+    "cn": "本次新增标记",
+    "en": "New symbol"
+  },
+  "UI_CML_Conflict_Existing": {
+    "cn": "原标记  %1 / %2",
+    "en": "Existing symbol  %1 / %2"
+  },
+  "UI_CML_Conflict_Decision": {
+    "cn": "当前决定：%1",
+    "en": "Decision: %1"
+  },
+  "UI_CML_Conflict_Default": {
+    "cn": "默认保留两者",
+    "en": "Keep both by default"
+  },
+  "UI_CML_Conflict_ReplaceTarget": {
+    "cn": "替换原标记 %1",
+    "en": "Replace original %1"
+  },
+  "UI_CML_ExportReview_Heading": {
+    "cn": "标准包简化导出预览",
+    "en": "Standard pack export preview"
+  },
+  "UI_CML_ExportReview_Count": {
+    "cn": "条目 %1/%2",
+    "en": "Item %1/%2"
   }
 }

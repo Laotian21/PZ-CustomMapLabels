@@ -16,6 +16,19 @@ ISPanel={}
 function ISPanel:new(x,y,w,h)
     return setmetatable({x=x,y=y,width=w,height=h,children={}}, {__index=ISPanel})
 end
+local mounted,failMount
+function ISPanel:addToUIManager()
+    assert(not mounted)
+    mounted=self
+    if failMount then error("mount failed after partial registration") end
+end
+function ISPanel:removeFromUIManager() assert(mounted==self);mounted=nil end
+function ISPanel:setX(v) self.x=v end
+function ISPanel:setY(v) self.y=v end
+function ISPanel:setWidth(v) self.width=v end
+function ISPanel:setHeight(v) self.height=v end
+function ISPanel:setCapture(v) self.captured=v end
+function ISPanel:bringToTop() self.front=true end
 function ISPanel:initialise() end
 function ISPanel:addChild(child) self.children[#self.children+1]=child end
 function ISPanel:setVisible(value) self.visible=value end
@@ -27,7 +40,7 @@ function ISPanel:drawRect() self.rects=(self.rects or 0)+1 end
 function ISPanel:drawRectBorder() end
 function ISPanel.prerender() end
 
-ISButton={}
+ISButton=setmetatable({},{__index=ISPanel})
 function ISButton:new(x,y,w,h,title,target,callback)
     return setmetatable({
         x=x,y=y,width=w,height=h,title=title,target=target,callback=callback,
@@ -39,7 +52,7 @@ function ISButton:setEnable(value) self.enabled=value end
 function ISButton:click() return self.callback(self.target,self) end
 
 local owner={
-    width=700,height=360,
+    width=700,height=360,visible=true,
     targetMode="update",selectedBasePackIdx=1,selectedBaseRegionIdx=1,
     sourceMode="merge_pack",fullMapMode=false,includeShared=false,
     playerScan={items={symbol(100.1,100.1,"New")}},
@@ -47,6 +60,7 @@ local owner={
     childList={},invalidations=0,
 }
 function owner:getSelectedBaseRegion() return {id="north",symbols=self.base} end
+function owner:getSelectedBasePackEntry() return {packId="base"} end
 function owner:addChild(child) self.childList[#self.childList+1]=child end
 function owner:removeChild(child)
     for index,value in ipairs(self.childList) do
@@ -80,34 +94,52 @@ end
 owner.recomputeEffectiveExport=recompute
 recompute()
 eq(#owner.scan.items,3,"different text defaults to coexist")
+failMount=true
+assert(not ConflictUI.open(owner) and owner.visible and not mounted and not ConflictUI.isOpen(owner))
+failMount=false
 eq(ConflictUI.open(owner),true,"review panel opens")
 local panel=owner._cmlConflictState.panel
 eq(#owner._cmlConflictState.rows,1,"one incoming conflict is listed")
-eq(form.visible,false,"scrolling form cannot cut a hole in the conflict overlay")
-eq(panel.width,owner.width,"conflict layer covers the export window")
-eq(panel.height,owner.height,"conflict layer covers the full window height")
-assert(panel.onMouseDown() and panel.onRightMouseUp(),"overlay blocks clicks reaching save controls")
-assert(panel.onMouseWheel(-1),"overlay captures wheel input over the scroll parent")
-assert(panel.cardWidth<=owner.width and panel.cardHeight<=owner.height,"review card fits parent bounds")
-
+assert(form.visible and not owner.visible and panel.visible and mounted==panel and #owner.childList==0)
+assert(ConflictUI.frontTarget(owner)==panel and panel.front and panel._cmlFrame)
+assert(panel.onMouseDown() and panel.onRightMouseUp() and panel:onMouseWheel(-1))
+assert(panel.width<=owner.mapUI.width and panel.height<=owner.mapUI.height and not panel.stacked)
+assert(panel.replace._cmlRole=="danger" and panel.coexist._cmlRole=="primary" and panel.closeBtn._cmlRole=="light")
+panel:prerender()
+assert(panel.closeButton and panel.left.x+panel.left.w<panel.right.x)
+local function bounds(p)
+    for _,b in ipairs(p.children) do
+        assert(b.width>0 and b.height>0 and b.x>=0 and b.y>=0 and b.x+b.width<=p.width and b.y+b.height<=p.height)
+    end
+end
+bounds(panel)
+local center=owner.mapUI.mapAPI.centerOn
+owner.mapUI.mapAPI.centerOn=function() return false end
+assert(not ConflictUI.locatePlayer(owner) and not owner.mapUI.overlay and panel.visible and owner.zoom==12.5)
+owner.mapUI.mapAPI.centerOn=center
+panel:onMouseDown(panel.closeButton.x+1,8);assert(not panel.dragging)
+panel:onMouseDown(14,8);assert(panel.captured)
 panel.locatePlayer:click()
 eq(owner.located.x,100.1,"player locate centers map")
 eq(owner.zoom,17,"location is visible at building scale")
 assert(ConflictUI.isLocating(owner) and not owner.visible and owner.mapUI.overlay,"map preview hides the export form")
 local locator=owner.mapUI.overlay
+assert(not panel.captured and not panel.visible and ConflictUI.frontTarget(owner)==locator)
 locator:render()
+assert(not ConflictUI.stepTarget(owner,1) and not ConflictUI.stepConflict(owner,1))
 eq(locator.rects,4,"crosshair is drawn as a temporary overlay")
 panel.skip:click()
 eq(owner.invalidations,0,"a hidden review action cannot change the pending export")
-assert(ConflictUI.handleEscape(owner) and owner.visible and not owner.mapUI.overlay,"ESC restores the export form")
+assert(ConflictUI.handleEscape(owner) and not owner.visible and panel.visible and not owner.mapUI.overlay,"ESC restores review only")
 assert(ConflictUI.isOpen(owner) and not ConflictUI.isLocating(owner),"review remains open after returning")
 assert(owner.zoom==12.5 and owner.located.x==90 and owner.located.y==99,"return restores previous pan and zoom")
-assert(not form.visible,"return to review keeps the scrolling form hidden")
+assert(form.visible and not owner.visible,"return to review preserves the hidden form")
 ConflictUI.stepTarget(owner,1)
 panel.locateTarget:click()
 eq(owner.located.x,100.2,"second target can be located")
 owner.mapUI.overlay.back:click()
-assert(owner.visible and not owner.mapUI.overlay and ConflictUI.isOpen(owner),"return button preserves review")
+assert(not owner.visible and panel.visible and not owner.mapUI.overlay and ConflictUI.isOpen(owner),"return button preserves review")
+eq(owner._cmlConflictState.targetByPlayer[1],2,"locating retains the selected candidate")
 panel.replace:click()
 eq(owner.scan.replacedCount,1,"chosen source target is replaced")
 eq(owner.scan.decisions[1].baseSourceIndex,2,"selected original source index is retained")
@@ -160,6 +192,7 @@ eq(reassign.decisions[2].candidates[1],1,"claimed candidate remains visible for 
 ConflictUI.close(owner)
 owner.width=460
 owner.height=270
+owner.mapUI.width,owner.mapUI.height=460,600
 local longName=string.rep("药房EnglishProject",24)
 owner.playerScan.items={symbol(100.1,100.1,longName)}
 getText=function(key,...)
@@ -182,8 +215,8 @@ ConflictUI.prepare(owner,{packId="base"},owner:getSelectedBaseRegion())
 recompute()
 assert(ConflictUI.open(owner),"compact review opens for large fonts")
 panel=owner._cmlConflictState.panel
-assert(panel.width==460 and panel.height==270,"overlay follows compact parent dimensions")
-assert(panel.cardWidth<=448 and panel.cardHeight<=246,"compact card remains inside parent")
+assert(panel.width<=460 and panel.height<=600 and panel.stacked,"review adapts to viewport independently of parent")
+assert(panel.left.y+panel.left.h<=panel.right.y,"narrow cards stack vertically")
 assert(panel.buttonHeight>=20,"large fonts retain usable button height")
 panel:prerender()
 eq(panel.currentItemText,longName,"long Chinese and English label is retained in full")
@@ -199,7 +232,7 @@ local before=panel.detailPage
 panel:onMouseWheel(-1)
 panel:prerender()
 assert(panel.detailPage>before,"wheel scroll reveals the rest of long conflict details")
-assert(panel.onMouseDown() and panel.onMouseWheel(1),"compact overlay blocks input pass-through")
+assert(panel.onMouseDown() and panel:onMouseWheel(1),"compact overlay blocks input pass-through")
 local Theme=require("CML_Theme")
 assert(Theme.preview({uiMode="modern",modernTheme="atlas_light"}),"light theme preview starts")
 panel.drawn={}
@@ -208,6 +241,59 @@ local light=Theme.current().colors
 assert(panel.drawn[1].r==light.fgPrimary.r and panel.drawn[1].g==light.fgPrimary.g,
     "open overlay refreshes foreground contrast after switching to a light theme")
 Theme.preview(nil)
-ConflictUI.close(owner)
-
-print("P320 conflict review controls, compact modal layout, long-text scrolling, theme contrast, and stale-source guards passed")
+owner.mapUI.width,owner.mapUI.height=360,390
+panel:prerender()
+assert(panel.compact and panel.detailPageCount>=2)
+bounds(panel)
+panel.nextTarget:click();panel:prerender()
+assert(panel.detailPage>panel.leftPages and owner._cmlConflictState.targetByPlayer[1]==2)
+owner.mapUI.width,owner.mapUI.height=1280,720
+panel:prerender();bounds(panel)
+assert(not panel.stacked and panel.x+panel.width<=1280 and panel.y+panel.height<=720)
+assert(ConflictUI.handleEscape(owner) and owner.visible and not mounted and ConflictUI.frontTarget(owner)==owner)
+assert(not ConflictUI.handleEscape(owner))
+assert(ConflictUI.open(owner))
+panel=mounted
+panel:prerender()
+panel.closeButton:click()
+assert(owner.visible and not mounted)
+assert(ConflictUI.open(owner))
+panel=mounted
+panel.locatePlayer:click()
+local oldOverlay=assert(owner.mapUI.overlay)
+local originalAPI=owner.mapUI.mapAPI
+owner.mapUI.mapAPI={centerOn=function() error("must not restore an unrelated map") end}
+oldOverlay:render()
+assert(not mounted and not owner.visible and not owner.mapUI.overlay and not ConflictUI.isOpen(owner))
+owner.mapUI.mapAPI=originalAPI
+owner:setVisible(true)
+assert(ConflictUI.open(owner))
+local dead=mounted
+dead.locatePlayer:click()
+assert(ConflictUI.dispose(owner) and not owner.visible and not mounted and not owner.mapUI.overlay)
+assert(not ConflictUI.dispose(owner))
+dead.closeBtn:click();assert(not owner.visible)
+owner:setVisible(true)
+owner.playerScan.items={symbol(100.1,100.1,"First"),symbol(100.2,100.2,"Second")}
+ConflictUI.prepare(owner,owner:getSelectedBasePackEntry(),owner:getSelectedBaseRegion())
+recompute()
+assert(ConflictUI.open(owner))
+panel=mounted
+panel:prerender()
+assert(panel.nextConflict.enabled and panel.nextTarget.enabled)
+panel.nextConflict:click();panel.nextTarget:click()
+panel:prerender()
+local state=owner._cmlConflictState
+assert(state.focusPlayerIndex==2 and state.targetByPlayer[2]==2)
+local rev=state.revision
+panel.locateTarget:click()
+assert(ConflictUI.handleEscape(owner) and state.focusPlayerIndex==2 and state.targetByPlayer[2]==2)
+assert(state.revision==rev and not owner.visible and panel.visible)
+panel.skip:click()
+assert(state.revision==rev+1 and state.decisions[2].action=="skip" and not state.decisions[1])
+panel.prevConflict:click();panel:prerender()
+assert(state.focusPlayerIndex==1 and state.targetByPlayer[1]==1)
+owner.base[1].text="Changed externally"
+panel.replace:click()
+assert(not mounted and owner.visible and not state.decisions[1] and not state.decisions[2],"stale candidate must never be applied")
+print("P321 independent conflict review, focus, locator, stale-context and cleanup passed")

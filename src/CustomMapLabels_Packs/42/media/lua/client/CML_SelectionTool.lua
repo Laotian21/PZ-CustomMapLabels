@@ -169,7 +169,16 @@ end
 
 function SelectionTool.isExportModalOpen(mapUI)
     local s = getSession(mapUI)
-    return s ~= nil and (s.sharing==true or (s.exportModal ~= nil and (s.exportModal:isVisible() == true or ConflictUI.isLocating(s.exportModal))))
+    if not s then return false end
+    local modal=s.exportModal
+    return s.sharing==true or (modal~=nil and
+        (ConflictUI.isOpen(modal) or ConflictUI.isLocating(modal) or modal:isVisible()==true))
+end
+
+function SelectionTool.hasReview(mapUI)
+    local s=getSession(mapUI)
+    local modal=s and s.exportModal
+    return modal~=nil and (ConflictUI.isOpen(modal) or ConflictUI.isLocating(modal))
 end
 
 local function canvasBusy(ui)
@@ -1103,8 +1112,14 @@ local function buildExportModalClass()
 
     function ExportPackWindow:onOpenConflictReview()
         if self.targetMode~="update" or self.sourceMode~="merge_pack" then return false end
+        if self.session and (self.session.sharing or self.session.exportModal~=self) then return false end
         self:unfocusAllTextBoxes()
         self:closeOwnedComboPopup()
+        self.fieldEscapeAt=nil
+        if self.session then
+            clearDragState(self.session)
+            Pan.reset(self.session)
+        end
         return ConflictUI.open(self)
     end
 
@@ -2373,8 +2388,10 @@ local function buildExportModalClass()
     end
 
     function ExportPackWindow:close()
+        if self._cmlDisposed then return end
+        self._cmlDisposed=true
         self:unfocusAllTextBoxes()
-        ConflictUI.close(self)
+        ConflictUI.dispose(self)
         self:closeOwnedComboPopup()
         if self.session and self.session.exportModal == self then
             self.session.exportModal = nil
@@ -2909,6 +2926,7 @@ function SelectionTool.stop(mapUI)
     if not s then
         return false
     end
+    s.escapeTarget = nil
     if s.exportModal then
         s.exportModal:close()
     end
@@ -3279,9 +3297,8 @@ function SelectionTool.onWorldMapMouseDown(mapUI, x, y)
     local s = getSession(mapUI)
     -- Modal lock while ExportPackWindow is open (works in BOTH area-selection and standalone full-map export!)
     if SelectionTool.isExportModalOpen(mapUI) then
-        if s and not s.sharing and s.exportModal and s.exportModal.bringToTop then
-            s.exportModal:bringToTop()
-        end
+        local target=not s.sharing and s.exportModal and ConflictUI.frontTarget(s.exportModal)
+        if target and target.bringToTop then target:bringToTop() end
         return true
     end
     if not s or not s.active then
@@ -3489,6 +3506,7 @@ function SelectionTool.isKeyConsumed(mapUI, key)
     local sCode = (Keyboard and Keyboard.KEY_S) or 31
 
     if SelectionTool.isExportModalOpen(mapUI) then
+        if SelectionTool.hasReview(mapUI) then return true end
         -- I4: Also consume actual bound Map / Toggle UI keys (e.g. M) so pressing M never closes map & loses form!
         return key == escCode or key == cCode or key == sCode or key == spaceCode or isBoundMapToggleKey(key)
     end
@@ -3510,6 +3528,10 @@ end
 function SelectionTool.onKeyPress(mapUI, key)
     if suspended(mapUI) then return false end
     if SelectionTool.isExportModalOpen(mapUI) then
+        local s=getSession(mapUI)
+        if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and not s.sharing and not s.escapeTarget then
+            s.escapeTarget=ConflictUI.frontTarget(s.exportModal)
+        end
         return true
     end
     local s = getSession(mapUI)
@@ -3533,8 +3555,14 @@ function SelectionTool.onKeyRelease(mapUI, key)
     if not s then
         return false
     end
-    if s.sharing then return true end
     local escCode = (Keyboard and Keyboard.KEY_ESCAPE) or 1
+    if key==escCode then
+        local target=s.escapeTarget
+        s.escapeTarget=nil
+        -- A button may have dismissed this layer between press and release.
+        if target and (not s.exportModal or target~=ConflictUI.frontTarget(s.exportModal)) then return true end
+    end
+    if s.sharing then return true end
     local retCode = (Keyboard and Keyboard.KEY_RETURN) or 28
     local backCode = (Keyboard and Keyboard.KEY_BACK) or 14
 

@@ -11,10 +11,70 @@ local Guide=require("CML_PackGuide")
 local Overlap=require("CML_NoteOverlap")
 local Theme=require("CML_Theme")
 local Pan=require("CML_MapPan")
+local Frame=require("CML_DialogFrame")
+local Chrome=require("CML_ThemeControls")
+local Assets=require("CML_ThemeAssets")
+local Visibility=require("CML_MapVisibility")
 local Desk={}
+
+-- Compare rendered targets, not table identities: render rebuilds every zone.
+function Desk.hit(w,x,y,zones)
+    if not x or not y or Visibility.hidden(w) or w.isCollapsed then return end
+    local ui=w.ui or w.map or (w.parentManager and w.parentManager.worldMap)
+    if Visibility.paused(ui) or (ui and ui._cmlDesk and ui._cmlDesk~=w) then return end
+    local ax=(w.getAbsoluteX and w:getAbsoluteX() or w.x)+x
+    local ay=(w.getAbsoluteY and w:getAbsoluteY() or w.y)+y
+    if w.isPointOver and not w:isPointOver(ax,ay) then return end
+    if w.isPointOverChild and w:isPointOverChild(ax,ay) then return end
+    for _,z in ipairs(zones or w.zones or {}) do
+        if x>=z.x and x<z.x+z.w and y>=z.y and y<z.y+z.h then return z end
+    end
+end
+function Desk.hold(w,z)
+    w.heldZone=z
+    if z then
+        z.left,z.top,z.width,z.height=w.x,w.y,w.width,w.height
+        z.revision=Theme.revision()
+    end
+end
+function Desk.release(w,z)
+    local a=w.heldZone
+    w.heldZone=nil
+    if a and z and a.revision==Theme.revision() and a.left==w.x and a.top==w.y and a.width==w.width and a.height==w.height
+        and a.x==z.x and a.y==z.y and a.w==z.w and a.h==z.h and a.k==z.k and a.arg==z.arg
+        and a.action==z.action and a.key==z.key and a.info==z.info then return z end
+end
+function Desk.surface(w,x,y,width,height,role,active,hot,row)
+    local rev=Theme.revision()
+    if not w.surfaceStyles or w.surfaceRevision~=rev then w.surfaceRevision,w.surfaceStyles=rev,{} end
+    local id=active and "selected" or role
+    local style=w.surfaceStyles[id]
+    if not style then style=Theme.resolveButton(role,{selected=active});w.surfaceStyles[id]=style end
+    local bg=hot and style.hover or style.bg
+    if Theme.isClassic() then
+        local e=style.border
+        w:drawRect(x,y,width,height,bg.a,bg.r,bg.g,bg.b)
+        w:drawRectBorder(x,y,width,height,.7,e.r,e.g,e.b)
+    elseif bg.a>0 then
+        Assets.drawNinePatch(w,"media/ui/cml/widgets/btn_round_b42_9patch.png",x,y,width,height,bg)
+    end
+    if active then
+        local e=style.border
+        if row then w:drawRect(x+2,y+4,3,height-8,1,e.r,e.g,e.b)
+        else w:drawRect(x+width*.3,y+height-3,width*.4,2,1,e.r,e.g,e.b) end
+    end
+    return style.fg
+end
 local Panel
 local colors={added={"+",0.42,1,0.54},changed={"~",1,0.83,0.22},removed={"-",1,0.4,0.37},
     unchanged={"=",0.71,0.75,0.8},meta={"i",0.55,0.85,1}}
+local tones={added="success",changed="warning",removed="danger",unchanged="fgSecondary",meta="info"}
+local function ink(kind)
+    if not kind or not colors[kind] then return end
+    if Theme.isClassic() then return colors[kind] end
+    local c=Theme.current().colors[tones[kind]]
+    return {colors[kind][1],c.r,c.g,c.b}
+end
 local groups={"all","added","changed","removed","unchanged","meta"}
 local checks={"moved","unattributed","conflict","uncertain"}
 local function tr(k) return uiText("UI_CML_Manage_"..k) end
@@ -64,12 +124,30 @@ local function build()
     if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
     Panel=ISPanel:derive("CML_PackDesk")
 
+    function Panel:attachDesk()
+        local function title(w)
+            if w.mode=="guide" then return uiText("UI_CML_Guide_Title") end
+            if w.mode=="overlap" then return uiText("UI_CML_Overlap_Title") end
+            if w.modal then
+                local d=w.modal.preview.diff
+                return tr("review").."  /  "..w.pack.packId.."  "..d.previous.." > "..d.current
+            end
+            return tr(w.mode).."  /  "..w.pack.packId
+        end
+        Chrome.window(self,{key="packDesk."..self.mode,session=self.ui,popup=true,
+            headerHeight=self.h+4,footerHeight=self.h+14,getTitle=title,onClose=self.close,
+            getAvoidRects=function(w)
+                local top,bottom,half=Util.pauseBand(w.ui,Util.getFontHeight(UIFont.Small))
+                if top then return {{x=w.ui.width/2-half,y=top,w=2*half,h=bottom-top,space="map"}} end
+            end})
+    end
+
     function Panel:createChildren()
         self.boxes={}
         if self.mode=="guide" or self.mode=="overlap" then return end
         if not self.modal then
             for i=1,5 do
-                local box=ISTextEntryBox:new("",self.left,self.top+i*self.h,self.width-self.left-12,self.h-5)
+                local box=ISTextEntryBox:new("",self.left,self.bodyTop+i*self.h,self.width-self.left-12,self.h-5)
                 box:initialise()
                 box:instantiate()
                 self:addChild(box)
@@ -105,6 +183,7 @@ local function build()
 
     function Panel:setPage(mode,index)
         self:blur()
+        self.heldZone=nil
         if self.formKey then self.drafts[self.formKey]=self:read() end
         self.mode,self.status=mode,nil
         self.zones={}
@@ -145,6 +224,7 @@ local function build()
     end
 
     function Panel:filter(group)
+        self.heldZone=nil
         local d=self.modal.preview.diff
         self.group,self.page,self.rows,self.selected,self.cache=group,1,{},nil,nil
         self.zones,self.detail,self.fullDetail={},nil,nil
@@ -162,6 +242,7 @@ local function build()
     end
 
     function Panel:hide()
+        self.heldZone=nil
         self:stopGuideDrag()
         self:blur()
         self.drag,self.middlePan=nil,nil
@@ -179,6 +260,7 @@ local function build()
 
     function Panel:close()
         self:hide()
+        Frame.dispose(self,"close")
         if self.mode=="overlap" then self.scan,self.selected,self.sourceLines=nil,nil,nil end
         self:removeFromUIManager()
         local back=self.modal or self.style or self.manager
@@ -200,6 +282,7 @@ local function build()
     end
 
     function Panel:action(k,arg)
+        self.heldZone=nil
         self:blur()
         self.status=nil
         if self.ui._cmlDesk~=self or self.drag or self.guideDrag then return end
@@ -261,13 +344,14 @@ local function build()
     end
 
     function Panel:stopGuideDrag()
-        if self.mode~="guide" or not self.guideDrag then return end
-        self.guideDrag=nil
+        if not self.guideDrag then return end
+        self.guideDrag,self.dragging=nil,nil
+        Frame.clamp(self);Frame.remember(self)
         if self.setCapture then self:setCapture(false) end
     end
 
     function Panel:onMouseMove(dx,dy)
-        if self.mode~="guide" or not self.guideDrag then return end
+        if not self.guideDrag then return end
         local sw,sh=self.ui.width,self.ui.height
         if getCore then sw,sh=getCore():getScreenWidth(),getCore():getScreenHeight() end
         -- Keep enough of the title accessible even with a full-width large font window.
@@ -277,29 +361,33 @@ local function build()
         return true
     end
     Panel.onMouseMoveOutside=Panel.onMouseMove
-    function Panel:onMouseUp()
-        if self.mode=="guide" then self:stopGuideDrag();return true end
+    function Panel:onMouseUp(x,y)
+        if self.guideDrag then self:stopGuideDrag();return true end
+        local z=Desk.release(self,Desk.hit(self,x,y))
+        if z and self.ui._cmlDesk==self and (not self.manager or self.manager.previewModal==self.modal) then
+            self:action(z.k,z.arg)
+        end
+        return true
     end
-    Panel.onMouseUpOutside=Panel.onMouseUp
-
+    function Panel:onMouseUpOutside()
+        self.heldZone=nil
+        self:stopGuideDrag()
+        return true
+    end
     function Panel:onMouseDown(x,y)
-        if self.mode=="guide" and y>=0 and y<self.h+8 then
+        self.heldZone=nil
+        if self.ui._cmlDesk~=self or Visibility.editorPaused(self.ui,self) then return true end
+        if y>=0 and y<self.h+4 and x<self.width-self.h-12 and Frame.canDrag(self,x,y) then
             self.drag,self.middlePan=nil,nil
-            self.guideDrag=true
+            self.guideDrag,self.dragging=true,true
             self:bringToTop()
             if self.setCapture then self:setCapture(true) end
-            return true
-        end
-        for _,z in ipairs(self.zones) do
-            if x>=z.x and x<z.x+z.w and y>=z.y and y<z.y+z.h then
-                self:action(z.k,z.arg)
-                return true
-            end
-        end
+        else Desk.hold(self,Desk.hit(self,x,y)) end
         return true
     end
 
     function Panel:onMouseWheel(delta)
+        self.heldZone=nil
         if self.guideDrag then return true end
         if self.mode=="overlap" then self:action("page",self.page+(delta>0 and 1 or -1)); return true end
         if self.mode=="guide" then Guide.turn(self,delta>0 and 1 or -1); return true end
@@ -307,7 +395,7 @@ local function build()
         return true
     end
 
-    function Panel:label(x,y,w,text,color)
+    function Panel:label(x,y,w,text,color,center)
         local pal=Theme.current().colors
         color=color or {nil,pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b}
         self.slot=self.slot+1
@@ -317,19 +405,31 @@ local function build()
             self.labels[self.slot]=c
         end
         Util.hint(self,x,y,w,self.h-5,c.fit,text)
-        self:drawText(c.fit,x+5,y+4,color[2],color[3],color[4],1,UIFont.Small)
+        if center and not c.size then c.size=Util.measureTextWidth(UIFont.Small,c.fit) end
+        local offset=center and math.max(5,math.floor((w-c.size)/2)) or 5
+        self:drawText(c.fit,x+offset,y+4,color[2],color[3],color[4],1,UIFont.Small)
     end
 
     function Panel:btn(x,y,w,text,k,arg,active,color)
         local h=self.h-5
-        local pal=Theme.current().colors
-        local bg=active and pal.content4 or pal.content2
-        self:drawRect(x,y,w,h,1,bg.r,bg.g,bg.b)
         local hover=self.mx and self.mx>=x and self.mx<x+w and self.my>=y and self.my<y+h
-        local edge=hover and pal.accent or pal.borderStrong
-        self:drawRectBorder(x,y,w,h,hover and 1 or 0.44,edge.r,edge.g,edge.b)
-        self:label(x,y,w,text,color)
+        local row=k=="row" or k=="note" or k=="pack" or k=="topic" or k=="locate"
+        local primary=k=="submit" or k=="replace" or k=="move" or k=="refresh" or k=="copyRow"
+        local role=primary and "primary" or ((k=="back" or k=="topic") and "light" or "flat")
+        local fg=Desk.surface(self,x,y,w,h,role,active,hover,row)
+        local inset=row and 6 or 0
+        self:label(x+inset,y,w-inset,text,not active and color or {nil,fg.r,fg.g,fg.b},not row)
         self.zones[#self.zones+1]={x=x,y=y,w=w,h=h,k=k,arg=arg}
+    end
+
+    function Panel:comparison(x,y,width,title,detail,k,row)
+        local h=self.h*2-5
+        local hot=self.mx and self.mx>=x and self.mx<x+width and self.my>=y and self.my<y+h
+        local c=Theme.current().colors
+        Desk.surface(self,x,y,width,h,"flat",false,hot,true)
+        self:label(x+5,y,width-10,title,{nil,c.accent.r,c.accent.g,c.accent.b})
+        self:label(x+5,y+self.h,width-10,detail)
+        self.zones[#self.zones+1]={x=x,y=y,w=width,h=h,k=k,arg=row}
     end
 
     function Panel:step(y,label,k,idx,n)
@@ -344,21 +444,23 @@ local function build()
         local set=self.checks and checks or groups
         local tab=self.checks and tr("changes") or tr("checks")
         local tw=math.min(math.floor(w*.49),Util.measureTextWidth(UIFont.Small,tab)+18)
-        self:label(x,y-2*h,w-tw-4,diff.previous.." > "..diff.current.."  /  "..self.pack.packId)
-        self:btn(x+w-tw,y-2*h,tw,tab,"filter",self.checks and "all" or "moved",true)
+        self:btn(x+44,y,tw,tab,"filter",self.checks and "all" or "moved")
         local bw=math.floor(w/#set)
         for i,k in ipairs(set) do
-            local color=colors[k]
+            local color=ink(k)
             local label=tr("all")
             if self.checks then label=(k=="conflict" and diff.conflicts or diff[k]).." "..tr(k.."Short") end
             if color then label=color[1].." "..(k=="meta" and #diff.meta or diff[k]) end
             self:btn(x+(i-1)*bw,y-h,bw-3,label,"filter",k,k==self.group,color)
         end
-        self:step(y,tr(self.group),"page",self.page,math.max(1,math.ceil(#self.rows/self.pageSize)))
+        local n=math.max(1,math.ceil(#self.rows/self.pageSize))
+        self:btn(x,y,40,"<","page",self.page>1 and self.page-1 or n)
+        self:label(x+tw+48,y,w-tw-92,self.page.."/"..n.."  "..tr(self.group))
+        self:btn(x+w-40,y,40,">","page",self.page<n and self.page+1 or 1)
         for i=1,self.pageSize do
             local row=self.rows[(self.page-1)*self.pageSize+i]
             if row then
-                local color=colors[row.kind or "meta"]
+                local color=ink(row.kind or "meta")
                 local title
                 if row.field then title=row.id.." / "..tr(row.field)
                 elseif row.moved then title="("..row.prior.x..", "..row.prior.y..") > "..describe(row.s)
@@ -368,19 +470,34 @@ local function build()
         end
         y=y-(5-self.pageSize)*h
         if self.selected then
-            self:label(x,y+6*h,w,"< "..self.detail[2],colors.removed)
-            self:label(x,y+7*h,w,"> "..self.detail[3],colors.added)
+            self:label(x,y+6*h,w,"< "..self.detail[2],ink("removed"))
+            self:label(x,y+7*h,w,"> "..self.detail[3],ink("added"))
             if self.selected.source and not self.status then
                 local scope=self.selected.source
                 local src=scope.type=="mod" and table.concat(scope.modIds,", ") or
                     uiText(scope.type=="global" and "UI_CML_Export_ScopeGlobal" or "UI_CML_Tag_Vanilla")
                 self:label(x,y+8*h,w,self.selected.regionId.." / "..src)
             end
-            self:btn(x,y+9*h,w*0.6,tr("copyRow"),"copyRow")
+            self:btn(x+w*.4,y+9*h,w*.6,tr("copyRow"),"copyRow")
         else
             self:label(x,y+6*h,w,tr("hint"))
             self:label(x,y+7*h,w,self.checks and tr(self.group.."Help") or tr("legend"))
         end
+    end
+
+    -- B42 paints native text entries between prerender and render. Keep every
+    -- form background behind those children, including their caret and focus.
+    function Panel:prerender()
+        if ISPanel.prerender then ISPanel.prerender(self) end
+        if Theme.isClassic() then return end
+        local first,last
+        for i,box in ipairs(self.boxes or {}) do
+            if box.key then first,last=first or i,i end
+        end
+        if not first then return end
+        local bg=Theme.current().colors.content1
+        Assets.drawNinePatch(self,"media/ui/cml/widgets/btn_round_b42_9patch.png",
+            12,self.bodyTop+first*self.h-3,self.width-24,(last-first+1)*self.h+2,bg)
     end
 
     function Panel:render()
@@ -388,11 +505,10 @@ local function build()
         if self.getMouseX then self.mx,self.my=self:getMouseX(),self:getMouseY() end
         if self.mode=="overlap" then Overlap.render(self);Util.showHint(self);return end
         if self.mode=="guide" then Guide.render(self);Util.showHint(self);return end
-        local x,y,w,h=12,self.top,self.width-24,self.h
+        local x,y,w,h=12,self.bodyTop,self.width-24,self.h
         local mode=self.mode
         if self.modal then self:reviewRows(x,y,w,h)
         else
-            self:label(x,y-2*h,w,tr(mode).." / "..self.pack.packId)
             local tabs=self.style and {"transfer","replace"} or {"pack","region","new","duplicates"}
             local bw=math.floor(w/#tabs)
             for i,k in ipairs(tabs) do
@@ -428,7 +544,7 @@ local function build()
                 if mode=="replace" then
                     if #self.icons>0 then self:step(y+2*h,tr("icon"),"icon",self.icon,#self.icons) end
                     self:label(x,y+4*h,w,tr("onlyMissing"))
-                    self:btn(x,y+9*h,w*0.6,tr("preview"),"replace")
+                    self:btn(x+w*.4,y+9*h,w*.6,tr("preview"),"replace")
                 else
                     if mode=="region" then self:step(y,self.pack.regions[self.index].id,"region",self.index,#self.pack.regions) end
                     if mode~="pack" then
@@ -436,13 +552,14 @@ local function build()
                         self:label(x,y+6*h,w,tr(global and "globalAliases" or "aliases"))
                     end
                     self:label(x,y+7*h,w,tr("pageOnly"))
-                    self:btn(x,y+9*h,w*0.6,tr("preview"),"submit")
+                    self:btn(x+w*.4,y+9*h,w*.6,tr("preview"),"submit")
                 end
             end
         end
         if self.modal then y=y-(5-self.pageSize)*h end
-        if self.status then self:label(x,y+8*h,w,self.status,colors.changed) end
-        self:btn(x+w*0.64,y+9*h,w*0.36,tr("back"),"back")
+        if self.status then self:label(x,y+8*h,w,self.status,ink("changed")) end
+        local pairActions=mode=="duplicates" or mode=="transfer"
+        self:btn(pairActions and x+w*.64 or x,y+9*h,w*.36,tr("back"),"back")
         Util.showHint(self)
     end
     return Panel
@@ -455,11 +572,9 @@ local function open(manager,entry,modal,style,overlap)
     local fh=Util.getFontHeight(UIFont.Small)
     local h=math.max(28,fh+12)
     local width=math.min(ui.width-24,math.max(380,fh*(overlap and 24 or 19)))
-    if modal then
-        -- Keep the review footer inside the window at large font settings.
-        h=math.min(h,math.floor((ui.height-44)/12))
-        if h<fh+5 then return false,"UI_CML_Style_Screen" end
-    end
+    -- Every desk uses the same twelve-row grid, including its footer.
+    h=math.min(h,math.floor((ui.height-44)/12))
+    if h<fh+5 then return false,"UI_CML_Style_Screen" end
     local height=math.min(ui.height-24,h*12+20)
     if width<380 or height<h*8+28 then return false,"UI_CML_Style_Screen" end
     local pageSize=5
@@ -480,7 +595,7 @@ local function open(manager,entry,modal,style,overlap)
     w.pageSize=pageSize
     w.height=height
     w.ui,w.manager,w.modal,w.style,w.entry=ui,manager,modal,style,entry
-    w.h,w.left,w.top=h,math.floor(width*0.32),10+h*2
+    w.h,w.left,w.bodyTop=h,math.floor(width*0.32),10+h*2
     if overlap then
         w.mode="overlap"
         Overlap.start(w)
@@ -499,6 +614,7 @@ local function open(manager,entry,modal,style,overlap)
     end
     if w.backgroundColor then w.backgroundColor.a=0.97 end
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
+    w:attachDesk()
     w:initialise()
     w:addToUIManager()
     if w.setAlwaysOnTop then w:setAlwaysOnTop(true) end

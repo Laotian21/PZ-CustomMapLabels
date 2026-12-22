@@ -125,7 +125,14 @@ class PipelineTests(unittest.TestCase):
     def test_literal_ui_keys_resolve_in_both_languages(self) -> None:
         root = REPO_ROOT / "src"
         optional = {"UI_CML_Packs_Title", "UI_CML_Btn_ExportArea"}
-        pattern = re.compile(r'(?:getText|tr|uiText|translate)\(\s*"(UI_CML_\w+)"\s*[,)]')
+        pattern = re.compile(r'\b(?:getText|tr|uiText|translate|text)\(\s*"(UI_CML_\w+)"\s*[,)]')
+        prefixes = {
+            "CML_PackDesk.lua": "Manage",
+            "CML_PackGuide.lua": "Guide",
+            "CML_NoteOverlap.lua": "Overlap",
+            "CML_StyleEditor.lua": "Style",
+            "CML_ConflictUI.lua": "Conflict",
+        }
         for language in ("CN", "EN"):
             available = set()
             for mod in (check_release.CORE, check_release.PACKS):
@@ -135,7 +142,14 @@ class PipelineTests(unittest.TestCase):
                 self.assertFalse(available.intersection(names))
                 available.update(names)
                 for path in (folder / "client").rglob("*.lua"):
-                    missing = set(pattern.findall(path.read_text(encoding="ascii"))) - available
+                    source = path.read_text(encoding="ascii")
+                    expected = set(pattern.findall(source))
+                    if path.name in prefixes:
+                        suffixes = set(re.findall(r'\btr\(\s*"(\w+)"\s*[,)]', source))
+                        if path.name == "CML_ConflictUI.lua":
+                            suffixes.update(re.findall(r'\bbutton\(\s*"(\w+)"', source))
+                        expected.update(f"UI_CML_{prefixes[path.name]}_{key}" for key in suffixes)
+                    missing = expected - available
                     if mod == check_release.CORE and path.name == "CML_DebugTool.lua":
                         # Callbacks registered only when the addon is enabled.
                         missing -= optional

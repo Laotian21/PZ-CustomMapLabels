@@ -1510,6 +1510,29 @@ runTest("9. P3.5a whole-map export, auto multi-region group, 1.25 merge, increme
         assertFalse(mapPanDragged, "map did NOT drag behind standalone modal")
         assertTrue(wm:isKeyConsumed(Keyboard.KEY_M), "standalone modal consumes M key")
 
+        -- The review and locator own input even when the export form is hidden.
+        do
+            local originalState,top = modal._cmlConflictState,nil
+            local function raise(self) top=self end
+            local panel,locator={bringToTop=raise},{bringToTop=raise}
+            modal._cmlConflictState={panel=panel}
+            modal:setVisible(false)
+            assertTrue(SelectionTool.hasReview(wm) and SelectionTool.isExportModalOpen(wm))
+            assertTrue(wm:isKeyConsumed(Keyboard.KEY_RETURN))
+            assertTrue(wm:onMouseDown(200,200) and top==panel)
+            assertTrue(wm:onRightMouseDown(200,200) and wm:onRightMouseUp(200,200))
+            assertTrue(wm:onMouseWheel(1) and not mapWheelZoomed and not mapPanDragged)
+            modal._cmlConflictState.locator=locator
+            assertTrue(wm:onMouseDown(200,200) and top==locator)
+            assertTrue(SelectionTool.onKeyPress(wm,1))
+            modal._cmlConflictState.locator=nil
+            assertTrue(SelectionTool.onKeyRelease(wm,1))
+            assertEq(modal._cmlConflictState.panel,panel,"same tap cannot dismiss the next layer")
+            assertFalse(modal:isVisible(),"review must not resurrect its hidden parent")
+            modal._cmlConflictState=originalState
+            modal:setVisible(true)
+        end
+
         -- Switch target to Update Existing Pack -> auto-selects multi_town_guide & merge_pack & bumps version to 1.2.4!
         -- New destination: choose a read-only source without populating target fields.
         local originalId = modal:readBoxText(modal.packIdBox)
@@ -6489,6 +6512,7 @@ runTest("31. Guide without packs, shortcuts, paging, organize form and ESC",func
         for _,zone in ipairs(guide.zones) do
             if zone.k==k and zone.arg==arg then
                 guide:onMouseDown(zone.x+1,zone.y+1)
+                guide:onMouseUp(zone.x+1,zone.y+1)
                 return
             end
         end
@@ -6600,7 +6624,11 @@ runTest("32. Private drawings vs verified live marks, bounded read-only scan and
     w:render()
     local function click(k)
         for _,z in ipairs(w.zones) do
-            if z.k==k then w:onMouseDown(z.x+1,z.y+1); return end
+            if z.k==k then
+                w:onMouseDown(z.x+1,z.y+1)
+                w:onMouseUp(z.x+1,z.y+1)
+                return
+            end
         end
         error("button "..k)
     end

@@ -258,6 +258,7 @@ local function buildImportPreviewClass()
         return nil
     end
 
+    local Frame=require("CML_DialogFrame")
     ImportPreviewWindow = ISCollapsableWindow:derive("CML_ImportPreviewWindow")
 
     function ImportPreviewWindow:createChildren()
@@ -315,6 +316,7 @@ local function buildImportPreviewClass()
         local yBtnTop = self.height - pad - btnBlockH
         local pos = layoutButtonRows(specs, pad, yBtnTop, innerW, btnH, 10, 6)
         self.btnRowY = yBtnTop
+        Frame.invalidate(self,"footer")
 
         if idxPersonal then
             local p=pos[idxPersonal]
@@ -324,7 +326,7 @@ local function buildImportPreviewClass()
                 if not parent or parent.previewModal~=modal or parent.worldMap._cmlDesk then return end
                 parent:openPersonal(modal.preview.personalText)
             end)
-            self.personalBtn:initialise();self.personalBtn.tooltip=text;self:addChild(self.personalBtn)
+            self.personalBtn:initialise();UIUtil.paint(self.personalBtn,"flat");self.personalBtn.tooltip=text;self:addChild(self.personalBtn)
         end
         if idxReview then
             local p=pos[idxReview]
@@ -333,6 +335,7 @@ local function buildImportPreviewClass()
                 if not ok then modal.statusMsg=tr(err) end
             end)
             self.reviewBtn:initialise()
+            UIUtil.paint(self.reviewBtn,"flat")
             self:addChild(self.reviewBtn)
         end
         local cp = pos[idxConfirm]
@@ -344,7 +347,7 @@ local function buildImportPreviewClass()
         local xcp = pos[idxCancel]
         self.cancelBtn = ISButton:new(xcp.x, xcp.y, xcp.w, xcp.h, tr("UI_CML_Btn_Cancel"), self, self.close)
         self.cancelBtn:initialise()
-        UIUtil.paint(self.cancelBtn)
+        UIUtil.paint(self.cancelBtn,"light")
         self:addChild(self.cancelBtn)
 
         local canImport = self.preview.ok and not self.preview.blocked
@@ -359,6 +362,7 @@ local function buildImportPreviewClass()
             local up = pos[idxCopy]
             self.copyUrlBtn = ISButton:new(up.x, up.y, up.w, up.h, tr("UI_CML_Btn_CopyWorkshop"), self, self.onCopyFirstWorkshopUrl)
             self.copyUrlBtn:initialise()
+            UIUtil.paint(self.copyUrlBtn,"flat")
             self:addChild(self.copyUrlBtn)
         end
     end
@@ -389,6 +393,7 @@ local function buildImportPreviewClass()
             if self.parentManager then
                 local w=self.parentManager.worldMap and self.parentManager.worldMap._cmlStyle
                 if self.returnDesk then
+                    Frame.dispose(self.returnDesk,"import")
                     self.returnDesk:removeFromUIManager()
                     self.returnDesk=nil
                     self.parentManager:setVisible(true)
@@ -418,8 +423,44 @@ local function buildImportPreviewClass()
         end
     end
 
-    ImportPreviewWindow.onMouseDown = PackManagerUI.missingModsMouseDown
-    ImportPreviewWindow.onMouseWheel = PackManagerUI.missingModsMouseWheel
+    local function missingTarget(w,x,y)
+        local area=w.missingArea
+        if not area or w.parentManager.previewModal~=w then return end
+        local detail=Desk.hit(w,x,y,area.details)
+        if detail then detail.k="detail";return detail end
+        return Desk.hit(w,x,y,area.rows)
+    end
+    function ImportPreviewWindow:onMouseDown(x,y)
+        local z=missingTarget(self,x,y)
+        Desk.hold(self,z)
+        if z then return true end
+        return ISCollapsableWindow.onMouseDown(self,x,y)
+    end
+    function ImportPreviewWindow:onMouseUp(x,y)
+        if self.heldZone then
+            if Desk.release(self,missingTarget(self,x,y)) then PackManagerUI.missingModsMouseDown(self,x,y) end
+            return true
+        end
+        if ISCollapsableWindow.onMouseUp then return ISCollapsableWindow.onMouseUp(self,x,y) end
+    end
+    function ImportPreviewWindow:onMouseUpOutside(x,y)
+        self.heldZone=nil
+        if ISCollapsableWindow.onMouseUpOutside then return ISCollapsableWindow.onMouseUpOutside(self,x,y) end
+    end
+    function ImportPreviewWindow:onMouseWheel(delta)
+        self.heldZone=nil
+        return PackManagerUI.missingModsMouseWheel(self,delta)
+    end
+
+    function ImportPreviewWindow:prerender()
+        if ISCollapsableWindow.prerender then ISCollapsableWindow.prerender(self) end
+        if Theme.isClassic() or self.isCollapsed then return end
+        -- Keep text from the manager underneath out of the preview body.
+        local bg=Theme.current().colors.content2
+        local top=self:titleBarHeight()
+        local bottom=(self.btnRowY or self.height)-5
+        if bottom>top then self:drawRect(5,top,self.width-10,bottom-top,1,bg.r,bg.g,bg.b) end
+    end
 
     function ImportPreviewWindow:render()
         self.missingArea = nil
@@ -435,8 +476,9 @@ local function buildImportPreviewClass()
         local y = self:titleBarHeight() + 12
         local statusTopY = (self.btnRowY or (self.height - 44)) - lh * 2 - 6
         local p = self.preview
+        local pal=Theme.current().colors
 
-        local function drawWrapped(text, r, g, b, font, maxLines, indent)
+        local function drawWrapped(text,ink,font,maxLines,indent)
             local xOff = indent or 0
             local f = font or fontS
             local step = (f == fontM) and (medH + 5) or lh
@@ -445,26 +487,29 @@ local function buildImportPreviewClass()
                 if y + fontH > statusTopY then
                     return
                 end
-                self:drawText(lines[i], pad + xOff, y, r, g, b, 1, f)
+                self:drawText(lines[i], pad + xOff, y, ink.r,ink.g,ink.b, 1, f)
                 y = y + step
             end
         end
 
         if not p or not p.ok then
-            drawWrapped(tr("UI_CML_Import_Invalid"), 1, 0.35, 0.35, fontM, 2)
+            drawWrapped(tr("UI_CML_Import_Invalid"), pal.danger, fontM, 2)
             y = y + 4
-            drawWrapped(tostring(p and p.err or "unknown error"), 0.95, 0.75, 0.75, fontS, 3)
+            drawWrapped(tostring(p and p.err or "unknown error"), pal.danger, fontS, 3)
             return
         end
 
         local displayName = PackManagerUI.resolveLocalizedName(p.name)
         local titleLine = truncateText(fontM, displayName .. " (" .. tostring(p.packId) .. ")", innerW)
-        self:drawText(titleLine, pad, y, 1, 1, 1, 1, fontM)
+        local ink=pal.fgPrimary
+        self:drawText(titleLine, pad, y, ink.r,ink.g,ink.b, 1, fontM)
         y = y + medH + 6
 
         -- B2: Draw critical conflict/overwrite/over-budget banners FIRST so they can NEVER be clipped off
         -- under large fonts or long pack/author names!
-        local function drawBanner(text, br, bg, bb, trR, trG, trB)
+        local function drawBanner(text,tone)
+            local br,bg,bb=tone.r,tone.g,tone.b
+            local trR,trG,trB=pal.fgPrimary.r,pal.fgPrimary.g,pal.fgPrimary.b
             local lines = wrapTextLines(fontS, text, innerW - 14, 2)
             local boxH = #lines * lh + 8
             if self.drawRect then
@@ -480,46 +525,46 @@ local function buildImportPreviewClass()
         end
 
         if p.conflictType == "overwrite_file" then
-            drawBanner(tr("UI_CML_Import_OverwriteWarn", tostring(p.existingFilename)), 0.95, 0.68, 0.15, 1.0, 0.86, 0.35)
+            drawBanner(tr("UI_CML_Import_OverwriteWarn", tostring(p.existingFilename)), pal.warning)
         elseif p.conflictType == "api_conflict" then
-            drawBanner(tr("UI_CML_Import_ApiConflict"), 0.95, 0.25, 0.25, 1.0, 0.45, 0.45)
+            drawBanner(tr("UI_CML_Import_ApiConflict"), pal.danger)
         end
 
         if p.overBudget then
-            drawBanner(tr("UI_CML_Import_OverBudget"), 0.95, 0.25, 0.25, 1.0, 0.45, 0.45)
+            drawBanner(tr("UI_CML_Import_OverBudget"), pal.danger)
         end
 
         -- Leave one clickable row beneath warnings on small screens.
         local footerY = statusTopY
         if p.missingIcons and #p.missingIcons > 0 then statusTopY = footerY - lh - 2 end
         -- Secondary details fill remaining space cleanly
-        if p.blocked=="UI_CML_ToolsLocked" then drawWrapped(tr(p.blocked),1,0.55,0.35,fontS,2) end
-        if p.pasteKind=="split" then drawWrapped(tr("UI_CML_Guide_Split"),1,0.82,0.44,fontS,3) end
+        if p.blocked=="UI_CML_ToolsLocked" then drawWrapped(tr(p.blocked),pal.danger,fontS,2) end
+        if p.pasteKind=="split" then drawWrapped(tr("UI_CML_Guide_Split"),pal.warning,fontS,3) end
         if p.pack and p.pack.guide or (p.previousCanvasCount or 0)>0 then
             if p.conflictType=="overwrite_file" then
-                drawWrapped(tr("UI_CML_Guide_Change",p.previousCanvasCount,p.canvasCount),1,0.82,0.44,fontS,2)
-            else drawWrapped(tr("UI_CML_Guide_Count",p.canvasCount),0.8,0.92,1,fontS,1) end
-            drawWrapped(tr("UI_CML_Guide_Managed"),0.8,0.92,1,fontS,3)
+                drawWrapped(tr("UI_CML_Guide_Change",p.previousCanvasCount,p.canvasCount),pal.warning,fontS,2)
+            else drawWrapped(tr("UI_CML_Guide_Count",p.canvasCount),pal.info,fontS,1) end
+            drawWrapped(tr("UI_CML_Guide_Managed"),pal.info,fontS,3)
         end
-        if (p.inactive or 0)>0 then drawWrapped(tr("UI_CML_Guide_InactiveCount",p.inactive),1,0.82,0.44,fontS,1) end
+        if (p.inactive or 0)>0 then drawWrapped(tr("UI_CML_Guide_InactiveCount",p.inactive),pal.warning,fontS,1) end
         if p.diff then
             local d = p.diff
-            drawWrapped(tr("UI_CML_ToolsDiff",d.previous,p.version,d.added,d.changed,d.removed),1,0.85,0.5,fontS,2)
-            drawWrapped(tr("UI_CML_Manage_checksSummary",d.moved,d.unattributed,d.conflicts,d.uncertain),1,0.85,0.5,fontS,2)
+            drawWrapped(tr("UI_CML_ToolsDiff",d.previous,p.version,d.added,d.changed,d.removed),pal.warning,fontS,2)
+            drawWrapped(tr("UI_CML_Manage_checksSummary",d.moved,d.unattributed,d.conflicts,d.uncertain),pal.warning,fontS,2)
         end
         if p.action == "rename" or p.action == "remove" then
             local text = p.newName and tr("UI_CML_ToolsRenameTo",p.regionId,p.newName) or tr("UI_CML_ToolsRemoveId",p.regionId)
-            drawWrapped(text,1,0.75,0.45,fontS,1)
+            drawWrapped(text,pal.warning,fontS,1)
         elseif p.renamed and p.renamed > 0 then
-            drawWrapped(tr((p.action=="copy" or p.action=="move") and "UI_CML_Manage_renamed" or "UI_CML_ToolsRenamed",p.renamed),1,0.85,0.5,fontS,1)
+            drawWrapped(tr((p.action=="copy" or p.action=="move") and "UI_CML_Manage_renamed" or "UI_CML_ToolsRenamed",p.renamed),pal.warning,fontS,1)
         end
         local metaLine = tr("UI_CML_Import_Meta", tostring(p.author ~= "" and p.author or "-"), tostring(p.version))
-        drawWrapped(metaLine, 0.85, 0.85, 0.85, fontS, 1)
+        drawWrapped(metaLine, pal.fgSecondary, fontS, 1)
 
         local countLine = tr("UI_CML_Import_Counts", p.regionCount, p.textCount, p.textureCount, p.symbolCount)
-        drawWrapped(countLine, 0.85, 0.95, 0.85, fontS, 1)
+        drawWrapped(countLine, pal.fgPrimary, fontS, 1)
 
-        drawWrapped(tr("UI_CML_Import_DefaultOffHint"), 0.7, 0.85, 1.0, fontS, 1)
+        drawWrapped(tr("UI_CML_Import_DefaultOffHint"), pal.info, fontS, 2)
         y = y + 2
         statusTopY = footerY
 
@@ -528,11 +573,13 @@ local function buildImportPreviewClass()
         end
 
         if self.statusMsg and self.statusMsg ~= "" then
-            UIUtil.footer(self,self.statusMsg,pad,statusTopY+2,innerW,lh*2,2,0.95,0.9,0.4)
+            UIUtil.footer(self,self.statusMsg,pad,statusTopY+2,innerW,lh*2,2,pal.warning.r,pal.warning.g,pal.warning.b)
         end
     end
 
     function ImportPreviewWindow:close()
+        self.heldZone,self.missingArea=nil,nil
+        Frame.dispose(self,"closed")
         self:setVisible(false)
         self:removeFromUIManager()
         if self.parentManager and self.parentManager.previewModal == self then
@@ -558,6 +605,8 @@ local function buildImportPreviewClass()
         o.rawJson = rawJson
         o.preview = preview
         o.parentManager = parentManager
+        Controls.window(o,{key="packImportPreview",session=parentManager.worldMap,onClose=o.close,
+            footerHeight=function(w) return w.btnRowY and w.height-w.btnRowY+4 or 0 end})
         o.statusMsg = ""
         o.backgroundColor = { r = 0.08, g = 0.09, b = 0.11, a = 0.95 }
         o.borderColor = { r = 0.45, g = 0.50, b = 0.58, a = 0.9 }

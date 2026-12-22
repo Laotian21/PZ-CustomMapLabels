@@ -306,7 +306,7 @@ function Storage.listPacks()
     return nil, "no directory listing API available"
 end
 
-function Storage.readPack(filename)
+local function readPackFile(filename)
     if not Storage.isSafePackFilename(filename) then
         return nil, "unsafe pack filename: " .. tostring(filename)
     end
@@ -491,7 +491,7 @@ end
 
 -- Three previous revisions per local filename, outside the active packs
 -- directory. A failed backup must never be followed by an overwrite.
-local function historyIO(path, value)
+local function historyIO(path, value, limit)
     if customBackend then
         local fn = customBackend.readHistory
         if value then fn = customBackend.writeHistory end
@@ -509,14 +509,14 @@ local function historyIO(path, value)
         local exists=ms:exists(path)
         if exists==false then return nil end
         if exists~=true then return nil,"cannot verify history" end
-        return readAllFromReader(ms:reader(path))
+        return readAllFromReader(ms:reader(path),limit)
     end
     local legacy = "CustomMapLabels_Packs/" .. path
     if value then return writeAllToWriter(getFileWriter(legacy, true, false),value) end
     if cacheFileExists and not cacheFileExists(legacy) then return nil end
     local reader = getFileReader(legacy,false)
     if not reader and not cacheFileExists then return nil, "cannot verify history" end
-    return readAllFromReader(reader)
+    return readAllFromReader(reader,limit)
 end
 
 local function history(filename, slot, value)
@@ -524,7 +524,7 @@ local function history(filename, slot, value)
         return nil, "invalid history path"
     end
     local path = "history/" .. slot .. "_" .. filename
-    local ok, res, err = pcall(historyIO, path, value)
+    local ok, res, err = pcall(historyIO, path, value, Schema.LIMITS.MAX_GUIDE_CHARS)
     if not ok then return nil, tostring(res) end
     if err then return nil, err end
     if value then
@@ -534,7 +534,7 @@ local function history(filename, slot, value)
         return true
     end
     if res ~= nil then
-        if type(res) ~= "string" or #res > Schema.LIMITS.MAX_FILE_CHARS then return nil, "bad backup" end
+        if type(res) ~= "string" or #res > Schema.LIMITS.MAX_GUIDE_CHARS then return nil, "bad backup" end
         return Storage.normalizeNewlines(res)
     end
 end
@@ -559,6 +559,89 @@ local function archiveBeforeWrite(filename, previous)
     return true
 end
 
+-- The file in packs/ is a strict local commit record. Alternating guide
+-- candidates live outside the directory scanner, so an interrupted candidate
+-- write cannot activate half a guide. A torn record can only select the prior
+-- verified archive, never an uncommitted candidate. No path comes from JSON.
+local records={a='{"cmlGuideSlot":"a"}',b='{"cmlGuideSlot":"b"}'}
+local function guideIO(filename,slot,value)
+    local path="guides/"..slot.."_"..filename
+    local limit=slot=="pending" and 64 or Schema.LIMITS.MAX_GUIDE_CHARS
+    local ok,res,err=pcall(historyIO,path,value,limit)
+    if not ok then return nil,tostring(res) end
+    if err then return nil,err end
+    if value then
+        if not res then return nil,"guide candidate write failed" end
+        local check,why=guideIO(filename,slot)
+        if check~=value then return nil,why or "guide candidate verification failed" end
+        return true
+    end
+    if res~=nil and (type(res)~="string" or #res>limit) then return nil,"invalid guide candidate" end
+    return res and Storage.normalizeNewlines(res)
+end
+local function slotOf(raw)
+    if raw==records.a then return "a" end
+    if raw==records.b then return "b" end
+end
+function Storage.readPack(filename)
+    local raw,err=readPackFile(filename)
+    if not raw then return nil,err end
+    local slot=slotOf(raw)
+    if slot then
+        local content,why=guideIO(filename,slot)
+        if not content then return nil,why or "guide candidate missing" end
+        return content
+    end
+    if #raw<#records.a and (raw==records.a:sub(1,#raw) or raw==records.b:sub(1,#raw)) then
+        local pending=guideIO(filename,"pending")
+        if slotOf(pending) and raw==pending:sub(1,#raw) then return history(filename,1) end
+    end
+    return raw
+end
+local function commitGuide(filename,content,backup,check)
+    local previous=backup and readPackFile(filename) or nil
+    if backup and not previous then return false,"cannot verify guide record" end
+    local slot=slotOf(previous)=="a" and "b" or "a"
+    local record=records[slot]
+    local ok,why=guideIO(filename,slot,content)
+    if not ok then return false,why end
+    if backup then
+        ok,why=guideIO(filename,"pending",record)
+        if not ok then return false,why end
+    end
+    if check then
+        ok,why=check()
+        if not ok then return false,why end
+    end
+    if backup then
+        local live=Storage.readPack(filename)
+        if not live or Storage.normalizeNewlines(live)~=backup or readPackFile(filename)~=previous then
+            return false,"source changed during guide staging"
+        end
+    elseif Storage.packExists(filename)~=false then return false,"guide target already exists" end
+    ok,why=writePackRawOnly(filename,record)
+    if ok then ok,why=verifyPackReadBack(filename,content) end
+    if not ok then
+        local current=readPackFile(filename)
+        if current and current==record:sub(1,#current) then
+            if previous then writePackRawOnly(filename,previous) else Storage.deletePack(filename) end
+        end
+        return false,why
+    end
+    -- Until the manager verifies a fresh scan, keep the previous record
+    -- recoverable. Never undo a subsequent external replacement.
+    local function finish(accepted)
+        if not accepted then
+            if readPackFile(filename)~=record or Storage.readPack(filename)~=content then return false end
+            if not previous then return Storage.deletePack(filename) end
+            if not writePackRawOnly(filename,previous) or Storage.readPack(filename)~=backup then return false end
+        end
+        if backup and (accepted or slotOf(previous) or #previous>=#record) then guideIO(filename,"pending","done") end
+        return true
+    end
+    return true,nil,finish
+end
+
 function Storage.writePack(filename, content, opts)
     opts = opts or {}
     if not Storage.isSafePackFilename(filename) then
@@ -571,7 +654,7 @@ function Storage.writePack(filename, content, opts)
     if #normalized == 0 then
         return false, "pack content must be non-empty"
     end
-    if #normalized > Schema.LIMITS.MAX_FILE_CHARS then
+    if #normalized > (opts.guide and Schema.LIMITS.MAX_GUIDE_CHARS or Schema.LIMITS.MAX_FILE_CHARS) then
         return false, "pack content exceeds max size limit (" .. tostring(Schema.LIMITS.MAX_FILE_CHARS) .. " chars)"
     end
 
@@ -615,6 +698,10 @@ function Storage.writePack(filename, content, opts)
         end
     end
 
+    if opts.guide or opts.previousGuide then
+        if backup==normalized then return true end
+        return commitGuide(filename,normalized,backup,opts.checkCommit)
+    end
     local wOk, wErr = writePackRawOnly(filename, normalized)
     local rbOk, rbErr = false, nil
     if wOk then

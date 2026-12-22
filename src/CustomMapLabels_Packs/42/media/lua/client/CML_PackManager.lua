@@ -5,6 +5,7 @@
 -- Pure ASCII source code.
 
 local Json = require("CML_Json")
+local Guide = require("CML_Guide")
 local Schema = require("CML_PackSchema")
 local Storage = require("CML_Storage")
 local ModIndex = require("CML_ModIndex")
@@ -95,15 +96,19 @@ local function ensureStatesLoaded(allowRetry)
     end
 end
 
+local function budget(pack)
+    return pack.symbolCount+(pack.canvasCount or 0)
+end
+
 local function currentTotalSymbols(excludeApiPackId)
     local total = 0
     for pid, entry in pairs(apiEntriesById) do
         if pid ~= excludeApiPackId then
-            total = total + entry.pack.symbolCount
+            total = total + budget(entry.pack)
         end
     end
     for _, entry in pairs(fileEntriesByName) do
-        total = total + entry.pack.symbolCount
+        total = total + budget(entry.pack)
     end
     return total
 end
@@ -561,23 +566,11 @@ function PackManager.reload()
             }
         else
             totalInputChars = totalInputChars + #rawText
-            local decoded, decErr = Json.decode(rawText, {
-                maxDepth = Schema.LIMITS.MAX_JSON_DEPTH,
-                maxLength = Schema.LIMITS.MAX_FILE_CHARS,
-            })
-            if not decoded then
-                parsedByName[fname] = { ok = false, code = "JSON_INVALID", reason = decErr }
+            local normalized,why,code=Guide.readPack(rawText)
+            if not normalized then
+                parsedByName[fname]={ok=false,code=code or "SCHEMA_INVALID",reason=why}
             else
-                local normalized, valErr = Schema.validatePack(decoded)
-                if not normalized then
-                    parsedByName[fname] = { ok = false, code = "SCHEMA_INVALID", reason = valErr }
-                else
-                    parsedByName[fname] = {
-                        ok = true,
-                        pack = normalized,
-                        rawText = Storage.normalizeNewlines(rawText),
-                    }
-                end
+                parsedByName[fname]={ok=true,pack=normalized,rawText=Storage.normalizeNewlines(rawText)}
             end
         end
     end
@@ -607,8 +600,8 @@ function PackManager.reload()
         local prev = fileEntriesByName[fname]
         local prevPid = prev.pack.packId
         if not claimedOwners[prevPid] then
-            reservedExistingBudget[fname] = prev.pack.symbolCount
-            usedSymbols = usedSymbols + prev.pack.symbolCount
+            reservedExistingBudget[fname] = budget(prev.pack)
+            usedSymbols = usedSymbols + budget(prev.pack)
         end
     end
 
@@ -635,7 +628,7 @@ function PackManager.reload()
                         "packId '" .. prevPid .. "' conflicts with '" .. tostring(claimedOwners[prevPid]) .. "'"
                     )
                 else
-                    local delta = res.pack.symbolCount - reserved
+                    local delta = budget(res.pack) - reserved
                     if usedSymbols + delta > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET then
                         -- Oversized update rejected: keep prev within its already-reserved budget!
                         hadError = true
@@ -740,7 +733,7 @@ function PackManager.reload()
                     pid,
                     "ambiguous duplicate packId '" .. pid .. "' across multiple new files (all quarantined)"
                 )
-            elseif usedSymbols + res.pack.symbolCount > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET then
+            elseif usedSymbols + budget(res.pack) > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET then
                 hadError = true
                 addDiagnostic(
                     runtimeDiagnostics,
@@ -748,7 +741,7 @@ function PackManager.reload()
                     "TOTAL_BUDGET_EXCEEDED",
                     fname,
                     pid,
-                    "total symbol budget exceeded (" .. tostring(usedSymbols + res.pack.symbolCount) .. " > " .. tostring(Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET) .. ")"
+                    "total symbol budget exceeded (" .. tostring(usedSymbols + budget(res.pack)) .. " > " .. tostring(Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET) .. ")"
                 )
             else
                 claimedOwners[pid] = fname
@@ -759,7 +752,7 @@ function PackManager.reload()
                     rawText = res.rawText,
                     loadedScanSeq = nextScanSeq,
                 }
-                usedSymbols = usedSymbols + res.pack.symbolCount
+                usedSymbols = usedSymbols + budget(res.pack)
             end
         end
     end
@@ -1007,34 +1000,84 @@ local function isScopeActive(scope, index)
     return ModIndex.isAnyActivated(scope.modIds, index)
 end
 
--- Share activation, scope and editing-lock checks with the coverage report.
-local function visitActiveSymbols(activatedInput, visit)
+-- Both layers must agree on region, map scope and the current save's lock.
+local function activeRegion(pid,region,index)
+    if editingLock and editingLock.packId==pid and editingLock.regionId==region.id
+        and isEditingLockForCurrentSave(editingLock) then return false end
+    if not PackManager.isRegionEnabled(pid,region.id) or not isScopeActive(region.scope,index) then return false end
+    local ids=region.scope.type=="mod" and region.scope.modIds or nil
+    if region.scope.type=="global" and CML.MapIndex then ids=CML.MapIndex.GLOBAL_SCOPE end
+    return true,ids
+end
+local function visitActiveSymbols(activatedInput,visit)
     ensureStatesLoaded()
     ensureEditingLockLoaded(false)
-    local index = ModIndex.ensureIndex(activatedInput)
-    for i = 1, #orderedPackIds do
-        local pid = orderedPackIds[i]
+    local index=ModIndex.ensureIndex(activatedInput)
+    for _,pid in ipairs(orderedPackIds) do
         if PackManager.isPackEnabled(pid) then
-            local entry = mergedById[pid]
-            if entry then
-                for _, region in ipairs(entry.pack.regions) do
-                    local isEditingThis = (editingLock ~= nil
-                        and editingLock.packId == pid
-                        and editingLock.regionId == region.id
-                        and isEditingLockForCurrentSave(editingLock))
-                    if (not isEditingThis) and PackManager.isRegionEnabled(pid, region.id) and isScopeActive(region.scope, index) then
-                        local ids = region.scope.type == "mod" and region.scope.modIds or nil
-                        if region.scope.type=="global" and CML.MapIndex then
-                            ids=CML.MapIndex.GLOBAL_SCOPE
+            for _,region in ipairs(mergedById[pid].pack.regions) do
+                local active,ids=activeRegion(pid,region,index)
+                if active then
+                    for _,sym in ipairs(region.symbols) do visit(sym,ids,pid,region.id) end
+                end
+            end
+        end
+    end
+end
+
+-- Called when rebuilding the read-only draw cache. Walk each board once in
+-- source order (not region order), including regions with no standard marks.
+function PackManager.visitActiveGuideItems(activatedInput,visit)
+    ensureStatesLoaded()
+    ensureEditingLockLoaded(false)
+    local index=ModIndex.ensureIndex(activatedInput)
+    for _,pid in ipairs(orderedPackIds) do
+        local pack=mergedById[pid].pack
+        local g=pack.guide
+        if g and PackManager.isPackEnabled(pid) then
+            local scopes,layers={},{}
+            local info={name=deepCopy(pack.name),layers=deepCopy(g.doc.layers),regions={}}
+            for _,region in ipairs(pack.regions) do
+                info.regions[region.id]=deepCopy(region.name)
+                local active,ids=activeRegion(pid,region,index)
+                if active then scopes[region.id]={ids=ids} end
+            end
+            for _,layer in ipairs(g.doc.layers or {{id="default"}}) do
+                if layer.visible~=false then layers[layer.id]=layer end
+            end
+            for i,item in ipairs(g.doc.items) do
+                local rid=g.regionByItem[item.id]
+                local scope,layer=scopes[rid],layers[item.layerId or "default"]
+                if scope and layer then
+                    local hidden=false
+                    if CML.MapIndex then
+                        local x,y=item.x,item.y
+                        if not x then
+                            local a,b,c,d=require("CML_CanvasGeometry").bounds(item)
+                            if a then x,y=(a+c)/2,(b+d)/2 end
                         end
-                        for _, sym in ipairs(region.symbols) do
-                            visit(sym,ids,pid,region.id)
-                        end
+                        hidden=not x or CML.MapIndex.hidden(x,y,scope.ids)
+                    end
+                    if not hidden then
+                        local meta=g.source and deepCopy(g.source.items[i])
+                        if meta then meta.boardId=g.source.boardId end
+                        local ids=scope.ids
+                        if ids and (not CML.MapIndex or ids~=CML.MapIndex.GLOBAL_SCOPE) then ids=deepCopy(ids) end
+                        visit(deepCopy(item),deepCopy(layer),ids,pid,rid,meta,info)
                     end
                 end
             end
         end
     end
+end
+
+function PackManager.importStatus(pack)
+    if not PackManager.isPackEnabled(pack.packId) then return "UI_CML_Guide_Off" end
+    local index=ModIndex.buildFromGame()
+    for _,region in ipairs(pack.regions) do
+        if activeRegion(pack.packId,region,index) then return "UI_CML_Guide_Active" end
+    end
+    return "UI_CML_Guide_Inactive"
 end
 
 function PackManager.visitCoverage(activatedInput, visit)
@@ -1172,22 +1215,15 @@ end
 -- Pure read-only preview for clipboard / JSON import (mutates nothing on disk or in memory).
 function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
     ensureStatesLoaded(false)
+    if type(rawJsonText)=="string" and #rawJsonText>Guide.MAX_CHARS then return {ok=false,err="UI_CML_Import_OverBudget"} end
     if type(rawJsonText) ~= "string" or rawJsonText:gsub("^%s+", ""):gsub("%s+$", "") == "" then
         return { ok = false, err = "clipboard or JSON input is empty" }
     end
 
     local cleanText = stripLeadingBom(rawJsonText)
-    local decoded, decErr = Json.decode(cleanText, {
-        maxDepth = Schema.LIMITS.MAX_JSON_DEPTH,
-        maxLength = Schema.LIMITS.MAX_FILE_CHARS,
-    })
-    if not decoded then
-        return { ok = false, err = "JSON parse error: " .. tostring(decErr) }
-    end
-
-    local pack, valErr = Schema.validatePack(decoded)
+    local pack,valErr,code=Guide.readPack(cleanText)
     if not pack then
-        return { ok = false, err = "Schema validation error: " .. tostring(valErr) }
+        return {ok=false,err=(code=="JSON_INVALID" and "JSON parse error: " or "Schema validation error: ")..tostring(valErr)}
     end
 
     local checkIcon = type(isIconDefinedFn) == "function" and isIconDefinedFn or defaultIsIconDefined
@@ -1209,6 +1245,14 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
             end
         end
     end
+    if pack.guide then
+        for _,item in ipairs(pack.guide.doc.items) do
+            if item.kind=="icon" and not checkIcon(item.symbolId) and not missingSet[item.symbolId] then
+                missingSet[item.symbolId]=true
+                missingIcons[#missingIcons+1]=item.symbolId
+            end
+        end
+    end
     table.sort(missingIcons)
 
     local conflictType = "none"
@@ -1224,13 +1268,13 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
             conflictType = "overwrite_file"
             existingFilename = existing.sourceId
             existingRawText = existing.rawText
-            existingCount = existing.pack.symbolCount
+            existingCount = budget(existing.pack)
         end
     end
 
     -- Check ALL 3 budgets upfront in preview: symbols, file count, and cumulative input chars (B4, I2)
     local normalizedClean = Storage.normalizeNewlines(cleanText)
-    local projectedTotal = currentTotalSymbols(nil) - existingCount + pack.symbolCount
+    local projectedTotal = currentTotalSymbols(nil) - existingCount + budget(pack)
     local overSymbolBudget = projectedTotal > Schema.LIMITS.MAX_TOTAL_SYMBOLS_BUDGET
 
     local diskFiles, diskListErr = Storage.listPacks()
@@ -1273,6 +1317,8 @@ function PackManager.previewJsonImport(rawJsonText, isIconDefinedFn)
         version = pack.version,
         regionCount = #pack.regions,
         symbolCount = pack.symbolCount,
+        canvasCount = pack.canvasCount or 0,
+        previousCanvasCount = existing and existing.pack.canvasCount or 0,
         textCount = textCount,
         textureCount = textureCount,
         missingIcons = missingIcons,
@@ -1439,11 +1485,7 @@ function PackManager.importFromJson(rawJsonText, opts)
             return false, "target file '" .. targetFilename .. "' missing or unreadable; overwrite cancelled and list refreshed", preview
         end
         local curNorm = Storage.normalizeNewlines(stripLeadingBom(curRaw))
-        local decoded = Json.decode(curNorm, {
-            maxDepth = Schema.LIMITS.MAX_JSON_DEPTH,
-            maxLength = Schema.LIMITS.MAX_FILE_CHARS,
-        })
-        local validated = decoded and Schema.validatePack(decoded) or nil
+        local validated = Guide.readPack(curNorm)
         local expectedNorm = expectedOrigRaw and Storage.normalizeNewlines(stripLeadingBom(expectedOrigRaw)) or nil
         if not validated or validated.packId ~= preview.packId or (expectedNorm and curNorm ~= expectedNorm) then
             PackManager.reload()
@@ -1466,7 +1508,18 @@ function PackManager.importFromJson(rawJsonText, opts)
     end
 
     local normalizedText = Storage.normalizeNewlines(stripLeadingBom(rawJsonText))
-    local wOk, wErr = Storage.writePack(targetFilename, normalizedText, {
+    local function checkCommit()
+        local lock,_,status=reloadEditingLockFromDisk()
+        if status=="corrupted" or status=="io_error" or (lock and
+            (lock.packId==preview.packId or lock.targetPackId==preview.packId)) then
+            return false,"UI_CML_ToolsLocked"
+        end
+        return true
+    end
+    local wOk, wErr, finishGuide = Storage.writePack(targetFilename, normalizedText, {
+        guide = preview.pack.guide~=nil,
+        previousGuide = preview.previousPack and preview.previousPack.guide~=nil,
+        checkCommit = checkCommit,
         allowOverwrite = isOverwrite,
         expectedOriginalRaw = isOverwrite and expectedOrigRaw or nil,
     })
@@ -1490,6 +1543,13 @@ function PackManager.importFromJson(rawJsonText, opts)
         and activeEntry.loadedScanSeq == lastSuccessfulScanSeq
         and activeEntry.rawText == normalizedText
 
+    if finishGuide then
+        local finished=finishGuide(verified)
+        if not verified then
+            PackManager.reload()
+            return false,finished and "UI_CML_Guide_Rollback" or "UI_CML_Guide_Recheck",preview
+        end
+    end
     if not verified then
         return false, "pack written to disk (" .. targetFilename .. ") but failed to activate on reload: " .. tostring(reloadErr or "verification mismatch"), preview
     end

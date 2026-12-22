@@ -128,5 +128,32 @@ Theme.setPreferences({uiMode="modern"});sync();assert(not one.visible and not la
 assert(M.release());label.name="reused";sync();assert(label.visible and not one.visible)
 ui._cmlSourceFailure(Links.revision(ui).byId[id]);assert(one.visible);sync();assert(one.visible)
 assert(Bridge.unlink(state));assert(controller:undoOnce());sync();assert(one.visible)
+-- Managed layers are picked from their own painted cache. A stale revision
+-- or disabled region must never activate a local override of a different item.
+local Layer=require("CML_GuideLayer")
+local Renderer=require("CML_CanvasRenderer")
+local oldVisit=Pack.visitActiveGuideItems
+local guideText="Guide"
+Pack.visitActiveGuideItems=function(_,visit)
+    visit({kind="text",id="p1",text=guideText,x=330,y=190,layerId="default",style={fontSize=12}},
+        {id="default",visible=true},nil,"guide","west",{boardId="source",sourceId="s1",revision=1})
+end
+local function show(enabled)
+    Layer.sync(ui,{},enabled)
+    local st=sync()
+    Layer.render(ui,st.guideFilter,st)
+    return st
+end
+show(true)
+local first=assert(Bridge.hits(ui,330,190))[1];assert(first.kind=="guide" and first.item.text==guideText)
+assert(Bridge.take(state,first,"copy"));local copy=controller.selectedId
+assert(not Links.get(ui,copy));assert(Bridge.take(state,first,"replace"));local linked=controller.selectedId
+st=show(true);assert(st.live[linked] and st.guideFilter and not st.guideFilter(Layer.sources(ui)[1].item))
+assert(not Bridge.hits(ui,330,190));assert(ui._cmlCanvasFilter(Links.revision(ui).byId[linked]))
+st=show(false);assert(not st.live[linked] and not ui._cmlCanvasFilter(Links.revision(ui).byId[linked]))
+guideText="Updated";st=show(true);assert(not st.live[linked] and not st.guideFilter)
+assert(not Bridge.take(state,first,"copy"));assert(Bridge.hits(ui,330,190)[1].item.text==guideText)
+guideText="Guide";assert(show(true).live[linked]);ui._cmlHidePackLayer=true;assert(not show(true).live[linked])
+ui._cmlHidePackLayer=nil;Layer.reset();Pack.visitActiveGuideItems=oldVisit
 M.reset();Sources.detach(ui);Engine.verifyMapSource=real
 print("PASS picking, calibration, replacement leases, recovery and ownership")

@@ -1025,6 +1025,24 @@ local function hitRank(r,x,y,margin)
         return 2
     end
 end
+-- Reuse the last successfully painted frame of a detached read-only layer.
+-- Never swap in a personal selection list, pick a density dot or project all
+-- off-screen paths in response to a click. Confirmation rechecks visibility.
+function Renderer.layerHits(ui,doc,state,x,y)
+    local hits={}
+    local cache=state and state._cmlCanvasCache
+    if not cache or not doc or cache.doc~=doc or not cache.visible or state._cmlOverviewDoc
+        or cache.overview or (cache.batch and cache.batch.overview) then return hits end
+    local dx,dy=cache.shiftX or 0,cache.shiftY or 0
+    if x then x,y=x-dx,y-dy end
+    for _,r in ipairs(cache.visible) do
+        if intersects(ui,r,dx,dy) and (not x or (x>=r.x1-3 and x<=r.x2+3 and y>=r.y1-3 and y<=r.y2+3
+            and hitRank(r,x,y,3))) then
+            hits[r.item.id]={x1=r.x1+dx,y1=r.y1+dy,x2=r.x2+dx,y2=r.y2+dy}
+        end
+    end
+    return hits
+end
 -- Only explicit cycling enumerates all overlaps. Normal picks exit at the first painted hit.
 function Renderer.hitTest(ui,doc,x,y,margin,stack,selection,selectionCount)
     if not ui or not doc or Renderer.isOverview(ui,doc) or x<0 or y<0 or x>ui.width or y>ui.height then return nil end

@@ -1,6 +1,7 @@
 local uiText=require("CML_GlyphFallback").translate
 -- Modal share preview. Only the footer action can apply the displayed snapshot.
 local Share=require("CML_CanvasShare")
+local GuideImport=require("CML_GuideImport")
 local Sources=require("CML_CanvasSources")
 local Overview=require("CML_CanvasOverview")
 local Model=require("CML_CanvasModel")
@@ -96,10 +97,14 @@ local function packLabel(w,text)
         line(w,tr("PackRegions").." "..w.regionCount.."   "..tr("PackSymbols").." "..w.symbolCount)
     end
 end
-local function read(w)
-    local ok,text=pcall(function() return Clipboard.getClipboard() end)
-    w.decoded,w.detailPage,w.detailFilter=nil,1,nil
-    if ok then w.decoded=Share.decode(text) end
+local function read(w,initial)
+    local ok,text=true,initial and w.opts.importText
+    if not text then ok,text=pcall(function() return Clipboard.getClipboard() end) end
+    w.input,w.readError=GuideImport.preview(ok and text or nil)
+    w.decoded,w.detailPage,w.detailFilter=w.input and w.input.decoded,1,nil
+    w.importCache,w.installed=nil,nil
+    w.managed=w.input and (w.input.preview~=nil or w.input.kind=="guide")
+        and not (initial and w.opts.personal and w.decoded)
     w.mode="copy"
 end
 local function focus(w,item)
@@ -256,14 +261,59 @@ local function details(w,d,r)
         end
     end
 end
+local function managedPreview(w,p)
+    if not p then return end
+    local d=p.diff
+    local title=type(p.name)=="table" and ((require("CML_Locale").isChinese() and p.name.cn) or p.name.en or p.name.cn) or p.name
+    line(w,(title or "").." / "..p.packId.." / "..tostring(p.version))
+    line(w,uiText("UI_CML_Import_Counts",p.regionCount,p.textCount,p.textureCount,p.symbolCount))
+    if p.conflictType=="overwrite_file" then
+        line(w,uiText("UI_CML_Import_OverwriteWarn",p.existingFilename),true)
+        line(w,uiText("UI_CML_Guide_Change",p.previousCanvasCount,p.canvasCount),true)
+    elseif p.canvasCount>0 then line(w,uiText("UI_CML_Guide_Count",p.canvasCount)) end
+    line(w,uiText("UI_CML_Guide_Managed"))
+    line(w,uiText("UI_CML_ToolsDiff",d.previous,p.version,d.added,d.changed,d.removed))
+    line(w,uiText("UI_CML_Manage_checksSummary",d.moved,d.unattributed,d.conflicts,d.uncertain))
+    if (p.inactive or 0)>0 then line(w,uiText("UI_CML_Guide_InactiveCount",p.inactive),true) end
+    if p.missingIcons and #p.missingIcons>0 then
+        line(w,uiText("UI_CML_Guide_Missing",#p.missingIcons),true)
+        for _,mod in ipairs(p.missingIconMods or {}) do
+            line(w,(mod.name and mod.name~="" and mod.name or mod.modId or "").." / "..table.concat(mod.symbolIds or {},", "),true)
+        end
+    end
+    if w.installed then
+        w.status=w.installed
+        line(w,w.status)
+        if w.buttons.Apply.setEnable then w.buttons.Apply:setEnable(false) end
+    elseif p.blocked then w.error=true;w.status=uiText(p.blocked);line(w,w.status,true)
+    else w.report=p end
+end
 local function previewImport(w)
     if w.opts.region and not w.opts.region.fullMap and w.opts.region.kind~="full" then
         line(w,tr("ImportScope"),true)
         if not w.opts.import then row(w,"ReturnExport",tr("ReturnExport"),false,function() switchMode(w,false) end) end
     else line(w,tr("Full")) end
     row(w,"Read",tr("Read"),false,function() read(w) refresh(w,true) end)
-    local d=w.decoded
-    if not d then w.error=true w.status=tr("Invalid") return end
+    local input,d=w.input,w.decoded
+    local p=input and input.preview
+    local b=w.buttons.Apply
+    b.tooltip=w.managed and uiText(p and p.conflictType=="overwrite_file" and "UI_CML_Import_ConfirmOverwrite" or "UI_CML_Guide_Confirm") or tr("Apply")
+    b:setTitle(Layout.truncateText(UIFont.Small,b.tooltip,b.width-14))
+    if not input then w.error=true w.status=tr("Invalid") return end
+    if input.kind=="split" then line(w,uiText("UI_CML_Guide_Split"),true) end
+    if input.error then line(w,uiText(input.error),true) end
+    if d and input.raw then
+        if p then
+            row(w,"Managed",uiText(input.kind=="split" and "UI_CML_Guide_Standard" or "UI_CML_Guide_Install"),w.managed,function()
+                w.managed=true;refresh(w,true)
+            end)
+        end
+        row(w,"Personal",uiText("UI_CML_Guide_Personal"),not w.managed,function()
+            w.managed=false;refresh(w,true)
+        end)
+    end
+    if w.managed then managedPreview(w,p);return end
+    if not d then w.error=true w.status=uiText(input.error or "UI_CML_Guide_Invalid") return end
     line(w,tr("Source").." "..(d.source and d.source.boardId or d.doc.boardId).." / "..#d.doc.items)
     if d.packJson then
         packLabel(w,d.packJson)
@@ -611,6 +661,7 @@ refresh=function(w,resetScroll,invalidated,reflow)
         line(w,uiText("UI_CML_Canvas_PreviousHelp"),true)
     end
     if w.importing then previewImport(w) else previewExport(w,reflow) end
+    if w.buttons.Apply.setEnable then w.buttons.Apply:setEnable(w.report~=nil) end
     body:contentHeight(w.cursorY+4)
     if body.setYScroll then body:setYScroll(math.max(math.min(0,body.height-w.cursorY-4),offset)) end
     if w.changed then w.status=tr("Changed") w.error=true w.changed=nil end
@@ -651,6 +702,14 @@ local function apply(w)
     if stale(w) then refresh(w,true,true) return end
     if not w.report then return end
     if w.importing then
+        if w.managed then
+            if w.installed then return end
+            local ok,why=GuideImport.install(w.input.raw,w.report)
+            if not ok then w.error=true;w.status=uiText(why);return end
+            w.installed=uiText(require("CML_PackManager").importStatus(w.report.pack))
+            refresh(w,true)
+            return
+        end
         -- In-place edits to a layer or local lock can change whether all
         -- members would be added, even before a new revision is assigned.
         if w.decoded.groups and w.importCache.destination~=Model.encode(w.doc) then
@@ -748,7 +807,7 @@ function UI.open(ui,state,opts)
         end
         paint(self)
     end
-    if w.importing then read(w) end
+    if w.importing then read(w,true) end
     refresh(w)
     if w.bringToTop then w:bringToTop() end
     return true,w

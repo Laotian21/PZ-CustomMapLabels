@@ -10,6 +10,7 @@ local Pan = require("CML_MapPan")
 local Options = require("CML_Options")
 local PacksOptions = require("CML_Packs_Options")
 local PackManager = require("CML_PackManager")
+local GuideImport=require("CML_GuideImport")
 local Engine = require("CML_Engine")
 local Tools = require("CML_PackTools")
 local StyleEditor = require("CML_StyleEditor")
@@ -295,6 +296,11 @@ local function buildImportPreviewClass()
             specs[#specs + 1] = { w = copyW }
             idxCopy = #specs
         end
+        local idxPersonal
+        if self.preview.personalText then
+            specs[#specs+1]={w=math.min(innerW,calcButtonWidth(tr("UI_CML_Guide_Personal"),96,22))}
+            idxPersonal=#specs
+        end
         local idxReview
         if self.preview.diff then
             specs[#specs + 1] = { w = calcButtonWidth(tr("UI_CML_Manage_review"),90,22) }
@@ -310,6 +316,16 @@ local function buildImportPreviewClass()
         local pos = layoutButtonRows(specs, pad, yBtnTop, innerW, btnH, 10, 6)
         self.btnRowY = yBtnTop
 
+        if idxPersonal then
+            local p=pos[idxPersonal]
+            local text=tr("UI_CML_Guide_Personal")
+            self.personalBtn=ISButton:new(p.x,p.y,p.w,p.h,truncateText(UIFont.Small,text,p.w-14),self,function(modal)
+                local parent=modal.parentManager
+                if not parent or parent.previewModal~=modal or parent.worldMap._cmlDesk then return end
+                parent:openPersonal(modal.preview.personalText)
+            end)
+            self.personalBtn:initialise();self.personalBtn.tooltip=text;self:addChild(self.personalBtn)
+        end
         if idxReview then
             local p=pos[idxReview]
             self.reviewBtn=ISButton:new(p.x,p.y,p.w,p.h,tr("UI_CML_Manage_review"),self,function(modal)
@@ -331,7 +347,7 @@ local function buildImportPreviewClass()
         UIUtil.paint(self.cancelBtn)
         self:addChild(self.cancelBtn)
 
-        local canImport = self.preview.ok
+        local canImport = self.preview.ok and not self.preview.blocked
             and (not self.preview.overBudget)
             and (self.preview.conflictType ~= "api_conflict")
         if self.confirmBtn.setEnable then
@@ -368,12 +384,7 @@ local function buildImportPreviewClass()
                 return
             end
         end
-        local allowOverwrite = (self.preview.conflictType == "overwrite_file")
-        local ok, err, _, savedFilename = PackManager.importFromJson(self.rawJson, {
-            allowOverwrite = allowOverwrite,
-            expectedFilename = allowOverwrite and self.preview.existingFilename or nil,
-            expectedOriginalRaw = allowOverwrite and self.preview.existingRawText or nil,
-        })
+        local ok,err,savedFilename=GuideImport.install(self.rawJson,self.preview)
         if ok then
             if self.parentManager then
                 local w=self.parentManager.worldMap and self.parentManager.worldMap._cmlStyle
@@ -385,7 +396,8 @@ local function buildImportPreviewClass()
                 elseif w and self.preview.action=="style" then w:saved() end
                 self.parentManager:refreshData(self.preview.packId)
                 self.parentManager:setStatus(
-                    tr("UI_CML_Status_ImportOk", tostring(savedFilename or self.preview.packId)),
+                    self.preview.pasteKind and tr(PackManager.importStatus(self.preview.pack))
+                        or tr("UI_CML_Status_ImportOk", tostring(savedFilename or self.preview.packId)),
                     false
                 )
             end
@@ -402,7 +414,7 @@ local function buildImportPreviewClass()
             if self.parentManager then
                 self.parentManager:refreshData(self.preview.packId)
             end
-            self.statusMsg = tr("UI_CML_Status_ImportFail", tostring(err))
+            self.statusMsg = self.preview.pasteKind and tr(err) or tr("UI_CML_Status_ImportFail", tostring(err))
         end
     end
 
@@ -481,6 +493,15 @@ local function buildImportPreviewClass()
         local footerY = statusTopY
         if p.missingIcons and #p.missingIcons > 0 then statusTopY = footerY - lh - 2 end
         -- Secondary details fill remaining space cleanly
+        if p.blocked=="UI_CML_ToolsLocked" then drawWrapped(tr(p.blocked),1,0.55,0.35,fontS,2) end
+        if p.pasteKind=="split" then drawWrapped(tr("UI_CML_Guide_Split"),1,0.82,0.44,fontS,3) end
+        if p.pack and p.pack.guide or (p.previousCanvasCount or 0)>0 then
+            if p.conflictType=="overwrite_file" then
+                drawWrapped(tr("UI_CML_Guide_Change",p.previousCanvasCount,p.canvasCount),1,0.82,0.44,fontS,2)
+            else drawWrapped(tr("UI_CML_Guide_Count",p.canvasCount),0.8,0.92,1,fontS,1) end
+            drawWrapped(tr("UI_CML_Guide_Managed"),0.8,0.92,1,fontS,3)
+        end
+        if (p.inactive or 0)>0 then drawWrapped(tr("UI_CML_Guide_InactiveCount",p.inactive),1,0.82,0.44,fontS,1) end
         if p.diff then
             local d = p.diff
             drawWrapped(tr("UI_CML_ToolsDiff",d.previous,p.version,d.added,d.changed,d.removed),1,0.85,0.5,fontS,2)
@@ -767,7 +788,8 @@ local function buildPackManagerClass()
         self.regionJumpBtnW = calcButtonWidth(tr("UI_CML_Btn_Jump"), 52, 18)
         self.regionEditBtnW = math.max(
             calcButtonWidth(tr("UI_CML_Btn_EditRegion"), 52, 18),
-            calcButtonWidth(tr("UI_CML_Btn_Editing"), 52, 18)
+            calcButtonWidth(tr("UI_CML_Btn_Editing"), 52, 18),
+            calcButtonWidth(tr("UI_CML_Guide_Copy"),52,18)
         )
         self.regionJumpHitW = self.regionJumpBtnW + 22
 
@@ -1054,6 +1076,7 @@ local function buildPackManagerClass()
         for _, reg in ipairs(entry.pack.regions or {}) do
             local rName = PackManagerUI.resolveLocalizedName(reg.name)
             local detail=reg.id.."  /  "..tostring(reg.symbolCount).." "..tr("UI_CML_Unit_Symbols")
+            if reg.canvasCount then detail=detail.." / "..tr("UI_CML_Guide_Count",reg.canvasCount) end
             if reg.scope.type=="mod" then detail=detail.." / "..table.concat(reg.scope.modIds,", ") end
             if not enabled and PackManager.isRegionEnabled(entry.packId,reg.id) then
                 detail=detail.."  /  "..tr("UI_CML_WaitHint")
@@ -1080,6 +1103,16 @@ local function buildPackManagerClass()
             table.sort(missingIds)
         end
 
+        if entry.pack.guide then
+            local seen,combined={},{}
+            for _,id in ipairs(missingIds) do seen[id]=true;combined[#combined+1]=id end
+            for _,item in ipairs(entry.pack.guide.doc.items) do
+                if item.kind=="icon" and not seen[item.symbolId] and not Engine.isTextureSymbolDefined(item.symbolId) then
+                    seen[item.symbolId]=true;combined[#combined+1]=item.symbolId
+                end
+            end
+            table.sort(combined);missingIds=combined
+        end
         self.selectedMissingIds = missingIds
         self.selectedMissingMods = PackManager.resolveMissingIconMods(entry.pack, missingIds)
         for _, modInfo in ipairs(self.selectedMissingMods) do
@@ -1131,6 +1164,9 @@ local function buildPackManagerClass()
             state=lock and lock.packId==entry.packId and "editing" or "reserved"
         end
         local subLine = srcTag .. " | " .. tr("UI_CML_Manage_"..state) .. " | " .. tostring(entry.pack.symbolCount) .. " " .. tr("UI_CML_Unit_Symbols")
+        if entry.pack.guide then
+            subLine=tr("UI_CML_Guide_Tag").." | "..tr("UI_CML_Guide_Count",entry.pack.canvasCount).." | "..subLine
+        end
         local hasMiss = self.missingByPack and self.missingByPack[entry.packId] and #self.missingByPack[entry.packId] > 0
         if hasMiss then subLine = "[!] " .. subLine end
         subLine = truncateText(fontS, subLine, listW-28)
@@ -1184,6 +1220,7 @@ local function buildPackManagerClass()
         local scopeTag = kind=="global" and tr("UI_CML_Export_ScopeGlobal")
             or (kind=="mod" and tr("UI_CML_Tag_Mod") or tr("UI_CML_Tag_Vanilla"))
         local detail=tostring(reg.symbolCount)..", "..scopeTag
+        if reg.canvasCount then detail=detail.." / "..tr("UI_CML_Guide_Count",reg.canvasCount) end
         if self.stackedRegions then
             listSelf:drawText(truncateText(fontS,rName,listW-rightReserve-8),8,y+3,fg.r,fg.g,fg.b,1,fontS)
             listSelf:drawText(truncateText(fontS,detail,maxNameW),textX,badgeY,pal.fgSecondary.r,pal.fgSecondary.g,pal.fgSecondary.b,1,fontS)
@@ -1197,6 +1234,7 @@ local function buildPackManagerClass()
 
         -- Inline Edit / Unlock button per region row (P3.5b)
         local editTxt = isEditing and tr("UI_CML_Btn_Editing") or tr("UI_CML_Btn_EditRegion")
+        if reg.canvasCount then editTxt=truncateText(fontS,tr(reg.canvasCount>0 and "UI_CML_Guide_Copy" or "UI_CML_Guide_View"),editW-8) end
         local eTxtW = measureTextWidth(fontS, editTxt)
         local eTxtX = ex + math.max(4, math.floor((editW - eTxtW) / 2))
         if isEditing then
@@ -1277,6 +1315,13 @@ local function buildPackManagerClass()
         end
 
         if mx>=ex and mx<ex+editW then
+            if reg.canvasCount then
+                local entry=self:getSelectedPackEntry()
+                if not entry or entry.packId~=data.packId then return self:setStatus(tr("UI_CML_Guide_Recheck"),true) end
+                local raw,why=GuideImport.personalRegion(entry,reg.id)
+                if not raw then return self:setStatus(tr(why),reg.canvasCount>0) end
+                return self:openPersonal(raw)
+            end
             if PackManager.isRegionEditing(data.packId, reg.id) then
                 if reg.scope and reg.scope.center then
                     self:jumpToWorldPos(reg.scope.center.x, reg.scope.center.y)
@@ -1448,21 +1493,28 @@ local function buildPackManagerClass()
         self:previewImport(preview.raw,preview)
     end
 
+    function PackManagerWindow:openPersonal(raw)
+        local map=self.worldMap
+        if not map or not CML.openCanvasShare then return self:setStatus(tr("UI_CML_Canvas_Unavailable"),true) end
+        self:close()
+        local ok,why=CML.openCanvasShare(map,{import=true,importText=raw,personal=true})
+        if not ok then
+            local win=PackManagerUI.open(map)
+            if win then win:setStatus(tr(why or "UI_CML_Canvas_Unavailable"),true) end
+        end
+    end
+
     function PackManagerWindow:onImportClipboard()
-        if self:isBlockedByModal() then
-            return
-        end
-        local rawText = safeReadClipboard()
-        local preview = PackManager.previewJsonImport(rawText)
-        if not preview.ok then
-            self:setStatus(tr("UI_CML_Status_ClipboardInvalid", tostring(preview.err)), true)
-            return
-        end
-        self:previewImport(rawText,preview)
+        if self:isBlockedByModal() then return end
+        local input,why=GuideImport.preview(safeReadClipboard())
+        if not input then return self:setStatus(tr(why),true) end
+        if input.kind=="canvas" then return self:openPersonal(input.original) end
+        if not input.preview then return self:setStatus(tr(input.error),true) end
+        self:previewImport(input.raw,input.preview)
     end
 
     function PackManagerWindow:previewImport(rawText, preview)
-        if preview.pack then
+        if preview.pack and not preview.diff then
             preview.diff = Tools.diff(preview.previousPack,preview.pack)
             if not preview.diff then
                 self:setStatus(tr("UI_CML_Manage_Invalid"),true)
@@ -1483,6 +1535,8 @@ local function buildPackManagerClass()
         local medH = getFontHeight(UIFont and UIFont.Medium)
         local lh = fontH + 5
         local extraLines = preview.diff and 4 or 0
+        if preview.personalText or (preview.previousCanvasCount or 0)>0 then extraLines=extraLines+6 end
+        if preview.blocked or (preview.inactive or 0)>0 then extraLines=extraLines+2 end
         if preview.conflictType ~= "none" then extraLines = extraLines + 2 end
         if preview.overBudget then extraLines = extraLines + 2 end
         if preview.missingIcons and #preview.missingIcons > 0 then

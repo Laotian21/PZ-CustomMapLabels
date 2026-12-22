@@ -26,9 +26,7 @@ function Tools.check(sources)
 end
 
 local function parse(raw)
-    if type(raw) ~= "string" then return nil end
-    local data = Json.decode(raw, { maxLength=Schema.LIMITS.MAX_FILE_CHARS, maxDepth=Schema.LIMITS.MAX_JSON_DEPTH })
-    if data then return Schema.validatePack(data) end
+    return require("CML_Guide").readPack(raw)
 end
 
 local Changes=require("CML_PackChanges")
@@ -82,6 +80,7 @@ function Tools.compose(rows, id, name)
     local count, conflicts, workshops = 0, 0, {}
     for _, row in ipairs(rows) do
         local entry = row.entry
+        if entry.pack.guide then return nil,"UI_CML_Guide_ReadOnly" end
         local reg = entry.pack.regionsById[row.regionId]
         if not reg or entry.packId:lower() == id:lower() then return nil, "UI_CML_ToolsConflict" end
         count = count + #reg.symbols
@@ -121,6 +120,7 @@ end
 function Tools.editRegion(row, name, chinese)
     if not row then return nil,"UI_CML_ToolsSingle" end
     local entry = row.entry
+    if entry.pack.guide then return nil,"UI_CML_Guide_ReadOnly" end
     if entry.source ~= "file" then return nil,"UI_CML_ToolsLocal" end
     local dto = Json.decode(entry.rawText, {maxLength=Schema.LIMITS.MAX_FILE_CHARS,maxDepth=Schema.LIMITS.MAX_JSON_DEPTH})
     if not dto or not dto.regions then return nil,"UI_CML_Export_ErrBasePackStale" end
@@ -157,6 +157,7 @@ end
 -- the runtime registry may include defaults and computed IDs absent on disk.
 function Tools.styleSession(row)
     if not row or row.entry.source~="file" then return nil,"UI_CML_ToolsLocal" end
+    if row.entry.pack.guide then return nil,"UI_CML_Guide_ReadOnly" end
     local ok,err=Tools.check({snapshot(row.entry)})
     if not ok then return nil,err end
     local region=row.entry.pack.regionsById[row.regionId]
@@ -191,6 +192,7 @@ end
 
 function Tools.maintain(entry,cmd)
     if not entry or entry.source~="file" then return nil,"UI_CML_ToolsLocal" end
+    if entry.pack.guide then return nil,"UI_CML_Guide_ReadOnly" end
     if cmd.session and (cmd.session.pending or Style.any(cmd.session.changes)) then
         return nil,"UI_CML_Manage_SaveFirst"
     end

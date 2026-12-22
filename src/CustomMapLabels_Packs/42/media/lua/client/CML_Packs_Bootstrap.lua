@@ -28,6 +28,7 @@ local PROVIDER_ID = "vector_packs"
 -- A region edit may expose provisional userDefined symbols to the engine.
 -- Never treat them as personal handwriting, including orphaned edit locks.
 local MapSources=require("CML_MapSources")
+local GuideLayer=require("CML_GuideLayer")
 MapText.setProvider(MapSources)
 CML.canvasDiagnostics=require("CML_CanvasOverview").inspect
 function CML.isCanvasEditing(ui) return ui~=nil and CanvasRuntime.isEditing(ui) end
@@ -253,6 +254,7 @@ local vectorPacksProvider = {
         ctx.stats.packSymbolsFailed = (ctx.stats.packSymbolsFailed or 0) + packSymbolsFailed
         ctx.stats.rollbackFailures = rollbackFailures
 
+        GuideLayer.sync(ctx.mapUI,ctx.activatedIndex,ctx.masterOn)
         StylePreview.render(ctx)
         ctx.setMissingIcons(missingByPack)
         logMissingIconsIfChanged(missingByPack)
@@ -310,7 +312,14 @@ function Bootstrap.installHooks()
     -- Keep canvas marks under native panels and the canvas dialogs.
     local origPrerender = ISWorldMap.prerender
     local function drawCanvas(self, ...)
-        if isInGameSession() then CanvasRuntime.render(self) end
+        if isInGameSession() then
+            local st=MapText.get(self)
+            if not Visibility.paused(self) and not pcall(GuideLayer.render,self,st and st.guideFilter,st) then
+                GuideLayer.reset(self)
+                if st and st.guideFilter then MapText.pause(self) end
+            end
+            CanvasRuntime.render(self)
+        end
         return ...
     end
     function ISWorldMap:prerender(...)
@@ -575,6 +584,7 @@ function Bootstrap.install()
 end
 
 local function onSessionReset()
+    GuideLayer.reset()
     CanvasRuntime.reset()
     Bootstrap.install()
     PackManagerUI.invalidateQuickPinCache()

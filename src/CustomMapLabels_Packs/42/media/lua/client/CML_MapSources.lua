@@ -9,6 +9,7 @@ local Renderer=require("CML_CanvasRenderer")
 local Scale=require("CML_CanvasScale")
 local Links=require("CML_NoteLinks")
 local Bridge=require("CML_NoteBridge")
+local GuideLayer=require("CML_GuideLayer")
 local S={}
 local function clamp(n,lo,hi) return math.max(lo,math.min(n,hi)) end
 local function zoom(u) return u.mapAPI:getZoomF() end
@@ -150,6 +151,16 @@ function S.collect(u,x,y,wanted)
         if s then pcall(inspect,out,u,st,s,z,x,y,wanted) end
     end
     if n~=api:getSymbolCount() then return {} end
+    if not u._cmlHidePackLayer and (not wanted or wanted.kind=="guide") then
+        local hits=GuideLayer.hits(u,x,y)
+        for _,src in ipairs(GuideLayer.sources(u)) do
+            local hit=hits[src.item.id]
+            if hit and (not wanted or wanted.key==src.key) and (not st.guideFilter or st.guideFilter(src.item)) then
+                hit.kind,hit.key,hit.stamp,hit.item,hit.title="guide",src.key,src.stamp,src.item,src.title
+                out[#out+1]=hit
+            end
+        end
+    end
     return out
 end
 local function conflict(u) return u._cmlCanvasRuntime and u._cmlCanvasRuntime.conflict or false end
@@ -239,6 +250,20 @@ local function setFilter(u,rev,live)
 end
 function S.finish(u,st)
     for _,src in ipairs(st.items) do if src.replaced then st.live[src.replaced.id]=true end end
+    if st.verified and not u._cmlHidePackLayer then
+        local hidden,counts={},{}
+        local rows=GuideLayer.sources(u)
+        for _,src in ipairs(rows) do counts[src.key]=(counts[src.key] or 0)+1 end
+        for _,src in ipairs(rows) do
+            if st.links.guide[src.key] and counts[src.key]==1 then
+                local item=displayable(u,Links.replacement(u,"guide",src.key,src.stamp),st)
+                if item then
+                    st.live[item.id],hidden[src.item.id]=true,true
+                    if not st.guideFilter then st.guideFilter=function(it) return not hidden[it.id] end end
+                end
+            end
+        end
+    end
     setFilter(u,st.links,st.live)
 end
 function S.pause(u) setFilter(u,Links.revision(u),{}) end

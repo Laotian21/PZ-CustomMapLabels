@@ -4079,6 +4079,106 @@
     "cn": "未能确认写入结果。请检查原版笔记后再操作，画板稿保留。",
     "en": "Write outcome uncertain. Check native notes before retrying. Draft retained."
   },
+  "UI_CML_Guide_Region": {
+    "cn": "请为每个画板对象指定包内地区。",
+    "en": "Assign every canvas item to a region in this pack."
+  },
+  "UI_CML_Guide_Invalid": {
+    "cn": "分享码无效或版本不受支持。",
+    "en": "Invalid or unsupported share code."
+  },
+  "UI_CML_Guide_Source": {
+    "cn": "画板来源或修订不匹配。请核对原稿或另存为新包。",
+    "en": "Canvas source or revision differs. Check the original or save a new pack."
+  },
+  "UI_CML_Guide_ReadOnly": {
+    "cn": "攻略包为只读。可将标记复制到个人画板后编辑。",
+    "en": "Guides are read-only. Copy an item to your personal canvas to edit it."
+  },
+  "UI_CML_Guide_Rollback": {
+    "cn": "未能激活攻略，已撤销本次安装。",
+    "en": "Guide activation failed. The installation was rolled back."
+  },
+  "UI_CML_Guide_Recheck": {
+    "cn": "攻略文件已变化，无法确认回退。请重载后检查。",
+    "en": "Guide files changed. Reload to verify the active version."
+  },
+  "UI_CML_Guide_Tag": {
+    "cn": "攻略包",
+    "en": "Guide"
+  },
+  "UI_CML_Guide_View": {
+    "cn": "只读",
+    "en": "View"
+  },
+  "UI_CML_Guide_Count": {
+    "cn": "画板 %1",
+    "en": "%1 canvas items"
+  },
+  "UI_CML_Guide_Managed": {
+    "cn": "安装到标签包管理器，跨存档按地区启停。个人画板不变。",
+    "en": "Install in Pack Manager across saves. Toggle by region. Your personal canvas stays unchanged."
+  },
+  "UI_CML_Guide_Personal": {
+    "cn": "仅导入当前存档的个人画板",
+    "en": "Import only to this save’s personal canvas"
+  },
+  "UI_CML_Guide_Install": {
+    "cn": "预览整包安装",
+    "en": "Preview guide installation"
+  },
+  "UI_CML_Guide_Split": {
+    "cn": "旧分享未标明画板所属地区。仅安装标准标记，画板可单独导入。",
+    "en": "This legacy share has no canvas region assignments. Install the standard marks only or import the canvas separately."
+  },
+  "UI_CML_Guide_Standard": {
+    "cn": "预览标准标记安装",
+    "en": "Preview standard marks"
+  },
+  "UI_CML_Guide_Change": {
+    "cn": "随包画板 %1 → %2 项。整包更新会替换原有内容。",
+    "en": "Guide canvas items %1 → %2. A full update replaces the previous contents."
+  },
+  "UI_CML_Guide_Off": {
+    "cn": "已导入，尚未启用。请在标签包管理器中开启地区。",
+    "en": "Imported and disabled. Enable a region in Pack Manager."
+  },
+  "UI_CML_Guide_Inactive": {
+    "cn": "已导入，当前地图没有已激活的地区。",
+    "en": "Imported. No region is active on this map."
+  },
+  "UI_CML_Guide_Active": {
+    "cn": "已更新，沿用原有地区开关。",
+    "en": "Updated. Existing region switches were kept."
+  },
+  "UI_CML_Guide_Unavailable": {
+    "cn": "无法读取标签包目录，请重载后再试。",
+    "en": "Cannot read the pack directory. Reload and try again."
+  },
+  "UI_CML_Guide_InstallFailed": {
+    "cn": "安装失败。请核对文件变化、编辑锁和存储空间。",
+    "en": "Installation failed. Check for file changes, editing locks and available storage."
+  },
+  "UI_CML_Guide_InactiveCount": {
+    "cn": "当前地图未激活的地区 %1",
+    "en": "Inactive map regions %1"
+  },
+  "UI_CML_Guide_Missing": {
+    "cn": "缺失图标 %1",
+    "en": "Missing icons %1"
+  },
+  "UI_CML_Guide_Confirm": {
+    "cn": "确认安装",
+    "en": "Install pack"
+  },
+  "UI_CML_Guide_Reread": {
+    "cn": "从剪贴板重新读取",
+    "en": "Read clipboard again"
+  },
+  "UI_CML_Guide_Copy": {
+    "cn": "复制画板",
+    "en": "Copy art"
+  },
   "UI_CML_Bridge_Angle": {
     "cn": "%1°",
     "en": "%1°"

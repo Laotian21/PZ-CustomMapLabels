@@ -936,6 +936,8 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
         return false, "unknown regionId: " .. tostring(regionId)
     end
 
+    -- The vanilla edit session can only persist a standard v1 snapshot.
+    if entry.pack.guide then return false,tr("UI_CML_Guide_ReadOnly") end
     local targetPackId = packId
     if entry.source == "api" then
         targetPackId = packId .. "_local"

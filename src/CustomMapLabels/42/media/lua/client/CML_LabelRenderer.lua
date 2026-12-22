@@ -6,6 +6,8 @@ local Text=require("CML_TextLayout")
 local Layout=require("CML_LabelLayout")
 local Locale=require("CML_Locale")
 local Registry=require("CML_Registry")
+local Fonts=require("CML_CanvasFonts")
+local Project=require("CML_ProjectedFonts")
 local Renderer={}
 local groups={['text-town']='Town',['text-place']='POI',['text-building']='Building',
     ['text-forest']='Forest',['text-street']='Street',['text-water']='Water',
@@ -32,7 +34,7 @@ function Renderer.resolveStyle(style,source,ink,explicitInk,cache)
     local follow=track.follow and not explicitInk
     return (explicitInk or follow) and ink or track.text,track.halo,track.thickness,follow
 end
-function Renderer.available(ui)
+function Renderer.available(ui,force)
     if ui and ui._cmlNoGround and ui._cmlFailedMapWidget~=ui.javaObject then
         ui._cmlNoGround,ui._cmlFailedMapWidget,ui._cmlLabelFrame=nil,nil,nil
     end
@@ -40,7 +42,7 @@ function Renderer.available(ui)
     return api and not ui._cmlOverlayFailed and type(ui.prerender)=="function"
         and type(ui.drawTextZoomed)=="function" and type(api.worldToUIX)=="function"
         and type(api.worldToUIY)=="function" and type(api.getZoomF)=="function"
-        and UIFont and UIFont.Medium and Theme.getBigLabelStyle().id=="modern_halo"
+        and UIFont and UIFont.Medium and (force or Theme.getBigLabelStyle().id=="modern_halo")
 end
 
 -- Read each native layer once per sync, including skin replacements and the
@@ -83,16 +85,20 @@ local function makeRow(value,font,scale,radius,sub)
     return {text=value,font=font,scale=scale,sub=sub,x=0,y=0,
         bold=not sub and font~=UIFont.SdfBold,radius=sub and radius*.55 or radius}
 end
-local function line(value,sub,h,radius)
+local function line(value,sub,h,radius,run)
     local font=sub and UIFont.Small or (not value:find("[^ -~]") and UIFont.SdfBold or UIFont.Medium)
-    value=Glyph.display(value,font)
-    local fh=Text.getFontHeight(font)
-    -- Map labels are painted by the map/SDF or native zoomed text path.
-    -- The independently themed panel font must never shift their anchors.
-    local w=Text.measureNativeWidth(font,value)
+    local w,fh
+    if run then
+        w,fh=run.width,run.height
+    else
+        -- Panel themes must never change the map font's anchor or coverage.
+        value=Glyph.display(value,font)
+        w,fh=Text.measureNativeWidth(font,value),Text.getFontHeight(font)
+    end
     if w<=0 then return end
     local scale=sub and math.min(1,h*.66/fh) or h/fh
     local row=makeRow(value,font,scale,radius,sub)
+    if run then row.run,row.bold=run,false end
     row.fw,row.fh=w,fh
     row.width,row.height=w*scale,fh*scale
     return row
@@ -118,38 +124,70 @@ function Renderer.prepare(props,title,subtitle,ctx)
     if type(title)~="string" or title=="" or not props.x or not props.y then return end
     local id=props.layerID or ""
     local source=id=="cml-author-preview" and props.categoryLayer or id
-    local group=groups[source:gsub("^cml%-always%-","")]
+    local group=groups[(source or ""):gsub("^cml%-always%-","")]
     local angle=(props.rotation or 0)%360
-    if not group or not ctx.categories[group] or (angle~=0 and not Layout.canRotate(ctx.ui)) then return end
+    if not ctx.forceModern and (not group or not ctx.categories[group]) then return end
+    local fontId=ctx.mapFont or (Theme.getMapFont and Theme.getMapFont()) or "native"
+    if angle~=0 and not Layout.canRotate(ctx.ui) and (fontId=="native" or not Project.available(ctx.ui)) then return end
     local fills=stops(ctx,id)
     if not fills then return end
     local h=math.max(12,math.min(64,(props.scale or 1)*8))
     local rows,width,height={},0,0
     ctx.tracks=ctx.tracks or {}
     ctx.style=ctx.style or Theme.getBigLabelStyle()
+    if ctx.forceModern and ctx.style.id=="vanilla_print" then
+        local prefs=Theme.getPreferences()
+        prefs.uiMode,prefs.bigLabelStyle="modern","modern_halo"
+        ctx.style=Theme.resolveBigLabelStyle(prefs)
+    end
     local record={rows=rows,town=group=="Town",fills=fills}
     applyAppearance(record,props,angle,ctx.style,ctx.tracks)
     local radius=math.min(modern.haloThicknessPx,h*record.haloScale)
-    local function add(row)
-        if not row then return false end
-        row.y=height
-        height=height+row.height+1
-        width=math.max(width,row.width)
-        rows[#rows+1]=row
-        return true
-    end
-    for part in multiline(title):gmatch("[^\n]+") do
+    local normalized=multiline(title)
+    local parts={}
+    for part in normalized:gmatch("[^\n]+") do
         local v=Registry.singleLine(part)
-        if v~="" and not add(line(v,false,h,radius)) then return end
+        if v~="" then parts[#parts+1]=v end
     end
-    if #rows==0 then return end
+    if #parts==0 then return end
+    local mainCount=#parts
     local sub=subtitle and Registry.singleLine(subtitle)
-    if sub and sub~="" and sub:lower()~=Registry.singleLine(multiline(title)):lower() then add(line(sub,true,h,radius)) end
+    if sub and sub~="" and sub:lower()~=Registry.singleLine(normalized):lower() then parts[#parts+1]=sub end
+    -- Preflight the entire label before measuring. Native UI faces can lack
+    -- characters that the bundled atlas is perfectly able to paint.
+    local adapter,issue,runs
+    if fontId~="native" and Project.available(ctx.ui) then
+        adapter,issue=Fonts.resolve({fontId=fontId,fontVersion=1},table.concat(parts,"\n"))
+        if adapter then
+            runs={}
+            for i,v in ipairs(parts) do
+                runs[i],issue=Project.prepare(ctx.ui,adapter,v)
+                if not runs[i] then adapter,runs=nil,nil;break end
+            end
+        end
+    end
+    for i,v in ipairs(parts) do
+        local row=line(v,i>mainCount,h,radius,runs and runs[i])
+        if row then
+            row.y=height
+            height=height+row.height+1
+            width=math.max(width,row.width)
+            rows[#rows+1]=row
+        elseif i<=mainCount then return end
+    end
     height=height-1
     local left,top=-width*(props.anchorX or .5),-height*(props.anchorY or .5)
     for _,row in ipairs(rows) do row.x=left+(width-row.width)/2;row.y=row.y+top end
     record.left,record.right,record.top,record.bottom=left-6,left+width+6,top-6,top+height+6
+    record.adapter=adapter
+    record.fontIssue=issue
+    record.fontId=adapter and adapter.id or "native"
+    record.props={fontId=record.fontId}
+    if not adapter and angle~=0 and not Layout.canRotate(ctx.ui) then return end
     Layout.init(record,props,group,ctx)
+    if not adapter and ctx.ui and record.matchPerspective and
+        (ctx.api.getWorldScale or props.groundOverride or ctx.ui._cmlNoGround or ctx.forceModern) and
+        (not record.scaleGroup or not Layout.canRotate(ctx.ui)) then return end
     -- Only hide a native rotated symbol if every row can use its layer's font.
     if angle~=0 and not record.scaleGroup then return end
     return record
@@ -158,7 +196,8 @@ end
 -- measured rows and layer stops. Never edit another label's scale cache.
 function Renderer.updatePreview(ui,record,props)
     local angle=(props.rotation or 0)%360
-    if record.layer~=props.layerID or (angle~=0 and not Layout.canRotate(ui)) then return false end
+    if record.layer~=props.layerID or (record.adapter and not Project.available(ui)) or
+        (not record.adapter and angle~=0 and not Layout.canRotate(ui)) then return false end
     record.previewTracks=record.previewTracks or {}
     applyAppearance(record,props,angle,Theme.getBigLabelStyle(),record.previewTracks)
     record.anchorX,record.anchorY=props.anchorX or .5,props.anchorY or .5
@@ -168,13 +207,22 @@ end
 -- B42 DrawTextSdfRotated takes a screen-space anchor and projects the glyphs.
 -- Offsetting that anchor in pixels keeps the outline equally thick on every
 -- side even while the ground plane rotates and compresses vertically.
-local function drawMapFont(java,rec,row,n,above)
+local function drawMapFont(ui,rec,row,n,above)
+    local java=ui.javaObject
     local x,y=rec.sx+row.dx,rec.sy+row.dy
     if above then x,y=x+row.upX,y+row.upY end
     local r,g,b,a=rec.red,rec.green,rec.blue,rec.alpha
     if row.sub then r,g,b=subInk.r,subInk.g,subInk.b end
     local edge=ThemeData.labelEdge(r,g,b,rec.halo)
     if row.radius==0 then n=0 end
+    if row.run then
+        for j=1,n do
+            local d=offsets[j]
+            assert(Project.draw(ui,row.run,x+d[1]*row.radius,y+d[2]*row.radius,edge.r,edge.g,edge.b,edge.a*a))
+        end
+        assert(Project.draw(ui,row.run,x,y,r,g,b,a))
+        return n+1
+    end
     for j=1,n do
         local d=offsets[j]
         java:DrawTextSdfRotated(rec.layer,row.text,x+d[1]*row.radius,y+d[2]*row.radius,
@@ -348,6 +396,7 @@ local function project(ui,api,records,z,c)
         c.base=nil
     end
     local count=0
+    c.visibleEpoch={}
     for _,rec in ipairs(records) do
         if z>=rec.minZoom and z<=rec.maxZoom then
             local r,g,b,a=sample(rec.fills,z)
@@ -359,6 +408,7 @@ local function project(ui,api,records,z,c)
                 if sx+rec.right>=0 and sx+rec.left<=ui.width and sy+rec.bottom>=0 and sy+rec.top<=ui.height then
                     count=count+1
                     rec.sx,rec.sy,rec.red,rec.green,rec.blue,rec.alpha=sx,sy,r,g,b,a
+                    rec.visibleEpoch=c.visibleEpoch
                     c.visible[count]=rec
                 end
             end
@@ -367,10 +417,27 @@ local function project(ui,api,records,z,c)
     for i=#c.visible,count+1,-1 do c.visible[i]=nil end
     layoutSubtitles(c)
 end
-function Renderer.render(ui,records,preview)
+-- Bounds of the visible ink in map-widget coordinates, including translated
+-- subtitles. Never reuse a culled label's old coordinates for hit testing.
+function Renderer.bounds(rec,frame)
+    if not rec.sx or (frame and rec.visibleEpoch~=frame.visibleEpoch) then return end
+    local l,t,r,b=math.huge,math.huge,-math.huge,-math.huge
+    for _,row in ipairs(rec.rows) do
+        local hidden=row.sub and frame and (frame.hideEnglish or (frame.hiddenSubs and frame.hiddenSubs[rec]))
+        if not row.skip and not hidden then
+            local above=row.sub and frame and frame.aboveSubs and frame.aboveSubs[rec]
+            local x,y=rec.sx+(above and row.upX or 0),rec.sy+(above and row.upY or 0)
+            local pad=row.radius
+            l,t=math.min(l,x+(row.x1 or row.x)-pad),math.min(t,y+(row.y1 or row.y)-pad)
+            r,b=math.max(r,x+(row.x2 or row.x+row.width)+pad+(row.bold and 1 or 0)),math.max(b,y+(row.y2 or row.y+row.height)+pad)
+        end
+    end
+    if l<=r then return l,t,r,b end
+end
+function Renderer.render(ui,records,preview,force)
     local api=ui.mapAPI
-    local frameKey=preview and "_cmlLabelPreviewFrame" or "_cmlLabelFrame"
-    if not records or #records==0 or (api.getBoolean and not api:getBoolean("PlaceNames")) then
+    local frameKey=preview and "_cmlLabelPreviewFrame" or force and "_cmlForcedLabelFrame" or "_cmlLabelFrame"
+    if not records or #records==0 or (not force and api.getBoolean and not api:getBoolean("PlaceNames")) then
         ui[frameKey]=nil
         return 0
     end
@@ -380,29 +447,36 @@ function Renderer.render(ui,records,preview)
     local n=c.untilMs and getTimestampMs and getTimestampMs()<c.untilMs and 4 or 8
     -- An already built overlay can survive a transient translator reset.
     local hideEnglish=records.englishOnly and not Locale.allowsEnglishSubtitle()
+    local canRestore=records.onRotationFailure~=nil or records.restoreRequested
+    c.hideEnglish=hideEnglish
     c.directions,c.calls,c.rows=n,0,0
     for _,rec in ipairs(c.visible) do
         for _,row in ipairs(rec.rows) do
             if not row.skip and not (row.sub and (hideEnglish or (c.hiddenSubs and c.hiddenSubs[rec]))) then
                 local calls
                 local above=row.sub and c.aboveSubs and c.aboveSubs[rec]
-                if (rec.ground or rec.useMapFont) and not ui._cmlNoGround then
-                    local ok,value=pcall(drawMapFont,ui.javaObject,rec,row,n,above)
+                local invalid=rec.matchPerspective and c.invalidPlane and (rec.adapter or canRestore)
+                if not invalid and (row.run or ((rec.ground or rec.useMapFont) and not ui._cmlNoGround)) then
+                    local ok,value=pcall(drawMapFont,ui,rec,row,n,above)
                     if ok then calls=value
                     elseif preview then return false
-                    else
+                    elseif not row.run then
                         -- A map replacement can expose an incompatible Java
                         -- widget. Reflow horizontally on the next frame.
                         ui._cmlNoGround,ui._cmlFailedMapWidget=true,ui.javaObject
-                        ui._cmlLabelFrame=nil
+                        ui[frameKey]=nil
                     end
                 end
-                if not calls and rec.angle~=0 then
+                if not calls and (row.run or rec.angle~=0 or invalid or
+                    (rec.matchPerspective and c.ground and canRestore)) then
                     if preview then return false end
                     -- A widget replacement may lose Java support after sync.
                     -- Restore native rotation next sync without disabling flat labels.
-                    ui._cmlNoGround,ui._cmlFailedMapWidget=true,ui.javaObject
+                    rec.visibleEpoch=nil
+                    if invalid then ui._cmlBadPolygon=ui.javaObject end
+                    if invalid or not row.run then ui._cmlNoGround,ui._cmlFailedMapWidget=true,ui.javaObject end
                     if records.onRotationFailure then
+                        records.restoreRequested=true
                         records.onRotationFailure(false)
                         records.onRotationFailure=nil
                     end

@@ -1,0 +1,71 @@
+-- Project a row of bundled glyphs in map-local pixels. The same cached quad
+-- is used for every halo offset, hit bounds and subsequent camera pans.
+local Fonts=require("CML_CanvasFonts")
+local Project={}
+local function prepare(ui,adapter,text)
+    local pages,why=adapter:projectPages()
+    if not pages then return nil,why end
+    local run={adapter=adapter,text=text,height=adapter:height(),ink={}}
+    local advance,i,cp=0,1,nil
+    while i<=#text do
+        cp,i=Fonts.nextCode(text,i)
+        local g=Fonts.glyph(pages,cp)
+        if not g then return nil,"glyph" end
+        if cp~=32 and cp~=0x3000 then
+            if not g.tile then
+                g.tile=assert(pages.textures[g.page]:split(g.x,g.y,g.w,g.h))
+            end
+            run[#run+1]={tile=g.tile,x=advance+g.dx,y=g.dy-adapter.data.inkTop,w=g.w,h=g.h}
+        end
+        advance=advance+g.advance
+    end
+    run.width=advance
+    return run
+end
+function Project.available(ui)
+    return ui and ui.javaObject and type(ui.javaObject.DrawPolygon)=="function" and ui._cmlBadPolygon~=ui.javaObject
+end
+function Project.prepare(ui,adapter,text)
+    if not adapter or not Project.available(ui) then return nil,"missing" end
+    local ok,run,why=pcall(prepare,ui,adapter,text)
+    if ok then return run,why end
+    return nil,"missing"
+end
+function Project.place(run,scale,ux,uy,vx,vy)
+    if run.scale==scale and run.ux==ux and run.uy==uy and run.vx==vx and run.vy==vy then
+        return run.left,run.top,run.right,run.bottom
+    end
+    run.scale,run.ux,run.uy,run.vx,run.vy=scale,ux,uy,vx,vy
+    run.flat=ux==1 and uy==0 and vx==0 and vy==1
+    ux,uy,vx,vy=ux*scale,uy*scale,vx*scale,vy*scale
+    local l,t,r,b=math.huge,math.huge,-math.huge,-math.huge
+    for _,q in ipairs(run) do
+        local x,y=ux*q.x+vx*q.y,uy*q.x+vy*q.y
+        local a,c,d,e=ux*q.w,uy*q.w,vx*q.h,vy*q.h
+        q[1],q[2],q[3],q[4],q[5],q[6],q[7],q[8]=x,y,x+a,y+c,x+a+d,y+c+e,x+d,y+e
+        l,t=math.min(l,x,x+a,x+a+d,x+d),math.min(t,y,y+c,y+c+e,y+e)
+        r,b=math.max(r,x,x+a,x+a+d,x+d),math.max(b,y,y+c,y+c+e,y+e)
+    end
+    if #run==0 then l,t,r,b=0,0,0,0 end
+    run.left,run.top,run.right,run.bottom=l,t,r,b
+    return l,t,r,b
+end
+local function paint(ui,run,x,y,r,g,b,a)
+    if run.flat and not ui._cmlFontBatch and (run.adapter.face or ui.drawSubTexture) then
+        local ink=run.ink
+        ink.r,ink.g,ink.b,ink.a=r,g,b,a
+        run.adapter:drawFlat(ui,run.text,x,y,run.scale,ink)
+        return
+    end
+    local java=ui.javaObject
+    for _,q in ipairs(run) do
+        java:DrawPolygon(q.tile,x+q[1],y+q[2],x+q[3],y+q[4],x+q[5],y+q[6],x+q[7],y+q[8],r,g,b,a)
+    end
+end
+function Project.draw(ui,run,x,y,r,g,b,a)
+    if not run.scale or not Project.available(ui) then return false end
+    if pcall(paint,ui,run,x,y,r,g,b,a) then return true end
+    ui._cmlBadPolygon=ui.javaObject
+    return false
+end
+return Project

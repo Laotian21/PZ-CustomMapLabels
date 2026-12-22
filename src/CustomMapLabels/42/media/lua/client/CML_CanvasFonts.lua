@@ -39,7 +39,7 @@ local function covers(self,cp)
     return false
 end
 
--- Only decode Ink records actually used by this canvas. Indices in the compact
+-- Only decode the records used by this canvas or map. Indices in the compact
 -- record are Unicode, page, x, y, width, height, biased bearings and advance.
 local function glyph(self,cp)
     local cached=self.glyphs[cp]
@@ -197,4 +197,32 @@ function Fonts.resolve(style,text)
     if self.issue then return nil,self.issue end
     return self,nil
 end
+-- BMFont pages are opened only for projection. Keep their failure state
+-- separate so a missing split API cannot disable horizontal panel fonts.
+local indexes={reed="generated/CML_ProjectedReed",rice="generated/CML_ProjectedRice",slate="generated/CML_ProjectedSlate"}
+local function openPages(state,id,count)
+    local dir="media/cmlfonts/"..id.."/"
+    local raw=require(indexes[id])
+    assert(type(raw)=="string" and #raw==21*count)
+    state.data={metrics=raw,count=count}
+    state.textures={assert(getTexture(dir.."face_0.png")),assert(getTexture(dir.."face_1.png"))}
+    state.started=getTimestampMs and getTimestampMs()
+end
+function Adapter:projectPages()
+    if self.issue then return nil,self.issue end
+    if self.id=="ink" then return self end
+    if not self.pages then
+        local state={id="project-"..self.id,glyphs={},issue="loading"}
+        self.pages=state
+        pending[state.id]=state
+        if pcall(openPages,state,self.id,self.data.count) then check(state) else finish(state,"missing") end
+    end
+    if self.pages.issue then return nil,self.pages.issue end
+    return self.pages
+end
+function Adapter:drawFlat(ui,text,x,y,scale,ink)
+    return draw(self,ui,text,x,y,scale,ink)
+end
+Fonts.nextCode=nextCode
+Fonts.glyph=glyph
 return Fonts

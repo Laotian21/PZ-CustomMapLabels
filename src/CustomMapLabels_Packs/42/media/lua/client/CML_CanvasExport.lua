@@ -4,7 +4,7 @@ local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
 local Stroke=require("CML_CanvasStroke")
 local Pack=require("CML_PackExporter")
-local Export={FORMAT="CML_CANVAS_SHARE_V1",FORMAT_V2="CML_CANVAS_SHARE_V2",FORMAT_V3="CML_CANVAS_SHARE_V3",MAX_CHARS=2*1024*1024,MAX_DEPTH=14}
+local Export={FORMAT="CML_CANVAS_SHARE_V1",FORMAT_V2="CML_CANVAS_SHARE_V2",FORMAT_V3="CML_CANVAS_SHARE_V3",FORMAT_V4="CML_CANVAS_SHARE_V4",MAX_CHARS=2*1024*1024,MAX_DEPTH=14}
 -- Selection classification can compare every boundary edge with every other
 -- edge for closed objects. Keep the operation bounded so malformed or
 -- adversarial 64-op selections fail closed instead of freezing the UI.
@@ -129,7 +129,7 @@ local function classify(item,s)
         -- Classify the entire connector. Export the original editable note,
         -- even when both anchors are outside and only its middle crosses.
         item={kind="polyline",points=Geometry.leaderPoints(item)}
-    elseif item.kind=="text" or item.kind=="note" then
+    elseif item.kind=="text" or item.kind=="note" or item.kind=="icon" then
         return Pack.containsPoint(s.ops,item.x,item.y) and "included" or "excluded"
     end
     local x1,y1,x2,y2=Geometry.bounds(item)
@@ -444,6 +444,7 @@ function Export.formatFor(version)
     if version==1 then return Export.FORMAT end
     if version==2 then return Export.FORMAT_V2 end
     if version==3 then return Export.FORMAT_V3 end
+    if version==4 then return Export.FORMAT_V4 end
 end
 local function provenance(source,doc,strict)
     if source==nil then return nil end
@@ -494,7 +495,7 @@ function Export.serialize(doc,source)
     local canvas=portable(dto)
     local groups=source and source.groups
     if groups~=nil and not validGroups(groups,canvas) then return nil,"invalid canvas groups" end
-    local version=groups and 3 or dto.version
+    local version=math.max(groups and 3 or 1,dto.version)
     local envelope={format=Export.formatFor(version),version=version,canvas=canvas,source=info,groups=groups}
     local ok,raw=pcall(Json.encode,envelope)
     if not ok or type(raw)~="string" or #raw>Export.MAX_CHARS then return nil,"cannot encode canvas share" end
@@ -515,11 +516,11 @@ function Export.validateEnvelope(doc,raw)
         if key~="format" and key~="version" and key~="canvas" and key~="source" and key~="groups" then return nil,"invalid canvas share" end
     end
     local valid,err=Model.checkEdit(doc.canvas);if not valid then return nil,err end
-    if doc.canvas.version~=Model.wireVersion(doc.canvas) or doc.version~=(doc.groups and 3 or doc.canvas.version) then
+    if doc.canvas.version~=Model.wireVersion(doc.canvas) or doc.version~=math.max(doc.groups and 3 or 1,doc.canvas.version) then
         return nil,"canvas version mismatch"
     end
-    local info,why=provenance(doc.source,doc.canvas,doc.version==3);if why then return nil,why end
-    if doc.version==3 then
+    local info,why=provenance(doc.source,doc.canvas,doc.version>=3);if why then return nil,why end
+    if doc.version>=3 then
         for _,item in ipairs(doc.canvas.items) do
             if item.groupId~=nil or item.locked~=nil then return nil,"private canvas fields" end
         end

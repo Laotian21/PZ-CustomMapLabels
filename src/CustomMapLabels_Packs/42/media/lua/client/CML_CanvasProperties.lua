@@ -138,6 +138,7 @@ end
 local ranges={
     rowSize={4,256,1},shadowStrength={0,100,1},glowStrength={0,100,1},
     fontSize={4,256,1},titleSize={4,256,1},columnGap={0,128,1},scale={.05,16,.05},
+    rotation={-360,360,1},
     width={.1,128,.1},fillOpacity={0,100,1},stroke={0,12,.1},padding={0,64,1},
     wrapWidth={1,4096,1},lineHeight={1,512,1},smoothing={0,1,.01},
     minZoom={0,24,.1},maxZoom={0,24,.1},dashLength={.5,1024,.5},dashGap={.5,1024,.5},
@@ -458,7 +459,7 @@ local function readChanges(w,preview,only)
                 style.lineColors=#list>0 and list or nil
             elseif k=="color" or k=="fill" or k=="halo" or k=="background" or k=="titleInk" then
                 local old,alpha,inherited=style[k],nil,nil
-                if k=="color" then old,alpha=primary(style,w.isText)
+                if k=="color" then old,alpha=primary(style,w.isText or item.kind=="icon")
                 elseif k=="fill" and old then
                     local _,inkAlpha=primary(w.original.style,false)
                     inherited=style.fillAlpha or (inkAlpha or 1)*.25
@@ -468,7 +469,7 @@ local function readChanges(w,preview,only)
                 if not c and (k=="color" or v:find("%S")) then return nil end
                 if k=="color" then
                     style.r,style.g,style.b,style.a,style.alpha,style.color=nil,nil,nil,nil,nil,nil
-                    if w.isText then style.ink=c else style.stroke=c end
+                    if w.isText or item.kind=="icon" then style.ink=c else style.stroke=c end
                 elseif not c and ((k=="background" and item.kind=="note") or k=="halo") then
                     style[k]={r=0,g=0,b=0,a=0}
                 else style[k]=c end
@@ -532,6 +533,7 @@ local function readChanges(w,preview,only)
                 style.layout=v~="plain" and v or nil
                 if v~="list" then style.titleSize,style.titleInk=nil,nil end
                 if v~="columns" and v~="vertical" then style.columnGap=nil end
+            elseif k=="matchPerspective" then style.matchPerspective=v=="ground" or nil
             elseif k=="sizeMode" then style.fixedSize=v=="screenSize" or nil
             elseif k=="fillState" then
                 local ink,a=primary(style,false)
@@ -732,8 +734,13 @@ local function buildSingle(w)
         field("text","Text",item.text,3)
         Rows.layout(w,button,field,cycle,hex,tr)
     end
-    local ink,alpha=primary(s,w.isText)
+    local ink,alpha=primary(s,w.isText or item.kind=="icon")
     field("color",w.isText and "WholeText" or "Color",hex(ink,alpha))
+    if w.isText or item.kind=="icon" then
+        if item.kind=="icon" then field("scale","Scale",s.scale or 1) end
+        field("rotation","Rotation",s.rotation or 0)
+        cycle(w,"matchPerspective","Grounding",s.matchPerspective and "ground" or "flat",{"flat","ground"})
+    end
     if w.isText then
         fontChoices(w,s)
         if not item.numbered then
@@ -768,7 +775,7 @@ local function buildSingle(w)
         field("background","Background",hex(s.background or (item.kind=="note" and "#1A1A1A"),.8))
         field("padding","Padding",s.padding or 4)
         endSection(w)
-    else
+    elseif item.kind~="icon" then
         field("width","Width",s.width or 2)
         local d=type(s.dash)=="table" and "custom" or s.dash or "solid"
         cycle(w,"dash","Dash",d,{"solid","dashed","dotted","custom"})
@@ -1041,7 +1048,7 @@ function Props.open(ui,c,onClose,draft)
                 local layer=other.layerId or "default"
                 if other.locked or (not checked[layer] and not c:editable(layer)) then return false,"UI_CML_CanvasProps_Unavailable" end
                 checked[layer]=true
-                if other.kind~="text" and other.kind~="note" then w.hasShape=true end
+                if other.kind~="text" and other.kind~="note" and other.kind~="icon" then w.hasShape=true end
             end
         end
     end

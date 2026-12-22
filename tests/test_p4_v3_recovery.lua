@@ -51,6 +51,12 @@ assert(s.receipts.sender.items.a.baseline==receipts.sender.items.a.baseline)
 assert(M.update(s.doc,"label",{style=style}));assert(Store.saveCurrent(s));s=open();assert(s.doc.version==3)
 assert(M.update(s.doc,"label",{style={}}));s.receipts.sender.items.a.baseline=baseline
 for i=1,3 do assert(Store.saveCurrent(s));s=open();assert(s.version==3 and s.doc.version==1) end
+local v3=active(s)
+assert(M.update(s.doc,"label",{style={anchorX=.25,matchPerspective=true}}))
+fail=".v3_";assert(not Store.saveCurrent(s) and open().version==3)
+assert(Store.saveCurrent(s));s=open();assert(s.version==4 and s.doc.version==4)
+local third=base.."."..s.backup
+assert(files[third]==v3 and Store.restoreBackup(s,true));s=open();assert(active(s)==v3 and s.version==3)
 local before=writes;files[second]=v1
 assert(not Store.saveCurrent(s) and not Store.restoreBackup(s,true) and writes==before)
 files[second]=v2

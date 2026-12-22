@@ -8,6 +8,7 @@ local CanvasText=require("CML_CanvasText")
 local Fonts=require("CML_CanvasFonts")
 local Layout=require("CML_TextLayout")
 local Glyph=require("CML_GlyphFallback")
+local Projection=require("CML_CanvasProjection")
 local Renderer={}
 local maxOps,maxQuads=26000,36000
 -- Time the build, not the number of marks on screen. Small boards skip
@@ -30,6 +31,15 @@ function Renderer.project(ui,x,y)
     if finite(px) and finite(py) then return px,py end
 end
 function Renderer.invalidate(ui) if ui then ui._cmlCanvasCache=nil end end
+function Renderer.setFilter(ui,fn,revision)
+    if ui._cmlCanvasFilter~=fn or ui._cmlCanvasFilterRevision~=revision then
+        ui._cmlCanvasFilter,ui._cmlCanvasFilterRevision=fn,revision
+        Renderer.invalidate(ui)
+    end
+end
+local function allowed(ui,item,doc)
+    return not ui._cmlCanvasFilter or ui._cmlCanvasFilter(item,doc)~=false
+end
 local function cross(a,b,c) return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x) end
 -- Ear clipping only for verified simple rings. Never submit a partial fill.
 local function triangulate(p)
@@ -113,10 +123,17 @@ local function inView(r,view,bleed)
     local dx,dy=pad*view.dx,pad*view.dy
     return r.wx2>=view.x1-dx and r.wy2>=view.y1-dy and r.wx1<=view.x2+dx and r.wy1<=view.y2+dy
 end
+-- Conversion previews and canvas rendering must resolve the same inherited
+-- channels, including array colours and opacity on a parent style.
+function Renderer.styleInk(s,lettering)
+    local ink=rgba(s.color or s.stroke,rgba(s,{r=1,g=1,b=1,a=bounded(s.alpha,1,0,1)}))
+    return lettering and rgba(s.ink,ink) or ink
+end
 local function prepare(item,r)
     local s=item.style or {}
-    local ink=rgba(s.color or s.stroke,rgba(s,{r=1,g=1,b=1,a=bounded(s.alpha,1,0,1)}))
+    local ink=Renderer.styleInk(s,item.kind=="text" or item.kind=="note" or item.kind=="icon")
     r.ink=ink
+    if item.kind=="icon" then return r end
     if item.kind=="text" or item.kind=="note" then
         local font=UIFont and (UIFont[s.font or "Small"] or UIFont.Small)
         local scale=bounded(s.scale,1,.01,32)
@@ -134,8 +151,6 @@ local function prepare(item,r)
         local bg=s.background
         if bg==nil and item.kind=="note" then bg=true end
         local colors={}
-        ink=rgba(s.ink,ink)
-        r.ink=ink
         if type(s.lineColors)=="table" then for k,v in pairs(s.lineColors) do colors[k]=rgba(v,ink) end end
         r.text=CanvasText.new{text=item.text,adapter=adapter,style={font=font,scale=scale,ink=ink,align=s.align,
             layout=s.layout,fontSize=size,titleSize=s.titleSize,
@@ -234,12 +249,19 @@ local function fitFallback(ui,r,x,y,pad)
 end
 local function projectItem(ui,r)
     local item=r.item
-    if r.text then
+    if r.text or item.kind=="icon" then
         local x,y=Renderer.project(ui,item.x,item.y)
         if not x then return false end
         local t,ratio=r.text,r.ratio
+        local s=item.style or {}
+        if not t or s.matchPerspective or (s.rotation or 0)~=0 then
+            Projection.prepare(ui,r,x,y,ratio)
+            if not t then return true end
+            return Annotations.decorate(ui,r,Renderer.project,arrowWings)
+        end
         local padding=math.max(t.style.background and t.style.padding or 0,t.style.stroke)
         if r.fontIssue and item.leader then x,y,ratio=fitFallback(ui,r,x,y,padding*ratio) end
+        x,y=x-t.width*ratio*(s.anchorX or 0),y-t.height*ratio*(s.anchorY or 0)
         t:setPosition(x,y,ratio)
         local pad=padding*ratio
         r.x1,r.y1,r.x2,r.y2=x-pad,y-pad,t.bounds.right+pad,t.bounds.bottom+pad
@@ -278,8 +300,19 @@ function Renderer.eraseRecord(ui,item,worldScale)
     prepare(item,r)
     if projectItem(ui,r) then return r end
 end
+function Renderer.itemBounds(ui,item,doc)
+    local r=Renderer.eraseRecord(ui,item,Scale.current(ui))
+    if r then return r.x1,r.y1,r.x2,r.y2 end
+end
+function Renderer.canDisplay(ui,item)
+    local ok,r=pcall(Renderer.eraseRecord,ui,item,Scale.current(ui))
+    if not ok or not r then return false,"projection" end
+    if r.failure then return false,r.failure end
+    if r.text and not r.projection and not ui.drawTextZoomed and not r.text.adapter then return false,"projection" end
+    return true
+end
 local function overviewAnchor(item)
-    if item.kind=="text" or item.kind=="note" then return item.x,item.y end
+    if item.kind=="text" or item.kind=="note" or item.kind=="icon" then return item.x,item.y end
     if item.kind=="circle" or item.kind=="ellipse" then return item.cx,item.cy end
     if item.kind=="rect" then return (item.x1+item.x2)*.5,(item.y1+item.y2)*.5 end
     local p=item.points
@@ -308,7 +341,7 @@ local function makeOverview(ui,doc,x,y,u,v,p,q,z,cloud,worldScale)
         for _,l in ipairs(doc.layers or {}) do layers[l.id]=l end
         for _,item in ipairs(doc.items) do
             local layer=layers[item.layerId or "default"]
-            if not layer or layer.visible~=false then
+            if (not layer or layer.visible~=false) and allowed(ui,item,doc) then
                 local wx,wy=overviewAnchor(item)
                 if wx then
                     local s=item.style
@@ -350,13 +383,13 @@ local function projectRange(ui,cache,previous,deadline)
         local item=doc.items[i]
         local rank=layers[item.layerId or "default"] or #groups
         local layer=doc.layers and doc.layers[rank]
-        if (not layer or layer.visible~=false) and Geometry.isMapVisible(item,z) then
+        if (not layer or layer.visible~=false) and Geometry.isMapVisible(item,z) and allowed(ui,item,doc) then
             local reused=previous and previous[item]
             local r=reused or cache.objects[item]
             if not r then
                 r={item=item,baseWidth=Stroke.screenWidth(item.style and item.style.width)}
                 -- Text has screen-space extents and may reach in from outside.
-                if item.kind~="text" and item.kind~="note" then
+                if item.kind~="text" and item.kind~="note" and item.kind~="icon" then
                     r.wx1,r.wy1,r.wx2,r.wy2=Geometry.bounds(item)
                 end
             end
@@ -378,6 +411,10 @@ local function projectRange(ui,cache,previous,deadline)
                     if not r.ink then prepare(item,r) end
                     r.projected=projectItem(ui,r)
                 end
+            end
+            if r.pendingIcon then
+                cache.pendingIcons=cache.pendingIcons or {}
+                cache.pendingIcons[r.pendingIcon]=true
             end
             if r.projected and r.x2>=-bleed and r.y2>=-bleed and r.x1<=ui.width+bleed and r.y1<=ui.height+bleed then
                 if r.text or (item.style and item.style.dash) or (r.points and #r.points>256) then
@@ -432,6 +469,12 @@ local function frame(ui,doc,noCache,replay,slice)
     local z=ui.mapAPI.getZoomF and ui.mapAPI:getZoomF() or 0
     local worldScale=Scale.current(ui)
     local cache=ui._cmlCanvasCache
+    if cache and cache.pendingIcons then
+        for tex in pairs(cache.pendingIcons) do
+            local ok,ready=pcall(function() return tex:isReady() end)
+            if ok and ready then cache=nil;Renderer.invalidate(ui);break end
+        end
+    end
     local compatible=cache and cache.doc==doc and cache.items==doc.items and cache.revision==doc.revision
     local cloud=compatible and cache.cloud or nil
     local sized=compatible and cache.zoom==z and cache.worldScale==worldScale and cache.w==ui.width and cache.h==ui.height
@@ -696,11 +739,16 @@ local function replacement(ui,cache,r,dx,dy)
     p.records[r]=record
     return record
 end
-local function paintOne(ui,r,zoom,stencil,outlineOnly)
+local function paintOne(ui,r,zoom,stencil,outlineOnly,opts)
     if r.hidden then return end
     local box=r.textBox or r
     local inside=stencil or (box.x1>=0 and box.y1>=0 and box.x2<=ui.width and box.y2<=ui.height)
-    if r.text then
+    if r.projection then
+        if r.text and r.points then paintPath(ui,r,false) end
+        if inside then
+            if ui._cmlFontBatch then ui:projected(r) else Projection.draw(ui,r,0,0,opts) end
+        end
+    elseif r.text then
         if r.points then paintPath(ui,r,false) end
         if inside then r.text:draw(ui,zoom) end
     elseif inside or #r.points>1 then paintPath(ui,r,inside and not outlineOnly) end
@@ -709,7 +757,7 @@ local function paint(ui,cache,opts,stencil)
     local selected,list
     for _,r in ipairs(cache.visible) do
         local draft=cache.preview and replacement(ui,cache,r,0,0)
-        paintOne(ui,draft or r,cache.zoom,stencil,opts.outlineOnly)
+        paintOne(ui,draft or r,cache.zoom,stencil,opts.outlineOnly,opts)
         if opts.selectedIds and opts.selectedIds[r.item.id] then list=collect(list,r)
         elseif opts.selectedId and r.item.id==opts.selectedId then selected=r end
     end
@@ -720,6 +768,12 @@ end
 -- repeated label layout on dense boards. Never persist UI or camera data.
 local Batch={_cmlFontBatch=true}
 Batch.__index=Batch
+function Batch:projected(r)
+    self.glyphs=self.glyphs+r.projection.cost
+    if self.count>=maxOps or self.count+self.glyphs>=maxQuads then self._cmlFull=true;return end
+    self.count=self.count+1
+    self[self.count]={6,r}
+end
 function Batch:drawPolygon(_,a,b,c,d,e,f,g,h,r,s,t,u)
     if self.count>=maxOps or self.count+self.glyphs>=maxQuads then self._cmlFull=true;return end
     self.count=self.count+1
@@ -799,7 +853,7 @@ local function replay(ui,cache,dx,dy,opts)
             if opts.selectedIds and opts.selectedIds[r.item.id] then list=collect(list,r)
             elseif opts.selectedId and r.item.id==opts.selectedId then selected=r end
             local draft=cache.preview and replacement(ui,cache,r,dx,dy)
-            if draft then paintOne(ui,draft,cache.zoom,true,opts.outlineOnly) end
+            if draft then paintOne(ui,draft,cache.zoom,true,opts.outlineOnly,opts) end
             for i=draft and last+1 or first,last do
                 local op=batch[i]
                 if op[1]==1 then
@@ -807,6 +861,7 @@ local function replay(ui,cache,dx,dy,opts)
                 elseif op[1]==2 then rect(ui,op[2]+dx,op[3]+dy,op[4],op[5],op[6],op[7],op[8],op[9])
                 elseif op[1]==3 then ui:drawRectBorder(op[2]+dx,op[3]+dy,op[4],op[5],op[6],op[7],op[8],op[9])
                 elseif op[1]==4 then text(ui,op[4],op[2]+dx,op[3]+dy,op[5],op[6],op[7],op[8],op[9],op[10])
+                elseif op[1]==6 then Projection.draw(ui,op[2],dx,dy,opts)
                 else op[6]:draw(ui,op[7],op[4],op[2]+dx,op[3]+dy,op[5],op[8]) end
             end
         end
@@ -862,7 +917,7 @@ local function paintWithDraft(draw,ui,cache,opts,stencil,dx,dy)
             projectRange(ui,work)
             p.frame,p.dx,p.dy,p.record=cache.visible,dx,dy,work.visible[1]
         end
-        if p.record then paintOne(ui,p.record,cache.zoom,stencil,opts.outlineOnly) end
+        if p.record then paintOne(ui,p.record,cache.zoom,stencil,opts.outlineOnly,opts) end
     end
     return count
 end
@@ -902,6 +957,20 @@ function Renderer.draw(ui,doc,opts)
     if source and not readOnly then ui._cmlOverviewDoc=nil end
     return count
 end
+-- Keep the personal display list, draft and picking state isolated even if
+-- a third-party map widget raises during a guide draw.
+local fields={"_cmlCanvasCache","_cmlOverviewDoc","_cmlCanvasFontRevision","_cmlCanvasFilter","_cmlCanvasFilterRevision","_cmlCanvasProps"}
+function Renderer.drawLayer(ui,doc,state,opts)
+    state=state or {}
+    opts=opts or {}
+    local saved={}
+    for _,key in ipairs(fields) do saved[key],ui[key]=ui[key],state[key] end
+    Renderer.setFilter(ui,opts.filter,opts.filterRevision)
+    local ok,count=pcall(Renderer.draw,ui,doc,opts)
+    for _,key in ipairs(fields) do state[key],ui[key]=ui[key],saved[key] end
+    if not ok then error(count) end
+    return count
+end
 -- Marquee selection requires the entire painted screen-space extent.
 -- Projected bounds include text padding, arrowheads, line width and camera pan.
 -- nil means the view is unsafe, {} means a valid empty selection.
@@ -927,7 +996,10 @@ function Renderer.containedIds(ui,doc,x,y,a,b)
     return ids
 end
 local function hitRank(r,x,y,margin)
-    if r.text then
+    if r.projection then
+        if Projection.hit(r,x,y,margin) then return 1 end
+        if not r.text or not r.points then return end
+    elseif r.text then
         local b=r.textBox
         if not b or (x>=b.x1-margin and x<=b.x2+margin and y>=b.y1-margin and y<=b.y2+margin) then return 1 end
         if not r.points then return end

@@ -2,7 +2,7 @@
 local Json=require("CML_Json")
 local Shapes=require("CML_CanvasShapes")
 local Scale=require("CML_CanvasScale")
-local Model={FORMAT="CML_CANVAS_V1",FORMAT_V2="CML_CANVAS_V2",FORMAT_V3="CML_CANVAS_V3",MAX_LINE_STYLES=256,MAX_LINE_INDEX=4096,MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
+local Model={FORMAT="CML_CANVAS_V1",FORMAT_V2="CML_CANVAS_V2",FORMAT_V3="CML_CANVAS_V3",FORMAT_V4="CML_CANVAS_V4",MAX_LINE_STYLES=256,MAX_LINE_INDEX=4096,MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
 local function range(v,a,b) return type(v)=="number" and v>=a and v<=b end
 local function integer(v) return range(v,0,Model.MAX_REVISION) and v==math.floor(v) end
 local function coord(v) return range(v,-10000000,10000000) end
@@ -48,9 +48,11 @@ function Model.formatFor(version)
     if version==1 then return Model.FORMAT end
     if version==2 then return Model.FORMAT_V2 end
     if version==3 then return Model.FORMAT_V3 end
+    if version==4 then return Model.FORMAT_V4 end
 end
 function Model.itemVersion(item)
     local s=item.style
+    if item.kind=="icon" or (s and (s.anchorX~=nil or s.anchorY~=nil or s.matchPerspective~=nil)) then return 4 end
     if s and (s.lineStyles or s.shadow or s.glow) then return 3 end
     if item.leaderRoute or (s and (s.layout or s.titleSize or s.titleInk or s.columnGap
         or s.bracket or s.fontId or s.fontVersion)) then return 2 end
@@ -60,7 +62,7 @@ function Model.wireVersion(doc)
     local version=1
     for _,v in ipairs(doc.items) do
         version=math.max(version,Model.itemVersion(v))
-        if version==3 then break end
+        if version==4 then break end
     end
     return version
 end
@@ -89,7 +91,7 @@ local function lineStyles(rows)
     end
     return true
 end
-local function validStyle(s,isText)
+local function validStyle(s,isText,isIcon)
     if s==nil then return true end
     if type(s)~="table" or s==Json.null or Json.getContainerType(s)=="array" then return false end
     for k,v in pairs(s) do
@@ -97,6 +99,10 @@ local function validStyle(s,isText)
         if lim then if not range(v,lim[1],lim[2]) then return false end
         elseif channels[k] then if not range(v,0,1) then return false end
         elseif colors[k] then if not color(v) then return false end
+        elseif (isText or isIcon) and (k=="anchorX" or k=="anchorY") then
+            if not range(v,0,1) then return false end
+        elseif (isText or isIcon) and k=="matchPerspective" then
+            if type(v)~="boolean" then return false end
         elseif isText and k=="lineStyles" then
             if not lineStyles(v) then return false end
         elseif isText and (k=="shadow" or k=="glow") then
@@ -119,7 +125,7 @@ local function validStyle(s,isText)
         elseif k=="dash" then
             if v~="solid" and v~="dashed" and v~="dotted" and not (list(v,2) and range(v[1],.5,1024) and range(v[2],.5,1024)) then return false end
         elseif k=="arrow" then if v~="both" and v~="start" and v~="end" then return false end
-        elseif k=="visible" or (isText and k=="fixedSize") then if type(v)~="boolean" then return false end
+        elseif k=="visible" or ((isText or isIcon) and k=="fixedSize") then if type(v)~="boolean" then return false end
         elseif k=="align" then if v~="left" and v~="center" and v~="right" then return false end
         elseif k=="lineColors" then
             if not list(v,256,true) then return false end
@@ -129,7 +135,7 @@ local function validStyle(s,isText)
     return (s.minZoom or 0)<=(s.maxZoom or 24)
 end
 local fields={}
-for kind,extra in pairs({text="x y text",note="x y text leader leaderRoute numbered",circle="cx cy r",ellipse="cx cy rx ry",rect="x1 y1 x2 y2",
+for kind,extra in pairs({icon="x y symbolId",text="x y text",note="x y text leader leaderRoute numbered",circle="cx cy r",ellipse="cx cy rx ry",rect="x1 y1 x2 y2",
     polyline="points",polygon="points",freehand="points",line="points",arrow="points"}) do
     fields[kind]=keys("id kind layerId style revision generation groupId locked "..extra)
 end
@@ -148,8 +154,13 @@ function Model.validateItem(v)
     if v.generation~=nil and (not integer(v.generation) or v.generation<1 or not v.revision
         or v.generation>v.revision) then return false,"invalid canvas generation" end
     local text=v.kind=="note" or v.kind=="text"
-    if not validStyle(v.style,text) then return false,"invalid style" end
-    if text then
+    if not validStyle(v.style,text,v.kind=="icon") then return false,"invalid style" end
+    if v.kind=="icon" then
+        -- Only registered symbol identifiers travel. A receiver resolves them
+        -- through the game registry, never as an arbitrary texture path.
+        if not coord(v.x) or not coord(v.y) or type(v.symbolId)~="string" or #v.symbolId>128
+            or not v.symbolId:find("%S") or v.symbolId:find("%c") then return false,"invalid symbol reference" end
+    elseif text then
         if not coord(v.x) or not coord(v.y) or type(v.text)~="string" or #v.text>4096 or not v.text:find("%S") then return false,"invalid text" end
         if v.numbered~=nil and (v.numbered~=true or v.leader~=nil or not Model.validNumber(v.text)
             or (v.style and (v.style.layout or v.style.bracket))) then

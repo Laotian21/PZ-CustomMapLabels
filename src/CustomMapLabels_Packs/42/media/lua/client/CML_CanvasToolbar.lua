@@ -42,7 +42,7 @@ local function clear(p)
     for _,b in ipairs(p.buttons) do b._cmlDetached=true;p:removeChild(b) end
     p.buttons={}
 end
-local panels={layers=true,objects=true,arrange=true,more=true,tools=true,styles=true,tutorial=true}
+local panels={noteBridge=true,layers=true,objects=true,arrange=true,more=true,tools=true,styles=true,tutorial=true}
 local function switchable(p)
     if not p.kind or p.dragging or p.pending then return false end
     if p.entry then
@@ -476,7 +476,7 @@ local function commands(bar,selection)
         add("properties",tr("editShort"))
         add("multi",nil,nil,s.multi and "selected" or "flat")
         add(s.tool=="select" and "marquee" or "select")
-        add("objects");add("arrange");add("clearSelection");add("cycle")
+        add("noteBridge",tr("noteBridge"));add("objects");add("arrange");add("clearSelection");add("cycle")
         add("group");add("ungroup");add("lockItems")
         if s.tool=="select" then add("back") end
     else
@@ -866,6 +866,11 @@ local function layout(bar)
     if bar.popup then bar.popup:layout() end
 end
 local function dispatch(bar,key,arg)
+    bar.state.notePick=nil
+    if key=="noteBridge" then
+        if not bar.state:beforeLayers() then return end
+        require("CML_NoteBridgeUI").open(bar);return
+    end
     if key=="restoreV1" then confirmRestore(bar);return end
     if key=="tutorial" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
@@ -902,6 +907,14 @@ local function dispatch(bar,key,arg)
     end
     bar.state:action(key,arg)
     if bar.map._cmlCanvasToolbar==bar then layout(bar) end
+end
+-- Use the same focus, drag, dismissal and stale-button guards as layer tools.
+function Toolbar.notePanel(bar)
+    local p=panel(bar.map)
+    bar.popup=p;p.bar=bar
+    movable(p,"noteBridge")
+    p.clearButtons,p.addButton=clear,button
+    return p
 end
 function Toolbar.open(map,state)
     Toolbar.close(map)

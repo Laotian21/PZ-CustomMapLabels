@@ -116,6 +116,7 @@ local function snapshot(self)
     local doc=self.doc
     local s={layers=clone(doc.layers),items={},revision=doc.revision,selected=self.selectedId,active=self.activeLayerId,cost=0}
     s.lookup,s.size=self:selectionSet(),self.selectionSize
+    if self.noteSession then s.links=self.noteSession.links end
     -- Explicit snapshots taken during a drag must not share its mutable buffers.
     local g=self.gesture
     local transient
@@ -132,6 +133,7 @@ end
 local function restore(self,s,history)
     local doc=self.doc
     doc.items,doc.layers=s.items,s.layers
+    if self.noteSession then self.noteSession.links=s.links end
     self.activeLayerId=s.active;install(self,s.selected,s.lookup,s.size)
     doc.revision=history and doc.revision+1 or s.revision
 end
@@ -368,7 +370,7 @@ function Controller:setItemsLocked(ids,locked)
     return completeBatch(self,before,#changes)
 end
 local function setColor(s,kind,value)
-    local text=kind=="text" or kind=="note"
+    local text=kind=="text" or kind=="note" or kind=="icon"
     local key=text and "ink" or (kind=="freehand" and "color" or "stroke")
     local old=(text and s.ink) or s.color or s.stroke
     local color=clone(value)
@@ -393,7 +395,7 @@ function Controller:previewColor(original,value,fields)
     item.style=style
     if value then setColor(style,item.kind,value) end
     if fields then
-        if item.kind~="text" and item.kind~="note" and fields.width then style.width=fields.width end
+        if item.kind~="text" and item.kind~="note" and item.kind~="icon" and fields.width then style.width=fields.width end
         local low,high=fields.minZoom or style.minZoom,fields.maxZoom or style.maxZoom
         if (low or 0)<=(high or 24) then style.minZoom,style.maxZoom=low,high end
     end
@@ -425,7 +427,7 @@ function Controller:batchEdit(patch)
         if (dx or 0)~=0 or (dy or 0)~=0 then Geometry.translate(v,dx or 0,dy or 0);changed=true end
         if patch.layerId and (v.layerId or "default")~=patch.layerId then v.layerId=patch.layerId;changed=true end
         for k,value in pairs(style) do
-            if k~="width" or (v.kind~="text" and v.kind~="note") then
+            if k~="width" or (v.kind~="text" and v.kind~="note" and v.kind~="icon") then
                 v.style=v.style or {}
                 if k=="color" then changed=setColor(v.style,v.kind,value) or changed
                 elseif v.style[k]~=value then v.style[k]=value;changed=true end

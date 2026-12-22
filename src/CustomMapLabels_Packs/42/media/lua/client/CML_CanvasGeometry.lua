@@ -126,7 +126,10 @@ function G.scale(item,anchor,sx,sy)
     if type(item.points)=="table" then
         for _,p in ipairs(item.points) do p.x=anchor.x+(p.x-anchor.x)*sx;p.y=anchor.y+(p.y-anchor.y)*sy end
     elseif finite(item.x) and finite(item.y) then item.x=anchor.x+(item.x-anchor.x)*sx;item.y=anchor.y+(item.y-anchor.y)*sy end
-    if item.kind=="text" or item.kind=="note" then
+    if item.kind=="icon" then
+        item.style=item.style or {}
+        item.style.scale=math.max(.05,math.min(16,(item.style.scale or 1)*math.abs(sx)))
+    elseif item.kind=="text" or item.kind=="note" then
         item.style=item.style or {}
         item.style.fontSize=(item.style.fontSize or 16)*math.abs(sx)
         if item.style.titleSize then item.style.titleSize=math.max(4,math.min(256,item.style.titleSize*math.abs(sx))) end

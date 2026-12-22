@@ -3,6 +3,7 @@
 local Json=require("CML_Json")
 local Model=require("CML_CanvasModel")
 local Coverage=require("CML_CoverageStore")
+local Links=require("CML_NoteLinks")
 local Store={}
 local MAX=Model.MAX_CHARS or 1048576
 local LIMIT=5*MAX+32768 -- escaped payload, local scope and import baselines
@@ -185,6 +186,7 @@ local function cutOff(raw,err)
 end
 local function backupVersion(key)
     if type(key)~="string" or #key>35 then return nil end
+    if key:match("^v3_%d+_%d+_%d+$") then return 3 end
     if key:match("^v2_%d+_%d+_%d+$") then return 2 end
     if #key<=32 and key:match("^%d+_%d+_%d+$") then return 1 end
 end
@@ -203,14 +205,14 @@ local function unpackSlot(raw,route)
         end
         return nil,"unreadable canvas snapshot"
     end
-    if (rec.version~=nil and rec.version~=1 and rec.version~=2 and rec.version~=3) or (rec.scope~=nil and rec.scope~=route.key) then
+    if (rec.version~=nil and rec.version~=1 and rec.version~=2 and rec.version~=3 and rec.version~=4) or (rec.scope~=nil and rec.scope~=route.key) then
         return nil,"foreign or unsupported canvas snapshot"
     end
     local empty=true
     for k in pairs(rec) do
         empty=false
-        if k~="version" and k~="scope" and k~="generation" and k~="payload" and k~="receipts"
-            and not ((rec.version==2 or rec.version==3) and k=="backup") then
+        if k~="version" and k~="scope" and k~="generation" and k~="payload" and k~="receipts" and k~="links"
+            and not ((rec.version==2 or rec.version==3 or rec.version==4) and k=="backup") then
             return nil,"unsupported canvas snapshot fields"
         end
     end
@@ -222,9 +224,11 @@ local function unpackSlot(raw,route)
     if doc then
         local ok,rv=true,1
         if rec.receipts~=nil then ok,rv=validReceipts(rec.receipts,doc) end
+        local links=rec.links~=nil and Links.seal(rec.links,doc,true) or nil
+        if rec.links~=nil and (route.legacy or not links) then return nil,"invalid canvas associations" end
         local old=backupVersion(rec.backup)
-        if ok and (rec.backup==nil or old) and rec.version==math.max(Model.wireVersion(doc),rv,(old or 0)+1) then
-            return {doc=doc,generation=n,receipts=rec.receipts or {},receiptVersion=rv,
+        if ok and (rec.backup==nil or old) and rec.version==math.max(Model.wireVersion(doc),rv,(old or 0)+1,links and 4 or 1) then
+            return {doc=doc,generation=n,links=links,receipts=rec.receipts or {},receiptVersion=rv,
                 version=rec.version,backup=rec.backup}
         end
     end
@@ -247,7 +251,7 @@ local function load(route)
         if matches(route,files) then
             local slot=cached.slot
             return {route=route,files=files,active=cached.active,generation=slot.generation,
-                version=slot.version,backup=slot.backup,boardId=slot.doc.boardId,doc=Model.clone(slot.doc),receipts=Model.clone(slot.receipts)}
+                version=slot.version,backup=slot.backup,boardId=slot.doc.boardId,doc=Model.clone(slot.doc),links=Model.clone(slot.links),receipts=Model.clone(slot.receipts)}
         end
         cached=nil
     end
@@ -267,7 +271,7 @@ local function load(route)
                 if rec.generation>best.generation then
                     best.version,best.receiptVersion=rec.version,rec.receiptVersion
                     best.doc,best.generation,best.active=rec.doc,rec.generation,i
-                    best.receipts=rec.receipts
+                    best.receipts,best.links=rec.receipts,rec.links
                 end
             end
         end
@@ -278,7 +282,7 @@ local function load(route)
     if not route.legacy and complete and best.active then
         cacheSlot(route,files,best.active,{generation=best.generation,version=best.version,
             backup=best.backup,receiptVersion=best.receiptVersion,
-            doc=Model.clone(best.doc),receipts=Model.clone(best.receipts)})
+            doc=Model.clone(best.doc),links=Model.clone(best.links),receipts=Model.clone(best.receipts)})
     end
     return best
 end
@@ -339,12 +343,23 @@ local function packSlot(session,n,payload,receipts)
             break
         end
     end
+    local associations=""
+    if session.links and not session.route.legacy then
+        slot.links=Links.seal(session.links,doc,false)
+        if not slot.links then return nil end
+        for _ in pairs(slot.links) do
+            local value=Json.encode(slot.links,{maxDepth=3})
+            if not value then return nil end
+            associations=',"links":'..value
+            break
+        end
+    end
     local seq,body,scope=Json.encode(n),Json.encode(payload),Json.encode(session.route.key)
     if not seq or not body or not scope then return nil end
     -- A reference requires a newer reader. Keep it across both
     -- slot rotations even when the payload and all receipts return to v1.
-    slot.version=math.max(Model.wireVersion(doc),slot.receiptVersion,(backupVersion(session.backup) or 0)+1)
-    local raw='{"generation":'..seq..',"payload":'..body..extra..',"scope":'..scope..',"version":'..tostring(slot.version)..'}'
+    slot.version=math.max(Model.wireVersion(doc),slot.receiptVersion,(backupVersion(session.backup) or 0)+1,associations~="" and 4 or 1)
+    local raw='{"generation":'..seq..associations..',"payload":'..body..extra..',"scope":'..scope..',"version":'..tostring(slot.version)..'}'
     if #raw<=LIMIT then return raw,slot end
 end
 -- A backup is the complete original winning slot, including the private receipt
@@ -357,10 +372,10 @@ local function writeClosed(s,p,raw)
     return wrote and res~=false and closed and closeRes~=false
 end
 local function backupPath(route,key)
-    return route.base..(backupVersion(key)==2 and "." or ".v1_")..key
+    return route.base..(backupVersion(key)~=1 and "." or ".v1_")..key
 end
 local function protectSlot(s,route,raw,version)
-    local fingerprint=(version==2 and "v2_" or "")..Coverage.scopeFile(raw).."_"
+    local fingerprint=(version>=2 and ("v"..tostring(version).."_") or "")..Coverage.scopeFile(raw).."_"
     for i=1,64 do
         local key=fingerprint..string.format("%d",i)
         local p=backupPath(route,key)
@@ -424,9 +439,9 @@ local function commit(session,doc,importReceipts)
             verified.backup=key
             if not readBackup(s,route,key,doc.boardId,n) then return false,"canvas backup unavailable" end
         end
-        -- Retain the complete v2 snapshot, including its own v1 reference.
-        -- A restored v2 board can subsequently restore its earlier backup.
-        if prior.version<verified.version and (not key or (prior.version==2 and backupVersion(key)==1)) then
+        -- Keep the previous snapshot, including the rest of its backup chain.
+        -- Upgrading from v3 therefore preserves the earlier v2 and v1 links.
+        if prior.version<verified.version and (not key or prior.version>backupVersion(key)) then
             verified.backup=protectSlot(s,route,before[session.active],prior.version)
             if not verified.backup then return false,"canvas backup failed" end
             backupProof={raw=before[session.active],key=verified.backup,scope=route.key,

@@ -27,10 +27,8 @@ local Bootstrap = CML.PacksBootstrap or {}
 local PROVIDER_ID = "vector_packs"
 -- A region edit may expose provisional userDefined symbols to the engine.
 -- Never treat them as personal handwriting, including orphaned edit locks.
-MapText.setProvider({start=function(u,st)
-    local status=PackManager.getEditingLockStatus(false)
-    st.blocked=status~="missing" and (status~="ok" or PackManager.getCurrentEditingLockSummary()~=nil)
-end})
+local MapSources=require("CML_MapSources")
+MapText.setProvider(MapSources)
 CML.canvasDiagnostics=require("CML_CanvasOverview").inspect
 function CML.isCanvasEditing(ui) return ui~=nil and CanvasRuntime.isEditing(ui) end
 local function enterCanvas(ui,open,arg)

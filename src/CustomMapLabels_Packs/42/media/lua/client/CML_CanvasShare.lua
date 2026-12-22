@@ -4,7 +4,7 @@ local Json=require("CML_Json")
 local Model=require("CML_CanvasModel")
 local Export=require("CML_CanvasExport")
 local Schema=require("CML_PackSchema")
-local Share={FORMAT="CML_COMBINED_SHARE_V1",FORMAT_V2="CML_COMBINED_SHARE_V2",FORMAT_V3="CML_COMBINED_SHARE_V3",MAX_CHARS=4*1024*1024}
+local Share={FORMAT="CML_COMBINED_SHARE_V1",FORMAT_V2="CML_COMBINED_SHARE_V2",FORMAT_V3="CML_COMBINED_SHARE_V3",FORMAT_V4="CML_COMBINED_SHARE_V4",MAX_CHARS=4*1024*1024}
 local function keys(names)
     local set={}
     for k in names:gmatch("%S+") do set[k]=true end
@@ -47,8 +47,10 @@ local function checkPack(raw)
     end
     return true
 end
+Share.checkPack=checkPack
 local function combinedFormat(version)
     if version==3 then return Share.FORMAT_V3 end
+    if version==4 then return Share.FORMAT_V4 end
     if version==2 then return Share.FORMAT_V2 end
     return Share.FORMAT
 end

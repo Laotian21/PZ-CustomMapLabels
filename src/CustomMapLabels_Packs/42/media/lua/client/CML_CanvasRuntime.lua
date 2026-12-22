@@ -1,4 +1,4 @@
--- The map owns the input surface. No native symbols are created or modified.
+-- Native note changes are isolated in the explicit confirmation dialog.
 local Store=require("CML_CanvasStore")
 local Model=require("CML_CanvasModel")
 local Controller=require("CML_CanvasController")
@@ -72,6 +72,7 @@ end
 function State:changed()
     self:cancelReload()
     self.dirty,self.statusKey=true,nil
+    if self.session.links or self.session.linkIndex then require("CML_Engine").markDirty(false) end
     Renderer.invalidate(self.ui)
 end
 function State:fail(reason)
@@ -91,7 +92,7 @@ function State:save()
 end
 local function boundController(session)
     local c=session and Controller.new(session.doc)
-    if c and Import.bind(c) then return c end
+    if c and Import.bind(c) then c.noteSession=session;return c end
     Store.releaseCurrent(session)
 end
 function State:canRestore()
@@ -138,6 +139,7 @@ function State:reloadDisk(confirm)
     end
     local c=boundController(fresh)
     if not c then self.statusKey="UI_CML_Canvas_ReloadFailed";return false,self.statusKey end
+    self.session.nativeRefs,self.session.linkIndex,self.noteTicket=nil,nil,nil
     Store.releaseCurrent(self.session)
     self.session,self.controller,self.tool,self.multi=fresh,c,"select",false
     self.dirty,self.conflict,self.statusKey=false,nil,nil
@@ -156,6 +158,7 @@ function State:importShare(decoded,mode,region)
     local n=self.session.generation
     local ok,report=Import.apply(self.controller,decoded,mode,region)
     if ok and n~=self.session.generation then
+        self.session.nativeRefs,self.session.linkIndex,self.noteTicket=nil,nil,nil
         self.dirty,self.conflict=false,nil;Renderer.invalidate(self.ui)
         self.statusKey="UI_CML_Canvas_Saved"
     elseif not ok and report=="canvas changed on disk" then
@@ -213,6 +216,7 @@ end
 local tools={select=true,marquee=true,text=true,note=true,number=true,callout=true,guideList=true,bracketNote=true,verticalShop=true,line=true,arrow=true,polyline=true,polygon=true,rect=true,
     square=true,circle=true,ellipse=true,triangle=true,regular=true,freehand=true,eraser=true}
 function State:action(key,arg)
+    self.notePick=nil
     local c,u=self.controller,self.ui
     if key~="discard" then self:cancelReload() end
     if key=="changed" then self:changed();return true end
@@ -317,11 +321,13 @@ local function detach(u)
     local s=u._cmlCanvasRuntime
     if s then
         cancel(s)
+        s.session.nativeRefs,s.session.linkIndex,s.noteTicket=nil,nil,nil
         if s.dirty then recovery[#recovery+1]=s
         else Store.releaseCurrent(s.session) end
         s.ui=nil
     end
     u._cmlCanvasRuntime,u._cmlCanvasReadFailed=nil,nil
+    require("CML_MapSources").detach(u)
     Renderer.invalidate(u);u._cmlOverviewDoc=nil;maps[u]=nil
 end
 local function ensure(u,retry)
@@ -426,7 +432,7 @@ function Runtime.close(u,force)
     cancel(s)
     local ok=not s.dirty or s:save()
     if not ok and not force then return false,s.statusKey end
-    restoreClose(u);Toolbar.close(u);s.modal=false;s.middleHeld=false
+    restoreClose(u);Toolbar.close(u);s.modal=false;s.middleHeld=false;s.notePick=nil
     if force then detach(u) end
     return ok,s.statusKey
 end
@@ -451,6 +457,10 @@ function Runtime.down(u,x,y,outside)
     if s.reload and (outside or not x or not y or not Toolbar.contains(u,x,y)) then s:cancelReload() end
     if modal(u) or s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then return true end
     if not Store.isCurrent(s.session) then Runtime.close(u,true);return true end
+    if s.notePick and not outside and not blocked(s,x,y) then
+        require("CML_NoteBridgeUI").pick(u._cmlCanvasToolbar,x,y)
+        return true
+    end
     if Gestures.down(s,x,y,outside or blocked(s,x,y)) then capture(s,true) end
     return true
 end
@@ -485,6 +495,9 @@ function Runtime.consumesKey(u,key) return input(u)~=nil end
 function Runtime.key(u,key,release)
     local s=input(u);if not s then return false end
     if not release and s:cancelReload() then return true end
+    if s.notePick and not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
+        s.notePick,s.statusKey=nil,nil;return true
+    end
     if ShareUI.key(u,key,release) or Props.key(u,key,release) or Toolbar.key(u,key,release) then return true end
     local history=History.shortcut(key,release)
     if history then
@@ -502,9 +515,10 @@ function Runtime.key(u,key,release)
 end
 function Runtime.render(u)
     local s=ensure(u,false);if not s then return false end
+    require("CML_MapSources").beforeDraw(u)
     if Runtime.isEditing(u) and (not u._cmlCanvasClose or u._cmlCanvasClose.button~=u.closeBtn) then guardClose(u) end
     if not u._cmlCanvasToolbar then
-        if #s.controller.doc.items>0 then Renderer.draw(u,s.controller.doc,{}) end
+        if #s.controller.doc.items>0 then Renderer.draw(u,s.controller.doc,{onFailure=u._cmlSourceFailure}) end
         return true
     end
     if paused(u) then s:cancelReload();interrupt(s);return false end

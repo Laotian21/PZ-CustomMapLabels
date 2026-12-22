@@ -132,6 +132,20 @@ function Engine.hasSymbolRecord(symAPI,sym)
     return Engine._tracker:hasRecord(symAPI,sym)
 end
 
+-- Reconfirm both provider and identity before a map-pick can expose a
+-- read-only catalog/pack record. Private author drafts are never sources.
+function Engine.verifyMapSource(api,sym,kind,key)
+    if type(key)~="string" then return false end
+    if kind=="pack" then return Engine._tracker:verifiedSource(api,sym,"vector_packs")==key end
+    if kind=="label" and key:sub(1,8)=="catalog/" then
+        return Engine._tracker:verifiedSource(api,sym,"cml_catalog")=="__builtin__/"..key:sub(9)
+    end
+    if kind=="label" and key:sub(1,5)=="site/" then
+        local r=Engine._rewritesBySymbol[sym]
+        return matchesTrackedRewrite(api,sym,r) and key=="site/"..r.rewriteKey.."/"..buildPositionKey(sym:getWorldX(),sym:getWorldY())
+    end
+    return false
+end
 function Engine.isExportExcluded(symAPI, sym)
     if symAPI == nil or sym == nil then
         return true, "identity_read_error"

@@ -3846,5 +3846,241 @@
   "UI_CML_CanvasShareUI_GroupsSkippedHint": {
     "cn": "仅当本次新增了全部成员时才会编组。已有对象保留本地编组和锁定状态。",
     "en": "A group is created only when all members are added together. Existing items keep their local groups and locks."
+  },
+  "UI_CML_BoardBar_noteBridge": {
+    "cn": "地图笔记",
+    "en": "Map notes"
+  },
+  "UI_CML_Bridge_Hint": {
+    "cn": "点选地图上的私人笔记、地名或攻略标记。选中个人画板对象后，可在这里管理副本。",
+    "en": "Pick a private note, place name or guide mark on the map. Select a canvas item to manage its copy here."
+  },
+  "UI_CML_Bridge_Pick": {
+    "cn": "点选地图来源",
+    "en": "Pick a map source"
+  },
+  "UI_CML_Bridge_Choose": {
+    "cn": "请点选地图标记，按 Esc 取消",
+    "en": "Click a map mark. Esc cancels."
+  },
+  "UI_CML_Bridge_Miss": {
+    "cn": "未点中可用来源，请重新点选",
+    "en": "No eligible mark here. Pick again."
+  },
+  "UI_CML_Bridge_Editing": {
+    "cn": "请先结束地区编辑并确认编辑锁状态。",
+    "en": "Finish region editing and check its lock first."
+  },
+  "UI_CML_Bridge_Changed": {
+    "cn": "来源已更改或无法唯一确认。请重新点选。",
+    "en": "The source changed or is ambiguous. Pick it again."
+  },
+  "UI_CML_Bridge_Layer": {
+    "cn": "请检查图层显隐、锁定状态和画板容量。",
+    "en": "Check layer visibility, locks and canvas limits."
+  },
+  "UI_CML_Bridge_Taken": {
+    "cn": "此来源已有个人版。请选择该副本复核，或另存独立副本。",
+    "en": "Already linked. Select that draft for review or make an independent copy."
+  },
+  "UI_CML_Bridge_Done": {
+    "cn": "画板已更新，原件未改动",
+    "en": "Canvas updated. Source unchanged."
+  },
+  "UI_CML_Bridge_Draft": {
+    "cn": "个人画板稿",
+    "en": "Canvas draft"
+  },
+  "UI_CML_Bridge_Source": {
+    "cn": "新选原件",
+    "en": "Picked source"
+  },
+  "UI_CML_Bridge_Shape": {
+    "cn": "画板图形",
+    "en": "Canvas shape"
+  },
+  "UI_CML_Bridge_native": {
+    "cn": "私人笔记",
+    "en": "Private note"
+  },
+  "UI_CML_Bridge_label": {
+    "cn": "公共地名",
+    "en": "Place name"
+  },
+  "UI_CML_Bridge_pack": {
+    "cn": "标签包标记",
+    "en": "Pack mark"
+  },
+  "UI_CML_Bridge_guide": {
+    "cn": "攻略画板",
+    "en": "Guide canvas"
+  },
+  "UI_CML_Bridge_Linked": {
+    "cn": "本存档替换显示",
+    "en": "Local replacement"
+  },
+  "UI_CML_Bridge_Reselect": {
+    "cn": "请重新点选原件以恢复关联。",
+    "en": "Pick the source again to resume the link."
+  },
+  "UI_CML_Bridge_Review": {
+    "cn": "重新点选原件",
+    "en": "Pick source again"
+  },
+  "UI_CML_Bridge_Unlink": {
+    "cn": "解除关联并保留副本",
+    "en": "Unlink and keep copy"
+  },
+  "UI_CML_Bridge_Duplicate": {
+    "cn": "另存独立画板副本",
+    "en": "Duplicate on canvas"
+  },
+  "UI_CML_Bridge_Edit": {
+    "cn": "编辑画板对象",
+    "en": "Edit canvas item"
+  },
+  "UI_CML_Bridge_Prev": {
+    "cn": "上一项",
+    "en": "Previous"
+  },
+  "UI_CML_Bridge_Next": {
+    "cn": "下一项",
+    "en": "Next"
+  },
+  "UI_CML_Bridge_copy": {
+    "cn": "独立复制到画板",
+    "en": "Copy to canvas"
+  },
+  "UI_CML_Bridge_replace": {
+    "cn": "在本存档替换显示",
+    "en": "Replace in this save"
+  },
+  "UI_CML_Bridge_relink": {
+    "cn": "确认重新关联",
+    "en": "Confirm new link"
+  },
+  "UI_CML_Bridge_ReviewHint": {
+    "cn": "确认后继续使用当前画板稿，只更新本机关联。",
+    "en": "Keep this draft and update only its local link."
+  },
+  "UI_CML_Bridge_CopyHint": {
+    "cn": "独立副本与原件同时显示。替换显示仅影响本存档，可撤销，原件保留。",
+    "en": "An independent copy appears alongside the original. A replacement keeps the original and can be undone in this save."
+  },
+  "UI_CML_Bridge_Cancel": {
+    "cn": "取消",
+    "en": "Cancel"
+  },
+  "UI_CML_Bridge_Scroll": {
+    "cn": "滚轮查看",
+    "en": "Scroll"
+  },
+  "UI_CML_Bridge_Inactive": {
+    "cn": "查看待复核稿",
+    "en": "Review inactive draft"
+  },
+  "UI_CML_CanvasProps_Rotation": {
+    "cn": "旋转角度（-360–360°）",
+    "en": "Rotation angle (-360–360°)"
+  },
+  "UI_CML_CanvasProps_Grounding": {
+    "cn": "贴地方式",
+    "en": "Grounding"
+  },
+  "UI_CML_CanvasProps_ground": {
+    "cn": "贴地",
+    "en": "On ground"
+  },
+  "UI_CML_CanvasProps_flat": {
+    "cn": "正视",
+    "en": "Upright"
+  },
+  "UI_CML_Bridge_write": {
+    "cn": "预览写回原件",
+    "en": "Preview update"
+  },
+  "UI_CML_Bridge_new": {
+    "cn": "另存为原版笔记",
+    "en": "Save as new note"
+  },
+  "UI_CML_Bridge_Original": {
+    "cn": "原版笔记",
+    "en": "Original note"
+  },
+  "UI_CML_Bridge_Output": {
+    "cn": "简化结果",
+    "en": "Plain note"
+  },
+  "UI_CML_Bridge_Ground": {
+    "cn": "贴地",
+    "en": "On map"
+  },
+  "UI_CML_Bridge_Flat": {
+    "cn": "正视",
+    "en": "Upright"
+  },
+  "UI_CML_Bridge_Full": {
+    "cn": "完整画板样式",
+    "en": "Full canvas styling"
+  },
+  "UI_CML_Bridge_NewTitle": {
+    "cn": "将新增一条独立私人笔记，画板稿保留。",
+    "en": "Add one private note and keep the canvas draft."
+  },
+  "UI_CML_Bridge_WriteTitle": {
+    "cn": "将更新这一条私人笔记，画板稿保留。",
+    "en": "Update this private note and keep the canvas draft."
+  },
+  "UI_CML_Bridge_Loss": {
+    "cn": "原版只保留单行和一种可用笔色。字体、逐行样式、加粗、描边、投影、柔光、背景、引线和编组仅留在画板。",
+    "en": "The note uses one line and one available pen colour. Fonts, row styles, bold, outlines, shadows, glow, background, leaders and groups stay on the canvas."
+  },
+  "UI_CML_Bridge_Memory": {
+    "cn": "画板撤销不会撤回原版修改。原版笔记随游戏另行保存。",
+    "en": "Canvas undo cannot revert this change. The game saves native notes separately."
+  },
+  "UI_CML_Bridge_ConfirmWrite": {
+    "cn": "确认写回原件",
+    "en": "Update original"
+  },
+  "UI_CML_Bridge_ConfirmNew": {
+    "cn": "确认新增一条",
+    "en": "Create one note"
+  },
+  "UI_CML_Bridge_Tools": {
+    "cn": "请检查识字能力和可用的笔。写回另需橡皮，且需退出原版工具。",
+    "en": "Check literacy and available pens. Exit native tools. Updates also require an eraser."
+  },
+  "UI_CML_Bridge_Long": {
+    "cn": "简化后超过原版 45 字符上限。请缩短正文，文字未截断。",
+    "en": "Over the 45-character limit. Shorten the draft. Nothing was truncated."
+  },
+  "UI_CML_Bridge_Invalid": {
+    "cn": "空白或遮蔽文字不能写入原版。",
+    "en": "Blank or masked text cannot be written."
+  },
+  "UI_CML_Bridge_Local": {
+    "cn": "此来源仅支持个人画板编辑，不能写回。",
+    "en": "This source allows local edits only."
+  },
+  "UI_CML_Bridge_Written": {
+    "cn": "原件已更新，画板稿保留",
+    "en": "Original updated. Draft retained."
+  },
+  "UI_CML_Bridge_Created": {
+    "cn": "已新增一条私人笔记",
+    "en": "One private note added."
+  },
+  "UI_CML_Bridge_Restored": {
+    "cn": "写回未完成，已核对原件未变。画板稿保留。",
+    "en": "Update failed. Original verified unchanged. Draft retained."
+  },
+  "UI_CML_Bridge_Check": {
+    "cn": "未能确认写入结果。请检查原版笔记后再操作，画板稿保留。",
+    "en": "Write outcome uncertain. Check native notes before retrying. Draft retained."
+  },
+  "UI_CML_Bridge_Angle": {
+    "cn": "%1°",
+    "en": "%1°"
   }
 }

@@ -649,7 +649,7 @@ function G.draw(s)
     -- A live drag must keep its projection. Between clicks the pen can wait for a sliced rebuild.
     local set=c:selectionCount()>1 and c:selectionSet() or nil
     if s.grid then pcall(Arrange.drawGrid,u,s.gridStep) end
-    local count=R.draw(u,doc,{selectedId=c.selectedId,selectedIds=set,synchronous=G.active(s)})
+    local count=R.draw(u,doc,{selectedId=c.selectedId,selectedIds=set,synchronous=G.active(s),onFailure=u._cmlSourceFailure})
     if R.isOverview and R.isOverview(u,doc) then
         if s.drag or (s.pen and not s.pen.paused) then abort(s,"dense overview")
         else s.cursor,s.vertex,s.textClick=nil,nil,nil end

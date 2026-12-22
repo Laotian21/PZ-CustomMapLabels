@@ -79,10 +79,11 @@ function M.pause(u)
     if not current or current.ui~=u then return false end
     local need=current.manage or any(current.hidden)
     if need then
-        M.release()
+        local restored=M.release()
         if provider and provider.pause then pcall(provider.pause,u) end
+        return true,restored
     end
-    return need
+    return false,true
 end
 local function hide(st,src)
     local s=src.sym
@@ -150,6 +151,8 @@ function M.finish(st,overlays,complete)
     if not st then return end
     local removed={}
     local offered=st.active and st.linked and complete and provider and provider.candidate
+    if offered and provider.prepare and not pcall(provider.prepare,st.ui,st) then offered=nil end
+    st.verified=offered and true or false
     local usable=st.active and Renderer.available(st.ui,true)
     for _,src in ipairs(st.items) do
         local chosen
@@ -165,7 +168,8 @@ function M.finish(st,overlays,complete)
                 end
             end
         end
-        if not chosen and usable and src.kind~="label" then pcall(styleNote,st,src) end
+        if not chosen and usable and src.kind~="label" and Theme.modernText(src.kind)
+            and not (src.raw and src.raw.kind=="texture") then pcall(styleNote,st,src) end
     end
     if any(removed) then
         local j=1

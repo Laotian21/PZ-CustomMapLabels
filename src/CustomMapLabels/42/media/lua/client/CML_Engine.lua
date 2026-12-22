@@ -20,6 +20,7 @@ local Mine=require("CML_MyLabels")
 local Templates=require("CML_AuthorTemplates")
 local Theme=require("CML_Theme")
 local Renderer=require("CML_LabelRenderer")
+local MapText=require("CML_MapText")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -230,6 +231,7 @@ end
 -- Preserves _suppressedOriginals and _rewritesBySymbol (both self-reconcile safely in Engine.sync)
 -- so external deletion of the last tracked symbol never loses third-party or rewrite restoration data (B1).
 function Engine.onAnnotationsReinitialized()
+    MapText.reset()
     Engine._tracker:invalidate()
     Engine._dirty = true
 end
@@ -278,6 +280,7 @@ function Engine.unregisterReloadHook(id)
 end
 
 function Engine.resetSession()
+    MapText.reset()
     Engine._activeLabelOverlay = {}
     syncRevision=syncRevision+1
     Visibility.reset()
@@ -1210,6 +1213,13 @@ function Engine.sync(mapUI)
     local discover = townEnabled and Options.get("discoverMaps")
     -- Step 2: Safely clean all CML-created symbols via SymbolTracker.
     -- B2: If any tracked symbol failed to remove, ABORT rebuilding so repeated syncs NEVER duplicate symbols!
+    -- Release only our verified visibility changes before the tracker can
+    -- recycle any wrappers. Retain failed leases for an explicit retry.
+    if not MapText.release() then
+        addRenderDiag("warning","TEXT_RESTORE_FAILED","","","Visibility restore failed")
+        Engine._dirty=false
+        return false
+    end
     local _, _, unmatched, cleanupFailed = Engine._tracker:cleanup(symAPI)
     if unmatched > 0 then
         -- Never claim by icon ID or coordinates. A recycled wrapper may now
@@ -1244,6 +1254,7 @@ function Engine.sync(mapUI)
     end
 
     Engine._activeLabelOverlay=overlays
+    local textState=MapText.begin(mapUI,symAPI,masterOn,captureSymbolPropsSafe,Engine.markDirty)
     -- Step 2b: Repair any pending leaked restored symbols from prior dual-faults before scanning (B3)
     local rollbackFailures = repairPendingLeakedRestores(symAPI)
 
@@ -1282,6 +1293,9 @@ function Engine.sync(mapUI)
     local function protectedOrUnreadable(sym)
         local protected,known=SymbolTracker.protectionStatus(sym)
         if not known then readFailed(Engine._rewritesBySymbol[sym]) end
+        if protected and known and textState and textState.private and not Engine.isExportExcluded(symAPI,sym) then
+            MapText.add(textState,"native",sym)
+        end
         return protected
     end
     for i = 0, totalSymbols - 1 do
@@ -1447,7 +1461,7 @@ function Engine.sync(mapUI)
                         end
                     end
                     -- A verified site can already use the right key without a rewrite.
-                    if modernOverlay and vanillaRewriteOn and site and not hideSite and not Engine._rewritesBySymbol[sym] then
+                    if (modernOverlay or textState) and vanillaRewriteOn and site and not hideSite and not Engine._rewritesBySymbol[sym] then
                         local fp,valid=SymbolTracker.buildFingerprint(sym)
                         if valid and fp then
                             nativeOverlaySites[sym]={api=symAPI,fingerprint=fp,rewriteKey=site.sourceKey}
@@ -1522,7 +1536,7 @@ function Engine.sync(mapUI)
         local pinned=data.localPin and constant
         local trackableText = draftDisplayText or data.key
         if SymbolTracker.isTrackableText(trackableText) then
-            local overlay
+            local overlay,publicSymbol
             local okTx, txErr, rbFailed = Engine._tracker:applyTransaction(symAPI, function(tx)
                 local meta = {
                     -- Only catalog labels can grant public diagnostic attribution.
@@ -1586,10 +1600,15 @@ function Engine.sync(mapUI)
                     end
                 end
                 tx.finalize(sym)
+                if meta.provider then publicSymbol=sym end
                 return true
             end)
             rollbackFailures = rollbackFailures + (rbFailed or 0)
             if okTx then
+                if publicSymbol then
+                    MapText.add(textState,"label",publicSymbol,"catalog/"..data.key,
+                        draftDisplayText or (getTextOrNull and getTextOrNull(data.key)),overlay)
+                end
                 builtinRendered = builtinRendered + 1
                 if overlay then overlays[#overlays+1]=overlay end
                 if not data.privateId and townsComplete and spatialTowns then Town.rendered(towns,data) end
@@ -1611,7 +1630,7 @@ function Engine.sync(mapUI)
 
     -- Only take over confirmed current rewrites, after overlap suppression.
     -- Reuse the identity-checked restoration path on the next sync.
-    if modernOverlay and vanillaRewriteOn and rewriteEnumComplete and rewriteEnumErrors==0 then
+    if (modernOverlay or textState) and vanillaRewriteOn and rewriteEnumComplete and rewriteEnumErrors==0 then
         local paintedNative={}
         for sym in pairs(presentRewrites) do nativeOverlaySites[sym]=Engine._rewritesBySymbol[sym] end
         for sym,rec in pairs(nativeOverlaySites) do
@@ -1629,6 +1648,7 @@ function Engine.sync(mapUI)
                     local names=rec.siteStyle and rec.siteStyle.personalNames
                     local overlay=read and type(custom)=="boolean" and prepare(props,rec.rewriteKey,title,names)
                     local wasVisible,visible=safeCall(sym,"isVisible")
+                    local painted
                     if overlay and wasVisible and visible and sym.setVisible then
                         local binding={api=symAPI,fp=rec.fingerprint,overlay=true}
                         Engine._hiddenTowns[sym]=binding
@@ -1639,9 +1659,13 @@ function Engine.sync(mapUI)
                             local identity=rec.fingerprint..(custom and ":custom" or ":layer")
                             if not paintedNative[identity] then
                                 paintedNative[identity]=true
+                                painted=overlay
                                 overlays[#overlays+1]=overlay
                             end
                         else Town.restore(symAPI,sym) end
+                    end
+                    if wasVisible and visible and (painted or not Engine._hiddenTowns[sym]) then
+                        MapText.add(textState,"label",sym,"site/"..rec.rewriteKey.."/"..buildPositionKey(props.x,props.y),title,painted)
                     end
                 end
             end
@@ -1749,6 +1773,7 @@ function Engine.sync(mapUI)
         scaleMultiplier = scaleMultiplier,
         colorMode = colorMode,
         prepareLabel = prepare,
+        mapText = textState,
         stats = syncStats,
         applySymbolProps = Engine.applySymbolProps,
         isTextureSymbolDefined = Engine.isTextureSymbolDefined,
@@ -1767,6 +1792,7 @@ function Engine.sync(mapUI)
         end
     end
 
+    MapText.finish(textState,overlays,rewriteEnumComplete and rewriteEnumErrors==0 and providerErrors==0)
     rollbackFailures = syncStats.rollbackFailures or rollbackFailures
     if rollbackFailures > 0 then
         addRenderDiag("error", "ROLLBACK_FAILED", "", "", tostring(rollbackFailures) .. " rollback removal(s) failed")

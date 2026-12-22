@@ -1,6 +1,7 @@
 -- Manual, map-local B42 text diagnostics. No event hooks, sync or symbol writes.
 -- start(map,Engine,options) -> job or nil,reason. Call job:step() once per
 -- frame and job:cancel() when closing. Only job:page() returns public text.
+local MapText=require("CML_MapText")
 local D={}
 local CELL=128
 local function finite(n)
@@ -21,7 +22,7 @@ local function view(m,e)
     local a=m.mapAPI
     local api=a:getSymbolsAPIv2()
     assert(api and api==e._resolveMapSymbolsAPI(m))
-    local v={api=api,mapAPI=a,count=api:getSymbolCount(),revision=e.getSyncRevision(),
+    local v={map=m,api=api,mapAPI=a,count=api:getSymbolCount(),revision=e.getSyncRevision(),
         zoom=a:getZoomF(),cx=a:getCenterWorldX(),cy=a:getCenterWorldY(),
         width=m.width,height=m.height,iso=m.isometric==true,tracker=e._tracker}
     v.generation=e._tracker:getGeneration()
@@ -126,10 +127,17 @@ end
 -- Display geometry is map-local and may differ from actual painted pixels
 -- (perspective, line layout, overlays and outlines). Report estimates only.
 local function bounds(v,r,s)
-    if not r.visible or v.zoom<r.minZoom or v.zoom>r.maxZoom then return nil,"hidden" end
-    local x,y,w,h=s:getDisplayX(),s:getDisplayY(),s:getDisplayWidth(),s:getDisplayHeight()
+    local x,y,right,bottom=MapText.bounds(v.map,s)
+    local projected=x~=nil
+    local w,h
+    if projected then
+        w,h=right-x,bottom-y
+    else
+        if not r.visible or v.zoom<r.minZoom or v.zoom>r.maxZoom then return nil,"hidden" end
+        x,y,w,h=s:getDisplayX(),s:getDisplayY(),s:getDisplayWidth(),s:getDisplayHeight()
+    end
     assert(finite(x) and finite(y) and finite(w) and finite(h) and w>0 and h>0)
-    if r.rotation~=0 then
+    if not projected and r.rotation~=0 then
         local ax,ay=s:getAnchorX(),s:getAnchorY()
         assert(finite(ax) and finite(ay) and ax>=0 and ax<=1 and ay>=0 and ay<=1)
         local a=r.rotation*math.pi/180

@@ -142,11 +142,14 @@ function Renderer.prepare(props,title,subtitle,ctx)
     end
     local record={rows=rows,town=group=="Town",fills=fills}
     applyAppearance(record,props,angle,ctx.style,ctx.tracks)
+    -- Notes and pack marks inherit their own layer or explicit ink. The
+    -- selected town palette must never recolor player-authored handwriting.
+    if ctx.note then record.inherit=props.inherit==true end
     local radius=math.min(modern.haloThicknessPx,h*record.haloScale)
-    local normalized=multiline(title)
+    local normalized=ctx.note and title:gsub("\r\n","\n"):gsub("\r","\n") or multiline(title)
     local parts={}
     for part in normalized:gmatch("[^\n]+") do
-        local v=Registry.singleLine(part)
+        local v=ctx.note and part or Registry.singleLine(part)
         if v~="" then parts[#parts+1]=v end
     end
     if #parts==0 then return end
@@ -437,7 +440,7 @@ end
 function Renderer.render(ui,records,preview,force)
     local api=ui.mapAPI
     local frameKey=preview and "_cmlLabelPreviewFrame" or force and "_cmlForcedLabelFrame" or "_cmlLabelFrame"
-    if not records or #records==0 or (not force and api.getBoolean and not api:getBoolean("PlaceNames")) then
+    if not records or #records==0 or (not force and api.getBoolean and (not api:getBoolean("PlaceNames") or api:getBoolean("Symbols")==false)) then
         ui[frameKey]=nil
         return 0
     end

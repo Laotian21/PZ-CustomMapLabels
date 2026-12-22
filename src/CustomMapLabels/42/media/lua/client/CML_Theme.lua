@@ -18,7 +18,7 @@ local function onProvidersChanged()
     local cml=rawget(_G,"CustomMapLabels")
     if cml and cml.refreshThemeChoices then cml.refreshThemeChoices() end
 end
-local prefs={uiFont="native",canvasFont="native",haloCategories=Data.categories,custom=false,uiMode=Data.defaultUiMode,modernTheme=Data.defaultModernTheme,density="standard",
+local prefs={uiFont="native",canvasFont="native",mapFont="native",modernNotes=false,modernPackText=false,haloCategories=Data.categories,custom=false,uiMode=Data.defaultUiMode,modernTheme=Data.defaultModernTheme,density="standard",
     splitModAndVanilla=true,haloThicknessPreset="standard",sourceProfiles=Data.defaultProfiles,
     matchPerspective=true,matchPerspectiveCategories=Data.perspectiveCategories,
     bigLabelStyle="follow",showBilingualSubtitle=false,onboarded=false}
@@ -44,10 +44,11 @@ local function normalize(p)
         elseif k=="matchPerspective" and type(v)=="boolean" then out[k]=v
         elseif k=="matchPerspectiveCategories" and Data.validPerspectiveCategories(v) then out[k]=copy(v)
         elseif k=="custom" and (v==false or Store.validateTheme(v)) then out.custom=copy(v)
-        elseif (k=="uiFont" or k=="canvasFont") and Data.validFont(v) then out[k]=v
+        elseif (k=="uiFont" or k=="canvasFont" or k=="mapFont") and Data.validFont(v) then out[k]=v
         elseif k=="density" and Data.densities[v] then out.density=v
         elseif k=="bigLabelStyle" and (v=="follow" or Data.bigLabelStyles[v]) then out.bigLabelStyle=v
         elseif k=="showBilingualSubtitle" and type(v)=="boolean" then out.showBilingualSubtitle=v
+        elseif (k=="modernNotes" or k=="modernPackText") and type(v)=="boolean" then out[k]=v
         elseif k=="onboarded" and type(v)=="boolean" then out.onboarded=v
         else return nil,"invalid preference: "..tostring(k) end
     end
@@ -105,6 +106,16 @@ end
 function Theme.getCanvasFont()
     return prefs.uiMode=="classic" and "native" or prefs.canvasFont
 end
+-- Live map ownership always uses committed settings. A studio preview does
+-- not take symbols away from a running vanilla edit or alter the save.
+function Theme.getMapFont()
+    return prefs.uiMode=="classic" and "native" or prefs.mapFont
+end
+function Theme.modernText(kind)
+    return prefs.uiMode=="modern" and ((kind=="native" and prefs.modernNotes)
+        or (kind=="pack" and prefs.modernPackText) or (kind=="label" and prefs.bigLabelStyle~="vanilla_print")) or false
+end
+function Theme.modernMode() return prefs.uiMode=="modern" end
 Fonts.bind(Theme.getUIFont)
 Theme.getPreferences=function() return copy(prefs) end
 Theme.setPreferences=function(partial)

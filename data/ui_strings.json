@@ -2490,5 +2490,21 @@
   "UI_CML_Studio_Font_slate": {
     "cn": "霞鹜新晰黑",
     "en": "LXGW Neo XiHei"
+  },
+  "UI_CML_Studio_MapFont": {
+    "cn": "地图文字字体 · %1",
+    "en": "Map lettering · %1"
+  },
+  "UI_CML_Studio_ModernNotes": {
+    "cn": "私人文字笔记使用现代字体",
+    "en": "Modern lettering for private notes"
+  },
+  "UI_CML_Studio_ModernPackText": {
+    "cn": "标签包文字使用现代字体",
+    "en": "Modern lettering for pack text"
+  },
+  "UI_CML_Studio_MapFontHelp": {
+    "cn": "下方可单独切换大标签样式。旋转、贴地优先，缺字时沿用地图字体。原版工具编辑时恢复原件，共享笔记不变。",
+    "en": "Choose the place-name style below. Rotation and perspective take priority. Missing glyphs use the map font. Vanilla tools keep the originals. Shared notes stay unchanged."
   }
 }

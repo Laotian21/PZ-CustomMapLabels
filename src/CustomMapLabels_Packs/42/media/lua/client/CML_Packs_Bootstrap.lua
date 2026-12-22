@@ -5,6 +5,7 @@ local Visibility = require("CML_MapVisibility")
 -- Pure ASCII source code.
 
 local Engine = require("CML_Engine")
+local MapText=require("CML_MapText")
 local StylePreview = require("CML_StylePreview")
 local StyleEditor = require("CML_StyleEditor")
 local Desk=require("CML_PackDesk")
@@ -24,6 +25,12 @@ local CML = CustomMapLabels
 local Bootstrap = CML.PacksBootstrap or {}
 
 local PROVIDER_ID = "vector_packs"
+-- A region edit may expose provisional userDefined symbols to the engine.
+-- Never treat them as personal handwriting, including orphaned edit locks.
+MapText.setProvider({start=function(u,st)
+    local status=PackManager.getEditingLockStatus(false)
+    st.blocked=status~="missing" and (status~="ok" or PackManager.getCurrentEditingLockSummary()~=nil)
+end})
 CML.canvasDiagnostics=require("CML_CanvasOverview").inspect
 function CML.isCanvasEditing(ui) return ui~=nil and CanvasRuntime.isEditing(ui) end
 local function enterCanvas(ui,open,arg)
@@ -133,6 +140,7 @@ local vectorPacksProvider = {
             StylePreview.filter(ctx.mapUI,activePackItems)
             for _, item in ipairs(activePackItems) do
                 local s = item.symbol
+                local committed
                 local meta = {
                     packId = item.packId,
                     regionId = item.regionId,
@@ -174,10 +182,12 @@ local vectorPacksProvider = {
                                 maxZoom = s.maxZoom or 24.0,
                             })
                             tx.finalize(sym)
+                            committed=sym
                             return true
                         end)
                         rollbackFailures = rollbackFailures + (rbFailed or 0)
                         if okTx then
+                            MapText.add(ctx.mapText,"pack",committed,item.uid,s.symbolId,nil,s)
                             packTextureRendered = packTextureRendered + 1
                         else
                             packSymbolsFailed = packSymbolsFailed + 1
@@ -223,10 +233,12 @@ local vectorPacksProvider = {
                                 maxZoom = s.maxZoom or 24.0,
                             })
                             tx.finalize(sym)
+                            committed=sym
                             return true
                         end)
                         rollbackFailures = rollbackFailures + (rbFailed or 0)
                         if okTx then
+                            MapText.add(ctx.mapText,"pack",committed,item.uid,s.text,nil,s)
                             packTextRendered = packTextRendered + 1
                         else
                             packSymbolsFailed = packSymbolsFailed + 1

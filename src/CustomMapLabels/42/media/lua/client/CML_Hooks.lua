@@ -10,6 +10,7 @@ local MapIndex = require("CML_MapIndex")
 local Visibility=require("CML_MapVisibility")
 local Menu = require("CML_MapMenu")
 local LabelRenderer = require("CML_LabelRenderer")
+local MapText=require("CML_MapText")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -27,6 +28,18 @@ local function isInGameSession()
 end
 
 function Hooks.install()
+    if ISWorldMapSymbols and ISWorldMapSymbols.setCurrentTool and not CML._textToolInstalled then
+        local original=ISWorldMapSymbols.setCurrentTool
+        function ISWorldMapSymbols:setCurrentTool(nextTool,...)
+            local u=self.mapUI
+            if self.currentTool~=nextTool and u and u==ISWorldMap_instance then
+                if nextTool then MapText.pause(u) end
+                Engine.markDirty(false)
+            end
+            return original(self,nextTool,...)
+        end
+        CML._textToolInstalled=true
+    end
     if CML._hooksInstalled then
         return true
     end
@@ -48,6 +61,7 @@ function Hooks.install()
         function ISWorldMap:close(...)
             if self._cmlThemeGuide then self._cmlThemeGuide:close() end
             Menu.close(self)
+            if MapText.pause(self) then Engine.markDirty(false) end
             return close(self,...)
         end
     end
@@ -91,7 +105,7 @@ function Hooks.install()
         local originalTick = WorldMapOptions.onTickBox
         function WorldMapOptions:onTickBox(index, selected, option, ...)
             local result = originalTick(self,index,selected,option,...)
-            if option and option:getName() == "PlaceNames" and isInGameSession() then
+            if option and (option:getName()=="PlaceNames" or option:getName()=="Symbols") and isInGameSession() then
                 Engine.markDirty(false)
             end
             return result
@@ -129,7 +143,7 @@ function Hooks.install()
     end
 
     -- 3. Hook prerender:
-    -- Normal gameplay: single O(1) Engine.isDirty() check (zero Java calls when clean).
+    -- O(1) option and font checks. Never enumerate symbols on clean frames.
     -- Debug mode: throttled anchor-liveness check recovers even when 1 tracked icon is wiped
     -- alongside many default annotations (symCount >= trackedCount) (I1).
     if type(ISWorldMap.prerender) == "function" then
@@ -139,6 +153,7 @@ function Hooks.install()
             if not isInGameSession() then
                 return result
             end
+            if MapText.check(self) then Engine.markDirty(false) end
             if Engine.isDirty() then
                 if getDebug and getDebug() and Engine.hasActiveTrackedState() and not Engine.areTrackedSymbolsAlive(self) then
                     Engine.onAnnotationsReinitialized()
@@ -160,6 +175,7 @@ function Hooks.install()
                 self._cmlOverlayFailed=true
                 Engine.markDirty(false)
             end
+            MapText.render(self)
             -- A transient sample must not invalidate the full map projection
             -- or disable other modern labels when a preview layer fails.
             local panel=self._cmlAuthorStyle

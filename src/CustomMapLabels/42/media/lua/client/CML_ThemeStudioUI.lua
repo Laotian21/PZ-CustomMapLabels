@@ -39,6 +39,9 @@ local function complete(d,prefs)
     if d.useNinePatch==nil then d.useNinePatch=p.useNinePatch end
     d.uiFont=d.uiFont or prefs.uiFont or "native"
     d.canvasFont=d.canvasFont or prefs.canvasFont or "native"
+    d.mapFont=d.mapFont or prefs.mapFont or "native"
+    if d.modernNotes==nil then d.modernNotes=prefs.modernNotes or false end
+    if d.modernPackText==nil then d.modernPackText=prefs.modernPackText or false end
     d.density=d.density or prefs.density
     d.bigLabelStyle=d.bigLabelStyle or prefs.bigLabelStyle
     if d.showBilingualSubtitle==nil then d.showBilingualSubtitle=prefs.showBilingualSubtitle end
@@ -51,7 +54,7 @@ local function complete(d,prefs)
     return d
 end
 local function preference(d)
-    return {uiMode="modern",uiFont=d.uiFont,canvasFont=d.canvasFont,modernTheme=d.basePreset,density=d.density,haloCategories=d.haloCategories,
+    return {uiMode="modern",uiFont=d.uiFont,canvasFont=d.canvasFont,mapFont=d.mapFont,modernNotes=d.modernNotes,modernPackText=d.modernPackText,modernTheme=d.basePreset,density=d.density,haloCategories=d.haloCategories,
         splitModAndVanilla=d.splitModAndVanilla,haloThicknessPreset=d.haloThicknessPreset,sourceProfiles=d.sourceProfiles,
         matchPerspective=d.matchPerspective,matchPerspectiveCategories=d.matchPerspectiveCategories,
         bigLabelStyle=d.bigLabelStyle,showBilingualSubtitle=d.showBilingualSubtitle,custom=d,onboarded=true}
@@ -182,6 +185,13 @@ local function labelPage(w)
     w.labelPicker=nil
     w.colorButtons,w.thicknessButtons={},{}
     w.toggles.vanillaFollow,w.toggles.modFollow,w.toggles.splitModAndVanilla=nil,nil,nil
+    w.mapFontBtn=labels:action("",function(owner)
+        owner.draft.mapFont=advance(Theme.data.fontIds,owner.draft.mapFont)
+        owner:refresh(false)
+    end)
+    labels:toggle(tr("ModernNotes"),"modernNotes")
+    labels:toggle(tr("ModernPackText"),"modernPackText")
+    labels:note(tr("MapFontHelp"))
     w.styleBtn=labels:action("",function(owner)
         release(owner)
         owner.draft.bigLabelStyle=owner.draft.bigLabelStyle=="vanilla_print" and "modern_halo" or "vanilla_print"
@@ -436,6 +446,7 @@ local function build()
         local color=tr("Accent",self.displayAccent)
         self.accentText=Text.truncateText(UIFont.Small,color,self.picker.width-66)
         self.opacityText=Text.truncateText(UIFont.Small,tr("Opacity",tostring(math.floor(self.displayOpacity*100+.5)).."%"),self.opacityX-10)
+        caption(self.mapFontBtn,tr("MapFont",tr("Font_"..d.mapFont)))
         caption(self.uiFontBtn,tr("UIFont",tr("Font_"..d.uiFont)))
         caption(self.canvasFontBtn,tr("CanvasFont",tr("Font_"..d.canvasFont)))
         caption(self.densityBtn,tr("Density",uiText("UI_CML_Density_"..d.density)))
@@ -813,7 +824,7 @@ function Studio.open(guide)
     w.mh=mh
     local function draft(custom,id)
         local d=complete(Theme.copy(custom or {basePreset=id}),prefs)
-        for _,key in ipairs({"uiFont","canvasFont","haloCategories","density","bigLabelStyle","showBilingualSubtitle","matchPerspective","matchPerspectiveCategories","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
+        for _,key in ipairs({"uiFont","canvasFont","mapFont","modernNotes","modernPackText","haloCategories","density","bigLabelStyle","showBilingualSubtitle","matchPerspective","matchPerspectiveCategories","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
             d[key]=Theme.copy(prefs[key])
         end
         return d

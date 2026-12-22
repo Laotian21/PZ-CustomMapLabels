@@ -20,6 +20,10 @@ function Layout.init(rec,props,group,ctx)
     local enabled=not category or category[group]~=false
     if props.groundOverride~=nil then enabled=props.groundOverride==true end
     rec.matchPerspective=style.matchPerspective~=false and enabled
+    if ctx.note then
+        rec.matchPerspective=props.matchPerspective==true or (props.matchPerspective==nil and enabled)
+        rec.note=true
+    end
     rec.layer=props.layerID
     rec.applyZoom=props.applyZoom~=false
     rec.anchorX,rec.anchorY=props.anchorX or .5,props.anchorY or .5
@@ -41,7 +45,7 @@ function Layout.init(rec,props,group,ctx)
     rec.unitHeight=rec.rows[1].mapHeight
     -- Conservative, zoom-independent reach for the coarse candidate cache.
     -- It must include an oblique long name entering through the upper edge.
-    rec.reach=math.ceil((widest+#rec.rows)*(maxHeight+2))+10
+    rec.reach=math.ceil((widest+#rec.rows)*((rec.note and 256 or maxHeight)+2))+10
     ctx.scaleGroups=ctx.scaleGroups or {}
     local key=(rec.layer or "").."|"..tostring(rec.labelScale).."|"..tostring(rec.applyZoom)
     local groupCache=ctx.scaleGroups[key] or {}
@@ -106,6 +110,7 @@ local function height(c,rec)
         end
     end
     local h=cache.value and cache.value*rec.unitHeight or rec.labelScale*8
+    if rec.note then return math.min(256,math.max(1,h)) end
     return math.min(maxHeight,math.max(minHeight,h))
 end
 

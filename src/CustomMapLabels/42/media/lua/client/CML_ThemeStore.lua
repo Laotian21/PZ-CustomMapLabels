@@ -16,7 +16,7 @@ local official = {}
 
 local validateTheme
 local DEFAULT_PREFS = {
-    haloCategories=ThemeData.categories, custom=false, uiFont="native", canvasFont="native",
+    haloCategories=ThemeData.categories, custom=false, uiFont="native", canvasFont="native", mapFont="native", modernNotes=false, modernPackText=false,
     splitModAndVanilla=true, haloThicknessPreset="standard", sourceProfiles=ThemeData.defaultProfiles,
     matchPerspective=true, matchPerspectiveCategories=ThemeData.perspectiveCategories,
     uiMode = "modern", modernTheme = "obsidian", density = "standard",
@@ -28,11 +28,14 @@ local VALID_LABEL = { follow = true, modern_halo = true, vanilla_print = true }
 local VALID_FONT = { vanilla = true, noto_sans = true, wenkai = true, signage = true }
 local PREF_KEYS = { haloCategories=true, custom=true, uiMode=true, modernTheme=true, density=true, bigLabelStyle=true, onboarded=true, showBilingualSubtitle=true }
 local THEME_KEYS = { haloCategories=true, format=true, basePreset=true, community=true, accent=true, panelOpacity=true, radiusPanel=true, useBgTexture=true, useNinePatch=true, customFrame=true, frameFillColor=true, frameBorderColor=true, density=true, fontProfile=true, bigLabelStyle=true, showBilingualSubtitle=true }
-for _, key in ipairs({"uiFont", "canvasFont", "splitModAndVanilla", "haloThicknessPreset", "sourceProfiles", "matchPerspective", "matchPerspectiveCategories"}) do
+for _, key in ipairs({"uiFont", "canvasFont", "mapFont", "modernNotes", "modernPackText", "splitModAndVanilla", "haloThicknessPreset", "sourceProfiles", "matchPerspective", "matchPerspectiveCategories"}) do
     PREF_KEYS[key], THEME_KEYS[key] = true, true
 end
 local function validStyle(v)
     return (v.uiFont==nil or ThemeData.validFont(v.uiFont))
+        and (v.mapFont==nil or ThemeData.validFont(v.mapFont))
+        and (v.modernNotes==nil or type(v.modernNotes)=="boolean")
+        and (v.modernPackText==nil or type(v.modernPackText)=="boolean")
         and (v.canvasFont==nil or ThemeData.validFont(v.canvasFont))
         and (v.splitModAndVanilla == nil or type(v.splitModAndVanilla) == "boolean")
         and (v.haloThicknessPreset == nil or ThemeData.validThickness(v.haloThicknessPreset))
@@ -99,6 +102,9 @@ local function completeTheme(dto)
     -- fontProfile was metadata in V1. Keep it verbatim without guessing a face.
     out.uiFont=out.uiFont or "native"
     out.canvasFont=out.canvasFont or "native"
+    out.mapFont=out.mapFont or "native"
+    if out.modernNotes==nil then out.modernNotes=false end
+    if out.modernPackText==nil then out.modernPackText=false end
     if out.splitModAndVanilla == nil then out.splitModAndVanilla = true end
     if out.haloThicknessPreset == nil then out.haloThicknessPreset = "standard" end
     if out.sourceProfiles == nil then out.sourceProfiles = clone(ThemeData.defaultProfiles) end

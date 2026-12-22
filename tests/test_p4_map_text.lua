@@ -1,5 +1,6 @@
 -- Core only. Native and package text opt in separately. Never touch shared,
 -- masked, unreadable, missing or recycled symbols, even during restoration.
+if package and package.path then package.path="src/CustomMapLabels/42/media/lua/client/?.lua;"..package.path end
 UIFont={Medium="Medium",Small="Small",SdfBold="SDF"}
 local M=require("CML_MapText")
 local Theme=require("CML_Theme")

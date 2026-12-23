@@ -39,16 +39,10 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Run Lua 5.1 runtime unit tests
+        shell: bash
         run: |
-          lua5.1 tests/test_runtime.lua
-          lua5.1 tests/test_p1a.lua
-          lua5.1 tests/test_json_codec.lua
-          lua5.1 tests/test_p1b.lua
-          lua5.1 tests/test_p2.lua
-          lua5.1 tests/test_p3.lua
-          lua5.1 tests/test_p315_controls.lua
-          lua5.1 tests/test_p315_store.lua
-          lua5.1 tests/test_p315_visibility.lua
-          lua5.1 tests/test_p315_halo.lua
-          lua5.1 tests/test_p315_personal.lua
-          for suite in tests/test_p4_*.lua tests/test_p5_*.lua tests/test_p6_*.lua; do lua5.1 "$suite"; done
+          set -euo pipefail
+          for suite in tests/test_*.lua; do
+            echo "Running $suite"
+            lua5.1 "$suite"
+          done

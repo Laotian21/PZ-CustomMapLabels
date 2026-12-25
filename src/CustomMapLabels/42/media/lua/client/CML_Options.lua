@@ -411,8 +411,19 @@ if Events and Events.OnGameBoot and not CML._optionsEventsRegistered then
     -- Restore the in-game picker's committed choices before the next apply.
     if Events.OnMainMenuEnter then
         Events.OnMainMenuEnter.Add(function()
-            Locale.refreshModListing(Options.MOD_OPTIONS_ID)
-            if Options.themeLoaded then Options.syncThemeControls(require("CML_Theme").getPreferences()) end
+            if Locale and type(Locale.refreshModListing) == "function" then
+                Locale.refreshModListing(Options.MOD_OPTIONS_ID)
+            end
+            if Options.themeLoaded then
+                local activeTheme = Theme
+                if type(activeTheme) ~= "table" then
+                    local ok, loaded = pcall(require, "CML_Theme")
+                    if ok and type(loaded) == "table" then activeTheme = loaded end
+                end
+                if activeTheme and type(activeTheme.getPreferences) == "function" then
+                    Options.syncThemeControls(activeTheme.getPreferences())
+                end
+            end
         end)
     end
     CML._optionsEventsRegistered = true

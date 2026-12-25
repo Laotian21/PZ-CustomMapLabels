@@ -53,6 +53,7 @@ local function parseColor(value,old,alpha,inherited,restore)
     return c
 end
 local function raw(box)
+    if not box then return "" end
     if box.getInternalText then return box:getInternalText() end
     return box:getText()
 end
@@ -396,24 +397,27 @@ local function effectChanges(w,style,preview,only)
     for _,key in ipairs({"shadow","glow"}) do
         local color,strength=key.."Color",key.."Strength"
         local cb,sb=w.boxes[color],w.boxes[strength]
-        local old=style[key]
-        if w.choices[key]=="fillOff" then
-            if old and (not only or only[key]) then style[key]=nil;changed=true end
-        else
-            local rgb=(preview and preview[color]) or raw(cb)
-            local number=(preview and preview[strength]) or raw(sb)
-            local editColor=not old or ((not only or only[color]) and rgb~=cb.initial)
-            local editStrength=not old or ((not only or only[strength]) and number~=sb.initial)
-            if editColor or editStrength then
-                local fx=old or {}
-                if editColor then fx.color=parseColor(rgb,fx.color) end
-                if editStrength then
-                    local n=tonumber(number)
-                    if not n or not (n>=0 and n<=100) then return false end
-                    fx.strength=n/100
+        local choice=w.choices[key]
+        if choice~=nil then
+            local old=style[key]
+            if choice=="fillOff" then
+                if old and (not only or only[key]) then style[key]=nil;changed=true end
+            elseif cb and sb then
+                local rgb=(preview and preview[color]) or raw(cb)
+                local number=(preview and preview[strength]) or raw(sb)
+                local editColor=not old or ((not only or only[color]) and rgb~=cb.initial)
+                local editStrength=not old or ((not only or only[strength]) and number~=sb.initial)
+                if editColor or editStrength then
+                    local fx=old or {}
+                    if editColor then fx.color=parseColor(rgb,fx.color) end
+                    if editStrength then
+                        local n=tonumber(number)
+                        if not n or not (n>=0 and n<=100) then return false end
+                        fx.strength=n/100
+                    end
+                    if not fx.color then return false end
+                    style[key]=fx;changed=true
                 end
-                if not fx.color then return false end
-                style[key]=fx;changed=true
             end
         end
     end
@@ -539,7 +543,7 @@ local function readChanges(w,preview,only)
                     if fill.a==0 then fill.a=.25 end
                 end
                 style.fill=fill
-            elseif k=="dash" and v=="custom" then
+            elseif k=="dash" and v=="custom" and w.boxes.dashLength and w.boxes.dashGap then
                 style.dash={tonumber(raw(w.boxes.dashLength)),tonumber(raw(w.boxes.dashGap))}
             else style[k]=v end
         end
@@ -1620,7 +1624,7 @@ function Props.open(ui,c,onClose,draft)
             self:drawText(self.shortCaption,14,rh+2,col.r,col.g,col.b,1,UIFont.Small)
             if self.mini then return end
         end
-        if self.rowText and not self.sliding and self.rowText~=raw(self.boxes.text)
+        if self.rowText and self.boxes.text and not self.sliding and self.rowText~=raw(self.boxes.text)
             and not Rows.refresh(self,raw(self.boxes.text),tr) then
             if not self.rowOpen then self:reflow()
             elseif self.draft and self:saveRows() then

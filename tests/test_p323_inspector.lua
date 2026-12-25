@@ -174,4 +174,17 @@ ui._cmlCanvasFilter=function() return false end
 assert(not Props.mapUp(ui,310,310) and c:selected().x==140)
 ui._cmlCanvasFilter=nil
 Props.close(ui)
+-- Restricted standardOnly pack session hides Effects controls (shadow/glow boxes
+-- and choices are nil); flushFields() on a single text item must succeed cleanly.
+assert(c:create({kind="text",x=160,y=170,text="Standard pack label",style={scale=1}}))
+local stdItem=assert(c:selected())
+ui._cmlPackSession={standardOnly=true}
+w=open()
+assert(w.live==true and w.standardOnly==true and w.choices.shadow==nil and w.boxes.shadowColor==nil,"standardOnly hides effect boxes")
+w.boxes.scale:setText("1.25")
+assert(w:flushFields(),"standardOnly text flushFields must not index nil effect boxes")
+assert(math.abs(c:selected().style.scale-1.25)<.001,"standardOnly scale flush applied")
+Props.close(ui)
+ui._cmlPackSession=nil
+assert(c:selectObjects({stdItem.id},stdItem.id) and c:deleteSelected())
 print("P3.23 inspector tabs, collapse, draft, rebinding, move and stale release passed")

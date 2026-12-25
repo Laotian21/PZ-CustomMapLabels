@@ -5,20 +5,41 @@ local Frame = require("CML_DialogFrame")
 -- liveness checks in debug-mode prerender to reliably recover after reinitDefaultAnnotations().
 -- Pure ASCII source code.
 
-local Engine = require("CML_Engine")
+CustomMapLabels = CustomMapLabels or {}
+local CML = CustomMapLabels
+
+local Engine = require("CML_Engine") or CML.Engine
 local MapIndex = require("CML_MapIndex")
 local Visibility=require("CML_MapVisibility")
 local Menu = require("CML_MapMenu")
 local LabelRenderer = require("CML_LabelRenderer")
 local MapText=require("CML_MapText")
 
-CustomMapLabels = CustomMapLabels or {}
-local CML = CustomMapLabels
-
 local Hooks = CML.Hooks or {}
 Hooks.DEBUG_LIVENESS_INTERVAL = 15 -- Check anchor liveness at most once every 15 debug frames
 
 local debugPrerenderCounter = 0
+local warnedMissingEngine = false
+
+local function resolveEngine(context)
+    if type(Engine) == "table" then
+        return Engine
+    end
+    if type(CML.Engine) == "table" then
+        Engine = CML.Engine
+        return Engine
+    end
+    local ok, loaded = pcall(require, "CML_Engine")
+    if ok and type(loaded) == "table" then
+        Engine = loaded
+        return Engine
+    end
+    if not warnedMissingEngine then
+        warnedMissingEngine = true
+        print("[CustomMapLabels] CML_Hooks: CML_Engine unavailable (" .. tostring(context or "runtime") .. "); check earlier console.txt errors")
+    end
+    return nil
+end
 
 -- B42 may leave currentTool populated after the symbols panel is collapsed.
 -- A hidden panel ends the native edit transaction, while a visible panel keeps
@@ -47,7 +68,8 @@ local function reconcileNativeSymbolEditing(ui)
     if ui._cmlNativeEditing~=editing then
         ui._cmlNativeEditing=editing
         if not editing then MapText.pause(ui) end
-        Engine.markDirty(false)
+        local eng = resolveEngine("nativeEditing")
+        if eng then eng.markDirty(false) end
     end
 end
 
@@ -65,7 +87,8 @@ function Hooks.install()
             local u=self.mapUI
             if self.currentTool~=nextTool and u and u==ISWorldMap_instance then
                 if nextTool then MapText.pause(u) end
-                Engine.markDirty(false)
+                local eng = resolveEngine("setCurrentTool")
+                if eng then eng.markDirty(false) end
             end
             return original(self,nextTool,...)
         end
@@ -93,7 +116,10 @@ function Hooks.install()
             if self._cmlThemeGuide then self._cmlThemeGuide:close() end
             Menu.close(self)
             Frame.clearSession(self)
-            if MapText.pause(self) then Engine.markDirty(false) end
+            if MapText.pause(self) then
+                local eng = resolveEngine("close")
+                if eng then eng.markDirty(false) end
+            end
             return close(self,...)
         end
     end
@@ -138,7 +164,8 @@ function Hooks.install()
         function WorldMapOptions:onTickBox(index, selected, option, ...)
             local result = originalTick(self,index,selected,option,...)
             if option and (option:getName()=="PlaceNames" or option:getName()=="Symbols") and isInGameSession() then
-                Engine.markDirty(false)
+                local eng = resolveEngine("onTickBox")
+                if eng then eng.markDirty(false) end
             end
             return result
         end
@@ -153,10 +180,13 @@ function Hooks.install()
         function ISWorldMap:initDataAndStyle(...)
             local result = origInitDataAndStyle(self, ...)
             if isInGameSession() then
-                if Engine.hasActiveTrackedState() and not Engine.areTrackedSymbolsAlive(self) then
-                    Engine.onAnnotationsReinitialized()
+                local eng = resolveEngine("initDataAndStyle")
+                if eng then
+                    if eng.hasActiveTrackedState() and not eng.areTrackedSymbolsAlive(self) then
+                        eng.onAnnotationsReinitialized()
+                    end
+                    eng.sync(self)
                 end
-                Engine.sync(self)
             end
             return result
         end
@@ -167,8 +197,11 @@ function Hooks.install()
         local origShowWorldMap = ISWorldMap.ShowWorldMap
         function ISWorldMap.ShowWorldMap(...)
             local result = origShowWorldMap(...)
-            if isInGameSession() and ISWorldMap_instance and Engine.isDirty() then
-                Engine.sync(ISWorldMap_instance)
+            if isInGameSession() and ISWorldMap_instance then
+                local eng = resolveEngine("ShowWorldMap")
+                if eng and eng.isDirty() then
+                    eng.sync(ISWorldMap_instance)
+                end
             end
             return result
         end
@@ -186,27 +219,30 @@ function Hooks.install()
                 return result
             end
             reconcileNativeSymbolEditing(self)
-            if MapText.check(self) then Engine.markDirty(false) end
-            if Engine.isDirty() then
-                if getDebug and getDebug() and Engine.hasActiveTrackedState() and not Engine.areTrackedSymbolsAlive(self) then
-                    Engine.onAnnotationsReinitialized()
-                end
-                Engine.sync(self)
-            elseif getDebug and getDebug() and Engine.hasActiveTrackedState() then
-                debugPrerenderCounter = debugPrerenderCounter + 1
-                if debugPrerenderCounter >= (Hooks.DEBUG_LIVENESS_INTERVAL or 15) then
-                    debugPrerenderCounter = 0
-                    if not Engine.areTrackedSymbolsAlive(self) then
-                        Engine.onAnnotationsReinitialized()
-                        Engine.sync(self)
+            local eng = resolveEngine("prerender")
+            if MapText.check(self) and eng then eng.markDirty(false) end
+            if eng then
+                if eng.isDirty() then
+                    if getDebug and getDebug() and eng.hasActiveTrackedState() and not eng.areTrackedSymbolsAlive(self) then
+                        eng.onAnnotationsReinitialized()
+                    end
+                    eng.sync(self)
+                elseif getDebug and getDebug() and eng.hasActiveTrackedState() then
+                    debugPrerenderCounter = debugPrerenderCounter + 1
+                    if debugPrerenderCounter >= (Hooks.DEBUG_LIVENESS_INTERVAL or 15) then
+                        debugPrerenderCounter = 0
+                        if not eng.areTrackedSymbolsAlive(self) then
+                            eng.onAnnotationsReinitialized()
+                            eng.sync(self)
+                        end
                     end
                 end
             end
             -- Draw the grid below label text and the map's child panels.
             MapIndex.render(self)
-            if not self._cmlOverlayFailed and not pcall(LabelRenderer.render,self,Engine._activeLabelOverlay) then
+            if eng and not self._cmlOverlayFailed and not pcall(LabelRenderer.render,self,eng._activeLabelOverlay) then
                 self._cmlOverlayFailed=true
-                Engine.markDirty(false)
+                eng.markDirty(false)
             end
             MapText.render(self)
             -- A transient sample must not invalidate the full map projection
@@ -217,7 +253,7 @@ function Hooks.install()
                 local ok,drawn=pcall(LabelRenderer.render,self,preview,true)
                 if not ok or drawn==false then
                     panel.nativePreview,panel.live,self._cmlLabelPreviewFrame=true,nil,nil
-                    Engine.markDirty(false)
+                    if eng then eng.markDirty(false) end
                 end
             end
             return result
@@ -251,17 +287,23 @@ local function onGameStart()
     Hooks.install()
     -- A map opened by an earlier handler may already own symbols. Reconcile
     -- them on the next normal sync, without opening or scanning the map here.
-    local tracked = Engine.getTrackedCount()
-    if tracked > 0 then
-        print("[CustomMapLabels] OnGameStart after map sync; retaining " .. tostring(tracked) .. " tracked symbol(s)")
+    local eng = resolveEngine("onGameStart")
+    if eng then
+        local tracked = eng.getTrackedCount()
+        if tracked > 0 then
+            print("[CustomMapLabels] OnGameStart after map sync; retaining " .. tostring(tracked) .. " tracked symbol(s)")
+        end
+        eng.markDirty(false)
     end
-    Engine.markDirty(false)
 end
 
 local function onMainMenuEnter()
     debugPrerenderCounter = 0
     Hooks.install()
-    Engine.resetSession()
+    local eng = resolveEngine("onMainMenuEnter")
+    if eng and type(eng.resetSession) == "function" then
+        eng.resetSession()
+    end
 end
 
 CML.Hooks = Hooks

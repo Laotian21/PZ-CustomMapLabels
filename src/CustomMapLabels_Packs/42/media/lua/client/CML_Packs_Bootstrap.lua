@@ -4,7 +4,10 @@ local Visibility = require("CML_MapVisibility")
 -- and installs the optional ISWorldMap UI / quick-pin / modal ESC lifecycle hooks.
 -- Pure ASCII source code.
 
-local Engine = require("CML_Engine")
+CustomMapLabels = CustomMapLabels or {}
+local CML = CustomMapLabels
+
+local Engine = require("CML_Engine") or CML.Engine
 local MapText=require("CML_MapText")
 local StylePreview = require("CML_StylePreview")
 local StyleEditor = require("CML_StyleEditor")
@@ -26,11 +29,28 @@ if okHD and HDManifest then IconCatalog.loadManifest(HDManifest) end
 local UnifiedMarkers = require("CML_UnifiedMarkers")
 local PackDraft = require("CML_PackDraft")
 
-CustomMapLabels = CustomMapLabels or {}
-local CML = CustomMapLabels
 CML.PackDraft = PackDraft
 
 local Bootstrap = CML.PacksBootstrap or {}
+
+local warnedMissingEngine = false
+local function resolveEngine(context)
+    if type(Engine) == "table" then return Engine end
+    if type(CML.Engine) == "table" then
+        Engine = CML.Engine
+        return Engine
+    end
+    local ok, loaded = pcall(require, "CML_Engine")
+    if ok and type(loaded) == "table" then
+        Engine = loaded
+        return Engine
+    end
+    if not warnedMissingEngine then
+        warnedMissingEngine = true
+        print("[CustomMapLabels_Packs] CML_Packs_Bootstrap: CML_Engine unavailable (" .. tostring(context or "runtime") .. "); check earlier console.txt errors")
+    end
+    return nil
+end
 
 local PROVIDER_ID = "vector_packs"
 -- A region edit may expose provisional userDefined symbols to the engine.
@@ -315,8 +335,12 @@ function Bootstrap.resetMissingIconLogDigest()
 end
 
 function Bootstrap.registerEngineIntegration()
-    Engine.registerSyncProvider(PROVIDER_ID, vectorPacksProvider)
-    Engine.registerReloadHook(PROVIDER_ID, function()
+    local eng = resolveEngine("registerEngineIntegration")
+    if not eng or type(eng.registerSyncProvider) ~= "function" or type(eng.registerReloadHook) ~= "function" then
+        return false
+    end
+    eng.registerSyncProvider(PROVIDER_ID, vectorPacksProvider)
+    eng.registerReloadHook(PROVIDER_ID, function()
         Areas.sync(true)
         packsLoadedOnce = true
         return PackManager.reload()

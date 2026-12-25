@@ -139,7 +139,10 @@ if Events and Events.OnGameBoot and not CML._packsOptionsEventsRegistered then
     Events.OnGameBoot.Add(PacksOptions.init)
     if Events.OnMainMenuEnter then
         Events.OnMainMenuEnter.Add(function()
-            require("CML_Locale").refreshModListing(PacksOptions.MOD_OPTIONS_ID)
+            local ok, loc = pcall(require, "CML_Locale")
+            if ok and type(loc) == "table" and type(loc.refreshModListing) == "function" then
+                loc.refreshModListing(PacksOptions.MOD_OPTIONS_ID)
+            end
         end)
     end
     CML._packsOptionsEventsRegistered = true

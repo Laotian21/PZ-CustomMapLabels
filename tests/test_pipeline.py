@@ -88,7 +88,10 @@ class PipelineTests(unittest.TestCase):
             manifest = root / "mod.info"
             self.assertNotIn(manifest, files)
             lines = manifest.read_text(encoding="utf-8").splitlines()
-            self.assertIn("author=老天，无聊的栀子", lines)
+            self.assertIn("author=LaoTian, Gardenia", lines)
+            author_lines = [line.partition("=")[2] for line in lines if line.startswith("author=")]
+            self.assertEqual(len(author_lines), 1)
+            self.assertTrue(author_lines[0].isascii() and author_lines[0].isprintable())
             for lang in ("CN", "EN"):
                 path = root / "media/lua/shared/Translate" / lang / "Mod.json"
                 relative = path.relative_to(REPO_ROOT / "src").as_posix()

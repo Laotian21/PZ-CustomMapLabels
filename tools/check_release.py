@@ -16,15 +16,17 @@ MODULES = {
     CORE: """AuthorExchange AuthorMaps AuthorRemoval AuthorSources AuthorStyle AuthorTemplates LabelSearch PinyinData WorkbenchSearch ThemePicker ConstantLayers ResultCards TextDiagnostics TextDiagnosticUI ThemeGuide ThemeStudioUI
         Coverage DataReload DebugTool DialogFrame Diagnostics Engine GlyphFallback Hooks IdAudit JsonCodec LiveSample
         LocalSnapshots LabelLayout LabelRenderer MapText MapIndex MapMenu MapNames MapPan MapPicker ModIndex MyLabels Options
-        PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout UIFonts Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility
+        PersonalEditor PersonalLabels Registry ThemeRegistry ThemeChoices Style StyleControls SymbolTracker TextLayout UIFonts Theme ThemeData ThemeStore ThemeAssets ThemeControls Visibility MapVisibility IconCatalog UnifiedMarkers
         WorkbenchUI WorkbenchWindow CanvasText CanvasFonts ProjectedFonts generated/ProjectedReed generated/ProjectedRice generated/ProjectedSlate generated/ModLabelsData generated/TemplatesData generated/VanillaData
         generated/VanillaRewritesData generated/VanillaSites Locale
-        Palette""",
+        Palette
+        DiagnosticIgnores PersonalBrowse""",
     PACKS: """CoverageAreas CoverageStore CanvasAnnotations CanvasArrange CanvasAssist CanvasColor CanvasController CanvasExport CanvasGeometry CanvasGestures CanvasHistory CanvasImport CanvasRegions CanvasLayers CanvasModel CanvasObjects CanvasOverview CanvasSources CanvasRenderer CanvasProjection MapSources NoteBridge NoteBridgeUI NoteBridgeWrite NoteLinks CanvasRows CanvasProperties CanvasScale CanvasShapes CanvasShare CanvasRuntime CanvasShareUI CanvasStore CanvasStroke CanvasStyles CanvasToolbar CanvasTutorial Guide GuideImport GuideLayer Json NoteOverlap PackChanges PackMaintenance PackDesk EditBanner PackEditor
         MixedExport ExportPreview ExportForm ExportReview PackConflicts ConflictUI PackExporter PackGuide PackManager PackManagerUI PackImportPreview PackSchema PackTools Packs_Bootstrap CanvasToolbarControls
         Packs_Options Packs_UIUtil SelectionTool Storage StyleEditor StylePreview
         CanvasInspector CanvasToolbarMenu
-        CanvasPresetUI CanvasPresets""",
+        CanvasPresetUI CanvasPresets PackDraft IconCatalogUI UnifiedMarkersUI
+        ExportSources""",
 }
 
 

@@ -1804,8 +1804,8 @@
     "cn": "仅写入本地草稿。启用同步工具后，源文件可能更新。"
   },
   "UI_CML_Personal_Safety": {
-    "en": "Personal changes stay local. Mod files stay unchanged.",
-    "cn": "个人修改仅在本地生效，不会修改模组源文件。"
+    "en": "Personal changes apply to all saves on this device. Mod files stay unchanged.",
+    "cn": "个人修改在本机跨存档生效，不改动模组源文件。"
   },
   "UI_CML_Draft_Unlisted": {
     "en": "[NEW]",
@@ -2456,8 +2456,8 @@
     "en": "Locate"
   },
   "UI_CML_Results_Failed": {
-    "cn": "定位失败，请重试",
-    "en": "Could not locate. Try again."
+    "en": "Locate failed",
+    "cn": "定位失败"
   },
   "UI_CML_Results_NoBounds": {
     "cn": "无法复核边框",
@@ -2610,5 +2610,297 @@
   "UI_CML_Palette_Invalid": {
     "en": "Check the color value",
     "cn": "请检查颜色值"
+  },
+  "UI_CML_Results_Tabtext": {
+    "en": "Text overlaps",
+    "cn": "文字重叠"
+  },
+  "UI_CML_Results_Tabfull": {
+    "en": "Full map check",
+    "cn": "全图体检"
+  },
+  "UI_CML_Results_Tabcoverage": {
+    "en": "Coverage",
+    "cn": "地块覆盖"
+  },
+  "UI_CML_Results_pending": {
+    "en": "Pending review",
+    "cn": "待复核"
+  },
+  "UI_CML_Results_all": {
+    "en": "All",
+    "cn": "全部"
+  },
+  "UI_CML_Results_ignored": {
+    "en": "Ignored",
+    "cn": "已忽略"
+  },
+  "UI_CML_Results_same": {
+    "cn": "仅同点同文",
+    "en": "Exact only"
+  },
+  "UI_CML_Results_clear": {
+    "cn": "清空忽略",
+    "en": "Clear ignores"
+  },
+  "UI_CML_Results_Ignore": {
+    "en": "Ignore pair",
+    "cn": "忽略此对"
+  },
+  "UI_CML_Results_Restore": {
+    "cn": "撤销忽略",
+    "en": "Undo ignore"
+  },
+  "UI_CML_Results_IgnoreSave": {
+    "en": "Ignore for this save",
+    "cn": "按本档忽略"
+  },
+  "UI_CML_Results_IgnoreSession": {
+    "en": "Ignore this session",
+    "cn": "仅本次忽略"
+  },
+  "UI_CML_Results_ConfirmClear": {
+    "en": "Confirm clear",
+    "cn": "确认清空"
+  },
+  "UI_CML_Results_ConfirmHide": {
+    "en": "Confirm hide",
+    "cn": "确认隐藏"
+  },
+  "UI_CML_Results_Edit": {
+    "en": "Edit",
+    "cn": "编辑"
+  },
+  "UI_CML_Results_Hide": {
+    "en": "Hide locally",
+    "cn": "本机隐藏"
+  },
+  "UI_CML_Results_Pack": {
+    "en": "Open pack manager",
+    "cn": "打开包管理"
+  },
+  "UI_CML_Results_Public": {
+    "en": "Public text",
+    "cn": "公开文字"
+  },
+  "UI_CML_Results_Screen": {
+    "en": "On screen",
+    "cn": "视口内"
+  },
+  "UI_CML_Results_Pending": {
+    "en": "Pending review",
+    "cn": "待复核"
+  },
+  "UI_CML_Results_Exact": {
+    "en": "Exact duplicates",
+    "cn": "同点同文"
+  },
+  "UI_CML_Results_DiagnosticTitle": {
+    "en": "Map diagnostics",
+    "cn": "地图诊断工作台"
+  },
+  "UI_CML_Results_DoubleClick": {
+    "en": "Double-click to locate",
+    "cn": "双击定位"
+  },
+  "UI_CML_Results_Verified": {
+    "cn": "已核实 · 可管理",
+    "en": "Verified · manageable"
+  },
+  "UI_CML_Results_Unknown": {
+    "cn": "来源未核实 · 仅可复核",
+    "en": "Unknown source · review only"
+  },
+  "UI_CML_Results_Saved": {
+    "en": "Saved ignore",
+    "cn": "本档忽略"
+  },
+  "UI_CML_Results_Temporary": {
+    "en": "Session ignore",
+    "cn": "本次忽略"
+  },
+  "UI_CML_Results_ChoosePoint": {
+    "en": "Choose a map point",
+    "cn": "请选择地图上的点"
+  },
+  "UI_CML_Labels_Modified": {
+    "en": "Modified",
+    "cn": "已修改"
+  },
+  "UI_CML_Labels_Pinned": {
+    "en": "Always visible",
+    "cn": "常显"
+  },
+  "UI_CML_Labels_Hidden": {
+    "en": "Hidden",
+    "cn": "已隐藏"
+  },
+  "UI_CML_Labels_Viewport": {
+    "en": "Current view",
+    "cn": "当前视野"
+  },
+  "UI_CML_Labels_Batch": {
+    "en": "Batch visibility",
+    "cn": "批量显隐"
+  },
+  "UI_CML_Labels_Prev": {
+    "en": "Previous page",
+    "cn": "上一页"
+  },
+  "UI_CML_Labels_Next": {
+    "en": "Next page",
+    "cn": "下一页"
+  },
+  "UI_CML_Labels_Page": {
+    "en": "Select page  %1/%2",
+    "cn": "勾选本页  %1/%2"
+  },
+  "UI_CML_Labels_All": {
+    "en": "All results",
+    "cn": "全部筛选结果"
+  },
+  "UI_CML_Labels_Checked": {
+    "en": "%1 selected on page",
+    "cn": "本页已选 %1 项"
+  },
+  "UI_CML_Labels_Hide": {
+    "en": "Hide selected",
+    "cn": "批量隐藏"
+  },
+  "UI_CML_Labels_Show": {
+    "en": "Show selected",
+    "cn": "批量显示"
+  },
+  "UI_CML_Labels_ConfirmHide": {
+    "en": "Hide %1 labels",
+    "cn": "确认隐藏 %1 项"
+  },
+  "UI_CML_Labels_ConfirmShow": {
+    "en": "Show %1 labels",
+    "cn": "确认显示 %1 项"
+  },
+  "UI_CML_Labels_Counts": {
+    "en": "%1 changes, %2 unchanged",
+    "cn": "将变更 %1 项，保持 %2 项"
+  },
+  "UI_CML_Labels_Skipped": {
+    "en": "%1 skipped, %2 duplicates",
+    "cn": "跳过 %1 项，重复 %2 项"
+  },
+  "UI_CML_Labels_Local": {
+    "en": "Applies to all saves on this device",
+    "cn": "仅在本机生效，所有存档共用"
+  },
+  "UI_CML_Labels_Stale": {
+    "en": "List changed, filter again",
+    "cn": "列表已变化，请重新筛选"
+  },
+  "UI_CML_Labels_Saved": {
+    "en": "Saved %1 items",
+    "cn": "已保存 %1 项"
+  },
+  "UI_CML_Labels_Exit": {
+    "en": "Exit batch mode",
+    "cn": "退出批量模式"
+  },
+  "UI_CML_Labels_AllCount": {
+    "en": "%1 selected across pages",
+    "cn": "全部筛选已选 %1 项"
+  },
+  "UI_CML_Labels_ClearChecked": {
+    "en": "Clear selection",
+    "cn": "清空勾选"
+  },
+  "UI_CML_Labels_Cancel": {
+    "en": "Cancel",
+    "cn": "取消"
+  },
+  "UI_CML_Labels_Unstable": {
+    "en": "Unverified source",
+    "cn": "无法核实归属"
+  },
+  "UI_CML_Labels_ShortPrev": {
+    "en": "Prev",
+    "cn": "上页"
+  },
+  "UI_CML_Labels_ShortNext": {
+    "en": "Next",
+    "cn": "下页"
+  },
+  "UI_CML_Labels_ShortPage": {
+    "en": "Page %1/%2",
+    "cn": "本页 %1/%2"
+  },
+  "UI_CML_Labels_ShortAll": {
+    "en": "Select all",
+    "cn": "全选结果"
+  },
+  "UI_CML_Labels_ShortChecked": {
+    "en": "Page · %1",
+    "cn": "本页 %1 项"
+  },
+  "UI_CML_Labels_ShortAllCount": {
+    "en": "All · %1",
+    "cn": "全选 %1 项"
+  },
+  "UI_CML_Labels_ShortExit": {
+    "en": "Done",
+    "cn": "退出批量"
+  },
+  "UI_CML_Labels_ShortHide": {
+    "en": "Hide",
+    "cn": "隐藏"
+  },
+  "UI_CML_Labels_ShortShow": {
+    "en": "Show",
+    "cn": "显示"
+  },
+  "UI_CML_Results_Checked": {
+    "cn": "已检查标记",
+    "en": "Checked labels"
+  },
+  "UI_CML_Results_Alerts": {
+    "cn": "数据告警",
+    "en": "Data alerts"
+  },
+  "UI_CML_Results_ReviewDuplicates": {
+    "cn": "待复核重复项",
+    "en": "Duplicates"
+  },
+  "UI_CML_Results_BoardCount": {
+    "cn": "当前画板对象",
+    "en": "Board objects"
+  },
+  "UI_CML_Results_Cell": {
+    "cn": "当前地块",
+    "en": "Current cell"
+  },
+  "UI_CML_Results_Policy": {
+    "cn": "覆盖归属判定",
+    "en": "Coverage policy"
+  },
+  "UI_CML_Results_HiddenCount": {
+    "cn": "隐藏 / 总标注",
+    "en": "Hidden / total"
+  },
+  "UI_CML_Results_Directories": {
+    "cn": "地图目录数",
+    "en": "Map directories"
+  },
+  "UI_CML_Results_Full": {
+    "cn": "忽略列表已满",
+    "en": "Ignore list is full"
+  },
+  "UI_CML_Results_SaveShort": {
+    "en": "Save",
+    "cn": "本档忽略"
+  },
+  "UI_CML_Results_SessionShort": {
+    "en": "Session",
+    "cn": "本次忽略"
+  },
+  "UI_CML_Results_RestoreShort": {
+    "en": "Undo",
+    "cn": "撤销忽略"
   }
 }

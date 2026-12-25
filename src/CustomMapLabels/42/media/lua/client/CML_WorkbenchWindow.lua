@@ -18,6 +18,7 @@ local Mine=require("CML_MyLabels")
 local Editor=require("CML_PersonalEditor")
 local Workbench=require("CML_WorkbenchUI")
 local Browse=require("CML_WorkbenchSearch")
+local Labels=require("CML_PersonalBrowse")
 local Theme=require("CML_Theme")
 local ThemeControls=require("CML_ThemeControls")
 local Frame=require("CML_DialogFrame")
@@ -185,6 +186,8 @@ function Window.bind(DebugTool, context)
             if self.isCollapsed then self:requestExit();return true end
             if Browse.escape(self,source) then return true end
             if self.resetAction then self:showList(self.listScope,true)
+            elseif self.preferencesOnly and self.browsing and self.labelBatch then
+                self.labelBatch=false;self:showList(self.listScope,true)
             elseif self.preferencesOnly and not self.browsing then Editor.escape(self)
             elseif self.preferencesOnly then self:requestExit()
             elseif self.removal then self:showList(self.listScope)
@@ -392,9 +395,18 @@ function Window.bind(DebugTool, context)
                 local pos = y + box:getYScroll()
                 if pos + h <= 0 or pos >= box.height then return y + h end
                 local c=Cards.background(box,item,y,h,true,alt)
-                Workbench.text(box,item.text,10,y+5,c.fgPrimary)
                 local row = item.item
-                if row.detail then Workbench.text(box,row.detail,10,y+fontH+9,c.fgSecondary) end
+                local left=10
+                if self.labelBatch and row.scope and not self.resetAction then
+                    local size=math.min(fontH+3,math.floor(h*.44))
+                    local active=self.labelAll or self.labelChecked[row]
+                    local edge=active and c.accent or c.fgSecondary
+                    box:drawRect(10,y+6,size,size,1,edge.r,edge.g,edge.b)
+                    if not active then Workbench.rect(box,12,y+8,size-4,size-4,c.content1) end
+                    left=math.floor(h*.65)+4
+                end
+                Workbench.text(box,item.text,left,y+5,row.labelHidden and c.fgMuted or c.fgPrimary)
+                if row.detail then Workbench.text(box,row.detail,left,y+fontH+9,c.fgSecondary) end
                 return y + h
             end
             self.jumpBtn = button(1, bottom, "Jump", self.jumpToSelected)
@@ -406,9 +418,11 @@ function Window.bind(DebugTool, context)
             end)
             self.backBtn = button(self.preferencesOnly and 5 or 4, bottom, "Back", function(win)
                 if win.resetAction then win:showList(win.listScope,true)
+                elseif win.labelBatch then win.labelBatch=false;win:showList(win.listScope,true)
                 elseif win.preferencesOnly then win:requestExit() elseif win.removal then win:showList(win.listScope) else win:showForm() end
             end)
             if self.preferencesOnly then
+                Labels.attach(self,add,pad,listY,width,bh,bottom)
                 self.personalEditBtn=button(2,bottom,"PersonalEdit",Editor.open)
                 self.hideBtn=button(3,bottom,"Hide",self.toggleHidden)
                 self.resetBtn=button(4,bottom,"ResetAll",self.reviewVisibilityReset)
@@ -443,6 +457,7 @@ function Window.bind(DebugTool, context)
             self.removal=nil
             for _, widget in ipairs(self.formWidgets) do widget:setVisible(not browse) end
             for _, widget in ipairs(self.listWidgets) do widget:setVisible(browse) end
+            Labels.reset(self)
             self.resetAction=nil
             if self.confirmResetBtn then self.confirmResetBtn:setVisible(false) end
             self.confirmRemovalBtn:setVisible(false)
@@ -603,6 +618,7 @@ function Window.bind(DebugTool, context)
 
         function ModLabelDraftWindow:reviewVisibilityReset()
             if not self.preferencesOnly or self.resetAction then return end
+            Labels.reset(self)
             self:closeOwnedCombo()
             local pins,hidden,confirm=Visibility.reviewReset()
             if pins+hidden==0 then self.title=tr("UI_CML_Draft_NoSettings");return end
@@ -683,6 +699,7 @@ function Window.bind(DebugTool, context)
             local searchable=scope~="audit" and not self.waitingForMaps and not (mine and Mine.readFailed())
             Browse.listMode(self,searchable,self.listTop+offset)
             if searchable then offset=offset+self.pinBtn.height+8 end
+            offset=offset+Labels.layout(self,searchable)
             self.labelList:setY(self.listTop+offset)
             local room=math.max(1,self.listHeight-offset)
             local rowH=self.labelList.itemheight
@@ -700,7 +717,7 @@ function Window.bind(DebugTool, context)
                 self.title=tr("UI_CML_Draft_PinTitle")
                 self.editBtn:setVisible(false)
                 self.removeBtn:setVisible(false)
-                actionTitle(self.backBtn,tr("UI_CML_Draft_Btn_Close"))
+                if not self.labelBatch or not searchable then actionTitle(self.backBtn,tr("UI_CML_Draft_Btn_Close")) end
             else
                 self.title = tr("UI_CML_Draft_List") .. "  /  " .. tr("UI_CML_Draft_ListHelp")
             end
@@ -757,12 +774,17 @@ function Window.bind(DebugTool, context)
             Cards.reflow(self.labelList,function() self:filterLabels() end)
         end
 
-        function ModLabelDraftWindow:filterLabels()
+        function ModLabelDraftWindow:filterLabels(changed)
             local list,scope=self.labelList,self.listScope
             local width,font=math.max(0,list.width-36),UIFont.Small
             local mine=scope=="mine"
             local rows,selected=Browse.filter(self)
             if scope=="unknown" then return self:drawUnknown(rows,width,font,selected) end
+            if self.preferencesOnly then
+                if changed then Labels.changed(self) end
+                rows=Labels.page(self,rows)
+                if self.labelBatch then width=width-math.floor(list.itemheight*.65) end
+            end
             for _, row in ipairs(rows) do
                 local name = Registry.singleLine(row.textCn)
                 local en = Registry.singleLine(row.textEn)
@@ -772,9 +794,11 @@ function Window.bind(DebugTool, context)
                 if name == "" then name = row.key end
                 if row.paused then name=tr("UI_CML_Personal_Paused").." "..name end
                 if row.custom then name=tr("UI_CML_Personal_Tag").." "..name end
-                if Visibility.hidden(row.scope,row.id,row.key) then
+                row.labelHidden=Visibility.hidden(row.scope,row.id,row.key)
+                if row.labelHidden then
                     name=tr("UI_CML_Draft_HiddenTag").." "..name
-                elseif Visibility.get(row.scope,row.id,row.key) then
+                end
+                if (not row.labelHidden or self.preferencesOnly) and Visibility.get(row.scope,row.id,row.key) then
                     name=tr("UI_CML_Draft_AlwaysTag").." "..name
                 end
                 local detail = "(" .. row.x .. ", " .. row.y .. ")    " .. Templates.name(row.type) .. "  x" ..
@@ -864,6 +888,23 @@ function Window.bind(DebugTool, context)
             self.title=why:sub(1,7)=="UI_CML_" and tr(why) or tostring(why)
         end
 
+        function ModLabelDraftWindow:openPersonalTarget(scope,id,key)
+            if not self.preferencesOnly or not self.browsing or self.mapUI._cmlDraftWindow~=self then return false end
+            local target=Editor.resolve(scope,id,key)
+            if not target then return false end
+            self.queries[scope],self.labelFilters,self.labelBatch,self.sourceFilter="",{},false,nil
+            self:showList(scope)
+            for i,entry in ipairs(self.labelList.items) do
+                local row=entry.item
+                if row.scope==scope and row.id==target.id and row.key==target.key then
+                    self.labelList.selected=i
+                    if self.labelList.ensureVisible then self.labelList:ensureVisible(i) end
+                    Editor.open(self)
+                    return not self.browsing and self.boundRow==row
+                end
+            end
+            return false
+        end
         function ModLabelDraftWindow:editSelected()
             Cards.restore(self)
             local item = self.labelList.items[self.labelList.selected]

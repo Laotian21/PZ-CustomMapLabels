@@ -1,0 +1,28 @@
+if package and package.path then package.path="src/CustomMapLabels_Packs/42/media/lua/client/?.lua;src/CustomMapLabels/42/media/lua/client/?.lua;"..package.path end
+local Sources=require("CML_ExportSources")
+local Export=require("CML_CanvasExport")
+local Preview=require("CML_ExportPreview")
+local Model=require("CML_CanvasModel")
+local Exporter=require("CML_PackExporter")
+local s={ops={Exporter.makeRectOp("add",0,0,10,10)},revision=3}
+local doc=Model.new("sources")
+assert(Model.add(doc,{kind="text",id="a",x=2,y=2,text="inside",style={fontSize=16}}))
+assert(Model.add(doc,{kind="rect",id="b",x1=4,y1=4,x2=6,y2=6,style={color="#FFFFFF",fill="#000000"}}))
+local r=assert(Export.inspect(doc,{ops=s.ops}))
+local st=Sources.get(s)
+local map={_cmlCanvasRuntime={controller={doc=doc}}}
+assert(Sources.update(map,s,true)==st and st.counts.canvas==2 and st.counts.native==0)
+assert(Sources.total(st)==2 and Sources.mode(st,st.counts.canvas)=="board")
+st.canvas=false;assert(Sources.total(st)==0 and Sources.mode(st,2)=="empty")
+s.cachedScan={exportedCount=2};assert(Sources.update(map,s).counts.native==2)
+assert(Sources.mode(st,2)=="standard")
+st.canvas=true;assert(Sources.mode(st,2)=="guide")
+st.counts={native=0,canvas=#r.selected,pack=3};st.native,st.canvas,st.pack=true,true,false
+assert(Sources.total(st)==#r.selected)
+assert(Sources.mode(st,#r.selected,false,false)=="board")
+assert(Sources.mode(st,#r.selected,false,true)=="guide")
+assert(Sources.mode(st,#r.selected,true,false)=="simplify")
+local out=assert(Preview.make({mode="simplify",symbols={},transient=true,canvas={ui={mapAPI={}},doc=doc,linksById={}}}))
+assert(out.skipped==1 and #out.skippedItems==1 and out.skippedItems[1].kind=="rect")
+assert(#out.differences==1 and out.differences[1].losses)
+print("P3.24 source counts, format selection and per-item loss review passed")

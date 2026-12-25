@@ -260,9 +260,12 @@ function Diagnostics.inspect(api,ui)
     local provider=CustomMapLabels and CustomMapLabels.canvasDiagnostics
     if ui and provider then
         local ok,extra=pcall(provider,ui)
-        if ok and type(extra)=="table" and type(extra.rows)=="table" and #extra.rows>0 then
-            r.Canvas,r.canvasTitle,r.canvasHint={},extra.title,extra.hint
-            for _,v in ipairs(extra.rows) do row(r.Canvas,v.title,v.detail) end
+        if ok and type(extra)=="table" and type(extra.rows)=="table" then
+            r.canvasCount=extra.count
+            if #extra.rows>0 then
+                r.Canvas,r.canvasTitle,r.canvasHint={},extra.title,extra.hint
+                for _,v in ipairs(extra.rows) do row(r.Canvas,v.title,v.detail) end
+            end
         elseif not ok then
             warn(r,"Partial")
         end

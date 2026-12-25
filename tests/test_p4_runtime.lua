@@ -113,6 +113,24 @@ local function detached()
     assert(not R.isEditing(ui) and not ui._cmlCanvasToolbar and not ui._cmlCanvasProps)
     for _ in pairs(ui.children) do error("orphan canvas panel") end
 end
+-- A selected symbol and its quick controls create exactly one canvas object.
+do
+    local old=world
+    world="icon-settings"
+    local state,edit=open()
+    assert(state:action("icon"))
+    assert(state:action("iconSymbol","House") and state:action("iconScale"))
+    assert(state:action("iconPerspective") and state:action("iconColor",{r=.8,g=.4,b=.2,a=.66}))
+    assert(not state:action("iconColor",{r=2,g=.4,b=.2}))
+    click(310,410)
+    local item=assert(edit.doc.items[1])
+    assert(item.kind=="icon" and item.symbolId=="House" and item.style.scale==1.5)
+    assert(item.style.matchPerspective and item.style.ink.r==.8 and item.style.ink.a==.66)
+    assert(#edit.undo==1 and state:action("undo") and #edit.doc.items==0)
+    assert(state:action("iconColor",nil) and not state.iconColor)
+    assert(R.close(ui));R.reset();detached()
+    ui=map();world=old;writes=0
+end
 -- Real runtime ownership: a pinned inspector receives moves, never eraser strokes.
 do
     local old=world

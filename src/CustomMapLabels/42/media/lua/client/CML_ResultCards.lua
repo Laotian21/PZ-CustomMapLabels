@@ -145,6 +145,126 @@ function Cards.dismiss(c)
     end
     if c then c.mouseOver,c.pressed=false,false end
 end
+-- The map owns one native diagnostic frame. The two page controllers
+-- share its title bar, drag position and tabs, but never a result list.
+function Cards.diagnosticTabs(w,tab)
+    w.diagTab,w.diagTabs,w.diagViews=tab,{},{}
+    for _,key in ipairs({"text","full","coverage"}) do
+        local id=key
+        w.diagTabs[id]=Cards.button(w,10,0,110,34,Cards.tr("Tab"..id),function(win)
+            if win.closed or win.resultStrip or win.diagTab==id then return end
+            if id=="text" then require("CML_TextDiagnosticUI").activate(win)
+            else require("CML_Coverage").activate(win,id) end
+        end)
+    end
+end
+-- Use native buttons for keyboard/joypad focus and tooltips. Render the
+-- number and caption separately so the label cannot truncate the value.
+function Cards.metric(b,key,value,tone,extra)
+    local label=Cards.tr(key)
+    b.metricValue=value~=nil and tostring(value) or "-"
+    b.metricLabel,b.metricTone=label,tone
+    b:setTitle("")
+    b:setTooltip(label.."  "..b.metricValue..(extra and ("  /  "..extra) or ""))
+    if b._metricPaint then return end
+    b._metricPaint=true
+    local native=b.render
+    function b:render(...)
+        if native then native(self,...) end
+        local colors=Theme.current().colors
+        local bg=(self.mouseOver and self.enable~=false) and colors.content3 or colors.content2
+        local ink=colors[self.metricTone or "accent"] or colors.fgPrimary
+        local note=colors.fgSecondary
+        local h,w=self.height,self.width
+        local fh=Layout.getFontHeight(UIFont.Small)
+        self:drawRect(1,1,w-2,h-2,1,bg.r,bg.g,bg.b)
+        self:drawRect(1,h-3,w-2,2,self._cmlSelected and 1 or .38,ink.r,ink.g,ink.b)
+        local function line(text,y,c)
+            local t=Layout.truncateText(UIFont.Small,text,w-12)
+            local x=math.max(4,math.floor((w-Layout.measureTextWidth(UIFont.Small,t))/2))
+            self:drawText(t,x,y,c.r,c.g,c.b,1,UIFont.Small)
+        end
+        line(self.metricValue,3,ink)
+        line(self.metricLabel,fh+5,note)
+    end
+end
+function Cards.metricRow(w,buttons,y)
+    local h=2*w.fh+10
+    local width=math.floor((w.width-38)/4)
+    for i,b in ipairs(buttons) do
+        Cards.bounds(b,10+(i-1)*(width+6),y,width,h)
+    end
+    return y+h+6
+end
+function Cards.diagnosticLayout(w,rect,fh)
+    w.fh=fh
+    local width=math.min(rect.w-8,rect.w<810 and 696 or 764)
+    local height=math.min(rect.h,math.max(610,fh*26+100))
+    Cards.bounds(w,w.x,w.y,width,height)
+    local h=math.max(fh+12,Theme.density().controlHeight)
+    local top=w:titleBarHeight()+6
+    local tabs=w.diagTabs
+    Cards.row(w,{tabs.text,tabs.full,tabs.coverage},top,h)
+    for id,b in pairs(tabs) do
+        Controls.setSelected(b,w.diagTab==id)
+        Cards.caption(b,Cards.tr("Tab"..id))
+    end
+    return top+h+5,h
+end
+function Cards.changeDiagnostic(w,tab,cls)
+    if not cls or w.closed then return false end
+    Cards.restore(w)
+    local active=w.diagTab=="text" and "text" or "map"
+    local nextPage=tab=="text" and "text" or "map"
+    w.diagTab=tab
+    if active==nextPage then return true end
+    local view={list=w.list,group=w.group,page=w.page,title=w.title,controls={}}
+    w.diagViews[active]=view
+    for _,c in pairs(w.children or {}) do
+        if c.y and c.y>=w:titleBarHeight() and c:isVisible() and c~=w.diagTabs.text
+            and c~=w.diagTabs.full and c~=w.diagTabs.coverage then
+            view.controls[#view.controls+1]=c
+            Cards.dismiss(c);c:setVisible(false)
+        end
+    end
+    local ui=w.ui
+    ui._cmlCoverage,ui._cmlTextDiagnostics=nil,nil
+    if tab=="text" then ui._cmlTextDiagnostics=w else ui._cmlCoverage=w end
+    cls.__index=cls
+    setmetatable(w,cls)
+    local prior=w.diagViews[nextPage]
+    if prior then
+        w.list,w.group,w.page,w.title=prior.list,prior.group,prior.page,prior.title
+        for _,c in ipairs(prior.controls) do c:setVisible(true) end
+    else
+        w.group,w.page=nil,1
+        w:createPane()
+    end
+    return true
+end
+function Cards.doubleClick(w,list,callback)
+    local native=list.onMouseDoubleClick
+    function list:onMouseDoubleClick(x,y)
+        if self.isMouseOverScrollBar and self:isMouseOverScrollBar() then
+            if native then return native(self,x,y) end
+            return true
+        end
+        -- B42 supplies scroll-content coordinates to rowAt, even for a
+        -- double click. Only the viewport guard needs the scroll offset.
+        local sy=y+(self.getYScroll and self:getYScroll() or 0)
+        if w.closed or w.list~=self or w.resultStrip or w.isCollapsed
+            or x<0 or sy<0 or x>=self.width or sy>=self.height then return true end
+        local index=self:rowAt(x,y)
+        local row=self.items[index]
+        if row then callback(w,row.item,index) end
+        return true
+    end
+end
+function Cards.diagnosticReflow(w)
+    w:layoutCards(mapBounds(w),Layout.getFontHeight(UIFont.Small))
+    Frame.invalidate(w,"diagnostic tab")
+    Frame.clamp(w,mapBounds(w))
+end
 function Cards.restore(w)
     local s=w.resultStrip
     if not s then return end
@@ -183,12 +303,14 @@ function Cards.layoutStrip(w,ui)
     local ew=math.min(math.floor(space*.42),Layout.calcButtonWidth(Cards.tr("Expand"),84))
     local bw=math.floor((space-ew)/(count-1))
     for i,b in ipairs(s.actions) do
-        Cards.bounds(b,8+(i-1)*(bw+gap),top,i==count and ew or bw,h)
+        local at=count==6 and ((i==5 and 6) or (i==6 and 5)) or i
+        Cards.bounds(b,8+(at-1)*(bw+gap),top,at==count and ew or bw,h)
         Cards.caption(b,b.tooltip or b.title,i<=2 and (i==1 and "<" or ">") or nil)
     end
     local height=top+h+7
     local x=rect.x+rect.w-width-4
     local y=rect.y+rect.h-height-math.max(68,h+28)
+    if w.diagTabs then x=rect.x+math.floor((rect.w-width)/2);y=rect.y+6 end
     Cards.bounds(w,math.max(rect.x,x),math.max(rect.y,y),width,height)
     if w._cmlFrame then Frame.invalidate(w,"fold") end
 end
@@ -204,7 +326,7 @@ function Cards.fold(w,ui,title,move,prev,nextItem,pair,jump)
                 c:setVisible(false)
             end
         end
-        local count=pair and 5 or 3
+        local count=pair and (w.diagTabs and 6 or 5) or 3
         local expand=Cards.tr("Expand")
         local function action(i,label,cb)
             local b=Cards.button(w,8,0,64,32,label,cb,i==count and "primary" or "flat")
@@ -217,10 +339,17 @@ function Cards.fold(w,ui,title,move,prev,nextItem,pair,jump)
             action(1,Cards.tr(pair and "PrevPair" or "Previous"),function(win) if win.resultStrip then win.resultStrip.move(-1) end end)
             action(2,Cards.tr(pair and "NextPair" or "Next"),function(win) if win.resultStrip then win.resultStrip.move(1) end end)
             if pair then
-                action(3,Cards.tr("MarkA"),function(win) if win.resultStrip and win.resultStrip.jump then win.resultStrip.jump(false) end end)
-                action(4,Cards.tr("MarkB"),function(win) if win.resultStrip and win.resultStrip.jump then win.resultStrip.jump(true) end end)
+                action(3,w.diagTabs and Glyph.translate("UI_CML_TextDiag_JumpA") or Cards.tr("MarkA"),function(win) if win.resultStrip and win.resultStrip.jump then win.resultStrip.jump(false) end end)
+                action(4,w.diagTabs and Glyph.translate("UI_CML_TextDiag_JumpB") or Cards.tr("MarkB"),function(win) if win.resultStrip and win.resultStrip.jump then win.resultStrip.jump(true) end end)
             end
-            action(count,expand,Cards.restore)
+            if count==6 then
+                action(5,expand,function(win)
+                    Cards.restore(win)
+                    win:buttons()
+                    if win.slot and win.list.ensureVisible then win.list:ensureVisible(win.slot+1) end
+                end)
+                action(6,Cards.tr("Ignore"),function(win) if win.resultStrip then win:toggleIgnore() end end)
+            else action(count,expand,Cards.restore) end
             w.resultButtons[count]=s.actions
         else
             s.actions=cache

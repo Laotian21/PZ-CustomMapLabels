@@ -51,6 +51,10 @@ function Personal.snapshot()
     if not state then Personal.reload() end
     return state.raw
 end
+function Personal.matchesSnapshot(raw)
+    local ok,current=pcall(function() return slots.load(getModStorage()) end)
+    return ok and current.raw==raw
+end
 
 function Personal.get(scope,id,key)
     if not state then Personal.reload() end

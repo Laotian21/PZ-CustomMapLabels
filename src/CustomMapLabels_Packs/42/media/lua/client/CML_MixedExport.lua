@@ -224,6 +224,7 @@ local function build(ctx,w,mode,save)
     for _,r in ipairs(dto.regions) do count=count+#r.symbols end
     local out={raw=raw,standard=text,packId=dto.packId,regionId=rid,mode=mode,save=save==true,
         update=updating==true,merged=result.merged,skipped=result.skipped,differences=result.differences,
+        skippedItems=result.skippedItems or {},
         nativeCount=#symbols,artCount=art and #art or 0,boardCount=#doc.items,symbolCount=count,
         nativeOnly=nativeOnly,artOnly=artOnly,unverified=unverified,
         otherRegions=updating and (#dto.regions-1) or 0,keptGuide=baseGuide and not art or false}
@@ -257,7 +258,9 @@ function Mixed.confirm(ctx,w,frozen)
     if current.raw~=frozen.raw or current.previous~=frozen.previous or current.filename~=frozen.filename
         or current.overwrite~=frozen.overwrite or current.merged~=frozen.merged or current.skipped~=frozen.skipped
         or current.nativeOnly~=frozen.nativeOnly or current.artOnly~=frozen.artOnly or current.unverified~=frozen.unverified
-        or current.update~=frozen.update or Json.encode(current.differences)~=Json.encode(frozen.differences) then return nil,invalid end
+        or current.update~=frozen.update
+        or Json.encode(current.differences)~=Json.encode(frozen.differences)
+        or Json.encode(current.skippedItems or {})~=Json.encode(frozen.skippedItems or {}) then return nil,invalid end
     if not frozen.save then return frozen.raw end
     local ok,err=Manager.importFromJson(frozen.raw,{allowOverwrite=frozen.overwrite,
         expectedFilename=frozen.filename,expectedOriginalRaw=frozen.previous})

@@ -160,6 +160,44 @@ local function edit(w,row)
     w.personalBaseline,w.personalDiscard=fingerprint(w),nil
 end
 
+-- Diagnostics may know a tracker UID but not the registry owner. Resolve
+-- only active entries and reject collisions across the two builtin sources.
+function Editor.resolve(scope,id,key)
+    if not Visibility.identity({scope=scope,id=id,key=key}) then return end
+    local tool=CustomMapLabels and CustomMapLabels.DebugTool
+    if scope~="mine" and not (tool and tool.listMapLabels) then return end
+    local rows=scope=="mine" and Mine.rows() or tool.listMapLabels(scope,0,0,id)
+    local found
+    for _,row in ipairs(rows) do
+        if row.id==id and (scope=="vanilla" or row.key==key) then
+            if found then return end
+            found=row
+        end
+    end
+    if not found or (scope~="mine" and not Personal.unique(scope,id,found.key)) then return end
+    if scope=="mine" and Mine.readFailed() then return end
+    Editor.prepare(found)
+    if found.base then return found end
+end
+function Editor.resolveUID(uid)
+    if type(uid)~="string" then return end
+    local id=uid:match("^__personal__/CML_Local_(p[1-9]%d*)$")
+    if id then return Editor.resolve("mine",id,"CML_Local_"..id) end
+    local key=uid:match("^__builtin__/([^/]+)$")
+    if not key then return end
+    local found
+    for _,scope in ipairs({"mod","extra","vanilla"}) do
+        local tool=CustomMapLabels and CustomMapLabels.DebugTool
+        if not (tool and tool.listMapLabels) then return end
+        for _,row in ipairs(tool.listMapLabels(scope,0,0)) do
+            if row.key==key then
+                if found then return end
+                found=row
+            end
+        end
+    end
+    if found then return Editor.resolve(found.scope,found.id,key) end
+end
 function Editor.open(w)
     if not w.browsing or w.resetAction then return end
     local item=w.labelList.items[w.labelList.selected]

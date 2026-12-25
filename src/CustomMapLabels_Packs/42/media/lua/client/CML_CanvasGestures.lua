@@ -9,6 +9,7 @@ local Arrange=require("CML_CanvasArrange")
 local Assist=require("CML_CanvasAssist")
 local Annotations=require("CML_CanvasAnnotations")
 local Styles=require("CML_CanvasStyles")
+local IconCatalog=require("CML_IconCatalog")
 local Theme=require("CML_Theme")
 local G={}
 local closed={rect=true,square=true,circle=true,ellipse=true,triangle=true,regular=true,polygon=true}
@@ -459,6 +460,13 @@ function G.down(s,x,y,blocked)
             d.style.width=Styles.pencilWidth(s)
             if s.pencilColor then d.style.color=M.clone(s.pencilColor) end
         end
+        if k=="icon" then
+            d.symbolId=s.iconSymbolId or "Apple"
+            if not IconCatalog.get(d.symbolId) then d.symbolId="Apple" end
+            d.style.scale=s.iconScale or 1
+            d.style.matchPerspective=s.iconPerspective==true
+            if s.iconColor then d.style.ink=M.clone(s.iconColor) end
+        end
     end
     d.x,d.y,d.previous,d.priorClick=x,y,pt(x,y),s.textClick
     s.textClick=nil
@@ -600,7 +608,9 @@ local function textDraft(d)
 end
 local function createAt(s,d,x,y)
     local k,c=d.tool,s.controller
-    if k=="text" or k=="note" or k=="guideList" or k=="bracketNote" or k=="verticalShop" then
+    if k=="icon" then
+        result(s,c:create({kind="icon",x=d.a.x,y=d.a.y,symbolId=d.symbolId or "Apple",layerId=d.layer,style=d.style}))
+    elseif k=="text" or k=="note" or k=="guideList" or k=="bracketNote" or k=="verticalShop" then
         s:openText(textDraft(d))
     elseif k=="number" then
         local note,err=Annotations.number(c.doc,d.a,d.layer,d.style)

@@ -34,6 +34,10 @@ function Mine.snapshot()
     if not state then Mine.reload() end
     return state.raw
 end
+function Mine.matchesSnapshot(raw)
+    local ok,current=pcall(function() return slots.load(getModStorage()) end)
+    return ok and current.raw==raw
+end
 
 local function liveMaps()
     local j=Map.ensure()

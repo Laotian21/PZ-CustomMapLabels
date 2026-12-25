@@ -1,7 +1,10 @@
--- Manual, map-local B42 text diagnostics. No event hooks, sync or symbol writes.
+-- Manual, map-local B42 text scan. Only an explicit, verified hide can sync.
 -- start(map,Engine,options) -> job or nil,reason. Call job:step() once per
 -- frame and job:cancel() when closing. Only job:page() returns public text.
 local MapText=require("CML_MapText")
+local Ignore=require("CML_DiagnosticIgnores")
+local PersonalEditor=require("CML_PersonalEditor")
+local Engine=require("CML_Engine")
 local D={}
 local CELL=128
 local function finite(n)
@@ -191,6 +194,26 @@ local function add(j,index)
     j.rows[#j.rows+1]=r
     stats.publicRows=#j.rows
 end
+local function hitVisible(j,row)
+    if j.filter=="all" then return true end
+    if j.filter=="ignored" then return row.ignored==true end
+    if j.filter=="same" then return row.exact==true and not row.ignored end
+    return not row.ignored
+end
+local function hitList(j)
+    local list={}
+    for _,row in ipairs(j.hits) do if hitVisible(j,row) then list[#list+1]=row end end
+    return list
+end
+local function updateStats(j)
+    local pending,ignored=0,0
+    for _,row in ipairs(j.hits) do
+        if row.ignored then ignored=ignored+1 else pending=pending+1 end
+    end
+    j.stats.pending,j.stats.ignored=pending,ignored
+    j.stats.stored=j.ignore.disk and j.ignore.disk.count or 0
+    j.stats.listed=#hitList(j)
+end
 local function compare(j,cell,a,b)
     -- Multi-cell boxes meet once in the top-left common cell.
     if cell.x~=math.max(a.x1,b.x1) or cell.y~=math.max(a.y1,b.y1) then return end
@@ -203,8 +226,18 @@ local function compare(j,cell,a,b)
     st.overlaps=st.overlaps+1
     if exact then st.exact=st.exact+1 end
     if #j.hits<j.maxOverlaps then
-        j.hits[#j.hits+1]={a=p,b=q,exact=exact}
-        st.listed=#j.hits
+        -- A wrapper's ordinal and the engine's sync counter can change when an
+        -- unrelated pack reloads. For verified owners the UID plus the content
+        -- fingerprint is stable across that reload, and a changed mark expires.
+        local function endpoint(r)
+            if r.sourceKind=="managed" then return Ignore.endpoint(j.ignore,r,r,r.uid,r.providerId) end
+            return Ignore.endpoint(j.ignore,r,r,tostring(r.index),j.view.revision)
+        end
+        local epA,epB=endpoint(p),endpoint(q)
+        local pair,kind=Ignore.key(j.ignore,epA,epB,exact,j.view)
+        j.hits[#j.hits+1]={a=p,b=q,exact=exact,id=pair,ignoreKind=kind,
+            ignored=Ignore.ignored(j.ignore,pair,kind)}
+        updateStats(j)
     else st.listTruncated=true end
 end
 local function advance(j)
@@ -262,7 +295,7 @@ local function checkPair(j,r)
 end
 local function review(j,group,index)
     if j.quiet<3 then j.quiet=j.quiet+1;return nil,nil,true,"Checking" end
-    local row=group=="overlaps" and j.hits[index] or nil
+    local row=group=="overlaps" and hitList(j)[index] or nil
     local changed=false
     if row and (row.epoch~=j.epoch or j.priority~=row) then
         checkPair(j,row)
@@ -289,12 +322,18 @@ local function review(j,group,index)
 end
 local function page(j,group,n,size)
     j.displayed,j.group,j.number,j.size={},group,n,size
-    local list=group=="symbols" and j.rows or j.hits
+    local list=group=="symbols" and j.rows or hitList(j)
     local out={}
     for i=(n-1)*size+1,math.min(n*size,#list) do
         local r=list[i]
         if group=="symbols" then out[#out+1]=fresh(j,r)
-        else out[#out+1]={a=fresh(j,r.a),b=fresh(j,r.b),exact=r.exact,status=(r.epoch~=j.epoch and "Checking" or r.state)} end
+        else
+            local ma=r.a.sourceKind=="managed" and (r.a.providerId=="cml_catalog" and "catalog" or r.a.providerId=="vector_packs" and "pack" or nil)
+            local mb=r.b.sourceKind=="managed" and (r.b.providerId=="cml_catalog" and "catalog" or r.b.providerId=="vector_packs" and "pack" or nil)
+            out[#out+1]={a=fresh(j,r.a),b=fresh(j,r.b),exact=r.exact,id=r.id,ignored=r.ignored,
+                ignoreKind=r.ignoreKind,manageA=ma,manageB=mb,
+                status=(r.epoch~=j.epoch and "Checking" or r.state)}
+        end
     end
     return out,#list
 end
@@ -310,14 +349,16 @@ end
 local function make(map,engine,opts)
     local v=view(map,engine)
     local count=math.min(v.count,limit(opts.maxSymbols,5000,10000))
-    local j={quiet=3,map=map,engine=engine,view=v,n=count,rows={},hits={},cells={},grid={},cell=1,i=1,k=2,
+    local j={quiet=3,map=map,engine=engine,view=v,n=count,rows={},hits={},filter="pending",
+        ignore=Ignore.open(map,v),cells={},grid={},cell=1,i=1,k=2,
         reads=limit(opts.readsPerStep,48,128),work=limit(opts.pairsPerStep,256,1024),
         maxPairs=limit(opts.maxPairs,20000,100000),maxOverlaps=limit(opts.maxOverlaps,200,1000),
         stats={total=v.count,scanned=0,personal=0,shared=0,unknownProtection=0,unverified=0,
             nonText=0,readErrors=0,boundsErrors=0,hidden=0,offscreen=0,onScreen=0,
             publicRows=0,managed=0,vanillaCandidate=0,externalUnknown=0,
-            candidates=0,compared=0,overlaps=0,exact=0,listed=0,
+            candidates=0,compared=0,overlaps=0,exact=0,listed=0,pending=0,ignored=0,stored=0,
             symbolsTruncated=count<v.count,pairsTruncated=false,listTruncated=false,complete=count==v.count}}
+    updateStats(j)
     local job={}
     local reason
     local function stop(why)
@@ -350,8 +391,79 @@ local function make(map,engine,opts)
         return a,b,changed,state,j.stats.viewChanged
     end
     function job:status(index)
-        local r=j and j.hits[index]
+        local r=j and j.done and hitList(j)[index]
         if r then return r.epoch~=j.epoch and "Checking" or r.state end
+    end
+    function job:setFilter(value)
+        if not valid() or (value~="pending" and value~="ignored" and value~="all" and value~="same") then return false,"invalid" end
+        j.filter=value;updateStats(j);return true,copy(j.stats)
+    end
+    -- Even a click in the same frame as the review can be stale. Never use
+    -- cached rectangles as authorization to change a preference or an owner.
+    local function recheck(row)
+        if j.quiet<3 then return false,"Checking" end
+        if not pcall(checkPair,j,row) then stop("stale");return false,"Stale" end
+        if row.state then return false,row.state end
+        return true
+    end
+    function job:setIgnored(index,value)
+        if not valid() or not j.done then return false,"Stale" end
+        local row=hitList(j)[index]
+        if not row then return false,"Unavailable" end
+        if value then
+            local ok,state=recheck(row)
+            if not ok then return false,state end
+        end
+        local ok,why=Ignore.set(j.ignore,row.id,row.ignoreKind,value==true)
+        if not ok then return false,why end
+        row.ignored=value==true;updateStats(j);return true,copy(j.stats)
+    end
+    function job:manage(index,side,action)
+        if not valid() or not j.done then return false,"Stale" end
+        local row=hitList(j)[index]
+        local target=row and (side=="a" and row.a or side=="b" and row.b)
+        if not target or target.sourceKind~="managed" or (action~="edit" and action~="hide") then return false,"Unavailable" end
+        local checked,why=recheck(row)
+        if not checked then return false,why end
+        local owner=j.map
+        local source=target.providerId=="cml_catalog" and "catalog" or target.providerId=="vector_packs" and "pack"
+        if source=="catalog" then
+            local resolved=target.uid and PersonalEditor.resolveUID(target.uid)
+            if not resolved then return false,"Unavailable" end
+            if action=="hide" then
+                local Visibility=require("CML_Visibility")
+                if not Visibility.setHidden(resolved.scope,resolved.id,resolved.key,true) then return false,"Failed" end
+                local ok=Engine.sync(owner)
+                stop("cancelled")
+                if not ok then return false,"Failed" end
+                return true
+            end
+            local Debug=CustomMapLabels and CustomMapLabels.DebugTool
+            if not Debug or not Debug.openModLabelWorkbench then return false,"Unavailable" end
+            local win=Debug.openModLabelWorkbench(owner,resolved.x,resolved.y,true)
+            if not win or not win.openPersonalTarget then return false,"Unavailable" end
+            if not win:openPersonalTarget(resolved.scope,resolved.id,resolved.key) then return false,"Unavailable" end
+            stop("cancelled");return true
+        elseif source=="pack" and action=="edit" then
+            local P=CustomMapLabels and CustomMapLabels.PackManagerUI
+            local packId=target.uid and target.uid:match("^([^/]+)/[^/]+/[^/]+$")
+            if P and P.open and packId then
+                -- Opening the manager closes this window synchronously.
+                local win=P.open(owner)
+                if win and win.refreshData then
+                    win:refreshData(packId)
+                    if win.selectedPackId==packId then stop("cancelled");return true end
+                end
+            end
+        end
+        return false,"Unavailable"
+    end
+    function job:clearIgnored()
+        if not valid() then return false,"Stale" end
+        local ok,why=Ignore.clear(j.ignore)
+        if not ok then return false,why end
+        for _,row in ipairs(j.hits) do row.ignored=false end
+        updateStats(j);return true,copy(j.stats)
     end
     function job:cancel() return stop("cancelled") end
     function job:step()

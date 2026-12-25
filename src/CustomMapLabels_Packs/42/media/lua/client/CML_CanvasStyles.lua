@@ -134,7 +134,7 @@ function Styles.quick(s,key)
     if key=="nextTextColor" then
         return swatch(ink or base.ink or base.color,base.a or base.alpha,kind=="note" and theme.noteInk or theme.ink)
     end
-    if key=="shapeStrokeColor" or key=="pencilColor" then
+    if key=="iconColor" or key=="shapeStrokeColor" or key=="pencilColor" then
         return swatch(ink or base.color or (type(base.stroke)~="number" and base.stroke),base.a or base.alpha,theme.stroke)
     end
 end

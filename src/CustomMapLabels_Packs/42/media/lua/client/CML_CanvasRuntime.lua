@@ -15,6 +15,7 @@ local Styles=require("CML_CanvasStyles")
 local ShareUI=require("CML_CanvasShareUI")
 local Pan=require("CML_MapPan")
 local Visibility=require("CML_MapVisibility")
+local IconCatalog=require("CML_IconCatalog")
 local Runtime={}
 local State={};State.__index=State
 local maps=setmetatable({},{__mode="k"})
@@ -249,7 +250,7 @@ function State:arrangeSelection(mode)
     if n>0 then self:changed();self.pick=nil;self.vertex=nil end
     return true,n
 end
-local tools={select=true,marquee=true,text=true,note=true,number=true,callout=true,guideList=true,bracketNote=true,verticalShop=true,line=true,arrow=true,polyline=true,polygon=true,rect=true,
+local tools={select=true,marquee=true,text=true,note=true,number=true,callout=true,guideList=true,bracketNote=true,verticalShop=true,icon=true,line=true,arrow=true,polyline=true,polygon=true,rect=true,
     square=true,circle=true,ellipse=true,triangle=true,regular=true,freehand=true,eraser=true}
 function State:action(key,arg)
     self.notePick=nil
@@ -336,6 +337,16 @@ function State:action(key,arg)
         return true
     elseif key=="properties" then return self:openText()
     elseif key=="newDraft" then return Gestures.newDraft(self)
+    elseif key=="iconSymbol" or key=="iconRecent" then
+        if type(arg)~="string" or not IconCatalog.get(arg) then return false end
+        self.iconSymbolId=arg
+        IconCatalog.noteRecent(arg)
+        return true
+    elseif key=="iconScale" then
+        self.iconScale=(self.iconScale or 1)>=2 and .5 or (self.iconScale or 1)+.5
+        return true
+    elseif key=="iconPerspective" then
+        self.iconPerspective=not self.iconPerspective;return true
     elseif key=="namedPreset" then
         return Styles.useNamed and Styles.useNamed(self,arg) or false
     elseif key=="shapeFill" then self.shapeFill=not Styles.quick(self,key)
@@ -365,7 +376,7 @@ function State:action(key,arg)
         if type(arg)~="number" or not (arg>=1 and arg<=128) then return false end
         if key=="pencilWidth" then self.pencilWidth=math.floor(arg*100+.5)/100
         else self.radius=math.floor(arg+.5) end
-    elseif key=="pencilColor" or key=="shapeFillColor" or key=="shapeStrokeColor" or key=="nextTextColor" then
+    elseif key=="iconColor" or key=="pencilColor" or key=="shapeFillColor" or key=="shapeStrokeColor" or key=="nextTextColor" then
         if arg==nil then self[key]=nil;return true end
         if type(arg)~="table" then return false end
         local color={r=arg.r,g=arg.g,b=arg.b,a=arg.a or 1}
@@ -429,7 +440,7 @@ local function ensure(u,retry)
     if not session and why=="canvas context unavailable" then return nil,unavailable end
     local c=boundController(session)
     if not c then u._cmlCanvasReadFailed=true;return nil,unavailable end
-    s=setmetatable({ui=u,session=session,controller=c,tool="select",radius=8,sides=6,grid=false,snap=false,gridStep=10,
+    s=setmetatable({ui=u,session=session,controller=c,tool="select",iconSymbolId="Apple",iconScale=1,iconPerspective=false,radius=8,sides=6,grid=false,snap=false,gridStep=10,
         smartSnap=true,guides=true,measure=true,whole=false,selectedOnly=false,dirty=false,
         saveAttempt=0},State)
     u._cmlCanvasReadFailed=nil;u._cmlCanvasRuntime=s

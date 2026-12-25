@@ -5166,5 +5166,757 @@
   "UI_CML_CanvasStyles_Stale": {
     "en": "The library changed. Close and reopen it.",
     "cn": "预设库已变化，请关闭后重新打开"
+  },
+  "UI_CML_ExportSources_Title": {
+    "en": "Export sources",
+    "cn": "导出来源"
+  },
+  "UI_CML_ExportSources_Personal": {
+    "en": "Personal notes",
+    "cn": "个人笔记"
+  },
+  "UI_CML_ExportSources_Canvas": {
+    "en": "Canvas objects",
+    "cn": "画板对象"
+  },
+  "UI_CML_ExportSources_Pack": {
+    "en": "Label pack region",
+    "cn": "标签包区域"
+  },
+  "UI_CML_ExportSources_Total": {
+    "en": "Source total",
+    "cn": "来源合计"
+  },
+  "UI_CML_ExportReview_ReasonUnsupportedKind": {
+    "en": "This geometry cannot be converted to the standard pack",
+    "cn": "该几何类型无法转换为标准包"
+  },
+  "UI_CML_ExportSources_Empty": {
+    "en": "No exportable source",
+    "cn": "没有可导出的来源"
+  },
+  "UI_CML_BoardBar_icon": {
+    "en": "Icon",
+    "cn": "图标"
+  },
+  "UI_CML_BoardBar_iconLibrary": {
+    "en": "Icon library",
+    "cn": "图标库"
+  },
+  "UI_CML_BoardBar_iconSymbol": {
+    "en": "Current icon",
+    "cn": "当前图标"
+  },
+  "UI_CML_IconCatalog_ThirdParty": {
+    "en": "Third-party",
+    "cn": "第三方"
+  },
+  "UI_CML_Overview_Title": {
+    "en": "Unified marker overview",
+    "cn": "统一标记总览"
+  },
+  "UI_CML_Overview_Copy": {
+    "en": "Copy into canvas",
+    "cn": "复制进画板"
+  },
+  "UI_CML_Overview_EditOriginal": {
+    "en": "Edit in vanilla",
+    "cn": "切原版修改"
+  },
+  "UI_CML_Overview_OpenPack": {
+    "en": "Open pack editor",
+    "cn": "打开标签包编辑"
+  },
+  "UI_CML_IconCatalog_Title": {
+    "en": "Canvas icon library",
+    "cn": "画板图标库"
+  },
+  "UI_CML_BoardBar_vanillaSymbols": {
+    "en": "Switch to vanilla symbols",
+    "cn": "切原版符号"
+  },
+  "UI_CML_Overview_All": {
+    "en": "All",
+    "cn": "全部"
+  },
+  "UI_CML_Overview_Canvas": {
+    "en": "Canvas",
+    "cn": "画板"
+  },
+  "UI_CML_Overview_Personal": {
+    "en": "Personal",
+    "cn": "个人"
+  },
+  "UI_CML_Overview_Pack": {
+    "en": "Pack",
+    "cn": "标签包"
+  },
+  "UI_CML_Overview_VanillaNote": {
+    "en": "Vanilla notes",
+    "cn": "原版笔记"
+  },
+  "UI_CML_Overview_VanillaIcon": {
+    "en": "Vanilla icons",
+    "cn": "原版图标"
+  },
+  "UI_CML_Overview_Inspect": {
+    "en": "Edit in inspector",
+    "cn": "检查器编辑"
+  },
+  "UI_CML_Overview_Locate": {
+    "en": "Locate",
+    "cn": "定位"
+  },
+  "UI_CML_Overview_SelectHint": {
+    "en": "Select a row to see safe actions",
+    "cn": "选择一行查看可用操作"
+  },
+  "UI_CML_Overview_Unknown": {
+    "en": "Unknown source",
+    "cn": "未知来源"
+  },
+  "UI_CML_IconCatalog_All": {
+    "en": "All",
+    "cn": "全部"
+  },
+  "UI_CML_IconCatalog_Favorites": {
+    "en": "Favorites",
+    "cn": "收藏"
+  },
+  "UI_CML_IconCatalog_Recent": {
+    "en": "Recent",
+    "cn": "最近"
+  },
+  "UI_CML_IconCatalog_Details": {
+    "en": "Select an icon to see source, size and status",
+    "cn": "选择图标查看来源、尺寸和状态"
+  },
+  "UI_CML_IconCatalog_Category": {
+    "en": "Category",
+    "cn": "分类"
+  },
+  "UI_CML_BoardBar_canvasAdvanced": {
+    "en": "CML advanced canvas",
+    "cn": "切换到 CML 高级画板"
+  },
+  "UI_CML_IconCatalog_Close": {
+    "en": "Close",
+    "cn": "关闭"
+  },
+  "UI_CML_IconCatalog_Collapse": {
+    "en": "Collapse",
+    "cn": "收折"
+  },
+  "UI_CML_IconCatalog_Previous": {
+    "en": "Previous",
+    "cn": "上一页"
+  },
+  "UI_CML_IconCatalog_Next": {
+    "en": "Next",
+    "cn": "下一页"
+  },
+  "UI_CML_BoardBar_iconColor": {
+    "en": "Icon color",
+    "cn": "图标颜色"
+  },
+  "UI_CML_BoardBar_iconScale": {
+    "en": "Icon scale",
+    "cn": "图标倍率"
+  },
+  "UI_CML_BoardBar_iconPerspective": {
+    "en": "Grounded view",
+    "cn": "贴地视角"
+  },
+  "UI_CML_BoardBar_iconRecent": {
+    "en": "Recent icon",
+    "cn": "最近图标"
+  },
+  "UI_CML_IconCatalog_Apply": {
+    "en": "Apply",
+    "cn": "应用"
+  },
+  "UI_CML_Mix_PersonalChip": {
+    "en": "My notes",
+    "cn": "个人笔记"
+  },
+  "UI_CML_Mix_CanvasChip": {
+    "en": "Canvas",
+    "cn": "画板对象"
+  },
+  "UI_CML_Mix_PackChip": {
+    "en": "Pack",
+    "cn": "标签包"
+  },
+  "UI_CML_Mix_ReviewTitle": {
+    "en": "Review selection",
+    "cn": "框选导出复核"
+  },
+  "UI_CML_Mix_AutoFormat": {
+    "en": "Output  %1",
+    "cn": "输出格式  %1"
+  },
+  "UI_CML_Mix_Filtered": {
+    "en": "%1 selected · Inside the selection only",
+    "cn": "来源合计 %1 项 · 仅限框选范围"
+  },
+  "UI_CML_Mix_ForceStandard": {
+    "en": "Convert to standard pack",
+    "cn": "强制转为标准包"
+  },
+  "UI_CML_Mix_Auto": {
+    "en": "Return to automatic format",
+    "cn": "恢复自动格式"
+  },
+  "UI_CML_Mix_Loss": {
+    "en": "Conversion · %1 converted, %2 skipped",
+    "cn": "降级预览 · 转换 %1 项，跳过 %2 项"
+  },
+  "UI_CML_Mix_NoGeometry": {
+    "en": "These objects need a canvas share or guide. Restore automatic format.",
+    "cn": "标准包无法保存这些对象，请恢复自动格式。"
+  },
+  "UI_CML_Mix_SkippedItem": {
+    "en": "Skipped %1 · %2",
+    "cn": "跳过 %1 · %2"
+  },
+  "UI_CML_Mix_Unavailable": {
+    "en": "Source unavailable. Deselect it or return and retry.",
+    "cn": "此来源无法读取，请取消勾选或返回重试。"
+  },
+  "UI_CML_Mix_StandardLabel": {
+    "en": "Standard pack",
+    "cn": "标准标签包"
+  },
+  "UI_CML_Mix_CanvasLabel": {
+    "en": "Canvas share",
+    "cn": "画板分享"
+  },
+  "UI_CML_Mix_GuideLabel": {
+    "en": "Guide pack",
+    "cn": "攻略包"
+  },
+  "UI_CML_Mix_NextPack": {
+    "en": "Next pack",
+    "cn": "切换标签包"
+  },
+  "UI_CML_Mix_NextRegion": {
+    "en": "Next region",
+    "cn": "切换区域"
+  },
+  "UI_CML_Mix_ShareScope": {
+    "en": "Only selected content is exported. Source changes reset the review.",
+    "cn": "仅导出框内内容。更改来源后需重新复核。"
+  },
+  "UI_CML_Mix_Sync": {
+    "en": "Synced with the selection toolbar",
+    "cn": "来源与框选顶栏同步"
+  },
+  "UI_CML_Mix_Omitted": {
+    "en": "Unsupported objects",
+    "cn": "无法转换的对象"
+  },
+  "UI_CML_Mix_BackToForm": {
+    "en": "Export settings",
+    "cn": "详细设置"
+  },
+  "UI_CML_Mix_CopyShare": {
+    "en": "Copy share code",
+    "cn": "复制分享码"
+  },
+  "UI_CML_Mix_NoPack": {
+    "en": "No pack region available",
+    "cn": "没有可选的标签包区域"
+  },
+  "UI_CML_ExportReview_ReasonUnsupportedGeometry": {
+    "en": "Standard packs cannot represent this shape",
+    "cn": "标准格式不支持该几何对象"
+  },
+  "UI_CML_ExportReview_ReasonMixedSource": {
+    "en": "Multiple sources",
+    "cn": "涉及多种来源"
+  },
+  "UI_CML_ExportReview_Dropped": {
+    "en": "Skipped · %1  /  %2",
+    "cn": "跳过 · %1  /  %2"
+  },
+  "UI_CML_PackDraft_UnknownPack": {
+    "en": "Pack unavailable",
+    "cn": "找不到标签包"
+  },
+  "UI_CML_PackDraft_UnknownRegion": {
+    "en": "Region unavailable",
+    "cn": "找不到标签包区域"
+  },
+  "UI_CML_IconCatalog_Name_ArrowEast": {
+    "en": "Arrow East",
+    "cn": "向东箭头"
+  },
+  "UI_CML_IconCatalog_Name_ArrowNorth": {
+    "en": "Arrow North",
+    "cn": "向北箭头"
+  },
+  "UI_CML_IconCatalog_Name_ArrowSouth": {
+    "en": "Arrow South",
+    "cn": "向南箭头"
+  },
+  "UI_CML_IconCatalog_Name_ArrowWest": {
+    "en": "Arrow West",
+    "cn": "向西箭头"
+  },
+  "UI_CML_IconCatalog_Name_ArrowNorthWest": {
+    "en": "Arrow North West",
+    "cn": "西北箭头"
+  },
+  "UI_CML_IconCatalog_Name_ArrowNorthEast": {
+    "en": "Arrow North East",
+    "cn": "东北箭头"
+  },
+  "UI_CML_IconCatalog_Name_ArrowSouthWest": {
+    "en": "Arrow South West",
+    "cn": "西南箭头"
+  },
+  "UI_CML_IconCatalog_Name_ArrowSouthEast": {
+    "en": "Arrow South East",
+    "cn": "东南箭头"
+  },
+  "UI_CML_IconCatalog_Name_Apple": {
+    "en": "Apple",
+    "cn": "苹果"
+  },
+  "UI_CML_IconCatalog_Name_Asterisk": {
+    "en": "Asterisk",
+    "cn": "星号"
+  },
+  "UI_CML_IconCatalog_Name_Axe": {
+    "en": "Axe",
+    "cn": "斧头"
+  },
+  "UI_CML_IconCatalog_Name_Boat": {
+    "en": "Boat",
+    "cn": "小船"
+  },
+  "UI_CML_IconCatalog_Name_Burger": {
+    "en": "Burger",
+    "cn": "汉堡"
+  },
+  "UI_CML_IconCatalog_Name_Checkmark": {
+    "en": "Checkmark",
+    "cn": "对勾"
+  },
+  "UI_CML_IconCatalog_Name_Club": {
+    "en": "Club",
+    "cn": "梅花"
+  },
+  "UI_CML_IconCatalog_Name_Diamond": {
+    "en": "Diamond",
+    "cn": "方块"
+  },
+  "UI_CML_IconCatalog_Name_Heart": {
+    "en": "Heart",
+    "cn": "红心"
+  },
+  "UI_CML_IconCatalog_Name_Spade": {
+    "en": "Spade",
+    "cn": "黑桃"
+  },
+  "UI_CML_IconCatalog_Name_Cross": {
+    "en": "Cross",
+    "cn": "十字"
+  },
+  "UI_CML_IconCatalog_Name_DollarSign": {
+    "en": "Dollar Sign",
+    "cn": "美元"
+  },
+  "UI_CML_IconCatalog_Name_Exclamation": {
+    "en": "Exclamation",
+    "cn": "感叹号"
+  },
+  "UI_CML_IconCatalog_Name_FaceDead": {
+    "en": "Face Dead",
+    "cn": "死亡"
+  },
+  "UI_CML_IconCatalog_Name_FaceHappy": {
+    "en": "Face Happy",
+    "cn": "笑脸"
+  },
+  "UI_CML_IconCatalog_Name_FaceSad": {
+    "en": "Face Sad",
+    "cn": "哭脸"
+  },
+  "UI_CML_IconCatalog_Name_Fire": {
+    "en": "Fire",
+    "cn": "火焰"
+  },
+  "UI_CML_IconCatalog_Name_Fish": {
+    "en": "Fish",
+    "cn": "鱼"
+  },
+  "UI_CML_IconCatalog_Name_Garbage": {
+    "en": "Garbage",
+    "cn": "垃圾"
+  },
+  "UI_CML_IconCatalog_Name_Gears": {
+    "en": "Gears",
+    "cn": "齿轮"
+  },
+  "UI_CML_IconCatalog_Name_Gun": {
+    "en": "Gun",
+    "cn": "枪"
+  },
+  "UI_CML_IconCatalog_Name_House": {
+    "en": "House",
+    "cn": "房屋"
+  },
+  "UI_CML_IconCatalog_Name_KnifeFork": {
+    "en": "Knife Fork",
+    "cn": "刀叉"
+  },
+  "UI_CML_IconCatalog_Name_Leaf": {
+    "en": "Leaf",
+    "cn": "树叶"
+  },
+  "UI_CML_IconCatalog_Name_Lightning": {
+    "en": "Lightning",
+    "cn": "闪电"
+  },
+  "UI_CML_IconCatalog_Name_Lock": {
+    "en": "Lock",
+    "cn": "锁"
+  },
+  "UI_CML_IconCatalog_Name_MedCross": {
+    "en": "Med Cross",
+    "cn": "医疗十字"
+  },
+  "UI_CML_IconCatalog_Name_Moon": {
+    "en": "Moon",
+    "cn": "月亮"
+  },
+  "UI_CML_IconCatalog_Name_Circle": {
+    "en": "Circle",
+    "cn": "圆圈"
+  },
+  "UI_CML_IconCatalog_Name_Pill": {
+    "en": "Pill",
+    "cn": "药片"
+  },
+  "UI_CML_IconCatalog_Name_Question": {
+    "en": "Question",
+    "cn": "问号"
+  },
+  "UI_CML_IconCatalog_Name_Radiation": {
+    "en": "Radiation",
+    "cn": "辐射"
+  },
+  "UI_CML_IconCatalog_Name_Skull": {
+    "en": "Skull",
+    "cn": "骷髅"
+  },
+  "UI_CML_IconCatalog_Name_Star": {
+    "en": "Star",
+    "cn": "星星"
+  },
+  "UI_CML_IconCatalog_Name_Sun": {
+    "en": "Sun",
+    "cn": "太阳"
+  },
+  "UI_CML_IconCatalog_Name_Target": {
+    "en": "Target",
+    "cn": "目标"
+  },
+  "UI_CML_IconCatalog_Name_Tent": {
+    "en": "Tent",
+    "cn": "帐篷"
+  },
+  "UI_CML_IconCatalog_Name_Trap": {
+    "en": "Trap",
+    "cn": "陷阱"
+  },
+  "UI_CML_IconCatalog_Name_Waves": {
+    "en": "Waves",
+    "cn": "波浪"
+  },
+  "UI_CML_IconCatalog_Name_Wrench": {
+    "en": "Wrench",
+    "cn": "扳手"
+  },
+  "UI_CML_IconCatalog_Name_X": {
+    "en": "X",
+    "cn": "叉号"
+  },
+  "UI_CML_IconCatalog_Name_Z": {
+    "en": "Z",
+    "cn": "僵尸"
+  },
+  "UI_CML_IconCatalog_Name_VHS": {
+    "en": "VHS",
+    "cn": "录像带"
+  },
+  "UI_CML_IconCatalog_Name_Triangle": {
+    "en": "Triangle",
+    "cn": "三角形"
+  },
+  "UI_CML_IconCatalog_Name_Tree": {
+    "en": "Tree",
+    "cn": "树木"
+  },
+  "UI_CML_IconCatalog_Name_Tire": {
+    "en": "Tire",
+    "cn": "轮胎"
+  },
+  "UI_CML_IconCatalog_Name_SteeringWheel": {
+    "en": "Steering Wheel",
+    "cn": "方向盘"
+  },
+  "UI_CML_IconCatalog_Name_Snowflake": {
+    "en": "Snowflake",
+    "cn": "雪花"
+  },
+  "UI_CML_IconCatalog_Name_Skyscraper": {
+    "en": "Skyscraper",
+    "cn": "高楼"
+  },
+  "UI_CML_IconCatalog_Name_Shirt": {
+    "en": "Shirt",
+    "cn": "衬衫"
+  },
+  "UI_CML_IconCatalog_Name_Sheep": {
+    "en": "Sheep",
+    "cn": "羊"
+  },
+  "UI_CML_IconCatalog_Name_Rabbit": {
+    "en": "Rabbit",
+    "cn": "兔子"
+  },
+  "UI_CML_IconCatalog_Name_Cow": {
+    "en": "Cow",
+    "cn": "奶牛"
+  },
+  "UI_CML_IconCatalog_Name_Deer": {
+    "en": "Deer",
+    "cn": "鹿"
+  },
+  "UI_CML_IconCatalog_Name_Pig": {
+    "en": "Pig",
+    "cn": "猪"
+  },
+  "UI_CML_IconCatalog_Name_Chicken": {
+    "en": "Chicken",
+    "cn": "鸡"
+  },
+  "UI_CML_IconCatalog_Name_Rodent": {
+    "en": "Rodent",
+    "cn": "啮齿动物"
+  },
+  "UI_CML_IconCatalog_Name_Raccoon": {
+    "en": "Raccoon",
+    "cn": "浣熊"
+  },
+  "UI_CML_IconCatalog_Name_Turkey": {
+    "en": "Turkey",
+    "cn": "火鸡"
+  },
+  "UI_CML_IconCatalog_Name_Bird": {
+    "en": "Bird",
+    "cn": "鸟"
+  },
+  "UI_CML_IconCatalog_Name_Police": {
+    "en": "Police",
+    "cn": "警察"
+  },
+  "UI_CML_IconCatalog_Name_Pawprint": {
+    "en": "Pawprint",
+    "cn": "爪印"
+  },
+  "UI_CML_IconCatalog_Name_Lightbulb": {
+    "en": "Lightbulb",
+    "cn": "灯泡"
+  },
+  "UI_CML_IconCatalog_Name_Ladder": {
+    "en": "Ladder",
+    "cn": "梯子"
+  },
+  "UI_CML_IconCatalog_Name_Knife": {
+    "en": "Knife",
+    "cn": "刀"
+  },
+  "UI_CML_IconCatalog_Name_Key": {
+    "en": "Key",
+    "cn": "钥匙"
+  },
+  "UI_CML_IconCatalog_Name_Heartbroken": {
+    "en": "Heartbroken",
+    "cn": "碎心"
+  },
+  "UI_CML_IconCatalog_Name_Hammer": {
+    "en": "Hammer",
+    "cn": "锤子"
+  },
+  "UI_CML_IconCatalog_Name_Furnace": {
+    "en": "Furnace",
+    "cn": "熔炉"
+  },
+  "UI_CML_IconCatalog_Name_Fuel": {
+    "en": "Fuel",
+    "cn": "燃料"
+  },
+  "UI_CML_IconCatalog_Name_Flower": {
+    "en": "Flower",
+    "cn": "鲜花"
+  },
+  "UI_CML_IconCatalog_Name_Eye": {
+    "en": "Eye",
+    "cn": "眼睛"
+  },
+  "UI_CML_IconCatalog_Name_Egg": {
+    "en": "Egg",
+    "cn": "鸡蛋"
+  },
+  "UI_CML_IconCatalog_Name_Door": {
+    "en": "Door",
+    "cn": "门"
+  },
+  "UI_CML_IconCatalog_Name_CrossedSwords": {
+    "en": "Crossed Swords",
+    "cn": "双剑"
+  },
+  "UI_CML_IconCatalog_Name_Columns": {
+    "en": "Columns",
+    "cn": "柱子"
+  },
+  "UI_CML_IconCatalog_Name_Bullets": {
+    "en": "Bullets",
+    "cn": "子弹"
+  },
+  "UI_CML_IconCatalog_Name_Book": {
+    "en": "Book",
+    "cn": "书"
+  },
+  "UI_CML_IconCatalog_Name_Bomb": {
+    "en": "Bomb",
+    "cn": "炸弹"
+  },
+  "UI_CML_IconCatalog_Name_Bed": {
+    "en": "Bed",
+    "cn": "床"
+  },
+  "UI_CML_IconCatalog_Name_Baseball": {
+    "en": "Baseball",
+    "cn": "棒球"
+  },
+  "UI_CML_IconCatalog_Name_Armor": {
+    "en": "Armor",
+    "cn": "护甲"
+  },
+  "UI_CML_IconCatalog_Name_Anvil": {
+    "en": "Anvil",
+    "cn": "铁砧"
+  },
+  "UI_CML_IconCatalog_Override": {
+    "en": "OVR",
+    "cn": "覆"
+  },
+  "UI_CML_IconCatalog_Missing": {
+    "en": "Missing texture",
+    "cn": "缺少贴图"
+  },
+  "UI_CML_IconCatalog_Ready": {
+    "en": "Available",
+    "cn": "可用"
+  },
+  "UI_CML_IconCatalog_Replaced": {
+    "en": "Overridden",
+    "cn": "同名覆盖"
+  },
+  "UI_CML_IconCatalog_Vanilla": {
+    "en": "Vanilla",
+    "cn": "原版"
+  },
+  "UI_CML_IconCatalog_Registry": {
+    "en": "Registry",
+    "cn": "已注册"
+  },
+  "UI_CML_IconCatalog_Search": {
+    "en": "Search name, ID or category",
+    "cn": "搜索名称、ID 或分类"
+  },
+  "UI_CML_IconCatalog_Hint": {
+    "en": "Right-click to favorite",
+    "cn": "右键收藏"
+  },
+  "UI_CML_IconCatalog_Expand": {
+    "en": "Expand",
+    "cn": "展开"
+  },
+  "UI_CML_IconCatalog_Empty": {
+    "en": "No matching icons",
+    "cn": "没有匹配的图标"
+  },
+  "UI_CML_IconCatalog_general": {
+    "en": "General",
+    "cn": "通用"
+  },
+  "UI_CML_IconCatalog_place": {
+    "en": "Places",
+    "cn": "地点"
+  },
+  "UI_CML_IconCatalog_navigation": {
+    "en": "Navigation",
+    "cn": "导航"
+  },
+  "UI_CML_IconCatalog_survival": {
+    "en": "Survival",
+    "cn": "生存"
+  },
+  "UI_CML_IconCatalog_nature": {
+    "en": "Nature",
+    "cn": "自然"
+  },
+  "UI_CML_IconCatalog_third_party": {
+    "en": "Extensions",
+    "cn": "扩展"
+  },
+  "UI_CML_BoardBar_iconFlat": {
+    "en": "Front",
+    "cn": "正视"
+  },
+  "UI_CML_BoardBar_iconGround": {
+    "en": "Ground",
+    "cn": "贴地"
+  },
+  "UI_CML_BoardBar_iconVanilla": {
+    "en": "Vanilla",
+    "cn": "切原版"
+  },
+  "UI_CML_BoardBar_iconSwatch": {
+    "en": "Quick color",
+    "cn": "快捷色"
+  },
+  "UI_CML_Overview_Vanilla": {
+    "en": "Vanilla",
+    "cn": "原版"
+  },
+  "UI_CML_Overview_AllTypes": {
+    "en": "All types",
+    "cn": "全部类型"
+  },
+  "UI_CML_Overview_Text": {
+    "en": "Text",
+    "cn": "文字"
+  },
+  "UI_CML_Overview_Icon": {
+    "en": "Icon",
+    "cn": "图标"
+  },
+  "UI_CML_Overview_Shape": {
+    "en": "Shape / line",
+    "cn": "形状 / 线条"
+  },
+  "UI_CML_Overview_Viewport": {
+    "en": "Current view",
+    "cn": "当前视野"
+  },
+  "UI_CML_Mix_Status": {
+    "en": "Originals  %1 notes, %2 icons (%3 custom)   Shift add   Alt subtract   MMB pan   RMB undo",
+    "cn": "原版 %1 文字、%2 图标（%3 扩展）    Shift 加选   Alt 减选   中键平移   右键撤点"
   }
 }

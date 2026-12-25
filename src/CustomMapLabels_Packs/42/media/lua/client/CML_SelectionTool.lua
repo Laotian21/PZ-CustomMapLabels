@@ -12,6 +12,7 @@ local Visibility = require("CML_MapVisibility")
 -- Pure ASCII source code. All user-facing Chinese/English labels come from Translate/{CN,EN}/UI.json via getText().
 
 local Exporter = require("CML_PackExporter")
+local ExportSources=require("CML_ExportSources")
 local ConflictUI = require("CML_ConflictUI")
 local Engine = require("CML_Engine")
 local SymbolTracker = require("CML_SymbolTracker")
@@ -358,6 +359,12 @@ local function toolbarDefs(mapUI,s)
         defs[6]={key="UI_CML_Sel_Clear",icon="trash",help="UI_CML_Sel_HelpClear",role="danger"}
         defs[7]={key="UI_CML_Sel_Export",help="UI_CML_Sel_HelpExport",role="primary"}
         defs[8]={key="UI_CML_Sel_Exit",icon="close",help="UI_CML_Sel_HelpExit"}
+        if CML.openCanvasShare then
+            defs[9]={key="UI_CML_Mix_PersonalChip",source="native"}
+            defs[10]={key="UI_CML_Mix_CanvasChip",source="canvas"}
+            defs[11]={key="UI_CML_Mix_PackChip",source="pack"}
+            defs[7].total=true
+        end
     end
     local mode=s.area and "coverage" or "selection"
     for _,entry in ipairs(SelectionTool.toolSlotsFor(mode,mapUI,s)) do
@@ -421,12 +428,33 @@ local function computeToolbarMetrics(mapUI,defs)
     for i,d in ipairs(defs) do
         icons[i]=not d.failed and Assets.iconReady(d.icon,size)
         if d.icon and not d.failed and not icons[i] then pending=true end
-        local prefix=(d.mode or d.brush or d.slot) and "* " or ""
-        local w=icons[i] and btnH or calcButtonWidth(prefix..tr(d.key),btnH,18)
+        local prefix=(d.mode or d.brush or (d.slot and d.slot.def.selected) or (Theme.isClassic() and d.source)) and "* " or ""
+        local suffix=(d.source or d.total) and " 88888" or ""
+        local w=icons[i] and btnH or calcButtonWidth(prefix..tr(d.key)..suffix,btnH,18)
         if d.alt then w=math.max(w,calcButtonWidth(tr(d.alt),btnH,18)) end
         specs[i]={w=math.min(w,inner)}
     end
     local positions,height=layoutButtonRows(specs,pad,pad,inner,btnH,gap,gap)
+    -- Keep sources together when they need a second row. A long outline
+    -- command should travel with them, never sit alone on a new row.
+    if defs[9] and defs[9].source and positions[#defs].y~=positions[1].y then
+        local tail,total={},-gap
+        for i=9,#defs do
+            tail[#tail+1]=specs[i]
+            total=total+specs[i].w+gap
+        end
+        if total<=inner then
+            local y=positions[8].y+btnH+gap
+            local last=layoutButtonRows(tail,pad,y,inner,btnH,gap,gap)
+            for i,pos in ipairs(last) do positions[i+8]=pos end
+            height=y+btnH-pad
+        elseif #defs>=12 and positions[12].y>positions[11].y
+            and specs[11].w+gap+specs[12].w<=inner and #defs==12 then
+            local y=positions[12].y
+            positions[11].x,positions[11].y=pad,y
+            positions[12].x=pad+specs[11].w+gap
+        end
+    end
     local edges,w={},math.min(420,maxW)
     for _,pos in ipairs(positions) do
         edges[pos.y]=pos.x+pos.w
@@ -560,8 +588,20 @@ local function buildToolbarClass()
             self.exitBtn = addBtn(12,function(t) SelectionTool.stop(t.mapUI) end)
         else
             self.clearBtn = addBtn(6,function(t) SelectionTool.clear(t.mapUI) end)
-            self.exportBtn = addBtn(7,function(t) SelectionTool.openExportModal(t.mapUI) end)
+            self.exportBtn = addBtn(7,function(t) SelectionTool.openExportModal(t.mapUI,true) end)
             self.exitBtn = addBtn(8,function(t) SelectionTool.stop(t.mapUI) end)
+            self.sourceButtons={}
+            for i,d in ipairs(m.defs) do
+                local source=d.source
+                if source then
+                    self.sourceButtons[source]=addBtn(i,function(t)
+                        if t.session.dragOwner or t.session.middlePan then return end
+                        local state=ExportSources.update(t.mapUI,t.session,true)
+                        state[source]=not state[source]
+                        t:syncButtons()
+                    end)
+                end
+            end
         end
 
         for i,d in ipairs(m.defs) do
@@ -601,17 +641,26 @@ local function buildToolbarClass()
                 b.toolKey,b.lossTitle=nil,nil
             end
         end
+        local sources=not s.area and CML.openCanvasShare and ExportSources.update(self.mapUI,s)
         for i,b in ipairs(self.buttons) do
             local d=b.toolDef
             local active=(d.mode and s.mode==d.mode) or (d.brush and s.area.brush==d.brush)
+                or (d.source and sources and sources[d.source])
                 or (d.slot and d.slot.def.selected and d.slot.def.selected(self.mapUI,s)) or false
             local key=d.key
             if b==self.priorityBtn and s.area.priority=="last" then key=d.alt end
             if b==self.saveBtn and s.area.confirmReset then key=d.alt end
-            if b.activeTool~=active or b.toolKey~=key then
+            local count=sources and (d.source and sources.counts[d.source] or d.total and ExportSources.total(sources))
+            if sources and sources.pending and (d.source=="native" or d.total) then count="..." end
+            if b.activeTool~=active or b.toolKey~=key or b.sourceCount~=count or (d.source=="pack" and b.packLabel~=sources.label) then
+                b.sourceCount,b.packLabel=count,sources and sources.label
                 b.activeTool,b.toolKey=active,key
                 UIUtil.paint(b,active and "selected" or d.role or "light")
                 local title=(active and Theme.isClassic() and "* " or "")..tr(key)
+                if count then
+                    title=title.." "..count
+                    if b.setTooltip then b:setTooltip(title..(d.source=="pack" and sources.label and " / "..sources.label or "")) end
+                end
                 b:setTitle(b.lossTitle or (m.icons[i] and "" or truncateText(UIFont.Small,title,b.width-10)))
                 if b==self.saveBtn and s.area.canSave and b.setTooltip then b:setTooltip(tr(key)) end
                 if b==self.priorityBtn and b.setTooltip then b:setTooltip(tr(key).." - "..tr(d.help)) end
@@ -658,7 +707,7 @@ local function buildToolbarClass()
             hint=tr("UI_CML_Area_Preview",p and p.show or 0,p and p.hide or 0,#s.ops) .. "  /  " .. (s.area.name or s.area.target.dir)
             if p and p.cursor then hint=hint.."  /  "..tr("UI_CML_Area_Cursor_"..p.cursor) end
         else
-            hint = tr("UI_CML_Sel_StatusBar", tCnt, iCnt, cCnt)
+            hint = tr(s.exportSources and "UI_CML_Mix_Status" or "UI_CML_Sel_StatusBar", tCnt, iCnt, cCnt)
             if scan and scan.pending then
                 hint=tr("UI_CML_Sel_Scanning",scan.cursor,scan.total,scan.matchedTotal)
             elseif scan and scan.readErrorCount>0 then
@@ -824,6 +873,7 @@ function SelectionTool.stop(mapUI)
     s.penVertices = {}
     s.active = false
     s.cachedScan,s.cachedApi=nil,nil
+    s.exportSources=nil
     if s.toolbar then
         s.toolbar:setVisible(false)
         if mapUI and mapUI.removeChild then
@@ -898,7 +948,7 @@ function SelectionTool.finalizePenPolygon(mapUI, overrideMod)
     return ok, nil
 end
 
-function SelectionTool.openExportModal(mapUI)
+function SelectionTool.openExportModal(mapUI,automatic)
     local s = getSession(mapUI)
     if not s or not s.active or s.area or SelectionTool.isExportModalOpen(mapUI) or canvasBusy(mapUI) then
         return nil
@@ -941,6 +991,7 @@ function SelectionTool.openExportModal(mapUI)
         modal:bringToTop()
     end
     s.exportModal = modal
+    if automatic and CML.openCanvasShare then modal:openSelectionReview() end
     return modal
 end
 
@@ -1065,6 +1116,9 @@ function SelectionTool.render(mapUI)
     end
 
     Pan.update(mapUI,s,s.dragOwner or SelectionTool.isExportModalOpen(mapUI),isPointOverToolbar)
+    -- Java map lines overlay child panels. Keep the selection intact but
+    -- suppress its contour while the source/downgrade review owns the map.
+    if s.sharing then return end
     -- 1. Render committed selection shapes
     for i = 1, #s.ops do
         local op = s.ops[i]

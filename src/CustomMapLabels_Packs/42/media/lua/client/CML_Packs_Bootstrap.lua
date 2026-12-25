@@ -17,10 +17,16 @@ local PackExporter = require("CML_PackExporter")
 local SelectionTool = require("CML_SelectionTool")
 local Areas = require("CML_CoverageAreas")
 local PackEditor = require("CML_PackEditor")
+local PackDraft = require("CML_PackDraft")
+local UnifiedMarkersUI = require("CML_UnifiedMarkersUI")
 local CanvasRuntime = require("CML_CanvasRuntime")
+local IconCatalog = require("CML_IconCatalog")
+local UnifiedMarkers = require("CML_UnifiedMarkers")
+local PackDraft = require("CML_PackDraft")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
+CML.PackDraft = PackDraft
 
 local Bootstrap = CML.PacksBootstrap or {}
 
@@ -31,6 +37,10 @@ local MapSources=require("CML_MapSources")
 local GuideLayer=require("CML_GuideLayer")
 MapText.setProvider(MapSources)
 CML.canvasDiagnostics=require("CML_CanvasOverview").inspect
+CML.IconCatalog=IconCatalog
+CML.UnifiedMarkers=UnifiedMarkers
+CML.PackDraft=PackDraft
+CML.UnifiedMarkersUI=UnifiedMarkersUI
 function CML.isCanvasEditing(ui) return ui~=nil and CanvasRuntime.isEditing(ui) end
 local function enterCanvas(ui,open,arg)
     if not ui or Visibility.paused(ui) or ui._cmlThemeGuide or ui._cmlDraftWindow or ui._cmlCoverage or ui._cmlTextDiagnostics
@@ -74,6 +84,7 @@ function CML.authorStyleBusy(ui)
 end
 local packsLoadedOnce = false
 local loggedMissingByPack = {}
+local hideStalePackDuplicate
 
 local function isInGameSession()
     if MainScreen and MainScreen.instance then
@@ -189,6 +200,7 @@ local vectorPacksProvider = {
                         end)
                         rollbackFailures = rollbackFailures + (rbFailed or 0)
                         if okTx then
+                            hideStalePackDuplicate(ctx,committed,s)
                             MapText.add(ctx.mapText,"pack",committed,item.uid,s.symbolId,nil,s)
                             packTextureRendered = packTextureRendered + 1
                         else
@@ -240,6 +252,7 @@ local vectorPacksProvider = {
                         end)
                         rollbackFailures = rollbackFailures + (rbFailed or 0)
                         if okTx then
+                            hideStalePackDuplicate(ctx,committed,s)
                             MapText.add(ctx.mapText,"pack",committed,item.uid,s.text,nil,s)
                             packTextRendered = packTextRendered + 1
                         else
@@ -298,6 +311,140 @@ local function installSymbolChangeHook()
     CML._packsSymbolHookInstalled = true
 end
 
+-- Remove only an exact orphaned pack duplicate left in map_symbols.bin by an
+-- older session. Ownership is verified by world position, layer and payload,
+-- and tracked symbols are never touched. Vanilla labels and player notes do
+-- not satisfy this complete identity check.
+function hideStalePackDuplicate(ctx,committed,spec)
+    if not ctx or not committed or not ctx.symAPI or not ctx.tracker then return end
+    local function call(sym,name,default)
+        local ok,v=pcall(function() return sym[name](sym) end)
+        return ok and v or default
+    end
+    local x,y=call(committed,"getWorldX",nil),call(committed,"getWorldY",nil)
+    local layer=call(committed,"getLayerID",nil)
+    if type(x)~="number" or type(y)~="number" or type(layer)~="string" then return end
+    local kind=spec.kind
+    local text=kind=="text" and call(committed,"getTranslatedText",nil) or nil
+    local symbolId=kind=="texture" and call(committed,"getSymbolID",nil) or nil
+    local ok,n=pcall(function() return ctx.symAPI:getSymbolCount() end)
+    if not ok or type(n)~="number" then return end
+    for i=0,n-1 do
+        local candidate=ctx.symAPI:getSymbolByIndex(i)
+        if candidate and candidate~=committed and call(candidate,"isUserDefined",true)==false
+            and call(candidate,"isShared",true)==false
+            and call(candidate,"getWorldX",nil)==x and call(candidate,"getWorldY",nil)==y
+            and call(candidate,"getLayerID",nil)==layer then
+            local same=(kind=="text" and call(candidate,"isText",false)==true
+                and call(candidate,"getTranslatedText",nil)==text)
+                or (kind=="texture" and call(candidate,"isTexture",false)==true
+                and call(candidate,"getSymbolID",nil)==symbolId)
+            local owned=false
+            local okOwned,v=pcall(function() return ctx.tracker:isOwned(ctx.symAPI,candidate) end)
+            if okOwned then owned=v==true end
+            if same and not owned and call(candidate,"isVisible",false)==true then
+                pcall(function() candidate:setVisible(false) end)
+            end
+        end
+    end
+end
+
+-- Keep the CML entry inside the vanilla symbol panel. B42 lays out the native
+-- controls as direct children of ISWorldMapSymbols, so the extension must use
+-- the same parent and the same button metrics. This makes the entry follow
+-- panel visibility, movement and resize without a second floating HUD.
+local function ensureVanillaCanvasEntry(mapUI)
+    local panel=mapUI and mapUI.symbolsUI
+    if not panel or not ISButton or not panel.addChild then return end
+    if not panel.removeBtn then
+        if not panel._cmlVanillaEntryDiagnostic then
+            panel._cmlVanillaEntryDiagnostic=true
+            panel._cmlVanillaEntryDiagnosticReason="removeBtn_unavailable"
+        end
+        return
+    end
+    local spacing=UI_BORDER_SPACING or 4
+    local remove=panel.removeBtn
+    local function visible(child)
+        if not child or child==panel._cmlAdvancedCanvasEntry then return false end
+        if type(child.x)~="number" or type(child.y)~="number"
+            or type(child.width)~="number" or type(child.height)~="number" then return false end
+        if child.isVisible then
+            local ok,value=pcall(function() return child:isVisible() end)
+            if ok and value==false then return false end
+        elseif child.visible==false then
+            return false
+        end
+        return true
+    end
+    local function bottom(child)
+        if child.getBottom then
+            local ok,value=pcall(function() return child:getBottom() end)
+            if ok and type(value)=="number" then return value end
+        end
+        return child.y+child.height
+    end
+    local function layoutBottom()
+        local maxBottom=bottom(remove)
+        for _,child in pairs(panel.children or {}) do
+            if visible(child) then
+                local childBottom=bottom(child)
+                if childBottom>maxBottom then maxBottom=childBottom end
+            end
+        end
+        return maxBottom
+    end
+    local b=panel._cmlAdvancedCanvasEntry
+    if not b then
+        local innerWidth=(panel.width or 160)-spacing*2-2
+        local width=remove.width or innerWidth
+        local height=remove.height or 24
+        local x=remove.x or (UI_BORDER_SPACING or 4)+1
+        local y=layoutBottom()+spacing
+        b=ISButton:new(x,y,width,height,getText("UI_CML_BoardBar_canvasAdvanced"),panel,function()
+            if CML.isCanvasEditing(mapUI) then return true end
+            if panel.setCurrentTool then pcall(function() panel:setCurrentTool(nil) end) else panel.currentTool=nil end
+            if CML.openCanvas then CML.openCanvas(mapUI) end
+            return true
+        end)
+        b:initialise()
+        -- Match the native button skin. Keep the assignments guarded because
+        -- B42 themes may omit one of these optional fields.
+        for _,key in ipairs({"backgroundColor","backgroundColorMouseOver","backgroundColorPressed","borderColor","textColor","font","enable","tooltip"}) do
+            if remove[key] ~= nil then b[key]=remove[key] end
+        end
+        b.internal="CML_CANVAS"
+        panel:addChild(b)
+        panel._cmlAdvancedCanvasEntry=b
+        mapUI._cmlAdvancedCanvasEntry=b
+        if panel.insertNewLineOfButtons and not panel._cmlAdvancedCanvasJoypadAdded then
+            pcall(function() panel:insertNewLineOfButtons(b) end)
+            panel._cmlAdvancedCanvasJoypadAdded=true
+        end
+    end
+    -- Re-anchor if the native panel rebuilt or changed its metrics.
+    local innerWidth=(panel.width or 160)-spacing*2-2
+    local x=remove.x or spacing+1
+    local width=remove.width or innerWidth
+    if type(remove.width)=="number" and type(panel.width)=="number" and remove.width<panel.width*.6 then
+        x=spacing+1
+        width=innerWidth
+    end
+    local y=layoutBottom()+spacing
+    if b.setX then b:setX(x) else b.x=x end
+    if b.setY then b:setY(y) else b.y=y end
+    if b.setWidth then b:setWidth(width) else b.width=width end
+    if b.setHeight and remove.height then b:setHeight(remove.height) else b.height=remove.height or b.height end
+    if panel.setHeight then
+        local current=tonumber(panel.height) or 0
+        panel:setHeight(math.max(current,bottom(b)+spacing+1))
+    end
+    if b.setTitle then b:setTitle(getText("UI_CML_BoardBar_canvasAdvanced")) end
+    local toolbar=mapUI._cmlCanvasToolbar
+    local busy=toolbar and (not toolbar.isVisible or toolbar:isVisible())
+    if b.setVisible then b:setVisible(not busy and panel:isVisible()) end
+end
+
 function Bootstrap.installHooks()
     installSymbolChangeHook()
     if ISWorldMapSymbols and ISWorldMapSymbols.setCurrentTool and not CML._canvasSymbolHookInstalled then
@@ -341,6 +488,7 @@ function Bootstrap.installHooks()
         function ISWorldMap:render(...)
             local result = origRender(self, ...)
             if isInGameSession() then
+                ensureVanillaCanvasEntry(self)
                 PackManagerUI.renderQuickPins(self)
                 PackEditor.renderOverlay(self)
                 SelectionTool.render(self)

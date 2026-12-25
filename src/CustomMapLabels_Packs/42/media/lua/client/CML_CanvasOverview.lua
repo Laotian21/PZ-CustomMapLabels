@@ -38,7 +38,8 @@ function Overview.inspect(ui)
     local s=ui and ui._cmlCanvasRuntime
     if not s or s.ui~=ui or not Store.isCurrent(s.session) or not s.controller then return nil end
     local doc=s.controller.doc
-    if not doc or #doc.items==0 or Store.forDocument(doc)~=s.session then return nil end
+    if not doc or Store.forDocument(doc)~=s.session then return nil end
+    if #doc.items==0 then return {count=0,rows={}} end
     local report=Export.inspect(doc,nil,{fullMap=true})
     if not report then return nil end
     local rows={}
@@ -61,6 +62,6 @@ function Overview.inspect(ui)
     else
         for _,group in ipairs(areas.groups) do add(tr("CenterArea").." / "..group.label,tr("ShownCount").." "..group.count) end
     end
-    return {title=tr("BoardSummary").." "..#doc.items,hint=counts(#report.selected,#report.excluded),rows=rows}
+    return {count=#doc.items,title=tr("BoardSummary").." "..#doc.items,hint=counts(#report.selected,#report.excluded),rows=rows}
 end
 return Overview

@@ -341,11 +341,15 @@ function Preview.make(args)
         local snap=packSnapshot(rec.snapshot);snap.id=rec.id;standard[#standard+1]=snap
         standardOriginalIndices[#standardOriginalIndices+1]=i
     end
-    local differences,skipped,generated= {},0,{}
+    local differences,skipped,generated,skippedItems= {},0,{},{}
     local function addGenerated(item,existing)
         local out,losses=Preview.simplify(item,existing,canvas.ui)
         if not out then
-            if losses=="unsupported_kind" then skipped=skipped+1;return end
+            if losses=="unsupported_kind" then
+                skipped=skipped+1
+                skippedItems[#skippedItems+1]={itemId=item.id,kind=item.kind,reason="unsupported_kind"}
+                return
+            end
             return nil,losses
         end
         local baseId="canvas_"..item.id
@@ -417,7 +421,8 @@ function Preview.make(args)
         originalIndices=(mode=="board") and {} or standardOriginalIndices,
         canvasItems=(mode=="guide" or mode=="board") and portableItems or {},
         merged=merged,skipped=skipped,oneSided=oneSided,ambiguous=ambiguous,
-        differences=differences,guideEligible=(mode=="guide" and merged>0 and ambiguous==0),
+        differences=differences,skippedItems=skippedItems,
+        guideEligible=(mode=="guide" and merged>0 and ambiguous==0),
     }
     if not args.transient then result.stable=stableToken(mode,recs,doc,links) end
     return result

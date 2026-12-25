@@ -20,6 +20,37 @@ Hooks.DEBUG_LIVENESS_INTERVAL = 15 -- Check anchor liveness at most once every 1
 
 local debugPrerenderCounter = 0
 
+-- B42 may leave currentTool populated after the symbols panel is collapsed.
+-- A hidden panel ends the native edit transaction, while a visible panel keeps
+-- the tool active until the vanilla callback clears it.
+local function reconcileNativeSymbolEditing(ui)
+    local panel=ui and ui.symbolsUI
+    if not panel then return end
+    local visible=true
+    if panel.isVisible then
+        local ok,v=pcall(function() return panel:isVisible() end)
+        if ok then visible=v==true end
+    end
+    if not visible and panel.currentTool then
+        if panel.undisplay then pcall(function() panel:undisplay() end)
+        elseif panel.setCurrentTool then pcall(function() panel:setCurrentTool(nil) end)
+        else panel.currentTool=nil end
+    end
+    local editing=visible and panel.currentTool~=nil
+    if ui._cmlNativeEditing==nil then
+        -- The first frame after a preview or map reopen already has a fresh
+        -- Engine snapshot. Establish the baseline without forcing a second
+        -- sync, which would invalidate an in-progress inspector preview.
+        ui._cmlNativeEditing=editing
+        return
+    end
+    if ui._cmlNativeEditing~=editing then
+        ui._cmlNativeEditing=editing
+        if not editing then MapText.pause(ui) end
+        Engine.markDirty(false)
+    end
+end
+
 local function isInGameSession()
     if MainScreen and MainScreen.instance then
         return MainScreen.instance.inGame == true
@@ -154,6 +185,7 @@ function Hooks.install()
             if not isInGameSession() then
                 return result
             end
+            reconcileNativeSymbolEditing(self)
             if MapText.check(self) then Engine.markDirty(false) end
             if Engine.isDirty() then
                 if getDebug and getDebug() and Engine.hasActiveTrackedState() and not Engine.areTrackedSymbolsAlive(self) then

@@ -11,6 +11,7 @@ local Styles=require("CML_CanvasStyles")
 local Frame=require("CML_DialogFrame")
 local Inline=require("CML_CanvasToolbarControls")
 local Menu=require("CML_CanvasToolbarMenu")
+local Icons=require("CML_IconCatalogUI")
 local Toolbar={}
 local popupIcons={add="plus",rename="edit",remove="trash",locate="search",dismiss="check",assign="layers",
     ConfirmWrite="edit",ConfirmNew="plus",copy="copy",Duplicate="copy",Edit="edit",Pick="select",Review="search"}
@@ -20,7 +21,8 @@ local families={
     {name="lines", "line","arrow","polyline"},
     {name="shapes", "rect","square","circle","ellipse","triangle","polygon","regular"},
     {name="freehand", "freehand"},
-    {name="eraser", "eraser"}
+    {name="eraser", "eraser"},
+    {name="icon", "icon"}
 }
 local function tr(k) return uiText("UI_CML_BoardBar_"..k) end
 local function layerName(l) return l.name or (l.nameKey and uiText(l.nameKey)) or l.id end
@@ -491,6 +493,7 @@ local function command(key,title,arg,role)
 end
 local function captionWidth(d,h)
     d.glyphSize=nil
+    if d.iconWidth and not d.menu then return d.iconWidth end
     if d.ink and not d.menu then return h end
     if d.key=="templates" or d.key=="shapePicker" then return Util.calcButtonWidth(d.title,h,32) end
     if d.icon then return h end
@@ -566,10 +569,12 @@ local function commands(bar,selection)
             add("shapeFill",tr("shapeFill").." "..tr(fill and "on" or "off"),nil,fill and "selected" or "flat")
             for _,k in ipairs({"shapeFillColor","shapeStrokeColor"}) do add(k);list[#list].ink=true end
             add("shapeWidth",tr("shapeWidth").." "..Styles.quick(s,"shapeWidth").." px")
+        elseif active==families[7] then
+            Icons.commands(bar,list,command)
         elseif active and #active>1 then
             for _,key in ipairs(active) do add(key,nil,nil,key==s.tool and "selected" or "flat") end
         end
-        if s.tool=="freehand" or s.tool=="eraser" or active==families[2] then overflow("properties")
+        if s.tool=="freehand" or s.tool=="eraser" or s.tool=="icon" or active==families[2] then overflow("properties")
         else add("properties",tr("editShort")) end
         overflow("arrange")
         overflow("multi",nil,s.multi and "selected" or "flat")
@@ -587,7 +592,8 @@ local function drawButton(p,d,x,y,w,h)
         title=Util.splitChars(title)[1] or ""
     end
     local b=button(p,d.key,d.ink and not p.bar and "" or title,x,y,w,h,d.role,d.arg,d.key~="vertices")
-    if (d.key=="templates" or d.key=="shapePicker") and not p.bar then
+    if d.preview and not p.bar then Icons.preview(p,b,d) end
+    if (d.key=="templates" or d.key=="shapePicker" or d.key=="iconLibrary") and not p.bar then
         local render=b.render
         function b:render()
             if render then render(self) end
@@ -767,7 +773,7 @@ local function layout(bar)
         bar.more[#bar.more+1]=command(key,title,nil,state[key] and "selected" or "flat")
     end
     bar.fileStart=#bar.more+1
-    for _,key in ipairs({"region","share","import","tutorial"}) do bar.more[#bar.more+1]=command(key) end
+    for _,key in ipairs({"region","share","import","tutorial","overview"}) do bar.more[#bar.more+1]=command(key) end
     if not state.conflict then bar.more[#bar.more+1]=command("resetFonts") end
     if state.canRestore and state:canRestore() then bar.more[#bar.more+1]=command("restoreV1") end
     local w=math.max(primary,secondary)+2*pad
@@ -825,7 +831,23 @@ local function dispatch(bar,key,arg)
         if not ok and reason then bar.state.statusKey=reason end
         return
     end
-    if key=="nextTextColor" or key=="pencilColor" or key=="shapeFillColor" or key=="shapeStrokeColor" then
+    if key=="iconLibrary" or key=="iconSymbol" then
+        Icons.open(bar,layout)
+        return
+    end
+    if key=="vanillaSymbols" then
+        local map=bar.map
+        if map.symbolsUI and map.symbolsUI.setCurrentTool then pcall(function() map.symbolsUI:setCurrentTool(nil) end) end
+        -- Close CML first, then leave the native symbols pane available for the next click.
+        require("CML_CanvasRuntime").close(map)
+        if map.symbolsUI and map.symbolsUI.setVisible then map.symbolsUI:setVisible(true) end
+        return
+    end
+    if key=="overview" then
+        require("CML_UnifiedMarkersUI").open(bar)
+        return
+    end
+    if key=="iconColor" or key=="nextTextColor" or key=="pencilColor" or key=="shapeFillColor" or key=="shapeStrokeColor" then
         Inline.openColor(bar,key,layout)
         return
     end
@@ -867,6 +889,7 @@ local function dispatch(bar,key,arg)
         Theme.setCanvasIconMode(not Theme.getCanvasIconMode());layout(bar);return
     end
     if key=="quickColor" then key="pencilColor" end
+    if key=="iconSwatch" then key="iconColor" end
     if key=="layers" or key=="manageLayers" or key=="activeLayer" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         if key=="manageLayers" then showLayers(bar)
@@ -890,7 +913,7 @@ local function dispatch(bar,key,arg)
         return
     end
     local applied=bar.state:action(key,arg)
-    if key=="pencilColor" and applied then require("CML_Palette").remember(arg) end
+    if (key=="pencilColor" or key=="iconColor") and applied then require("CML_Palette").remember(arg) end
     if bar.map._cmlCanvasToolbar==bar then layout(bar) end
 end
 -- Use the same focus, drag, dismissal and stale-button guards as layer tools.

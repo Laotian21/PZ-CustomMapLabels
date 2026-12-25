@@ -1091,7 +1091,7 @@ end
 
 function DebugTool.openDiagnostics(ui)
     if not ui or ui._cmlDraftWindow or ui._cmlPackManagerWin then return nil end
-    return Coverage.open(ui,nil,nil,fitListLine,true)
+    return require("CML_TextDiagnosticUI").open(ui)
 end
 
 function DebugTool.openModLabelWorkbench(mapUI, worldX, worldY, preferencesOnly)

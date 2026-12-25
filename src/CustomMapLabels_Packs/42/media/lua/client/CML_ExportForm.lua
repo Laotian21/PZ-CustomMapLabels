@@ -6,6 +6,7 @@ local Frame=require("CML_DialogFrame")
 local Exporter = require("CML_PackExporter")
 local ConflictUI = require("CML_ConflictUI")
 local Mixed = require("CML_MixedExport")
+local ExportSources=require("CML_ExportSources")
 local Json = require("CML_Json")
 local PackManager = require("CML_PackManager")
 local Storage = require("CML_Storage")
@@ -1744,10 +1745,25 @@ function Form.bind(context)
         end
 
         function ExportPackWindow:onShareCombined()
+            if self.selectionReview then return self:openSelectionReview(true) end
             return self:openSources(true)
         end
 
-        function ExportPackWindow:openSources(combined)
+        function ExportPackWindow:openSelectionReview(fromForm)
+            if self.fullMapMode or self.session.exportModal~=self or not self:isVisible() then return false end
+            local state=ExportSources.get(self.session)
+            if not fromForm then
+                local _,_,i,j=ExportSources.region(state,self.existingPacks)
+                self.selectedBasePackIdx,self.selectedBaseRegionIdx=i,j
+                self.sourceMode=state.pack and #self.existingPacks>0 and (state.native and "merge_pack" or "pack_only") or "player_only"
+                self:recomputeEffectiveExport()
+            end
+            self.selectionReview=true
+            self:syncToggleTitles()
+            return self:openSources(false,state)
+        end
+
+        function ExportPackWindow:openSources(combined,choices)
             if self.session.exportModal~=self or not self:isVisible() then return false end
             local boardGuide=combined and self.scan and self.scan.exportedCount==0 and self.sourceMode=="player_only"
             if combined and not self.scan then return false end
@@ -1781,6 +1797,23 @@ function Form.bind(context)
                     +(ps.skippedByReason.foreign_shared_excluded or 0)) or 0,
                 packLabel=reg and (selected.packId.." / "..reg.id),
                 native=combined and self.sourceMode~="pack_only" and #native>0,pack=combined and self.sourceMode~="player_only"}
+            if choices then
+                ExportSources.sync(choices,selected,reg,ops)
+                choices.counts.native=#native
+                choices.pending=false
+                sources.choices=choices
+                sources.morePacks=#self.existingPacks>1
+                sources.moreRegions=regions and #regions>1
+                sources.native,sources.pack=choices.native,choices.pack and reg~=nil
+                sources.nativeInvalid=not ps or not ps.ok or not ps.complete or ps.truncated
+                function sources.pick(regionOnly)
+                    if self.session.exportModal~=self or self.session.sharing or not reg then return end
+                    choices.pack=true
+                    self.sourceMode=choices.native and "merge_pack" or "pack_only"
+                    if regionOnly then self:onCycleTargetRegion() else self:onCycleTargetPack() end
+                    self:openSelectionReview(true)
+                end
+            end
             -- This share contains only a subset, never an incremental replacement.
             -- Give it a distinct ID when the local update points at a known pack.
             if self.targetMode=="update" then
@@ -1841,7 +1874,8 @@ function Form.bind(context)
                 return ps and ps.clientMode~=nil and ps.clientMode==Exporter.clientMode()
                     and sameNative(api,ops,full,shared,native)
             end
-            local raw,err=sources.build(sources.native,sources.pack)
+            local raw,err
+            if not choices then raw,err=sources.build(sources.native,sources.pack) end
             if combined and not boardGuide and (not raw or (sources.pack and not PackManager.sourceIsCurrent(origin))) then
                 self.statusMsg=err or tr(raw and "UI_CML_Export_ErrBasePackStale" or "UI_CML_Export_ErrEmpty")
                 self.statusIsError=true
@@ -1856,6 +1890,9 @@ function Form.bind(context)
                 if w.map~=self.mapUI or self.session.exportModal~=self or getSession(self.mapUI)~=self.session
                     or self.includeShared~=shared or self:computeFormSignature()~=form
                     or self:getSelectedBasePackEntry()~=base or not scope or Json.encode(w.opts.region or {})~=scope then return false end
+                if choices and (self.session.exportSources~=choices or not self.session.active
+                    or Json.encode({ops=snapshotOps(self.session.ops)})~=scope
+                    or Json.encode({ops=self.frozenOps})~=scope) then return false end
                 return not (w.native or w.regionPack) or ((not not w.full)==(not not full))
             end
             function ctx.scan()

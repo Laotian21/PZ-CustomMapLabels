@@ -49,7 +49,7 @@ function Browse.attachList(win,x,y,w,h)
     win.listWidgets[#win.listWidgets+1]=box
     box:setVisible(false)
     function box:onCommandEntered()
-        if not win.browsing or not win.searchRows then return end
+        if not win.browsing or win.resetAction or not win.searchRows then return end
         self:unfocus()
         win:jumpToSelected()
     end
@@ -102,7 +102,8 @@ function Browse.doubleClick(win,list)
             if vanilla then return vanilla(self,x,y) end
             return true
         end
-        if not win.browsing or win.isCollapsed or not win.searchRows then return true end
+        if not win.browsing or win.isCollapsed or win.resetAction or not win.searchRows then return true end
+        if win.labelBatch and x<self.itemheight*.65 then return true end
         if x<0 or x>=self.width or y<0 or y>=self.height then return true end
         local index=self:rowAt(x,y)
         local item=self.items[index]

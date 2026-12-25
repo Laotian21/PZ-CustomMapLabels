@@ -197,4 +197,46 @@ win.buttons["source:native"]:click();assert(not win.confirmMix and saves==0)
 win.buttons.Apply:click();assert(win.confirmMix);current=false;win.buttons.Apply:click();assert(win.error and not win.confirmMix and saves==0)
 current=true;win.buttons.Apply:click();win.buttons.Apply:click();assert(saves==1 and not UI.isOpen(ui))
 assert(Guide.decode(Storage.readPack("mall.json")) and native.text=="Old pharmacy")
+-- Exercise the automatic area-export UI, not just Sources.mode. Every click
+-- must invalidate the previous output, including when the last chip is off.
+local sources=require("CML_ExportSources")
+local choices=sources.get({})
+choices.counts.native=2
+local provider={nativeCount=2,native=true,choices=choices,mixed=ctx}
+local opened,review=UI.open(ui,state,{region={ops=ops},sources=provider})
+assert(opened and review.exportMode=="guide" and choices.counts.canvas==3)
+assert(review.frozenMix and review.frozenMix.raw==frozen.raw and not review.buttons.Scope)
+local function toggle(k) review.buttons["source:"..k]:click() end
+toggle("canvas")
+assert(not choices.canvas and review.exportMode=="standard" and #review.output.items==0)
+assert(not review.frozenMix.raw:find("1F pharmacy") and review.frozenMix.raw:find("Old pharmacy"))
+local previous=clip
+toggle("native")
+assert(not review.frozenMix and review.exportMode=="empty" and not review.buttons.Apply.enabled)
+review.buttons.Apply:click();assert(clip==previous)
+toggle("canvas")
+assert(review.exportMode=="board" and not review.native and not review.regionPack and not review.frozenMix)
+review.buttons.Apply:click();assert(clip==onlyBoard)
+review.buttons["mode:simplify"]:click()
+assert(review.frozenMix and review.exportMode=="simplify" and #review.frozenMix.skippedItems==1)
+review.buttons.Apply:click()
+local loss=review._cmlExportReviewState
+assert(Review.isOpen(review) and #loss.entries==3 and loss.entries[3].omitted)
+assert(Review.step(review,-1) and loss.index==3 and loss.entries[3].kind=="arrow")
+assert(UI.key(ui,1,false) and not Review.isOpen(review))
+review.buttons["mode:simplify"]:click()
+assert(review.exportMode=="board" and not review.frozenMix)
+choices.native=true
+clip="stale"
+review.buttons.Apply:click()
+assert(clip=="stale" and review.exportMode=="guide")
+UI.close(ui)
+choices.counts.native=0;provider.nativeCount=0
+opened,review=UI.open(ui,state,{region={ops=ops},sources=provider})
+assert(opened and choices.native and review.exportMode=="board" and review.buttons.Apply.enabled)
+review.buttons.Apply:click();assert(clip==onlyBoard and not clip:find("Old pharmacy"))
+review.buttons["layer:default"]:click()
+assert(review.exportMode=="empty" and not review.buttons.Apply.enabled)
+review.buttons["layer:default"]:click();assert(review.exportMode=="board")
+UI.close(ui)
 print("Mixed export UI, selected sides, explicit review, native identity, guide persistence and frozen writes passed")

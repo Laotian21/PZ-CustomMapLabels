@@ -136,6 +136,9 @@ local reasonNames={
     leader_not_supported="UI_CML_ExportReview_ReasonLeader",
     numbering_not_supported="UI_CML_ExportReview_ReasonNumbering",
     canvas_style_not_in_standard="UI_CML_ExportReview_ReasonStyle",
+    unsupported_kind="UI_CML_ExportReview_ReasonUnsupportedKind",
+    unsupported_geometry="UI_CML_ExportReview_ReasonUnsupportedGeometry",
+    mixed_source="UI_CML_ExportReview_ReasonMixedSource",
 }
 
 local function reasonLabel(reason)
@@ -174,6 +177,13 @@ local function lossValue(value,depth,field)
 end
 
 local function buildLines(difference,number,total,skipped)
+    if difference.omitted then
+        local label=tr("UI_CML_BoardBar_"..difference.kind)
+        return {tr("UI_CML_ExportReview_Item",number,total,valueText(difference.itemId)),
+            tr("UI_CML_ExportReview_Skipped",valueText(skipped or 0)),
+            tr("UI_CML_ExportReview_Draft").." / "..label,
+            tr("UI_CML_ExportReview_None"),reasonLabel(difference.reason),lossStart=5}
+    end
     local lines={
         tr("UI_CML_ExportReview_Item",number,total,valueText(difference.itemId)),
         tr("UI_CML_ExportReview_Skipped",valueText(skipped or 0)),
@@ -313,7 +323,7 @@ local function closePanel(owner)
     Frame.dispose(panel.card,"close")
     Util.uncoverForm(panel)
     state.generation=(state.generation or 0)+1
-    state.result=nil
+    state.result,state.entries=nil,nil
     state.accept=nil
     state.pageCache=nil
     state.headingCache=nil
@@ -342,7 +352,7 @@ local function currentPages(owner)
     local state=stateFor(owner)
     if not state.result or not state.panel then return {} end
     local panel=state.panel
-    local differences=state.result.differences or {}
+    local differences=state.entries or state.result.differences or {}
     local difference=differences[state.index]
     local fontRevision=TextLayout.fontRevision and TextLayout.fontRevision() or 0
     local fontHeight=TextLayout.getFontHeight(UIFont and UIFont.Small or 0)
@@ -379,7 +389,7 @@ local function syncButtons(owner)
     local state=stateFor(owner)
     local panel=state.panel
     if not panel then return end
-    local total=#(state.result.differences or {})
+    local total=#(state.entries or state.result.differences or {})
     local pages=currentPages(owner)
     if state.page>#pages then state.page=#pages end
     panel.previousItem:setEnable(total>1)
@@ -392,9 +402,10 @@ end
 
 function Review.step(owner,delta)
     local state=stateFor(owner)
-    local total=#((state.result and state.result.differences) or {})
+    local total=#(state.entries or (state.result and state.result.differences) or {})
     if total<2 then return false end
-    state.index=((state.index-1+delta)%total)+1
+    -- Kahlua uses a signed remainder for negative operands.
+    state.index=((state.index-1+total+delta%total)%total)+1
     state.page=1
     syncButtons(owner)
     return true
@@ -440,10 +451,10 @@ local makePanel
 function Review.reflow(owner,refresh)
     local state=stateFor(owner)
     if not state.panel then return end
-    local result,callback,index,page=state.result,state.accept,state.index,state.page
+    local result,callback,index,page,entries=state.result,state.accept,state.index,state.page,state.entries
     closePanel(owner)
     if refresh and refresh()~=result then return end
-    state.result,state.accept,state.index,state.page=result,callback,index,page
+    state.result,state.accept,state.index,state.page,state.entries=result,callback,index,page,entries
     if makePanel(owner) then syncButtons(owner) end
 end
 
@@ -581,7 +592,7 @@ makePanel=function(owner)
         end
     end
     local function heading()
-        local total=#state.result.differences
+        local total=#(state.entries or state.result.differences)
         local pages=currentPages(owner)
         if panel._cmlSyncedPages~=pages then syncButtons(owner) end
         local key=table.concat({state.index,total,state.page,#pages},":")
@@ -614,6 +625,15 @@ function Review.open(owner,result,acceptCallback)
     if state.panel then return true end
     state.generation=(state.generation or 0)+1
     state.result=result
+    -- Review dropped geometry too. Keep the signed preview untouched so
+    -- Mixed.confirm can still compare it with a fresh export byte for byte.
+    if result.skippedItems and #result.skippedItems>0 then
+        state.entries={}
+        for _,item in ipairs(result.differences) do state.entries[#state.entries+1]=item end
+        for _,item in ipairs(result.skippedItems) do
+            state.entries[#state.entries+1]={itemId=item.itemId,kind=item.kind,reason=item.reason,omitted=true}
+        end
+    end
     state.accept=acceptCallback
     state.index=1
     state.page=1

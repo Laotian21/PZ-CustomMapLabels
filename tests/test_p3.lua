@@ -6876,7 +6876,11 @@ runTest("33. Compact menu, point-free diagnostics, manager help drag and export 
         return prepare(force)
     end
     Coverage.inspect=function() error("diagnostics must not inspect a point") end
+    function ui:isVisible() return true end
     open("Diagnostics")
+    local first=assert(ui._cmlTextDiagnostics)
+    assertEq(first.diagTab,"text")
+    first.diagTabs.full.onclick(first)
     CustomMapLabels.prepareCoverage=prepare
     assertTrue(prepared>0,"synchronize current save without inspecting map center")
     local diag=assert(ui._cmlCoverage)
@@ -6892,6 +6896,8 @@ runTest("33. Compact menu, point-free diagnostics, manager help drag and export 
     ui:onKeyRelease(Keyboard.KEY_ESCAPE)
     assertTrue(textWin.closed and not ui._cmlTextDiagnostics)
     open("Diagnostics")
+    local second=assert(ui._cmlTextDiagnostics)
+    second.diagTabs.full.onclick(second)
     diag=assert(ui._cmlCoverage)
     diag:drawLocator()
     diag.switch.onclick(diag)
@@ -7169,7 +7175,7 @@ runTest("35. Selection island: adaptive icons, fallback, visibility, registered 
         end
     end
     bounds()
-    assertEq(#tb.buttons,9,"includes canvas outline")
+assertEq(#tb.buttons,CustomMapLabels and CustomMapLabels.openCanvasShare and 12 or 9,"includes source chips and canvas outline")
     assertTrue(tb.rectBtn.activeTool and tb.rectBtn.title=="","rect icon selected")
     assertEq(tb.penBtn.title,"Pen","missing icon uses text")
     tb.rectBtn:render()
@@ -7226,7 +7232,7 @@ runTest("35. Selection island: adaptive icons, fallback, visibility, registered 
     assertFalse(SelectionTool.registerToolSlot("test",{mode="selection",key="test",action=action}))
     assertTrue(SelectionTool.start(ui))
     tb=ui._cmlSelectionSession.toolbar
-    assertEq(#tb.buttons,10,"only registered available commands")
+    assertEq(#tb.buttons,(CustomMapLabels and CustomMapLabels.openCanvasShare) and 13 or 10,"only registered available commands")
     assertTrue(tb.toolSlots.test~=nil and not tb.toolSlots.off and not tb.toolSlots.board)
     tb.toolSlots.test.onclick(tb)
     tb:syncButtons()

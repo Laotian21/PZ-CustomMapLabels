@@ -312,14 +312,19 @@ do
     symbolsUI.panel = tabPanel
     symbolsUI.buttonList = { { y = 11, height = 32 }, { y = 180, height = 32 } }
     local addNoteBtn = ISButton:new(11, 482, 238, 32, "Add Note", symbolsUI, function() end)
+    addNoteBtn.enable = false
+    addNoteBtn.tooltip = "Tooltip_Map_CantWrite"
     local editNoteBtn = ISButton:new(11, 516, 238, 32, "Edit Note", symbolsUI, function() end)
     local removeBtn = ISButton:new(11, 584, 238, 32, "Remove", symbolsUI, function() end)
+    removeBtn.enable = false
+    removeBtn.tooltip = "Tooltip_Map_CantErase"
     local sliderBtn = ISButton:new(11, 630, 238, 32, "ModSlider", symbolsUI, function() end)
     symbolsUI:addChild(addNoteBtn); symbolsUI:addChild(editNoteBtn); symbolsUI:addChild(removeBtn); symbolsUI:addChild(sliderBtn)
     symbolsUI.addNoteBtn = addNoteBtn; symbolsUI.editNoteBtn = editNoteBtn; symbolsUI.removeBtn = removeBtn
     map.symbolsUI = symbolsUI
     ISWorldMap.render(map)
     local entry = assert(symbolsUI._cmlAdvancedCanvasEntry, "embedded Map Canvas button must be created inside ISWorldMapSymbols")
+    assert(entry.enable == true and entry.tooltip == nil, "embedded Map Canvas entry must never inherit vanilla pen/eraser disable or tooltip")
     assert(not map._cmlVanillaCanvasDock, "must not create floating top dock outside symbolsUI")
     assert(entry.x == addNoteBtn.x and entry.width == addNoteBtn.width and entry.height == addNoteBtn.height)
     assert(entry.y + entry.height < addNoteBtn.y and addNoteBtn.y == 482, "entry must sit directly above addNoteBtn without shifting addNoteBtn")

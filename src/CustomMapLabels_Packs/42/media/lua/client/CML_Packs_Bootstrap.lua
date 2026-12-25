@@ -615,11 +615,14 @@ local function ensureVanillaCanvasEntry(mapUI)
             return true
         end)
         b:initialise()
-        for _,key in ipairs({"backgroundColor","backgroundColorMouseOver","backgroundColorPressed","textColor","font","enable"}) do
+        for _,key in ipairs({"backgroundColor","backgroundColorMouseOver","backgroundColorPressed","textColor","font"}) do
             local v=anchorBtn[key]
             if type(v)=="table" then b[key]={r=v.r,g=v.g,b=v.b,a=v.a}
             elseif v~=nil then b[key]=v end
         end
+        b.enable=true
+        b.tooltip=nil
+        if b.setEnable then b:setEnable(true) end
         b.borderColor={r=0.45,g=0.45,b=0.45,a=0.85}
         b.internal="CML_CANVAS"
         panel:addChild(b)
@@ -686,6 +689,8 @@ local function ensureVanillaCanvasEntry(mapUI)
     if b.setWidth then b:setWidth(bw) else b.width=bw end
     if b.setHeight then b:setHeight(bh) else b.height=bh end
     if b.setTitle then b:setTitle(getText("UI_CML_BoardBar_canvasAdvanced")) end
+    if b.setEnable then b:setEnable(true) else b.enable=true end
+    b.tooltip=nil
     local toolbar=mapUI._cmlCanvasToolbar
     local busy=toolbar and (not toolbar.isVisible or toolbar:isVisible())
     if b.setVisible then b:setVisible(not busy and panel:isVisible()) end

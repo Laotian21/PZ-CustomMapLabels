@@ -44,7 +44,7 @@ function Renderer.available(ui,force)
     return api and not ui._cmlOverlayFailed and type(ui.prerender)=="function"
         and type(ui.drawTextZoomed)=="function" and type(api.worldToUIX)=="function"
         and type(api.worldToUIY)=="function" and type(api.getZoomF)=="function"
-        and UIFont and UIFont.Medium and (force or Theme.getBigLabelStyle().id~="vanilla_print")
+        and UIFont and UIFont.Medium and (force or ((Theme.getBigLabelDisplayStyle and Theme.getBigLabelDisplayStyle()) or Theme.getBigLabelStyle()).id~="vanilla_print")
 end
 
 -- Read each native layer once per sync, including skin replacements and the
@@ -139,16 +139,16 @@ function Renderer.prepare(props,title,subtitle,ctx)
     local group=groups[(source or ""):gsub("^cml%-always%-","")]
     local angle=(props.rotation or 0)%360
     if not ctx.forceModern and (not group or not ctx.categories[group]) then return end
-    local fontId=ctx.mapFont or (Theme.getMapFont and Theme.getMapFont()) or "native"
+    local fontId=ctx.mapFont or (Theme.getBigLabelDisplayFont and Theme.getBigLabelDisplayFont()) or (Theme.getMapFont and Theme.getMapFont()) or "native"
     if angle~=0 and not Layout.canRotate(ctx.ui) and (fontId=="native" or not Project.available(ctx.ui)) then return end
     local fills=stops(ctx,id)
     if not fills then return end
     local h=math.max(12,math.min(64,(props.scale or 1)*8))
     local rows,width,height={},0,0
     ctx.tracks=ctx.tracks or {}
-    ctx.style=ctx.style or Theme.getBigLabelStyle()
+    ctx.style=ctx.style or ((Theme.getBigLabelDisplayStyle and Theme.getBigLabelDisplayStyle()) or Theme.getBigLabelStyle())
     if ctx.forceModern and ctx.style.id=="vanilla_print" then
-        local prefs=Theme.getPreferences()
+        local prefs=(Theme.getBigLabelDisplayPreferences and Theme.getBigLabelDisplayPreferences()) or Theme.getPreferences()
         prefs.uiMode,prefs.bigLabelStyle="modern","modern_halo"
         ctx.style=Theme.resolveBigLabelStyle(prefs)
     end
@@ -221,7 +221,7 @@ function Renderer.updatePreview(ui,record,props)
     if record.layer~=props.layerID or (record.adapter and not Project.available(ui)) or
         (not record.adapter and angle~=0 and not Layout.canRotate(ui)) then return false end
     record.previewTracks=record.previewTracks or {}
-    applyAppearance(record,props,angle,Theme.getBigLabelStyle(),record.previewTracks)
+    applyAppearance(record,props,angle,(Theme.getBigLabelDisplayStyle and Theme.getBigLabelDisplayStyle()) or Theme.getBigLabelStyle(),record.previewTracks)
     for _,row in ipairs(record.rows) do row.bold=row.syntheticBold and record.haloStyle end
     record.anchorX,record.anchorY=props.anchorX or .5,props.anchorY or .5
     record.labelScale,record.scaleGroup,record.h=props.scale or 1,{},nil

@@ -228,6 +228,12 @@ PackManager.setSaveContextMatcher(function(lockCtx,strict)
     return PackEditor.saveContextsMatch(lockCtx,now) or (not strict and legacyRecovery(lockCtx,now))
 end)
 
+PackManager.setSaveKeyProvider(function()
+    local now=PackEditor.getCurrentSaveContext()
+    if type(now)~="table" then return nil end
+    return tostring(now.saveName or "default").."|"..tostring(now.serverKey or "sp").."|"..tostring(now.characterKey or "local")
+end)
+
 -- =========================================================================
 -- 1. Full Structural Snapshot Key (I1: includes zoom bounds, perspective & applyZoom!)
 -- =========================================================================
@@ -682,6 +688,9 @@ local function inspectEditArea(symAPI, lockObj, preview)
     end
 
     -- Step A: In live session, protect ALL exact personalRefs (both originally in-bounds AND dragged-in from outside!) (B3)
+    -- When PackCanvas manages the live session, any in-bounds userDefined symbol
+    -- that was NOT registered as a session draft belongs to the player's private
+    -- notes and must never be absorbed into the pack or deleted on cleanup.
     local isPersonalRec = {}
     if live then
         for idx, rec in ipairs(inBoundsRecords) do
@@ -697,6 +706,8 @@ local function inspectEditArea(symAPI, lockObj, preview)
                         remainingOutside[pInfo.initialKey] = remainingOutside[pInfo.initialKey] - 1
                     end
                 end
+            elseif live.canvasManaged and not preview and rec.sym ~= nil and not (live.draftRefs and live.draftRefs[rec.sym]) then
+                isPersonalRec[idx] = true
             end
         end
     end
@@ -739,6 +750,15 @@ local function inspectEditArea(symAPI, lockObj, preview)
         readErrorCount = 0,
         liveSession = (live ~= nil),
         draftRecords = draftRecords,
+        -- Keep live object identity available to the diff stage.  In an active
+        -- editor session a newly drawn user symbol is not automatically part
+        -- of the draft.  Matching it to a baseline by fingerprint would turn
+        -- a nearby add into a silent modification.  Preview scans omit Java
+        -- objects, so the guard is applied only when the records carry refs.
+        liveOwnedDraftRefs = (live and not preview) and live.draftRefs or nil,
+        liveBaselineRefToIdx = (live and not preview) and live.baselineRefToIdx or nil,
+        liveBaselineIds = live and live.baselineIds or nil,
+        liveAddedRefs = (live and not preview) and live.addedRefs or nil,
         untrackableCount = untrackableCount,
         outOfBoundsDraftCount = outOfBoundsDraftCount,
         missingPersonalCount = missingPersonalCount,
@@ -913,6 +933,14 @@ function PackEditor.getActiveDraftRefs(symAPI)
     return out
 end
 
+function PackEditor.setCanvasManaged(symAPI, active)
+    local lockObj = PackManager.getEditingLock(false)
+    local live = getLiveSessionState(lockObj, symAPI)
+    if not live then return false end
+    live.canvasManaged = active == true
+    return true
+end
+
 function PackEditor.registerDraftRef(symAPI, sym)
     if not sym then return false end
     local lockObj = PackManager.getEditingLock(false)
@@ -920,6 +948,10 @@ function PackEditor.registerDraftRef(symAPI, sym)
     local live = getLiveSessionState(lockObj, symAPI)
     if not live or (live.personalRefs and live.personalRefs[sym]) then return false end
     live.draftRefs[sym] = true
+    if not (live.baselineRefToIdx and live.baselineRefToIdx[sym]) then
+        live.addedRefs = live.addedRefs or {}
+        live.addedRefs[sym] = true
+    end
     return true
 end
 
@@ -930,6 +962,8 @@ function PackEditor.unregisterDraftRef(symAPI, sym)
     local live = getLiveSessionState(lockObj, symAPI)
     if not live or not live.draftRefs then return false end
     live.draftRefs[sym] = nil
+    if live.addedRefs then live.addedRefs[sym] = nil end
+    if live.baselineRefToIdx then live.baselineRefToIdx[sym] = nil end
     return true
 end
 
@@ -979,6 +1013,13 @@ function PackEditor.unlockRegion(mapUI, packId, regionId, opts)
         return false, "pack source identity changed while opening draft"
     end
     local originalPackId = packId
+    -- Keep the exact source bytes of a guide/API entry separately from the
+    -- normalized derived pack.  Schema validation intentionally drops unknown
+    -- extension fields, while the lock still needs the original identity for
+    -- recovery/audit and a later explicit re-import.
+    local originalSource = entry.source
+    local originalSourceId = entry.sourceId or ""
+    local originalRawSnapshot = entry.rawText
     if entry.pack.guide then
         if opts.draftPolicy ~= "guide_read_only" then return false, tr("UI_CML_Guide_ReadOnly") end
         local derivedId = tostring(packId) .. "_local"
@@ -1045,6 +1086,7 @@ function PackEditor.unlockRegion(mapUI, packId, regionId, opts)
     end
 
     local spawnableBaseline = {}
+    local baselineIds = {}
     local preservedMissing = {}
     for i = 1, #(reg.symbols or {}) do
         local snap = Exporter.packSymbolToSnapshot(reg.symbols[i], i)
@@ -1055,6 +1097,7 @@ function PackEditor.unlockRegion(mapUI, packId, regionId, opts)
                 snap.r, snap.g, snap.b, snap.a = src.r or 0, src.g or 0, src.b or 0, src.a or 1
             end
             if snap.kind == "texture" and not Engine.isTextureSymbolDefined(snap.symbolId) then
+                snap.origId = src.id
                 preservedMissing[#preservedMissing + 1] = snap
             else
                 if snap.kind == "text" and snap.hasColor == false then
@@ -1062,6 +1105,7 @@ function PackEditor.unlockRegion(mapUI, packId, regionId, opts)
                     snap.hasColor = true
                 end
                 spawnableBaseline[#spawnableBaseline + 1] = snap
+                baselineIds[#spawnableBaseline] = src.id
             end
         end
     end
@@ -1079,6 +1123,9 @@ function PackEditor.unlockRegion(mapUI, packId, regionId, opts)
         regionId = regionId,
         source = entry.source,
         sourceId = entry.sourceId or "",
+        originalSource = originalSource,
+        originalSourceId = originalSourceId,
+        originalRawSnapshot = originalRawSnapshot,
         version = entry.pack.version or "1.0.0",
         rawSnapshot = (entry.source == "file") and entry.rawText or "",
         author = entry.pack.author or "",
@@ -1113,12 +1160,14 @@ function PackEditor.unlockRegion(mapUI, packId, regionId, opts)
 
     local spawnedRefs = {}
     local draftRefSet = {}
+    local baselineRefToIdx = {}
     local spawnErr = nil
     for i = 1, #spawnableBaseline do
         local sym, err = spawnDraftSymbol(symAPI, spawnableBaseline[i])
         if sym ~= nil then
             spawnedRefs[#spawnedRefs + 1] = sym
             draftRefSet[sym] = true
+            baselineRefToIdx[sym] = i
         end
         if err then
             spawnErr = err
@@ -1205,6 +1254,10 @@ function PackEditor.unlockRegion(mapUI, packId, regionId, opts)
         api = symAPI,
         personalRefs = personalRefs,
         draftRefs = draftRefSet,
+        baselineRefToIdx = baselineRefToIdx,
+        baselineIds = baselineIds,
+        addedRefs = {},
+        canvasManaged = false,
         cleanupRefSet = nil,
     }
 
@@ -1310,21 +1363,68 @@ function PackEditor.computeEditDiff(mapUI, opts)
     local modified = 0
     local modifiedItems = {}
 
+    local baseKeys = {}
     local baseByKey = {}
     for j = 1, #baseline do
         local k = (preview and preview.keys[j]) or PackEditor.buildSnapshotKey(baseline[j])
+        baseKeys[j] = k
         baseByKey[k] = baseByKey[k] or {}
         baseByKey[k][#baseByKey[k] + 1] = j
     end
 
+    local function assignOrigId(draftSnap, bIdx)
+        local origId = (area.liveBaselineIds and area.liveBaselineIds[bIdx]) or (baseline[bIdx] and baseline[bIdx].id)
+        if type(origId) == "string" and origId ~= "" then
+            draftSnap.origId = origId
+        end
+    end
+
+    -- Step 0: Direct live-object identity for baseline symbols spawned by unlockRegion.
+    -- Keeps explicit edits tied to their exact original baseline ID and prevents
+    -- deleted baseline symbols from being silently matched to newly created items.
+    if area.liveBaselineRefToIdx then
+        for i = 1, #draftItems do
+            local rec = area.draftRecords[i]
+            local bIdx = rec and rec.sym and area.liveBaselineRefToIdx[rec.sym]
+            if bIdx and baseline[bIdx] and not baseMatched[bIdx] then
+                baseMatched[bIdx] = true
+                draftMatched[i] = true
+                assignOrigId(draftItems[i], bIdx)
+                if rec.key == baseKeys[bIdx] then
+                    unchanged = unchanged + 1
+                else
+                    modified = modified + 1
+                    modifiedItems[#modifiedItems + 1] = {
+                        before = baseline[bIdx],
+                        after = draftItems[i],
+                    }
+                end
+            end
+        end
+    end
+
+    local function canMatchLiveRecord(i)
+        if not area.liveSession or not area.liveOwnedDraftRefs then return true end
+        local rec = area.draftRecords[i]
+        if not rec or rec.sym == nil then return true end
+        if area.liveAddedRefs and area.liveAddedRefs[rec.sym] then return false end
+        return area.liveOwnedDraftRefs[rec.sym] == true
+    end
+
     for i = 1, #draftItems do
-        local k = area.draftRecords[i].key
-        local bucket = baseByKey[k]
-        if bucket and #bucket > 0 then
-            local bIdx = table.remove(bucket)
-            baseMatched[bIdx] = true
-            draftMatched[i] = true
-            unchanged = unchanged + 1
+        if not draftMatched[i] then
+            local k = area.draftRecords[i].key
+            local bucket = baseByKey[k]
+            if canMatchLiveRecord(i) and bucket then
+                while #bucket > 0 and baseMatched[bucket[#bucket]] do table.remove(bucket) end
+                if #bucket > 0 then
+                    local bIdx = table.remove(bucket)
+                    baseMatched[bIdx] = true
+                    draftMatched[i] = true
+                    assignOrigId(draftItems[i], bIdx)
+                    unchanged = unchanged + 1
+                end
+            end
         end
     end
 
@@ -1343,7 +1443,7 @@ function PackEditor.computeEditDiff(mapUI, opts)
         end
     end
     for i = 1, #draftItems do
-        if not draftMatched[i] then
+        if not draftMatched[i] and canMatchLiveRecord(i) then
             local d = draftItems[i]
             local bestJ = nil
             local bestD2 = maxR2 + 1e-9
@@ -1367,6 +1467,7 @@ function PackEditor.computeEditDiff(mapUI, opts)
             if bestJ then
                 baseMatched[bestJ] = true
                 draftMatched[i] = true
+                assignOrigId(d, bestJ)
                 modified = modified + 1
                 modifiedItems[#modifiedItems + 1] = {
                     before = baseline[bestJ],

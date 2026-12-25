@@ -7,9 +7,11 @@ local Stroke=require("CML_CanvasStroke")
 local Renderer=require("CML_CanvasRenderer")
 local Layers=require("CML_CanvasLayers")
 local Rows=require("CML_CanvasRows")
+local Style=require("CML_Style")
 local Controller={}
 Controller.__index=Controller
 local clone=Model.clone
+local targets
 -- Selection sets are immutable once installed. History can safely share them.
 local function install(self,id,set,count)
     self.selectedId,self.selectionPrimary=id,id
@@ -101,7 +103,7 @@ function Controller:toggleSelection(id,zoom)
     end
     ids[#ids+1]=id;return self:selectObjects(ids,id,zoom)
 end
-local function targets(self)
+targets=function(self)
     if self.gesture or not self.selectedId then return nil,"selection unavailable" end
     local out,allowed,set={},editableLayers(self),self:selectionSet()
     for i,v in ipairs(self.doc.items) do
@@ -371,13 +373,16 @@ function Controller:setItemsLocked(ids,locked)
     return completeBatch(self,before,#changes)
 end
 local function setColor(s,kind,value)
+    if type(s)~="table" or type(value)~="table" and type(value)~="string" then return false end
     local text=kind=="text" or kind=="note" or kind=="icon"
     local key=text and "ink" or (kind=="freehand" and "color" or "stroke")
     local old=(text and s.ink) or s.color or s.stroke
     local color=clone(value)
     if type(old)=="table" and old.a~=nil then
         if type(color)=="string" then
-            color={r=tonumber(color:sub(2,3),16)/255,g=tonumber(color:sub(4,5),16)/255,b=tonumber(color:sub(6,7),16)/255}
+            local r,g,b=tonumber(color:sub(2,3),16),tonumber(color:sub(4,5),16),tonumber(color:sub(6,7),16)
+            if not r or not g or not b then return false end
+            color={r=r/255,g=g/255,b=b/255}
         end
         if color.a==nil then color.a=old.a end
     end
@@ -386,6 +391,42 @@ local function setColor(s,kind,value)
     if not text and key=="stroke" then s.color=nil end
     s[key]=color
     return true
+end
+local function validBatchColor(value)
+    if type(value)=="string" then return value:match("^#%x%x%x%x%x%x$")~=nil end
+    if type(value)~="table" then return false end
+    for _,key in ipairs({"r","g","b","a"}) do
+        if value[key]~=nil and (not finite(value[key]) or value[key]<0 or value[key]>1) then return false end
+    end
+    return value.r~=nil and value.g~=nil and value.b~=nil
+end
+-- Return the fields that are meaningful for the current selection.  The
+-- summary is deliberately additive: mixed selections keep a field when at
+-- least one selected object can consume it, and batchEdit routes the value
+-- per object.  The UI uses this instead of guessing from the primary item.
+function Controller:batchCapabilities()
+    local entries,err=targets(self)
+    if not entries then return nil,err end
+    local caps={move=true,scale=true,color=false,width=false,zoom=true,count=#entries,
+        perspective=false,rotation=false,fixedSize=false,textStyle=false,font=false,
+        decorations=false,halo=false,dash=false,fill=false}
+    for _,e in ipairs(entries) do
+        local k=e.original.kind
+        if k=="text" or k=="note" or k=="icon" or k=="line" or k=="polyline"
+            or k=="arrow" or k=="freehand" or k=="rect" or k=="polygon"
+            or k=="circle" or k=="ellipse" then caps.color=true end
+        if k~="text" and k~="note" and k~="icon" then caps.width=true end
+        if k=="text" or k=="note" or k=="icon" then
+            caps.perspective,caps.rotation,caps.fixedSize=true,true,true
+        end
+        if k=="text" or k=="note" then
+            caps.textStyle,caps.font,caps.decorations,caps.halo=true,true,true,true
+        end
+        if k=="line" or k=="polyline" or k=="arrow" or k=="freehand"
+            or k=="rect" or k=="polygon" or k=="circle" or k=="ellipse" then caps.dash=true end
+        if k=="rect" or k=="polygon" or k=="circle" or k=="ellipse" then caps.fill=true end
+    end
+    return caps
 end
 -- A style preview shares immutable geometry and follows the exact
 -- commit rules, including freehand ink, per-line overrides and opacity.
@@ -403,7 +444,10 @@ function Controller:previewColor(original,value,fields)
     return item
 end
 local editFields={dx=true,dy=true,scale=true,style=true,layerId=true,anchor=true}
-local styleFields={color=true,width=true,minZoom=true,maxZoom=true,visible=true}
+local styleFields={color=true,width=true,minZoom=true,maxZoom=true,visible=true,
+    matchPerspective=true,rotation=true,fixedSize=true,fontSize=true,fontId=true,
+    bold=true,italic=true,underline=true,strike=true,stroke=true,halo=true,
+    dash=true,fillState=true,fill=true,fillOpacity=true}
 function Controller:batchEdit(patch)
     if type(patch)~="table" then return false,"invalid batch" end
     for k in pairs(patch) do if not editFields[k] then return false,"invalid batch" end end
@@ -415,12 +459,15 @@ function Controller:batchEdit(patch)
         or (patch.style~=nil and type(patch.style)~="table") then return false,"invalid batch" end
     local style=patch.style or {}
     for k in pairs(style) do if not styleFields[k] then return false,"invalid style" end end
+    for k,value in pairs(style) do
+        if (k=="color" or k=="fill" or k=="halo") and not validBatchColor(value) then return false,"invalid style" end
+        if k=="fillOpacity" and (not finite(tonumber(value)) or tonumber(value)<0 or tonumber(value)>1) then return false,"invalid style" end
+    end
     -- Validate once before applying caller-supplied style values to every copy.
-    if not Model.validateItem({id="batch",kind="rect",x1=0,y1=0,x2=1,y2=1,style=style}) then return false,"invalid style" end
     local entries,err=targets(self);if not entries then return false,err end
     local before=snapshot(self)
     if scale and scale~=1 then anchor=anchor or center(entries) end
-    local count=0
+    local count,changes=0,{}
     for _,e in ipairs(entries) do
         local v=clone(e.original)
         local changed=false
@@ -428,17 +475,74 @@ function Controller:batchEdit(patch)
         if (dx or 0)~=0 or (dy or 0)~=0 then Geometry.translate(v,dx or 0,dy or 0);changed=true end
         if patch.layerId and (v.layerId or "default")~=patch.layerId then v.layerId=patch.layerId;changed=true end
         for k,value in pairs(style) do
-            if k~="width" or (v.kind~="text" and v.kind~="note" and v.kind~="icon") then
+            local text=v.kind=="text" or v.kind=="note"
+            local icon=v.kind=="icon"
+            local path=not text and not icon
+            local applies=(k=="color" or k=="minZoom" or k=="maxZoom" or k=="visible")
+                or ((k=="width" or k=="dash") and path)
+                or ((k=="matchPerspective" or k=="rotation" or k=="fixedSize") and (text or icon))
+                or ((k=="fontSize" or k=="fontId" or k=="bold" or k=="italic" or k=="underline" or k=="strike" or k=="stroke" or k=="halo") and text)
+            if applies then
                 v.style=v.style or {}
                 if k=="color" then changed=setColor(v.style,v.kind,value) or changed
+                elseif k=="fontId" then
+                    if v.style.fontId~=value or v.style.fontVersion~=1 then
+                        v.style.fontId=value;v.style.fontVersion=1;changed=true
+                    end
                 elseif v.style[k]~=value then v.style[k]=value;changed=true end
             end
         end
+        local closed=v.kind=="rect" or v.kind=="polygon" or v.kind=="circle" or v.kind=="ellipse"
+        if closed and (style.fill~=nil or style.fillOpacity~=nil or style.fillState~=nil) then
+            v.style=v.style or {}
+            if style.fill~=nil then
+                local f=clone(style.fill)
+                if type(f)=="string" then f=Style.parseRGB(f) end
+                if type(f)=="table" then
+                    if f.a==nil then f.a=v.style.fillAlpha or (type(v.style.fill)=="table" and v.style.fill.a) or .25 end
+                    v.style.fill=f;v.style.fillAlpha=f.a;changed=true
+                end
+            end
+            if style.fillOpacity~=nil then
+                local n=tonumber(style.fillOpacity)
+                if n then
+                    v.style.fillAlpha=n
+                    if type(v.style.fill)=="table" then
+                        v.style.fill=clone(v.style.fill);v.style.fill.a=n
+                    elseif type(v.style.fill)=="string" then
+                        local f=Style.parseRGB(v.style.fill)
+                        if f then f.a=n;v.style.fill=f end
+                    end
+                    changed=true
+                end
+            end
+            if style.fillState~=nil then
+                local on=(style.fillState=="on" or style.fillState==true)
+                if on then
+                    local f=v.style.fill or v.style.ink or v.style.stroke or {r=1,g=1,b=1,a=.25}
+                    if type(f)=="string" then f=Style.parseRGB(f) or {r=1,g=1,b=1,a=.25} else f=clone(f) end
+                    local alpha=(type(style.fillOpacity)=="number" and style.fillOpacity) or v.style.fillAlpha or (f.a and f.a>0 and f.a) or .25
+                    f.a=alpha;v.style.fill=f;v.style.fillAlpha=alpha;changed=true
+                elseif v.style.fill~=nil then
+                    if type(v.style.fill)=="table" and (v.style.fill.a or 0)>0 then v.style.fillAlpha=v.style.fill.a end
+                    v.style.fill=nil;changed=true
+                end
+            end
+        end
         if changed then
-            v.revision=before.revision+1;self.doc.items[e.index]=v;count=count+1
+            v.revision=before.revision+1
+            if not Model.validateItem(v) then return false,"invalid style" end
+            changes[#changes+1]={index=e.index,item=v};count=count+1
         end
     end
     if count==0 then return true,0 end
+    local candidate={format=self.doc.format,version=self.doc.version,boardId=self.doc.boardId,
+        layers=clone(before.layers),items={},revision=before.revision+1}
+    for i,item in ipairs(before.items) do candidate.items[i]=item end
+    for _,change in ipairs(changes) do candidate.items[change.index]=change.item end
+    local valid=Model.checkEdit(candidate)
+    if not valid then return false,"invalid style" end
+    self.doc.items,self.doc.revision=candidate.items,candidate.revision
     if patch.layerId then self.activeLayerId=patch.layerId end
     return completeBatch(self,before,count)
 end

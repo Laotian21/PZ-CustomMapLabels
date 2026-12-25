@@ -327,7 +327,12 @@ local function fullMapWidth()
 end
 
 local function wholeRows(room,h)
-    return room<h and room or math.floor(room/h)*h
+    -- Scrolling lists must end on a complete item row. Returning a partial
+    -- room here leaves a clipped final row at compact resolutions and makes
+    -- the list height fail the row-height contract. Callers decide whether a
+    -- zero-row list is acceptable when the available room is too small.
+    if not room or not h or h<=0 then return 0 end
+    return room>0 and math.max(h,math.floor(room/h)*h) or 0
 end
 
 local function buildPackManagerClass()
@@ -513,12 +518,21 @@ local function buildPackManagerClass()
             calcButtonWidth(tr("UI_CML_Btn_ConfirmDelete"), 92, 20)
         )
         local wsW = calcButtonWidth(tr("UI_CML_Btn_CopyWorkshop"), 92, 20)
-        local actPos, actBtnBlockH = layoutButtonRows(
-            {
-                { w = toggleW },
-                { w = deleteW },
-                { w = wsW, alignRight = true },
-            },
+        local historyHideW = math.max(
+            calcButtonWidth(tr("UI_CML_History_Hide"), 88, 16),
+            calcButtonWidth(tr("UI_CML_History_Unhide"), 88, 16)
+        )
+        local historyListW = calcButtonWidth(tr("UI_CML_History_Show", 99), 88, 16)
+        local actionSpecs = {
+            { w = toggleW },
+            { w = deleteW },
+            { w = wsW, alignRight = true },
+        }
+        if not self.singleColumn then
+            actionSpecs[#actionSpecs + 1] = { w = historyHideW }
+            actionSpecs[#actionSpecs + 1] = { w = historyListW }
+        end
+        local actPos, actBtnBlockH = layoutButtonRows(actionSpecs,
             rightX, actionBtnY, rightW, btnH, gap, 6
         )
 
@@ -536,6 +550,28 @@ local function buildPackManagerClass()
         UIUtil.paint(self.togglePackBtn,"primary")
         UIUtil.paint(self.deletePackBtn,"danger")
         self:addChild(self.copyWorkshopBtn)
+        local hx1, hy1, hw1, hx2, hy2, hw2
+        if self.singleColumn then
+            local maxGroup = math.max(120, math.floor(rightW * 0.48))
+            local totalW = math.min(maxGroup, historyHideW + gap + historyListW)
+            hw1 = math.max(56, math.floor((totalW - gap) * 0.52))
+            hw2 = math.max(56, totalW - gap - hw1)
+            hx1 = rightX + rightW - totalW
+            hy1 = bodyY
+            hx2 = hx1 + hw1 + gap
+            hy2 = bodyY
+            self.headerTitleMaxW = math.max(80, hx1 - rightX - 10)
+        else
+            hx1, hy1, hw1 = actPos[4].x, actPos[4].y, actPos[4].w
+            hx2, hy2, hw2 = actPos[5].x, actPos[5].y, actPos[5].w
+            self.headerTitleMaxW = rightW
+        end
+        self.historyDupBtn = ISButton:new(hx1, hy1, hw1, btnH,
+            truncateText(fontS, tr("UI_CML_History_Hide"), math.max(24, hw1 - 12)), self, self.onToggleHistoricalDuplicates)
+        self.historyDupBtn:initialise();self:addChild(self.historyDupBtn);UIUtil.paint(self.historyDupBtn,"flat")
+        self.historyDupListBtn = ISButton:new(hx2, hy2, hw2, btnH,
+            truncateText(fontS, tr("UI_CML_History_Show", 0), math.max(24, hw2 - 12)), self, self.onShowHistoricalDuplicates)
+        self.historyDupListBtn:initialise();self:addChild(self.historyDupListBtn);UIUtil.paint(self.historyDupListBtn,"flat")
 
         -- Right middle: Regions list + Missing icons panel strictly bounded within (bodyY + bodyH)
         if not ISTextEntryBox then pcall(require,"ISUI/ISTextEntryBox") end
@@ -569,16 +605,16 @@ local function buildPackManagerClass()
             regListH = math.max(24, remH - missingBoxH - 8)
             missingBoxH = math.max(0, remH - regListH - 8)
         end
-        -- Reserve a complete region and a dependency row, including the 6+4px panel padding.
-        local room = remH - 8 - math.max(32, fontH + 12)
-        if room >= fontH + 10 then
-            missingBoxH = math.min(room, math.max(missingBoxH, fontH + lh + 10))
-            regListH = remH - missingBoxH - 8
-        end
         local available=rightW-self.regionBadgeColW-self.regionEditBtnW-self.regionJumpBtnW-34
         self.stackedRegions=available<fontH*8 and regListH>=2*fontH+8
         local regionRowH=self.stackedRegions and (2*fontH+8) or math.max(32,fontH+12)
-        regListH=wholeRows(regListH,regionRowH)
+        -- Keep one complete region row and one usable dependency row when the
+        -- compact window has enough room for both. The scrolling lists never
+        -- receive a partial row height.
+        local dependencyMin=math.max(32,fontH+lh+2)
+        local regionRoom=math.max(0,remH-dependencyMin-8)
+        regListH=wholeRows(regionRoom,regionRowH)
+        if regListH==0 and remH>=regionRowH+dependencyMin+8 then regListH=regionRowH end
         self.missingBoxY=regListY+regListH+8
         self.missingBoxH=math.max(0,remH-regListH-8)
         self.regionList = ISScrollingListBox:new(rightX, regListY, rightW, regListH)
@@ -649,6 +685,8 @@ local function buildPackManagerClass()
         self.togglePackBtn:setVisible(details and not self.toolMode)
         self.deletePackBtn:setVisible(details and not self.toolMode)
         self.copyWorkshopBtn:setVisible(details and not self.toolMode and self.selectedWorkshopUrl~=nil)
+        self.historyDupBtn:setVisible(details and not self.toolMode)
+        self.historyDupListBtn:setVisible(details and not self.toolMode)
         Controls.setSelected(self.listTab,not details)
         Controls.setSelected(self.detailsTab,details)
         self.missingArea=nil
@@ -745,6 +783,8 @@ local function buildPackManagerClass()
         self.selectedMissingIds = {}
         self.selectedMissingMods = {}
         self.selectedWorkshopUrl = nil
+        if self.historyDupBtn then self.historyDupBtn:setVisible(false) end
+        if self.historyDupListBtn then self.historyDupListBtn:setVisible(false) end
 
         local entry = self:getSelectedPackEntry()
         if not entry then
@@ -818,6 +858,60 @@ local function buildPackManagerClass()
         if self.copyWorkshopBtn.setVisible then
             self.copyWorkshopBtn:setVisible(not self.toolMode and self.selectedWorkshopUrl ~= nil and (not self.singleColumn or self.detailsPage==true))
         end
+        local showHist = not self.toolMode and not entry.pack.guide and (not self.singleColumn or self.detailsPage==true)
+        if self.historyDupBtn and self.historyDupBtn.setVisible then self.historyDupBtn:setVisible(showHist) end
+        if self.historyDupListBtn and self.historyDupListBtn.setVisible then self.historyDupListBtn:setVisible(showHist) end
+        self:syncHistoricalDuplicateButtons()
+    end
+
+    function PackManagerWindow:historicalDuplicateStats()
+        local boot=CML.PacksBootstrap
+        if boot and type(boot.getHistoricalDuplicateStats)=="function" and self.selectedPackId then
+            return boot.getHistoricalDuplicateStats(self.worldMap,self.selectedPackId)
+        end
+        return 0,{}
+    end
+
+    function PackManagerWindow:syncHistoricalDuplicateButtons()
+        if not self.historyDupBtn or not self.historyDupListBtn or not self.selectedPackId then return end
+        local count=self:historicalDuplicateStats()
+        local hidden=PackManager.isHistoricalDuplicateHidden(self.selectedPackId)
+        local fontS = UIFont and UIFont.Small
+        local hideFull = tr(hidden and "UI_CML_History_Unhide" or "UI_CML_History_Hide")
+        local showFull = tr("UI_CML_History_Show",count)
+        local hideShown = truncateText(fontS, hideFull, math.max(24, (self.historyDupBtn.width or 80) - 12))
+        local showShown = truncateText(fontS, showFull, math.max(24, (self.historyDupListBtn.width or 80) - 12))
+        self.historyDupBtn:setTitle(hideShown)
+        self.historyDupBtn.tooltip = hideShown ~= hideFull and hideFull or nil
+        self.historyDupListBtn:setTitle(showShown)
+        self.historyDupListBtn.tooltip = showShown ~= showFull and showFull or nil
+        self.historyDupBtn:setEnable(true)
+        self.historyDupListBtn:setEnable(count>0)
+        Controls.setSelected(self.historyDupBtn, hidden == true)
+    end
+
+    function PackManagerWindow:onToggleHistoricalDuplicates()
+        if self:isBlockedByModal() then return end
+        local id=self.selectedPackId
+        if not id then return end
+        local nextVal=not PackManager.isHistoricalDuplicateHidden(id)
+        local ok,err=PackManager.setHistoricalDuplicateHidden(id,nextVal)
+        if not ok then return self:setStatus(tostring(err),true) end
+        Engine.sync(self.worldMap)
+        self:refreshData(id)
+        self:setStatus(tr(nextVal and "UI_CML_History_Enabled" or "UI_CML_History_Disabled"),false)
+    end
+
+    function PackManagerWindow:onShowHistoricalDuplicates()
+        if self:isBlockedByModal() then return end
+        local count,list=self:historicalDuplicateStats()
+        if count==0 then return self:setStatus(tr("UI_CML_History_None"),false) end
+        local parts={}
+        for i=1,math.min(3,#list) do
+            local e=list[i]
+            parts[#parts+1]=(e.kind or "symbol").." @ "..string.format("%.2f, %.2f",e.x or 0,e.y or 0)
+        end
+        self:setStatus(tr("UI_CML_History_Matches",count,table.concat(parts,"; ")),false)
     end
 
     function PackManagerWindow:drawPackListItem(listSelf, y, item, alt)
@@ -1318,10 +1412,11 @@ local function buildPackManagerClass()
                 self:drawText(tr("UI_CML_ToolsId"),rx,self.metaLineY,muted.r,muted.g,muted.b,1,fontS)
                 self:drawText(tr("UI_CML_ToolsName"),rx+math.floor(rw/2)+4,self.metaLineY,muted.r,muted.g,muted.b,1,fontS)
             elseif entry then
-                local title = truncateText(fontM, PackManagerUI.resolveLocalizedName(entry.pack.name), rw)
+                local titleW = self.headerTitleMaxW or rw
+                local title = truncateText(fontM, PackManagerUI.resolveLocalizedName(entry.pack.name), titleW)
                 self:drawText(title, rx, ry, fg.r,fg.g,fg.b,1,fontM)
                 local authorStr = (entry.pack.author and entry.pack.author ~= "") and entry.pack.author or "-"
-                local meta = truncateText(fontS, tr("UI_CML_Manager_Meta",entry.packId,tostring(entry.pack.version),authorStr), rw)
+                local meta = truncateText(fontS, tr("UI_CML_Manager_Meta",entry.packId,tostring(entry.pack.version),authorStr), titleW)
                 self:drawText(meta, rx, self.metaLineY or (ry + 24), muted.r,muted.g,muted.b,1,fontS)
             else
                 local hintLines = wrapTextLines(fontS, tr("UI_CML_Packs_EmptyHint"), rw, 3)

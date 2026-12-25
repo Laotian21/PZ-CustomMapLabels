@@ -23,15 +23,20 @@ local function quantize(v, mult)
     return math.floor(v * mult + 0.5)
 end
 
--- Wrap BOTH method lookup (obj[methodName]) and invocation inside pcall.
+-- Wrap BOTH method lookup (obj[methodName]) and invocation inside pcall
+-- without invoking nil or calling error(), which B42 logs even inside pcall.
 local function readProperty(obj, methodName)
-    return obj[methodName](obj)
+    local fn = obj[methodName]
+    if type(fn) ~= "function" then
+        return false
+    end
+    return true, fn(obj)
 end
 
 local function safeCall(obj, methodName)
     if obj == nil then return false, nil end
-    local ok, res = pcall(readProperty, obj, methodName)
-    if not ok then
+    local ok, found, res = pcall(readProperty, obj, methodName)
+    if not ok or not found then
         return false, nil
     end
     return true, res

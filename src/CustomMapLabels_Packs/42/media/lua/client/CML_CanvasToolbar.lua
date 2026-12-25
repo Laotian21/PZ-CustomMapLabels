@@ -17,7 +17,7 @@ local popupIcons={add="plus",rename="edit",remove="trash",locate="search",dismis
     ConfirmWrite="edit",ConfirmNew="plus",copy="copy",Duplicate="copy",Edit="edit",Pick="select",Review="search"}
 local families={
     {name="select", "select","marquee"},
-    {name="text", "text","note","number","callout","guideList","bracketNote","verticalShop"},
+    {name="text", "text","note","callout","guideList","bracketNote","verticalShop","number"},
     {name="lines", "line","arrow","polyline"},
     {name="shapes", "rect","square","circle","ellipse","triangle","polygon","regular"},
     {name="freehand", "freehand"},
@@ -50,7 +50,7 @@ local function clear(p)
     p.buttons={}
 end
 local panels={noteBridge=true,layers=true,objects=true,arrange=true,more=true,tools=true,styles=true,tutorial=true,
-    templates=true,shapePicker=true}
+    templates=true,annotations=true,textTypes=true,shapePicker=true}
 local function switchable(p)
     if not p.kind or p.dragging or p.pending then return false end
     if p.entry then
@@ -482,7 +482,7 @@ local function confirmBoardChange(bar,key)
     p:layout()
 end
 local glyphs={freehand="pencil",properties="edit",deleteSelected="trash",tutorial="help",region="marquee",
-    share="export",finish="check",lockItems="lock",duplicateSelection="copy"}
+    share="export",finish="check",lockItems="lock",duplicateSelection="copy",stylePick="styles"}
 for _,key in ipairs({"styles","smartSnap","guides","measure","multi","objects","arrange","clearSelection",
     "cycle","group","ungroup","back","closePath","save","undo","redo","more","close","tools","whole","selectedOnly","layers"}) do glyphs[key]=key end
 for _,family in ipairs(families) do
@@ -495,7 +495,7 @@ local function captionWidth(d,h)
     d.glyphSize=nil
     if d.iconWidth and not d.menu then return d.iconWidth end
     if d.ink and not d.menu then return h end
-    if d.key=="templates" or d.key=="shapePicker" then return Util.calcButtonWidth(d.title,h,32) end
+    if d.key=="templates" or d.key=="annotations" or d.key=="textTypes" or d.key=="shapePicker" then return Util.calcButtonWidth(d.title,h,32) end
     if d.icon then return h end
     local textWidth=Util.measureTextWidth(UIFont.Small,d.title)+(d.key=="layers" and layerMarkerSpace or 0)
     -- Reserve a known glyph even while its texture is queued.
@@ -549,18 +549,18 @@ local function commands(bar,selection)
             add("styles")
         end
         if active==families[2] then
-            local mode=(s.tool=="verticalShop" and "text")
-                or ((s.tool=="guideList" or s.tool=="bracketNote") and "note") or s.tool
-            for i=1,4 do
-                local k=active[i]
-                add(k,nil,nil,k==mode and "selected" or "flat")
+            add("text",nil,nil,s.tool=="text" and "selected" or "flat")
+            add("note",nil,nil,s.tool=="note" and "selected" or "flat")
+            local extTitle,extSelected=tr("annotations"),false
+            for i=3,#active do
+                if active[i]==s.tool then extTitle,extSelected=tr(s.tool),true;break end
             end
-            local title=tr("templates")
-            for i=5,#active do if active[i]==s.tool then title=tr(s.tool) end end
-            if s.namedPreset and s.namedPresetName then title=s.namedPresetName end
-            add("templates",Util.truncateText(UIFont.Small,title,math.max(70,math.min(190,bar.map.width*.22))))
+            add("annotations",Util.truncateText(UIFont.Small,extTitle,math.max(80,math.min(190,bar.map.width*.22))),nil,extSelected and "selected" or "flat")
+            local tplTitle=(s.namedPreset and s.namedPresetName) or tr("templates")
+            add("templates",Util.truncateText(UIFont.Small,tplTitle,math.max(70,math.min(190,bar.map.width*.22))),nil,s.namedPreset and "selected" or "flat")
             add("nextTextColor");list[#list].ink=true
             add("nextTextSize",Styles.quick(s,"nextTextSize").." px")
+            add("stylePick",nil,nil,s.stylePick and "selected" or "flat")
             if s.tool~="number" then add("newDraft") end
         elseif active==families[4] then
             local picker=command("shapePicker",tr(s.tool),nil,"selected")
@@ -591,9 +591,9 @@ local function drawButton(p,d,x,y,w,h)
     if d.icon and Util.measureTextWidth(UIFont.Small,title)>w-14 then
         title=Util.splitChars(title)[1] or ""
     end
-    local b=button(p,d.key,d.ink and not p.bar and "" or title,x,y,w,h,d.role,d.arg,d.key~="vertices")
+    local b=button(p,d.key,d.ink and not p.bar and "" or title,x,y,w,h,d.role,d.arg,d.enabled~=false and d.key~="vertices")
     if d.preview and not p.bar then Icons.preview(p,b,d) end
-    if (d.key=="templates" or d.key=="shapePicker" or d.key=="iconLibrary") and not p.bar then
+    if (d.key=="templates" or d.key=="annotations" or d.key=="textTypes" or d.key=="shapePicker" or d.key=="iconLibrary") and not p.bar then
         local render=b.render
         function b:render()
             if render then render(self) end
@@ -677,6 +677,7 @@ local function layout(bar)
     bar.fontRevision=Util.fontRevision()
     bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
     bar.drawSample,bar.multi,bar.namedPresetName=state.drawSample,state.multi,state.namedPresetName
+    bar.stylePick=state.stylePick~=nil
     bar.conflict,bar.reload=state.conflict,state.reload
     bar.vertices=state.pen and #state.pen.points or 0
     bar.layerId,bar.docRevision=state.controller.activeLayerId,state.controller.doc.revision
@@ -729,6 +730,10 @@ local function layout(bar)
     local primary=total(main)
     if map.width<=800 or primary>inner then
         bar.tools=groups
+        -- The compact tools menu is the narrow-screen form of the desktop
+        -- annotation dropdown. Keep every built-in annotation reachable in
+        -- one level when the toolbar has collapsed to a single capsule.
+        for i=2,#families[2] do bar.tools[#bar.tools+1]=command(families[2][i]) end
         local tools=command("tools",tr(state.tool))
         main={tools,layerCmd,undo,redo,more,save,close}
         primary=total(main)
@@ -747,6 +752,16 @@ local function layout(bar)
     local kind=state.tool=="freehand" and "pencil" or state.tool=="eraser" and "eraser" or state.tool=="regular" and "polygon"
     local inlineW=kind and Inline.width(bar,kind,false) or 0
     local need=total(context)
+    -- Narrow auto-collapse (Scheme 2): when the desktop text sub-bar exceeds
+    -- available width (e.g. 800x600 large font), merge [Text] [Note] [Extended]
+    -- into one [Text Types] dropdown while keeping templates/color/size/pipette.
+    if #context>=3 and context[1].key=="text" and context[2].key=="note" and context[3].key=="annotations"
+        and (map.width<=800 or need>inner) then
+        local collapsed={command("textTypes",Util.truncateText(UIFont.Small,tr(state.tool),math.max(76,math.min(180,inner*.34))),nil,"selected")}
+        for i=4,#context do collapsed[#collapsed+1]=context[i] end
+        context=collapsed
+        need=total(context)
+    end
     if kind and inlineW+gap+need>inner then inlineW=Inline.width(bar,kind,true) end
     inlineW=math.min(inner,inlineW)
     local visible,secondary={},inlineW
@@ -806,24 +821,46 @@ local function layout(bar)
 end
 local function dispatch(bar,key,arg)
     bar.state.notePick=nil
-    if key=="templates" or key=="shapePicker" then
+    if key=="templates" or key=="annotations" or key=="textTypes" or key=="shapePicker" then
         local s=bar.state
         local items={}
-        local family=key=="templates" and families[2] or families[4]
-        for i=key=="templates" and 5 or 1,#family do
-            local k=family[i]
-            local selected=k==s.tool and (key~="templates" or not s.namedPreset)
-            items[#items+1]=command(k,nil,nil,selected and "selected" or "flat")
-        end
         if key=="templates" then
-            for _,v in ipairs(Styles.namedList and Styles.namedList() or {}) do
-                items[#items+1]=command("namedPreset",v.name,v.id,s.namedPreset==v.id and "selected" or "flat")
+            local named=Styles.namedList and Styles.namedList() or {}
+            if #named==0 then
+                local empty=command("emptyTemplates",tr("emptyTemplates"),nil,"flat")
+                empty.enabled=false
+                items[#items+1]=empty
+            else
+                for _,v in ipairs(named) do
+                    items[#items+1]=command("namedPreset",v.name,v.id,s.namedPreset==v.id and "selected" or "flat")
+                end
             end
             items[#items+1]=command("saveTemplate")
-            items[#items+1]=command("styles")
+            items[#items+1]=command("manageTemplates")
+        elseif key=="annotations" or key=="textTypes" then
+            local family=families[2]
+            local first=key=="annotations" and 3 or 1
+            for i=first,#family do
+                local k=family[i]
+                items[#items+1]=command(k,nil,nil,k==s.tool and "selected" or "flat")
+            end
+        else
+            local family=families[4]
+            for i=1,#family do
+                local k=family[i]
+                items[#items+1]=command(k,nil,nil,k==s.tool and "selected" or "flat")
+            end
         end
         bar[key]=items
         showMenu(bar,key)
+        return
+    end
+    if key=="manageTemplates" then
+        if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
+        local s=bar.state
+        local source=s.styleSample or Styles.sample(s.controller) or Styles.currentText(s) or s.drawSample
+        local ok,reason=require("CML_CanvasPresetUI").open(bar,source,false)
+        if not ok and reason then s.statusKey=reason end
         return
     end
     if key=="saveTemplate" then
@@ -869,6 +906,12 @@ local function dispatch(bar,key,arg)
     if key=="styles" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         Styles.open(bar);return
+    end
+    if key=="stylePick" then
+        if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
+        Styles.startMapPick(bar,false)
+        if bar.map._cmlCanvasToolbar==bar then layout(bar) end
+        return
     end
     if key=="deleteSelected" then
         if bar.popup or bar.state.middlePan or not current(bar,arg) then return end
@@ -986,7 +1029,7 @@ function Toolbar.open(map,state)
         if fontReady or self.paused~=Util.pauseVisible() or self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
             or self.selection~=selection or (selection and self.selectionRevision~=s.controller.doc.revision)
             or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly or self.multi~=s.multi
-            or self.drawSample~=s.drawSample or self.namedPresetName~=s.namedPresetName or self.conflict~=s.conflict or self.reload~=s.reload
+            or self.drawSample~=s.drawSample or self.namedPresetName~=s.namedPresetName or self.stylePick~=(s.stylePick~=nil) or self.conflict~=s.conflict or self.reload~=s.reload
             or self.vertices~=(s.pen and #s.pen.points or 0) or self.layerId~=s.controller.activeLayerId
             or self.docRevision~=s.controller.doc.revision or self.statusKey~=s.statusKey
             or self.saveAttempt~=s.saveAttempt or self.saveStatusKey~=s.saveStatusKey
@@ -1186,11 +1229,9 @@ function Toolbar.openPackIcons(map,state,onPick)
     Toolbar.closePackIcons(map)
     if not map or not state or state.recovery then return nil end
     local p=Icons.openPack and Icons.openPack(map,state,function(id)
-        local ok=true
-        if onPick then ok=onPick(id)~=false end
-        local adapter=map._cmlPackIconBar
-        if ok and adapter and adapter.popup and adapter.popup.closePanel then adapter.popup:closePanel() end
-        return ok
+        Toolbar.closePackIcons(map)
+        if onPick then return onPick(id)~=false end
+        return true
     end)
     return p
 end

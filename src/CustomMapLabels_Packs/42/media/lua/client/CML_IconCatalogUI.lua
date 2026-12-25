@@ -114,7 +114,7 @@ function UI.open(bar,relayout,onPick)
     if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
     local map=bar.map
     local p=ISPanel:new(0,0,1,1)
-    p:initialise();p.bar=bar;p.kind="iconCatalog";p.dropdown=true
+    p:initialise();p.bar=bar;p.kind="iconCatalog";p.dropdown=false
     p.buttons={};p.cells={};p.tab=1;p.firstTab=4;p.offset=0;p.query=""
     p.onMouseDown,p.onMouseUp,p.onRightMouseDown,p.onRightMouseUp=swallow,swallow,swallow,swallow
     local function active() return bar.popup==p and ((bar._packMode and map._cmlPackIconBar==bar) or (not bar._packMode and map._cmlCanvasToolbar==bar)) end
@@ -187,7 +187,15 @@ function UI.open(bar,relayout,onPick)
         p.query=(box:getText() or ""):lower();p.offset=0;refresh()
     end
     local function tile()
-        local b=button("tile","",function(cell) if cell.item then p.selected=cell.item end end)
+        local b=button("tile","",function(cell)
+            if cell.item then
+                p.selected=cell.item
+                if not bar._packMode then
+                    local id=cell.item.id
+                    if bar.state:action("iconSymbol",id) and relayout and map._cmlCanvasToolbar==bar then relayout(bar) end
+                end
+            end
+        end)
         function b:onRightMouseUp()
             if active() and self.item and not self.detached then
                 Catalog.toggleFavorite(self.item.id);refresh()
@@ -293,7 +301,9 @@ function UI.open(bar,relayout,onPick)
             self.cells[#self.cells+1]=b
             place(b,pad+(i%self.cols)*step,y+math.floor(i/self.cols)*row,step-5,row-5)
         end
-        local apply=button("apply",tr("Apply"),function()
+        local applyTitle=bar._packMode and tr("Apply") or tr("Close")
+        local apply=button("apply",applyTitle,function()
+            if not bar._packMode then p:closePanel();return end
             if not p.selected or (bar.state.validateContext and not bar.state:validateContext()) then return end
             local id=p.selected.id
             if onPick then
@@ -303,7 +313,7 @@ function UI.open(bar,relayout,onPick)
                 if bar.state:action("iconSymbol",id) and relayout and map._cmlCanvasToolbar==bar then relayout(bar) end
             end
         end)
-        local aw=Layout.calcButtonWidth(tr("Apply"),84,26)
+        local aw=Layout.calcButtonWidth(applyTitle,84,26)
         place(apply,self.width-pad-aw,self.footer,aw,h)
         self.apply=apply
         place(button("scrollUp","<",function() p:onMouseWheel(-1) end),apply.x-2*(h+5),self.footer,h,h)

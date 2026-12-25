@@ -253,7 +253,8 @@ local function projectItem(ui,r)
         if not x then return false end
         local t,ratio=r.text,r.ratio
         local s=item.style or {}
-        if not t or s.matchPerspective or (s.rotation or 0)~=0 or (s.italic and t.hasAtlas and Projection.available(ui)) then
+        if not t or (s.matchPerspective and Projection.available(ui)) or (s.rotation or 0)~=0
+            or (s.italic and t.hasAtlas and Projection.available(ui)) then
             Projection.prepare(ui,r,x,y,ratio)
             if not t then return true end
             return Annotations.decorate(ui,r,Renderer.project,arrowWings)
@@ -1047,6 +1048,29 @@ function Renderer.layerHits(ui,doc,state,x,y)
         end
     end
     return hits
+end
+-- Read-only hit test for the eyedropper: includes visible locked items and
+-- returns both the item and its screen-space bounding box in one pass.
+function Renderer.hitTestReadOnly(ui,doc,x,y,margin)
+    if not ui or not doc or Renderer.isOverview(ui,doc) or x<0 or y<0 or x>ui.width or y>ui.height then return nil end
+    local cache,dx,dy=frame(ui,doc,false,not doc.previewSource)
+    if not cache or cache.overview or (cache.batch and cache.batch.overview) then return nil end
+    dx,dy=dx or 0,dy or 0
+    x,y=x-dx,y-dy
+    margin=math.max(0,margin or 4)
+    local hollow,hollowBox
+    for i=#cache.visible,1,-1 do
+        local r=cache.visible[i]
+        if intersects(ui,r,dx,dy) and x>=r.x1-margin and y>=r.y1-margin and x<=r.x2+margin and y<=r.y2+margin then
+            local rank=hitRank(r,x,y,margin)
+            if rank==1 then
+                return r.item,{x1=r.x1+dx,y1=r.y1+dy,x2=r.x2+dx,y2=r.y2+dy}
+            elseif rank==2 and not hollow then
+                hollow,hollowBox=r.item,{x1=r.x1+dx,y1=r.y1+dy,x2=r.x2+dx,y2=r.y2+dy}
+            end
+        end
+    end
+    return hollow,hollowBox
 end
 -- Only explicit cycling enumerates all overlaps. Normal picks exit at the first painted hit.
 function Renderer.hitTest(ui,doc,x,y,margin,stack,selection,selectionCount)

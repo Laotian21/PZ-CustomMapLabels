@@ -76,6 +76,9 @@ do
     assert(ctrl:create({id="d",kind="freehand",points={{x=1,y=2},{x=2,y=3}},style={color="#FFFFFF"}}))
     assert(ctrl:setSelection({"d","b","a","b"},"b"))
     assert(ctrl:selectionCount()==3 and table.concat(ctrl:selectionIds(),",")=="a,b,d")
+    local caps=assert(ctrl:batchCapabilities())
+    assert(caps.color and caps.width and caps.zoom and caps.count==3,
+        "mixed selection exposes shared color/width/zoom fields")
     assert(ctrl:selectionSet()==ctrl:selectionSet() and ctrl.activeLayerId=="default")
     assert(not ctrl:setSelection({"a","missing"}) and not ctrl:setSelection({"a"},"b"))
     assert(not ctrl:setSelection({[2]="a"}) and not ctrl:setSelection({a="a"}))

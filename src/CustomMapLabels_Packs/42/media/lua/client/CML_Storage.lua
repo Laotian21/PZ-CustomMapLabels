@@ -819,11 +819,20 @@ local function normalizeStatesTable(decoded)
             end
             local src = (type(entry.source) == "string") and entry.source or nil
             local srcId = (type(entry.sourceId) == "string") and entry.sourceId or nil
+            local cleanHistory = {}
+            if type(entry.hideHistoricalBySave) == "table" and entry.hideHistoricalBySave ~= Json.null then
+                for saveKey, hidden in pairs(entry.hideHistoricalBySave) do
+                    if type(saveKey) == "string" and saveKey ~= "" and hidden == true then
+                        cleanHistory[saveKey] = true
+                    end
+                end
+            end
             out[packId] = {
                 enabled = entry.enabled == true,
                 source = src,
                 sourceId = srcId,
                 regions = cleanRegions,
+                hideHistoricalBySave = cleanHistory,
             }
         end
     end
@@ -890,6 +899,19 @@ function Storage.saveStates(states)
             end
             if type(entry.sourceId) == "string" and entry.sourceId ~= "" then
                 item.sourceId = entry.sourceId
+            end
+            if type(entry.hideHistoricalBySave) == "table" then
+                local hist = Json.object({})
+                local hasHist = false
+                for saveKey, hidden in pairs(entry.hideHistoricalBySave) do
+                    if type(saveKey) == "string" and saveKey ~= "" and hidden == true then
+                        hist[saveKey] = true
+                        hasHist = true
+                    end
+                end
+                if hasHist then
+                    item.hideHistoricalBySave = hist
+                end
             end
             payload[packId] = item
         end
@@ -1279,6 +1301,13 @@ local function validateEditingLockShape(decoded)
             return nil, "editing_lock file source missing rawSnapshot"
         end
     end
+    -- Optional provenance retained when a read-only guide is derived into a
+    -- local standard pack.  Older locks remain valid without these fields.
+    for _, name in ipairs({ "originalSource", "originalSourceId", "originalRawSnapshot" }) do
+        if decoded[name] ~= nil and type(decoded[name]) ~= "string" then
+            return nil, "editing_lock invalid " .. name
+        end
+    end
     if type(decoded.editBounds) ~= "table" or decoded.editBounds == Json.null
         or not isFiniteNum(decoded.editBounds.x1)
         or not isFiniteNum(decoded.editBounds.y1)
@@ -1497,6 +1526,9 @@ local function serializeEditingLockDto(lockObj)
         regionId = tostring(lockObj.regionId),
         source = tostring(lockObj.source or "file"),
         sourceId = tostring(lockObj.sourceId or ""),
+        originalSource = tostring(lockObj.originalSource or ""),
+        originalSourceId = tostring(lockObj.originalSourceId or ""),
+        originalRawSnapshot = tostring(lockObj.originalRawSnapshot or ""),
         version = tostring(lockObj.version or "1.0.0"),
         rawSnapshot = tostring(lockObj.rawSnapshot or ""),
         author = tostring(lockObj.author or ""),

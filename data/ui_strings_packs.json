@@ -6250,5 +6250,81 @@
   "UI_CML_Pack_NewLabel": {
     "en": "New label",
     "cn": "新标注"
+  },
+  "UI_CML_CanvasProps_keep": {
+    "en": "Keep unchanged",
+    "cn": "保持不变"
+  },
+  "UI_CML_CanvasProps_Font": {
+    "en": "Font",
+    "cn": "字体"
+  },
+  "UI_CML_BoardBar_annotations": {
+    "en": "Extended annotations",
+    "cn": "扩展标注"
+  },
+  "UI_CML_BoardBar_textTypes": {
+    "en": "Text tools",
+    "cn": "文字类型"
+  },
+  "UI_CML_BoardBar_emptyTemplates": {
+    "en": "No custom templates yet",
+    "cn": "暂无自定义模板"
+  },
+  "UI_CML_BoardBar_manageTemplates": {
+    "en": "Manage custom templates",
+    "cn": "管理自定义模板"
+  },
+  "UI_CML_CanvasStyles_MapPick": {
+    "en": "Pick from map",
+    "cn": "地图点选吸取"
+  },
+  "UI_CML_CanvasStyles_PickHint": {
+    "en": "Click a canvas object on the map to pick its style. Right-click or Esc cancels.",
+    "cn": "请在地图上点选要吸取样式的画板对象，右键或 Esc 取消。"
+  },
+  "UI_CML_CanvasStyles_Picked": {
+    "en": "Style picked from map and armed for drawing.",
+    "cn": "已从地图对象取样，已武装后续绘制。"
+  },
+  "UI_CML_CanvasStyles_PickCancelled": {
+    "en": "Map style picking cancelled.",
+    "cn": "已取消地图吸取。"
+  },
+  "UI_CML_CanvasStyles_PickUnavailable": {
+    "en": "This object has no usable style.",
+    "cn": "该对象没有可用样式。"
+  },
+  "UI_CML_BoardBar_stylePick": {
+    "en": "Map eyedropper",
+    "cn": "地图吸管"
+  },
+  "UI_CML_History_Hide": {
+    "en": "Hide matched old copies",
+    "cn": "隐藏匹配的历史副本"
+  },
+  "UI_CML_History_Unhide": {
+    "en": "Show matched old copies",
+    "cn": "显示匹配的历史副本"
+  },
+  "UI_CML_History_Show": {
+    "en": "View matched list (%1)",
+    "cn": "查看匹配清单（%1）"
+  },
+  "UI_CML_History_Enabled": {
+    "en": "Matched old copies are hidden for this pack and save.",
+    "cn": "已按本存档与本标签包隐藏匹配的历史副本。"
+  },
+  "UI_CML_History_Disabled": {
+    "en": "Matched old copies are visible again.",
+    "cn": "已恢复显示匹配的历史副本。"
+  },
+  "UI_CML_History_None": {
+    "en": "No matched historical copies were found.",
+    "cn": "未发现匹配的历史副本。"
+  },
+  "UI_CML_History_Matches": {
+    "en": "%1 matched historical copies: %2",
+    "cn": "匹配历史副本 %1 条：%2"
   }
 }

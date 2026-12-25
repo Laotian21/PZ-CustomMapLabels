@@ -13,6 +13,7 @@ local ModIndex = require("CML_ModIndex")
 local Registry = require("CML_Registry")
 local MapNames = require("CML_MapNames")
 local Engine = require("CML_Engine")
+local MapText = require("CML_MapText")
 local SymbolTracker = require("CML_SymbolTracker")
 local Conflicts = require("CML_PackConflicts")
 
@@ -409,13 +410,17 @@ end
 -- =========================================================================
 
 local function readProperty(obj, methodName)
-    return obj[methodName](obj)
+    local fn = obj[methodName]
+    if type(fn) ~= "function" then
+        return false
+    end
+    return true, fn(obj)
 end
 
 local function safeCall(obj, methodName)
     if obj == nil then return false, nil end
-    local ok, res = pcall(readProperty, obj, methodName)
-    if not ok then
+    local ok, found, res = pcall(readProperty, obj, methodName)
+    if not ok or not found then
         return false, nil
     end
     return true, res
@@ -476,6 +481,10 @@ function Exporter.extractSymbolSnapshot(symAPI, sym, index, opts)
     local excluded, excludeReason = Engine.isExportExcluded(symAPI, sym)
     if excluded then
         return nil, excludeReason or "cml_managed", (excludeReason == "identity_read_error")
+    end
+    if not opts.keepRawColor and MapText and type(MapText.isCurrentSuppressedDuplicate) == "function"
+        and MapText.isCurrentSuppressedDuplicate(sym) then
+        return nil, "suppressed_duplicate", false
     end
 
     if not okUser or type(isUser) ~= "boolean" then
@@ -1565,10 +1574,36 @@ function Exporter.standardBounds(it,applyRecommended,minimum)
     if applyRecommended and minZ<limit then minZ=limit;maxZ=math.max(maxZ,minZ) end
     return roundNumber(it.x,2),roundNumber(it.y,2),roundNumber(minZ,2),roundNumber(maxZ,2)
 end
+local function isValidPreservedSymbolId(id)
+    return type(id) == "string" and id ~= "" and #id <= Schema.LIMITS.MAX_ID_LENGTH
+        and id:match("^[A-Za-z0-9_%.%-]+$") ~= nil
+end
+
 local function buildSymbolsArrayDto(items, applyRecMinZoom, recMinZoom)
     local symbolsArr = Json.array()
+    local reservedIds = {}
+    local assignedIds = {}
+    for i = 1, #(items or {}) do
+        local it = items[i]
+        local candidate = it and it.origId
+        if isValidPreservedSymbolId(candidate) and not reservedIds[candidate] then
+            reservedIds[candidate] = true
+            assignedIds[i] = candidate
+        end
+    end
     local textIdx = 0
     local iconIdx = 0
+    local function nextGeneratedId(prefix, counter)
+        local n = counter
+        while true do
+            n = n + 1
+            local id = string.format("%s_%03d", prefix, n)
+            if not reservedIds[id] then
+                reservedIds[id] = true
+                return id, n
+            end
+        end
+    end
     for i = 1, #(items or {}) do
         local it = items[i]
         local x,y,minZ,maxZ=Exporter.standardBounds(it,applyRecMinZoom,recMinZoom)
@@ -1580,15 +1615,21 @@ local function buildSymbolsArrayDto(items, applyRecMinZoom, recMinZoom)
         })
 
         if it.kind == "text" then
-            textIdx = textIdx + 1
-            symDto.id = string.format("txt_%03d", textIdx)
+            if assignedIds[i] then
+                symDto.id = assignedIds[i]
+            else
+                symDto.id, textIdx = nextGeneratedId("txt", textIdx)
+            end
             symDto.text = it.text
             if it.layerID and it.layerID ~= "" and it.layerID ~= "text-note" then
                 symDto.layerID = it.layerID
             end
         else
-            iconIdx = iconIdx + 1
-            symDto.id = string.format("ico_%03d", iconIdx)
+            if assignedIds[i] then
+                symDto.id = assignedIds[i]
+            else
+                symDto.id, iconIdx = nextGeneratedId("ico", iconIdx)
+            end
             symDto.symbolId = it.symbolId
         end
 

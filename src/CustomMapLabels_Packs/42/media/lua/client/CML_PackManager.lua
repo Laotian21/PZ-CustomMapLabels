@@ -19,7 +19,7 @@ local fileEntriesByName = {} -- filename -> { pack, source = "file", sourceId = 
 local apiEntriesById = {}    -- packId -> { pack, source = "api", sourceId = tag }
 local mergedById = {}        -- packId -> entry
 local orderedPackIds = {}    -- sorted list of packId
-local states = {}            -- packId -> { enabled, source, sourceId, regions = { [regId]=bool } }
+local states = {}            -- packId -> { enabled, source, sourceId, regions = { [regId]=bool }, hideHistoricalBySave = { [saveKey]=true } }
 local statesLoadStatus = "unloaded" -- "unloaded" | "ok" | "missing" | "corrupted" | "io_error"
 local stateDiagnostics = {}
 local runtimeDiagnostics = {}
@@ -27,8 +27,41 @@ local editingLock = nil
 local editingLockSummary = nil -- Lightweight read-only render summary (N1: avoids per-frame 2000-symbol deepCopy!)
 local editingLockLoadStatus = "unloaded" -- "unloaded" | "ok" | "missing" | "corrupted" | "io_error"
 local saveContextMatcher = nil -- Optional fn(lockSaveContext) -> bool injected by CML_PackEditor (B2)
+local saveKeyProvider = nil    -- Optional fn() -> string injected by CML_PackEditor for per-save historical duplicate state
 local stateRevision = 1      -- Monotonic counter incremented on any pack/state change for UI caching (I4)
 local lastSuccessfulScanSeq = 0 -- Monotonic counter incremented ONLY when reload() finishes a real directory scan (I3)
+local guardStateWriteAllowed
+
+function PackManager.setSaveKeyProvider(fn)
+    if type(fn) == "function" or fn == nil then
+        saveKeyProvider = fn
+    end
+end
+
+local function resolveSaveKey(override)
+    if type(override) == "string" and override ~= "" then
+        return override
+    end
+    if type(saveKeyProvider) == "function" then
+        local ok, key = pcall(saveKeyProvider)
+        if ok and type(key) == "string" and key ~= "" then
+            return key
+        end
+    end
+    return "default"
+end
+
+local function cloneHistoryMap(src)
+    local out = {}
+    if type(src) == "table" then
+        for k, v in pairs(src) do
+            if type(k) == "string" and k ~= "" and v == true then
+                out[k] = true
+            end
+        end
+    end
+    return out
+end
 
 local function bumpRevision()
     stateRevision = stateRevision + 1
@@ -147,6 +180,7 @@ local function cloneStates(src)
             source = entry.source,
             sourceId = entry.sourceId,
             regions = regs,
+            hideHistoricalBySave = cloneHistoryMap(entry.hideHistoricalBySave),
         }
     end
     return out
@@ -803,9 +837,14 @@ function PackManager.sourceIsCurrent(snapshot)
     if entry.source == "api" then
         return entry.generation ~= nil and entry.generation == snapshot.generation
     end
-    if not snapshot.rawSnapshot or entry.rawText ~= snapshot.rawSnapshot then return false end
+    -- getPacks() exposes the immutable file text as rawText, while editing
+    -- locks and export snapshots call the same value rawSnapshot.  Treat both
+    -- names identically so read-only guide preview actions do not reject a
+    -- fresh entry before either derive or copy-to-board is pressed.
+    local expectedRaw = snapshot.rawSnapshot or snapshot.rawText
+    if type(expectedRaw) ~= "string" or entry.rawText ~= expectedRaw then return false end
     local ok, raw = pcall(Storage.readPack, entry.sourceId)
-    return ok and type(raw) == "string" and Storage.normalizeNewlines(raw) == snapshot.rawSnapshot
+    return ok and type(raw) == "string" and Storage.normalizeNewlines(raw) == expectedRaw
 end
 
 function PackManager.getPack(packId)
@@ -856,7 +895,81 @@ function PackManager.isRegionEnabled(packId, regionId)
     return reg.defaultEnabled == true
 end
 
-local function guardStateWriteAllowed(opts)
+function PackManager.isHistoricalDuplicateHidden(packId, saveKey)
+    ensureStatesLoaded()
+    local entry = mergedById[packId]
+    local st = states[packId]
+    if entry == nil or st == nil or not stateMatchesEntrySource(st, entry) then
+        return false
+    end
+    local key = resolveSaveKey(saveKey)
+    return type(st.hideHistoricalBySave) == "table" and st.hideHistoricalBySave[key] == true
+end
+
+function PackManager.setHistoricalDuplicateHidden(packId, hidden, opts)
+    local canWrite, guardErr = guardStateWriteAllowed(opts)
+    if not canWrite then return false, guardErr end
+    local entry = mergedById[packId]
+    if type(packId) ~= "string" or not entry then return false, "unknown packId: " .. tostring(packId) end
+    local candidate = cloneStates(states)
+    local existing = candidate[packId]
+    local keep = existing ~= nil and stateMatchesEntrySource(existing, entry)
+    local hist = keep and cloneHistoryMap(existing.hideHistoricalBySave) or {}
+    local key = resolveSaveKey(type(opts) == "table" and opts.saveKey or nil)
+    if hidden == true then
+        hist[key] = true
+    else
+        hist[key] = nil
+    end
+    candidate[packId] = {
+        enabled = keep and existing.enabled == true or PackManager.isPackEnabled(packId),
+        source = entry.source,
+        sourceId = entry.sourceId,
+        regions = keep and existing.regions or {},
+        hideHistoricalBySave = hist,
+    }
+    local ok, err = Storage.saveStates(candidate)
+    if not ok then return false, err end
+    states,statesLoadStatus,stateDiagnostics = candidate,"ok",{}
+    bumpRevision();notifyDirty()
+    return true
+end
+
+function PackManager.collectPackDefinedSymbols(packId)
+    local out = {}
+    local entry = mergedById[packId]
+    if not entry or not entry.pack or entry.pack.guide then return out end
+    for _, reg in ipairs(entry.pack.regions or {}) do
+        for _, sym in ipairs(reg.symbols or {}) do
+            out[#out + 1] = {
+                packId = packId,
+                regionId = reg.id,
+                symbol = sym,
+                uid = packId .. "/" .. reg.id .. "/" .. tostring(sym.id or ""),
+            }
+        end
+    end
+    return out
+end
+
+function PackManager.collectHistoricalHidePackIds(saveKey)
+    ensureStatesLoaded()
+    local out = {}
+    local key = resolveSaveKey(saveKey)
+    for _, pid in ipairs(orderedPackIds) do
+        local entry = mergedById[pid]
+        local st = states[pid]
+        if entry and not (entry.pack and entry.pack.guide)
+            and st and stateMatchesEntrySource(st, entry)
+            and type(st.hideHistoricalBySave) == "table"
+            and st.hideHistoricalBySave[key] == true then
+            out[#out + 1] = pid
+        end
+    end
+    return out
+end
+
+guardStateWriteAllowed=function(opts)
     ensureStatesLoaded(true)
     if statesLoadStatus == "io_error" then
         return false, "refusing to overwrite pack_states.json while previous state load failed (io_error)"
@@ -888,6 +1001,7 @@ function PackManager.setPackEnabled(packId, enabled, opts)
         source = entry.source,
         sourceId = entry.sourceId,
         regions = prevRegions,
+        hideHistoricalBySave = existing and stateMatchesEntrySource(existing, entry) and cloneHistoryMap(existing.hideHistoricalBySave) or {},
     }
 
     local ok, err = Storage.saveStates(candidate)
@@ -931,6 +1045,7 @@ function PackManager.setRegionEnabled(packId, regionId, enabled, opts)
         source = entry.source,
         sourceId = entry.sourceId,
         regions = regs,
+        hideHistoricalBySave = keepExisting and cloneHistoryMap(existing.hideHistoricalBySave) or {},
     }
 
     local ok, err = Storage.saveStates(candidate)
@@ -974,6 +1089,7 @@ function PackManager.setPackAndRegionEnabled(packId, packEnabled, regionId, regi
         source = entry.source,
         sourceId = entry.sourceId,
         regions = regs,
+        hideHistoricalBySave = keepExisting and cloneHistoryMap(existing.hideHistoricalBySave) or {},
     }
 
     local ok, err = Storage.saveStates(candidate)
@@ -1088,13 +1204,15 @@ function PackManager.visitCoverage(activatedInput, visit)
 end
 
 function PackManager._collectActiveSymbolsInternal(activatedInput)
-    local active = {}
+    local active, covered = {}, {}
     visitActiveSymbols(activatedInput,function(sym,ids,pid,rid)
         if not CML.MapIndex or not CML.MapIndex.hidden(sym.x, sym.y, ids) then
             active[#active + 1] = {packId=pid,regionId=rid,uid=sym.uid,symbol=sym}
+        else
+            covered[#covered + 1] = {packId=pid,regionId=rid,uid=sym.uid,symbol=sym}
         end
     end)
-    return active
+    return active, covered
 end
 
 -- Public collector returns defensive copies so third-party callers cannot mutate validated packs.

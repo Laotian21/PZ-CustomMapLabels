@@ -17,7 +17,9 @@ local closed={rect=true,square=true,circle=true,ellipse=true,triangle=true,regul
 -- handles duplicates, so applying defaults there would recolor old objects.
 function G.creationStyle(tool,style,referenceScale)
     local out=M.clone(style)
-    local text=tool=="text" or tool=="note"
+    local text=tool=="text" or tool=="note" or tool=="callout" or tool=="guideList"
+        or tool=="bracketNote" or tool=="verticalShop" or tool=="number"
+    if (text or tool=="icon") and out.matchPerspective==nil then out.matchPerspective=true end
     if referenceScale then
         out=out or {}
         out.referenceScale=referenceScale
@@ -844,7 +846,8 @@ function G.draw(s)
     if s.deferred then G.flushClick(s,false) end
     G.validate(s)
     local c,u,d=s.controller,s.ui,s.drag
-    if not frame(s) then return 0 end
+    local f=frame(s)
+    if not f then return 0 end
     local g,doc=c.gesture,c.doc
     if d and d.shift~=shifted() and (d.moved or d.tool=="polyline" or d.tool=="polygon")
         and d.tool~="select" and d.tool~="marquee" and d.tool~="freehand" and d.tool~="eraser" then
@@ -861,6 +864,23 @@ function G.draw(s)
         return count
     end
     local preview={}
+    if not d and s.tool=="icon" and s.cursor then
+        local p=world(s,s.cursor.x,s.cursor.y)
+        if p then
+            local style=Styles.creation(s,"icon",G.creationStyle("icon",s.style or {width=2},f[10]))
+            Styles.override(s,"icon",style)
+            local sid=s.iconSymbolId or "Apple"
+            if not IconCatalog.get(sid) then sid="Apple" end
+            -- Keep the placement ghost visibly translucent without changing
+            -- the committed style that the next click will save.
+            style=M.clone(style or {})
+            style.scale=s.iconScale or 1
+            style.matchPerspective=s.iconPerspective==true
+            style.ink=M.clone(s.iconColor or style.ink or Styles.quick(s,"iconColor") or {r=1,g=1,b=1,a=1})
+            style.ink.a=math.min(style.ink.a or 1,.72)
+            preview[1]={kind="icon",x=p.x,y=p.y,symbolId=sid,style=style,layerId=c.activeLayerId}
+        end
+    end
     if g and g.kind=="freehand" then
         local function run(ps)
             if #ps>0 then preview[#preview+1]={kind="freehand",points=ps,layerId=g.layerId,style=g.style} end

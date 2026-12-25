@@ -45,8 +45,12 @@ local function nativeRows(map)
         local good,sym=pcall(function() return api:getSymbolByIndex(i) end)
         if good and sym then
             local function call(name,default)
-                local ok,v=pcall(function() return sym[name](sym) end)
-                if ok then return v end
+                local ok,found,v=pcall(function()
+                    local fn=sym[name]
+                    if type(fn)~="function" then return false end
+                    return true,fn(sym)
+                end)
+                if ok and found then return v end
                 return default
             end
             local user=call("isUserDefined",nil)
@@ -227,7 +231,11 @@ function UI.open(bar,opts)
             return false
         end end
         if not handlers.inspect then handlers.inspect=function(r)
-            if r.source=="canvas" and bar.state and bar.state.action then return bar.state:action("inspect",r.id) end
+            if r.source=="canvas" and bar.state and bar.state.action then
+                local ok=bar.state:action("properties",r.id)
+                if ok then return true end
+                return bar.state:action("inspect",r.id)
+            end
             return false
         end end
         if not handlers.copy_to_canvas then handlers.copy_to_canvas=function(r)

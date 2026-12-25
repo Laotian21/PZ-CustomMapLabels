@@ -62,7 +62,9 @@ local map=W:new(0,0,1280,760)
 local s={tool="icon",iconSymbolId="Apple",controller=assert(Controller.new(assert(Model.new("icons"))))}
 local bar
 function s:action(key,arg)
-    assert(not bar.popup)
+    -- Personal icon catalog applies a tile immediately while remaining open
+    -- so consecutive placements can use the same floating browser.
+    if key~="iconSymbol" and key~="iconRecent" then assert(not bar.popup) end
     if key=="iconSymbol" or key=="iconRecent" then self.iconSymbolId=arg;Catalog.noteRecent(arg)
     elseif key=="iconColor" then self.iconColor=arg
     else self.last=key end

@@ -17,6 +17,29 @@ local Studio={}
 local Choices=require("CML_ThemeChoices")
 local Presets=require("CML_ThemePicker")
 local Registry=require("CML_ThemeRegistry")
+local PREVIEW_THROTTLE_MS=110
+local function nowMs()
+    if type(getTimestampMs)=="function" then
+        local ok,ms=pcall(getTimestampMs)
+        if ok and type(ms)=="number" then return ms end
+    end
+    if os and type(os.clock)=="function" then return math.floor(os.clock()*1000) end
+    return 0
+end
+local function triggerMapDirty()
+    local ok,Engine=pcall(require,"CML_Engine")
+    if ok and Engine and type(Engine.markDirty)=="function" then pcall(Engine.markDirty,false) end
+end
+local function flushMapPreview(w,force)
+    local now=nowMs()
+    local last=(w and w._studioPreviewAt) or 0
+    if force or not w or now-last>=PREVIEW_THROTTLE_MS or now<last then
+        if w then w._studioPreviewAt,w._studioPreviewPending=now,false end
+        triggerMapDirty()
+    else
+        w._studioPreviewPending=true
+    end
+end
 local SURFACE,FONTS,LABELS,SHARE=1,2,3,4
 local fontTitles={unifiedFont="UnifiedFont",uiFont="UIFont",mapFont="MapFont",
     notesFont="NotesFont",packFont="PackFont",canvasFont="CanvasFont"}
@@ -192,14 +215,17 @@ local function colorPicker(w,body,source,field)
             if profile[field]~=hex then
                 profile[field]=hex
                 if field=="textColor" then profile.followMapColor=false end
-                w:refresh(false)
+                w:refresh(false,finish==true)
+            elseif finish then
+                flushMapPreview(w,true)
             end
         else
             local colorChanged=hex~=w.displayAccent:upper()
             local alphaChanged=value.a~=w.displayOpacity
             if colorChanged then w.draft.accent=hex end
             if alphaChanged then w.draft.panelOpacity=value.a end
-            if colorChanged or alphaChanged then w:refresh(false) end
+            if colorChanged or alphaChanged then w:refresh(false,finish==true)
+            elseif finish then flushMapPreview(w,true) end
         end
         if finish then
             self.model=Style.new({value})
@@ -572,7 +598,7 @@ local function build()
         Controls.paint(self.importBtn,"flat")
         Controls.paint(self.loadBtn,"flat")
     end
-    function Panel:refresh(reset)
+    function Panel:refresh(reset,forceMap)
         local d=self.draft
         self:notice(nil)
         if reset then self.fontSource,self.fontClosePending=nil,nil end
@@ -581,6 +607,9 @@ local function build()
         end
         local pref=preference(d)
         Theme.preview(pref)
+        if Theme.setStudioMapPreview then Theme.setStudioMapPreview(pref) end
+        local dragging=(self.picker and self.picker.gesture~=nil) or (self.labelPicker and self.labelPicker.gesture~=nil)
+        flushMapPreview(self,forceMap==true or (forceMap==nil and not dragging))
         local visual=Theme.current()
         self.displayAccent,self.displayOpacity=visual.colors.accent.hex,visual.panelOpacity
         self.dirty=self.wasClassic or Store.encodeTheme(d)~=self.applied
@@ -723,6 +752,9 @@ local function build()
         Frame.remember(self)
         Frame.dispose(self)
         Theme.preview(nil)
+        if Theme.clearStudioMapPreview then Theme.clearStudioMapPreview() end
+        self._studioPreviewPending=false
+        flushMapPreview(self,true)
         self:setVisible(false)
         self.mapUI:removeChild(self)
         self.mapUI._cmlThemeGuide=nil
@@ -757,7 +789,10 @@ local function build()
             nextPrefs.custom.showBilingualSubtitle=nextPrefs.showBilingualSubtitle
         end
         if self.guide.readFailed or not Options.applyPreferences(nextPrefs) then
-            Theme.preview(preference(self.draft))
+            local pref=preference(self.draft)
+            Theme.preview(pref)
+            if Theme.setStudioMapPreview then Theme.setStudioMapPreview(pref) end
+            flushMapPreview(self,true)
             self:notice("Failed",true)
             return false
         end
@@ -909,6 +944,7 @@ local function build()
         self.warningY=y+h+5
     end
     function Panel:prerender()
+        if self._studioPreviewPending then flushMapPreview(self,false) end
         if self.fontClosePending==self.fontSource and self.fontSource then self:closeFontList() end
         if self.tab==FONTS and self.fontSource then Presets.tickFontWarmup(self) end
         local revision=Fonts.revision()

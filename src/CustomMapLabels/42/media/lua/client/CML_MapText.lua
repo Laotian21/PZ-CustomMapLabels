@@ -89,6 +89,22 @@ function M.pause(u)
     end
     return false,true
 end
+local function classifyDuplicate(s,private)
+    if s:isShared()~=false or s:isUserDefined()~=private then return false end
+    local text,texture=s:isText(),s:isTexture()
+    if type(text)~="boolean" or type(texture)~="boolean" or text==texture then return false end
+    if not private then return true end
+    local client=false
+    if isClient then client=isClient() end
+    if client~=false and (client~=true or s:canClientModify()~=true) then return false end
+    if text then
+        local key=s:getUntranslatedText()
+        if key~=nil and key~="" then return false end
+        return Tracker.isTrackableText(s:getTranslatedText())
+    end
+    local sid=type(s.getSymbolID)=="function" and s:getSymbolID() or nil
+    return type(sid)=="string" and sid~=""
+end
 local function hide(st,src)
     local s=src.sym
     if not s.setVisible or not classify(s,src.kind=="native") or s:isVisible()~=true then return false end
@@ -101,6 +117,46 @@ local function hide(st,src)
     local good,restored=pcall(restoreOne,s,lease)
     if good and restored then st.hidden[s]=nil end
     return false
+end
+-- Reversibly lease-hide an exact-identity duplicate (text or texture) whose
+-- display is currently superseded by an enabled vector pack. Never deletes or
+-- mutates map_symbols.bin; restored on release, pause, tool switch, or pack off.
+function M.suppressDuplicate(st,s)
+    if not st or st.paused or st.editing or not st.symbols or not s then return false end
+    if st.hidden[s] then
+        local src=st.bySymbol[s]
+        if src then src.suppressedDuplicate=true end
+        return true
+    end
+    if type(s.setVisible)~="function" or type(s.isVisible)~="function" then return false end
+    local okUser,private=pcall(function() return s:isUserDefined() end)
+    if not okUser or type(private)~="boolean" then return false end
+    if private and st.blocked then return false end
+    if private and st.links and st.links.bySymbol and st.links.bySymbol[s] then return false end
+    local okCls,eligible=pcall(classifyDuplicate,s,private)
+    if not okCls or not eligible then return false end
+    local okVis,vis=pcall(function() return s:isVisible() end)
+    if not okVis or vis~=true then return false end
+    local fp,valid=Tracker.buildFingerprint(s)
+    if not valid or not fp then return false end
+    local lease={private=private,fp=fp,duplicate=true}
+    st.hidden[s]=lease
+    local ok=pcall(function() s:setVisible(false);assert(s:isVisible()==false) end)
+    if ok then
+        local src=st.bySymbol[s]
+        if src then src.suppressedDuplicate=true end
+        return true
+    end
+    local good,restored=pcall(restoreOne,s,lease)
+    if good and restored then st.hidden[s]=nil end
+    return false
+end
+function M.isSuppressedDuplicate(st,s)
+    local lease=st and s and st.hidden and st.hidden[s]
+    return lease~=nil and lease.duplicate==true
+end
+function M.isCurrentSuppressedDuplicate(s)
+    return M.isSuppressedDuplicate(current,s)
 end
 function M.begin(u,api,enabled,capture,dirty)
     if not u or not u.mapAPI then return end
@@ -166,21 +222,23 @@ function M.finish(st,overlays,complete)
     st.verified=offered and true or false
     local usable=st.active and Renderer.available(st.ui,true)
     for _,src in ipairs(st.items) do
-        local chosen
-        if offered then
-            local ok,item=pcall(offered,st.ui,src,st)
-            if ok and item then
-                local kept,hidden=true,src.overlay~=nil
-                if not hidden then kept,hidden=pcall(hide,st,src) end
-                if kept and hidden then
-                    chosen=true
-                    if src.overlay then removed[src.overlay]=true end
-                    src.replaced=item
+        if not src.suppressedDuplicate then
+            local chosen
+            if offered then
+                local ok,item=pcall(offered,st.ui,src,st)
+                if ok and item then
+                    local kept,hidden=true,src.overlay~=nil
+                    if not hidden then kept,hidden=pcall(hide,st,src) end
+                    if kept and hidden then
+                        chosen=true
+                        if src.overlay then removed[src.overlay]=true end
+                        src.replaced=item
+                    end
                 end
             end
+            if not chosen and usable and ((src.kind=="native" and st.modernNotes) or (src.kind=="pack" and st.modernPack))
+                and not (src.raw and src.raw.kind=="texture") then pcall(styleNote,st,src) end
         end
-        if not chosen and usable and ((src.kind=="native" and st.modernNotes) or (src.kind=="pack" and st.modernPack))
-            and not (src.raw and src.raw.kind=="texture") then pcall(styleNote,st,src) end
     end
     if any(removed) then
         local j=1
@@ -212,7 +270,7 @@ function M.check(u)
     if st.font~=font or st.notesFont~=notesFont or st.packFont~=packFont then return true end
     if (font~="native" or (st.modernNotes and notesFont~="native") or (st.modernPack and packFont~="native"))
         and st.fontRev~=Fonts.poll() then return true end
-    if st.manage then
+    if st.manage or any(st.hidden) then
         if st.editing~=(tool(u)~=nil) or st.symbols~=option(u.mapAPI,"Symbols") or st.places~=option(u.mapAPI,"PlaceNames") then return true end
     end
     if provider and provider.changed then

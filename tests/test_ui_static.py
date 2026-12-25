@@ -117,9 +117,20 @@ class UiStaticHygieneTests(unittest.TestCase):
 
     def test_p325_stale_pack_deduplication_is_strict(self):
         bootstrap = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_Packs_Bootstrap.lua").read_text("ascii")
+        overview = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_UnifiedMarkersUI.lua").read_text("ascii")
+        engine = (ROOT / "src/CustomMapLabels/42/media/lua/client/CML_Engine.lua").read_text("ascii")
+        tracker = (ROOT / "src/CustomMapLabels/42/media/lua/client/CML_SymbolTracker.lua").read_text("ascii")
+        exporter = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_PackExporter.lua").read_text("ascii")
+        debug_tool = (ROOT / "src/CustomMapLabels/42/media/lua/client/CML_DebugTool.lua").read_text("ascii")
         self.assertIn('hideStalePackDuplicate(ctx,committed,spec)', bootstrap)
         for token in ('isUserDefined', 'isShared', 'getWorldX', 'getWorldY', 'getLayerID', 'isOwned'):
             self.assertIn(token, bootstrap)
+        # B42 Kahlua logs nil-calls and error() even inside pcall; require pre-call function checks.
+        for src in (bootstrap, overview):
+            self.assertIn('type(fn)~="function"', src)
+        for src in (engine, tracker, exporter, debug_tool):
+            self.assertIn('type(fn) ~= "function"', src)
+            self.assertNotIn('error("missing method', src)
 
     def test_p325b_recovery_banner_has_safe_action_split(self):
         banner = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_EditBanner.lua").read_text("ascii")

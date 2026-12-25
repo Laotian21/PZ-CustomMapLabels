@@ -346,14 +346,14 @@ local function cycle(w,key,title,initial,values)
     if not w.buttons[key] or w.syncFields or (w.rowReload and (key=="rowFont" or key=="rowBold")) then
         w.choices[key],w.initial[key]=initial,initial
     end
-    local toggle=decorations[key]~=nil or key=="visible" or key=="shadow" or key=="glow" or key=="fillState"
+    local toggle=not w.ids and (decorations[key]~=nil or key=="visible" or key=="shadow" or key=="glow" or key=="fillState")
     local function checked()
         if toggle then return w.choices[key]=="shown" or w.choices[key]=="fillOn" end
     end
     local width=toggle and math.min(76,w.inner-x) or w.inner-x
     local b=button(w,w.body,key,w.choices[key],toggle and w.inner-width or x,w.nextY,width,"flat",function(_,b)
         if w.map._cmlCanvasProps~=w or w.picker or w.presetDialog then return end
-        if key=="italic" and not w:refreshItalic() then return end
+        if key=="italic" and not w.ids and not w:refreshItalic() then return end
         local reflow=key=="layout" or key=="shadow" or key=="glow"
         if reflow and w.live and not w:flushFields() then return end
         local i=1
@@ -556,26 +556,50 @@ local function sameSelection(c,ids)
     for i,id in ipairs(ids) do if current[i]~=id then return false end end
     return true
 end
+local batchFontValues={FontFollow="@follow",FontDefault="default",FontReed="reed",FontRice="rice",FontSlate="slate",FontInk="ink"}
 local function submitBatch(w,action)
     local c=w.controller
     local previous=w.confirm
     w.confirm=nil
     if not sameSelection(c,w.ids) then w.status=tr("Unavailable");return end
     local patch,values,changed={style={}},{},false
+    for key,choice in pairs(w.choices) do
+        values["choice_"..key]=choice
+        if choice and choice~="keep" then
+            changed=true
+            if action~="Apply" then w.status=tr("Pending");return end
+            if key=="visible" then patch.style.visible=(choice=="shown")
+            elseif key=="matchPerspective" then patch.style.matchPerspective=(choice=="ground")
+            elseif key=="fixedSize" then patch.style.fixedSize=(choice=="screenSize")
+            elseif key=="fontId" then
+                local fid=batchFontValues[choice]
+                if not fid then w.status=tr("Invalid");return end
+                patch.style.fontId=fid
+            elseif key=="bold" or key=="italic" or key=="underline" or key=="strike" then
+                patch.style[key]=(choice=="fillOn")
+            elseif key=="dash" then
+                patch.style.dash=choice
+            elseif key=="fillState" then
+                patch.style.fillState=(choice=="fillOn") and "on" or "off"
+            end
+        end
+    end
     for key,box in pairs(w.boxes) do
         local v=raw(box)
         values[key]=v
         if v:find("%S") then
             changed=true
             if action~="Apply" then w.status=tr("Pending");return end
-            if key=="color" then
-                patch.style.color=parseColor(v)
-                if not patch.style.color then w.status=tr("Invalid");return end
+            if key=="color" or key=="fill" or key=="halo" then
+                patch.style[key]=parseColor(v)
+                if not patch.style[key] then w.status=tr("Invalid");return end
             else
                 local n=tonumber(v)
                 if not n or n~=n or math.abs(n)==math.huge or (key=="scale" and n<=0) then
                     w.status=tr("Invalid");return
                 end
+                if key=="fillOpacity" and n>1 then n=n/100 end
+                if key=="fillOpacity" and (n<0 or n>1) then w.status=tr("Invalid");return end
                 if key=="dx" or key=="dy" or key=="scale" then patch[key]=n
                 else patch.style[key]=n end
             end
@@ -690,6 +714,7 @@ local function fontChoices(w,s)
 end
 local fontIssues={loading="FontLoading",glyph="FontGlyph",missing="FontMissing"}
 local function fontHint(w)
+    if w.ids then return nil end
     local id=w.choices.fontId
     if id=="@follow" then id=Fonts.followFont() end
     if not id or id=="default" or id=="native" then w.fontCheck=nil;return end
@@ -834,10 +859,36 @@ local function buildForm(w)
         entry(w,"dx",tr("BatchMoveX"))
         entry(w,"dy",tr("BatchMoveY"))
         entry(w,"scale",tr("BatchScale"))
-        entry(w,"color",tr("Color"))
-        if w.hasShape then entry(w,"width",tr("Width")) end
-        entry(w,"minZoom",tr("MinZoom"))
-        entry(w,"maxZoom",tr("MaxZoom"))
+        if not w.batchCaps or w.batchCaps.color then entry(w,"color",tr("Color")) end
+        if not w.batchCaps or w.batchCaps.width then entry(w,"width",tr("Width")) end
+        cycle(w,"visible","Visibility","keep",{"keep","shown","hidden"})
+        if not w.batchCaps or w.batchCaps.zoom then
+            entry(w,"minZoom",tr("MinZoom"))
+            entry(w,"maxZoom",tr("MaxZoom"))
+        end
+        if w.batchCaps and w.batchCaps.perspective then
+            cycle(w,"matchPerspective","Grounding","keep",{"keep","ground","flat"})
+            entry(w,"rotation",tr("Rotation"))
+            cycle(w,"fixedSize","SizeMode","keep",{"keep","mapSize","screenSize"})
+        end
+        if w.batchCaps and w.batchCaps.textStyle then entry(w,"fontSize",tr("FontSize")) end
+        if w.batchCaps and w.batchCaps.font then
+            cycle(w,"fontId","Font","keep",{"keep","FontFollow","FontDefault","FontReed","FontRice","FontSlate","FontInk"})
+        end
+        if w.batchCaps and w.batchCaps.decorations then
+            for _,k in ipairs({"bold","italic","underline","strike"}) do
+                cycle(w,k,decorations[k],"keep",{"keep","fillOn","fillOff"})
+            end
+        end
+        if w.batchCaps and w.batchCaps.halo then entry(w,"stroke",tr("Stroke"));entry(w,"halo",tr("Halo")) end
+        if w.batchCaps and w.batchCaps.dash then
+            cycle(w,"dash","Dash","keep",{"keep","solid","dashed","dotted"})
+        end
+        if w.batchCaps and w.batchCaps.fill then
+            cycle(w,"fillState","FillState","keep",{"keep","fillOn","fillOff"})
+            entry(w,"fill",tr("Fill"))
+            entry(w,"fillOpacity",tr("FillOpacity"))
+        end
     else buildSingle(w) end
     if not w.draft then
         local half=math.floor((w.inner-6)/2)
@@ -1141,9 +1192,11 @@ function Props.open(ui,c,onClose,draft)
                 local layer=other.layerId or "default"
                 if other.locked or (not checked[layer] and not c:editable(layer)) then return false,"UI_CML_CanvasProps_Unavailable" end
                 checked[layer]=true
-                if other.kind~="text" and other.kind~="note" and other.kind~="icon" then w.hasShape=true end
             end
         end
+        w.batchCaps=c:batchCapabilities()
+        if not w.batchCaps then return false,"UI_CML_CanvasProps_Unavailable" end
+        w.hasShape=w.batchCaps.width
     end
     w.isText=item.kind=="text" or item.kind=="note"
     w.rh,w.fh,w.inner,w.split,w.nextY=rh,fh,width-46,math.floor((width-46)*.4),2
@@ -1364,7 +1417,8 @@ function Props.open(ui,c,onClose,draft)
         end
         if self.confirm then
             for k,v in pairs(self.confirm.values) do
-                if raw(self.boxes[k])~=v then self.confirm=nil;self.status=nil;break end
+                local cur=k:sub(1,7)=="choice_" and self.choices[k:sub(8)] or (self.boxes[k] and raw(self.boxes[k]))
+                if cur~=v then self.confirm=nil;self.status=nil;break end
             end
         end
         local palette=Theme.current().colors

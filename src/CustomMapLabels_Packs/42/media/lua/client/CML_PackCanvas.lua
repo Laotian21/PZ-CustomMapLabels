@@ -6,6 +6,9 @@ local Exporter = require("CML_PackExporter")
 local Toolbar = require("CML_CanvasToolbar")
 local Props = require("CML_CanvasProperties")
 local Visibility = require("CML_MapVisibility")
+local IconCatalog = require("CML_IconCatalog")
+local Projection = require("CML_CanvasProjection")
+local Scale = require("CML_CanvasScale")
 local translate = require("CML_GlyphFallback").translate
 
 local PackCanvas = {}
@@ -81,8 +84,15 @@ function State:activeLock()
     return nil
 end
 
+function State:lockSummary()
+    if self.editor and type(self.editor.getActiveLockSummary) == "function" then
+        return self.editor.getActiveLockSummary()
+    end
+    return self:activeLock()
+end
+
 function State:canEdit()
-    local lock = self:activeLock()
+    local lock = self:lockSummary()
     if lock then
         self.recovery = isRecoveryLock(lock)
     end
@@ -209,6 +219,13 @@ function State:refreshOwned()
         end
     end
 
+    -- Keep soft-deleted draft records out of the visible list.  The selected
+    -- entry remains bound separately, so undo/restore still targets the exact
+    -- session object without making a deleted row look live.
+    self.deletedEntries = self.deletedEntries or {}
+    for _, e in ipairs(self.entries or {}) do
+        if e.deleted then self.deletedEntries[e] = true end
+    end
     self.entries = entries
     if self.selected and not self.selected.deleted then
         local found = false
@@ -374,6 +391,7 @@ function State:edit(entry, patch)
 end
 
 function State:down(x, y, outside)
+    self.cursor = { x = x, y = y }
     if outside or self:hitsUi(x, y) then return false end
     if self.ui and (self.ui._cmlPackDiffReview or self.ui._cmlPackIconBar) then return true end
     if not self:canEdit() then return false end
@@ -415,8 +433,13 @@ function State:down(x, y, outside)
             Props.closePack(self.ui)
         end
         local snap = self.tool == "text"
-            and { kind = "text", text = tr("UI_CML_Pack_NewLabel"), layerID = "text-note", x = wx, y = wy, scale = 1, rotation = 0, r = 0.92, g = 0.28, b = 0.22, a = 1 }
-            or { kind = "texture", symbolId = self.iconSymbolId or "Apple", x = wx, y = wy, scale = 1, rotation = 0, r = 0.95, g = 0.62, b = 0.18, a = 1 }
+            and { kind = "text", text = tr("UI_CML_Pack_NewLabel"), layerID = "text-note", x = wx, y = wy, scale = 1, rotation = 0, matchPerspective = true, r = 0.92, g = 0.28, b = 0.22, a = 1 }
+            or { kind = "texture", symbolId = self.iconSymbolId or "Apple", x = wx, y = wy,
+                scale = self.iconScale or 1, rotation = 0, matchPerspective = self.iconPerspective ~= false,
+                r = (self.iconColor and self.iconColor.r) or 0.95,
+                g = (self.iconColor and self.iconColor.g) or 0.62,
+                b = (self.iconColor and self.iconColor.b) or 0.18,
+                a = (self.iconColor and self.iconColor.a) or 1 }
         local sym = self:spawn(snap)
         if sym then
             self:refreshOwned()
@@ -427,13 +450,14 @@ function State:down(x, y, outside)
                 self:changed()
             end
         end
-        self.tool = "select"
+        if self.tool ~= "icon" then self.tool = "select" end
         return true
     end
     return false
 end
 
 function State:move(x, y, outside)
+    self.cursor = { x = x, y = y }
     if not self.drag then return false end
     if not self:canEdit() then self.drag = nil; return false end
     local wx, wy = self:worldAt(x, y)
@@ -450,6 +474,7 @@ function State:move(x, y, outside)
 end
 
 function State:up(x, y, outside)
+    self.cursor = { x = x, y = y }
     if not self.drag then return false end
     local drag = self.drag
     self.drag = nil
@@ -606,6 +631,20 @@ function State:action(key, arg)
         if type(arg) == "string" and arg ~= "" then self.iconSymbolId = arg end
         return self:setTool("icon")
     end
+    if key == "iconScale" then
+        self.iconScale = (self.iconScale or 1) >= 2 and .5 or (self.iconScale or 1) + .5
+        return true
+    end
+    if key == "iconPerspective" then
+        self.iconPerspective = not (self.iconPerspective == true)
+        return true
+    end
+    if key == "iconColor" then
+        if arg == nil then self.iconColor = nil; return true end
+        if type(arg) ~= "table" then return false end
+        self.iconColor = { r = arg.r, g = arg.g, b = arg.b, a = arg.a or 1 }
+        return true
+    end
     if key == "inspect" then return self:openInspector() end
     if key == "delete" then
         if self.selected and self.selected.deleted then return self:restoreSelected() end
@@ -631,6 +670,40 @@ end
 
 function State:draw()
     if not self.ui or self.ui._cmlPackDiffReview or self.ui._cmlPackGuidePreview then return end
+    if self.tool == "icon" and self.cursor and not self.drag and not self.ui._cmlPackIconBar then
+        local tint = self.iconColor or { r = .95, g = .62, b = .18, a = 1 }
+        local drawn = false
+        local scaleVal = self.iconScale or 1
+        if self.iconPerspective ~= false and Projection and Projection.available(self.ui) then
+            local ws = Scale and Scale.current(self.ui)
+            if ws then
+                local r = {
+                    item = { kind = "icon", symbolId = self.iconSymbolId or "Apple",
+                        style = { scale = scaleVal, matchPerspective = true, anchorX = .5, anchorY = .5 } },
+                    ink = { r = tint.r or .95, g = tint.g or .62, b = tint.b or .18, a = math.min(tint.a or 1, .72) },
+                    ratio = ws,
+                }
+                local ok = pcall(Projection.prepare, self.ui, r, self.cursor.x, self.cursor.y, ws)
+                if ok and r.projection and not r.failure then
+                    pcall(Projection.draw, self.ui, r.projection, 0, 0, {})
+                    drawn = true
+                end
+            end
+        end
+        if not drawn then
+            local v = IconCatalog.get(self.iconSymbolId or "Apple")
+            local tex = v and v.texturePath and getTexture and getTexture(v.texturePath)
+            if tex and self.ui.drawTextureScaled then
+                local size = math.max(20, math.min(96, (v.width or 32) * 0.75 * scaleVal))
+                self.ui:drawTextureScaled(tex, self.cursor.x - size * .5, self.cursor.y - size * .5, size, size,
+                    .72, tint.r or .95, tint.g or .62, tint.b or .18)
+            elseif self.ui.drawRectBorder then
+                local size = 14 * scaleVal
+                self.ui:drawRectBorder(self.cursor.x - size, self.cursor.y - size, size * 2, size * 2, .7,
+                    tint.r or .95, tint.g or .62, tint.b or .18)
+            end
+        end
+    end
     local e = self.selected
     if not e or not e.snap then return end
     local sx, sy = self:screenOf(e.snap)
@@ -647,6 +720,9 @@ end
 
 function State:close()
     self.drag = nil
+    if self.editor and type(self.editor.setCanvasManaged) == "function" then
+        self.editor.setCanvasManaged(self.api, false)
+    end
     Props.closePack(self.ui)
     Toolbar.closePack(self.ui)
     if self.ui then self.ui._cmlPackCanvas = nil end
@@ -661,13 +737,16 @@ function PackCanvas.open(ui, editor)
     end
     local api = Engine._resolveMapSymbolsAPI(ui)
     if not api then return nil end
-    local lock = editor.getActiveLock and editor.getActiveLock() or nil
+    local lock = editor.getActiveLockSummary and editor.getActiveLockSummary() or (editor.getActiveLock and editor.getActiveLock() or nil)
     local recovery = lock ~= nil and isRecoveryLock(lock) or false
     local s = setmetatable({
         ui = ui, editor = editor, api = api, tool = "select",
-        undo = {}, redo = {}, iconSymbolId = "Apple", recovery = recovery,
+        undo = {}, redo = {}, iconSymbolId = "Apple", iconScale = 1, iconPerspective = true, recovery = recovery,
     }, State)
     ui._cmlPackCanvas = s
+    if type(editor.setCanvasManaged) == "function" then
+        editor.setCanvasManaged(api, true)
+    end
     s:refreshOwned()
     Toolbar.openPack(ui, s)
     return s

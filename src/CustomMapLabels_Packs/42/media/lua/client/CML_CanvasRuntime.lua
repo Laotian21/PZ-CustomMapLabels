@@ -28,13 +28,49 @@ local errors={ ["too few units"]="FewUnits", ["hidden selection"]="HiddenSelecti
 local function dialog(u)
     return Props.isOpen(u) or ShareUI.isOpen(u)
 end
+local function iconCatalogNonModal(u)
+    local bar=u and u._cmlCanvasToolbar
+    local p=bar and bar.popup
+    return p and p.kind=="iconCatalog" and not bar._packMode
+end
+local blocked
+local function stylePickHit(s,x,y,outside)
+    if not s or not s.stylePick or not x or not y then return nil,nil end
+    if outside then return nil,nil end
+    if blocked(s,x,y) then return nil,nil end
+    if Renderer.hitTestReadOnly then
+        return Renderer.hitTestReadOnly(s.ui,s.controller.doc,x,y,4)
+    end
+    return Renderer.hitTest(s.ui,s.controller.doc,x,y,4),nil
+end
+local function finishStylePick(s,item)
+    local pick=s.stylePick
+    s.stylePick,s.stylePickHover,s.stylePickBox=nil,nil,nil
+    if not item then
+        s.statusKey="UI_CML_CanvasStyles_PickUnavailable"
+        return false
+    end
+    local sample=Styles.fromStyle(item.kind,item.style)
+    if not sample then
+        s.statusKey="UI_CML_CanvasStyles_PickUnavailable"
+        return false
+    end
+    if Styles.clearQuick then Styles.clearQuick(s) end
+    s.styleSample=sample
+    s.drawSample=sample
+    s.statusKey="UI_CML_CanvasStyles_Picked"
+    if pick and pick.reopen and s.ui._cmlCanvasToolbar then
+        Styles.open(s.ui._cmlCanvasToolbar)
+    end
+    return true
+end
 local function modal(u)
-    return dialog(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup~=nil) or false
+    return dialog(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup~=nil and not iconCatalogNonModal(u)) or false
 end
 -- A single-object inspector owns its controls, but the rest of the map
 -- still accepts navigation and a narrowly scoped move of the inspected mark.
 local function mapBusy(u)
-    if ShareUI.isOpen(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup) then return true end
+    if ShareUI.isOpen(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup and not iconCatalogNonModal(u)) then return true end
     return Props.isOpen(u) and (not Props.mapBlocked or Props.mapBlocked(u) or Props.mapActive(u)) or false
 end
 local function draggedSlider(u)
@@ -91,7 +127,7 @@ function State:segmentBlocked(x,y,a,b)
     for _,key in ipairs(panels) do if crosses(self.ui[key],x,y,a,b) then return true end end
     return false
 end
-local function blocked(s,x,y)
+blocked=function(s,x,y)
     return type(x)~="number" or type(y)~="number" or s:segmentBlocked(x,y,x,y)
 end
 local conflict="UI_CML_Canvas_Conflict"
@@ -255,6 +291,7 @@ local tools={select=true,marquee=true,text=true,note=true,number=true,callout=tr
     square=true,circle=true,ellipse=true,triangle=true,regular=true,freehand=true,eraser=true}
 function State:action(key,arg)
     self.notePick=nil
+    self.stylePick,self.stylePickHover,self.stylePickBox=nil,nil,nil
     local c,u=self.controller,self.ui
     if key~="discard" then self:cancelReload() end
     if key=="changed" then self:changed();return true end
@@ -441,7 +478,7 @@ local function ensure(u,retry)
     if not session and why=="canvas context unavailable" then return nil,unavailable end
     local c=boundController(session)
     if not c then u._cmlCanvasReadFailed=true;return nil,unavailable end
-    s=setmetatable({ui=u,session=session,controller=c,tool="select",iconSymbolId="Apple",iconScale=1,iconPerspective=false,radius=8,sides=6,grid=false,snap=false,gridStep=10,
+    s=setmetatable({ui=u,session=session,controller=c,tool="select",iconSymbolId="Apple",iconScale=1,iconPerspective=true,radius=8,sides=6,grid=false,snap=false,gridStep=10,
         smartSnap=true,guides=true,measure=true,whole=false,selectedOnly=false,dirty=false,
         saveAttempt=0},State)
     u._cmlCanvasReadFailed=nil;u._cmlCanvasRuntime=s
@@ -533,7 +570,7 @@ function Runtime.close(u,force)
     cancel(s)
     local ok=not s.dirty or s:save()
     if not ok and not force then return false,s.statusKey end
-    restoreClose(u);Toolbar.close(u);s.modal=false;s.middleHeld=false;s.notePick=nil
+    restoreClose(u);Toolbar.close(u);s.modal=false;s.middleHeld=false;s.notePick=nil;s.stylePick=nil;s.stylePickHover=nil;s.stylePickBox=nil
     if force then detach(u);DialogFrame.clearSession(u) end
     return ok,s.statusKey
 end
@@ -553,8 +590,7 @@ end
 local function gestureInput(s)
     if dialog(s.ui) then return false end
     local bar=s.ui._cmlCanvasToolbar
-    if not bar or not bar.popup then return true end
-    -- Captured strokes treat a floating popup as an obstacle on the map.
+    if not bar or not bar.popup or iconCatalogNonModal(s.ui) then return true end
     local d=s.drag
     return d and (d.tool=="freehand" or d.tool=="eraser")
 end
@@ -574,6 +610,11 @@ function Runtime.down(u,x,y,outside)
     local bar=u._cmlCanvasToolbar
     if bar and bar.commitInput and (outside or not x or not y or not Toolbar.contains(u,x,y)) then bar:commitInput() end
     if Toolbar.outsideDown and Toolbar.outsideDown(u,x,y) then return true end
+    if s.stylePick and not outside and not blocked(s,x,y) then
+        local hit=stylePickHit(s,x,y,outside)
+        finishStylePick(s,hit)
+        return true
+    end
     if s.reload and (outside or not x or not y or not Toolbar.contains(u,x,y)) then s:cancelReload() end
     if s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then return true end
     if not Store.isCurrent(s.session) then Runtime.close(u,true);return true end
@@ -592,6 +633,10 @@ end
 function Runtime.move(u,x,y,outside)
     if u and u._cmlPackCanvas then return PackCanvas.move(u,x,y,outside) end
     local s=input(u);if not s then return false end
+    if s.stylePick then
+        s.stylePickHover,s.stylePickBox=stylePickHit(s,x,y,outside)
+        return true
+    end
     local slider=draggedSlider(u)
     if slider then slider:onMouseMove();return true end
     if Props.mapActive and Props.mapActive(u) then
@@ -631,6 +676,11 @@ function Runtime.right(u,x,y,down)
     local s=input(u)
     if not s then return false end
     s:cancelReload()
+    if down and s.stylePick then
+        s.stylePick,s.stylePickHover,s.stylePickBox=nil,nil,nil
+        s.statusKey="UI_CML_CanvasStyles_PickCancelled"
+        return true
+    end
     if down and s.pen and not modal(u) and not s.middlePan and s:validateContext() then
         Gestures.rightDown(s,x,y,blocked(s,x,y))
     end
@@ -660,6 +710,11 @@ function Runtime.key(u,key,release)
     if not release and s:cancelReload() then return true end
     if s.notePick and not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         s.notePick,s.statusKey=nil,nil;return true
+    end
+    if s.stylePick and not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
+        s.stylePick,s.stylePickHover,s.stylePickBox=nil,nil,nil
+        s.statusKey="UI_CML_CanvasStyles_PickCancelled"
+        return true
     end
     if Props.mapActive and Props.mapActive(u) then
         if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
@@ -706,6 +761,10 @@ function Runtime.render(u)
     end
     if s.middlePan then s:cancelReload() end
     Gestures.draw(s)
+    if s.stylePick and s.stylePickBox and u.drawRectBorder then
+        local box=s.stylePickBox
+        u:drawRectBorder(box.x1-3,box.y1-3,box.x2-box.x1+6,box.y2-box.y1+6,1,.2,.85,1)
+    end
     if not Gestures.active(s) and not (Props.mapActive and Props.mapActive(u)) then capture(s,false) end
     return true
 end

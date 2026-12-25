@@ -2232,7 +2232,8 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
             table.remove(mapSymbols, i)
         end
     end
-    symAPI:addTranslatedText("Police Armory", "text-note", 10750, 9900)
+    local addedArmory = symAPI:addTranslatedText("Police Armory", "text-note", 10750, 9900)
+    if wm._cmlPackCanvas then PackEditor.registerDraftRef(symAPI, addedArmory) end
 
     -- Compute diff before crash recovery
     local diff1 = PackEditor.computeEditDiff(wm)
@@ -2292,7 +2293,8 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     -- Test Discard & Relock preserves personal notes and reverts draft changes
     local okU2, errU2 = PackEditor.unlockRegion(wm, "edit_pack", "r1")
     assertTrue(okU2, "Second unlock succeeded: " .. tostring(errU2))
-    symAPI:addTranslatedText("Throwaway Edit", "text-note", 10760, 9910)
+    local throwaway = symAPI:addTranslatedText("Throwaway Edit", "text-note", 10760, 9910)
+    if wm._cmlPackCanvas then PackEditor.registerDraftRef(symAPI, throwaway) end
     local okDisc, errDisc = PackEditor.discardAndRelock(wm)
     assertTrue(okDisc, "discardAndRelock succeeded: " .. tostring(errDisc))
     assertEq(memEditLock, nil, "Lock cleared after discard")
@@ -2372,7 +2374,8 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     }, "api_src"), "Registered API pack for P3.5b fork test")
     local okApiU, errApiU = PackEditor.unlockRegion(wm, "api_edit_base", "ar1")
     assertTrue(okApiU, "Unlocked API pack region: " .. tostring(errApiU))
-    symAPI:addTranslatedText("API Extra", "text-note", 3020, 3020)
+    local apiExtra = symAPI:addTranslatedText("API Extra", "text-note", 3020, 3020)
+    if wm._cmlPackCanvas then PackEditor.registerDraftRef(symAPI, apiExtra) end
     do
         local originalSave = Storage.saveEditingLock
         Storage.saveEditingLock = function(obj)
@@ -3115,6 +3118,7 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
         -- Java persists the color as (byte)(channel * 255f).
         assertTrue(PackEditor.unlockRegion(wm, "r3_pack", "r1"), "open color test")
         local colorNote = symAPI:addTranslatedText("Gray", "text-note", 10689, 9850)
+        if wm._cmlPackCanvas then PackEditor.registerDraftRef(symAPI, colorNote) end
         colorNote:setRGBA(0.129, 0.129, 0.129, 1)
         symAPI.removeSymbolByIndex = function(self, index)
             if mapSymbols[index+1] == colorNote then error("hold gray draft") end

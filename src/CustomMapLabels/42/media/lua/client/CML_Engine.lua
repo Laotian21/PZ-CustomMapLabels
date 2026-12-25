@@ -67,14 +67,14 @@ local function safeCall(obj, methodName)
     if obj == nil then
         return false, nil
     end
-    local ok, res = pcall(function()
+    local ok, found, res = pcall(function()
         local fn = obj[methodName]
         if type(fn) ~= "function" then
-            error("missing method " .. tostring(methodName))
+            return false
         end
-        return fn(obj)
+        return true, fn(obj)
     end)
-    if not ok then
+    if not ok or not found then
         return false, nil
     end
     return true, res
@@ -482,7 +482,7 @@ local function captureSymbolPropsSafe(sym)
         return {
             x = sym:getWorldX(),
             y = sym:getWorldY(),
-            layerID = sym:getLayerID(),
+            layerID = (type(sym.getLayerID) == "function") and sym:getLayerID() or nil,
             r = sym:getRed(),
             g = sym:getGreen(),
             b = sym:getBlue(),
@@ -1140,8 +1140,9 @@ function Engine.sync(mapUI)
     local scaleMultiplier = Options.getScaleMultiplier()
     local colorMode = Options.getColorMode()
     local modernOverlay=Renderer.available(mapUI)
-    local display=Theme.getPreferences()
-    local labelContext={ui=mapUI,api=mapUI and mapUI.mapAPI,symbols=symAPI,layers={},categories=display.haloCategories,style=Theme.getBigLabelStyle()}
+    local display=(Theme.getBigLabelDisplayPreferences and Theme.getBigLabelDisplayPreferences()) or Theme.getPreferences()
+    local labelStyle=(Theme.getBigLabelDisplayStyle and Theme.getBigLabelDisplayStyle()) or Theme.getBigLabelStyle()
+    local labelContext={ui=mapUI,api=mapUI and mapUI.mapAPI,symbols=symAPI,layers={},categories=display.haloCategories,style=labelStyle}
     -- English subtitles are for Simplified Chinese only. Other languages keep their
     -- native map lettering and do not load or draw a second script.
     local bilingual=modernOverlay and display.showBilingualSubtitle and Locale.allowsEnglishSubtitle()

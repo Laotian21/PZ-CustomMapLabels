@@ -7,6 +7,7 @@ local Registry=require("CML_ThemeRegistry")
 local revision,assetRevision,registryRevision=0,0,Registry.revision()
 local committedRevision=0
 local preview,resolved,committedStyle,committedPalette
+local studioMapPreview
 local function syncRegistry()
     local generation=Registry.revision()
     if generation==registryRevision then return end
@@ -92,6 +93,36 @@ function Theme.preview(partial)
     revision=revision+1
     return true
 end
+-- Dedicated Theme Studio live-map snapshot consumed ONLY by Big Label
+-- rendering (CML_Engine.sync + CML_LabelRenderer) while the studio is open.
+-- Never feeds Theme.getPreferences(), persistence, notes/pack text, or canvas.
+function Theme.setStudioMapPreview(partial)
+    if partial==nil then
+        if studioMapPreview~=nil then
+            studioMapPreview=nil
+            revision=revision+1
+        end
+        return true
+    end
+    local next=normalize(partial)
+    if not next then return false end
+    studioMapPreview=next
+    revision=revision+1
+    return true
+end
+function Theme.clearStudioMapPreview()
+    if studioMapPreview~=nil then
+        studioMapPreview=nil
+        revision=revision+1
+    end
+    return true
+end
+function Theme.hasStudioMapPreview()
+    return studioMapPreview~=nil
+end
+function Theme.getBigLabelDisplayPreferences()
+    return copy(studioMapPreview or prefs)
+end
 local function color(r,g,b,a) return {r=r,g=g,b=b,a=a or 1} end
 Theme.color=color
 Theme.copy=copy
@@ -131,6 +162,9 @@ end
 -- not take symbols away from a running vanilla edit or alter the save.
 function Theme.getMapFont()
     return Theme.resolveFont(prefs,"mapFont")
+end
+function Theme.getBigLabelDisplayFont()
+    return Theme.resolveFont(studioMapPreview or prefs,"mapFont")
 end
 function Theme.getNotesFont() return Theme.resolveFont(prefs,"notesFont") end
 function Theme.getPackFont() return Theme.resolveFont(prefs,"packFont") end
@@ -236,6 +270,11 @@ Theme.getBigLabelStyle=function()
     syncRegistry()
     if not committedStyle then committedStyle=Theme.resolveBigLabelStyle(prefs) end
     return committedStyle
+end
+function Theme.getBigLabelDisplayStyle()
+    syncRegistry()
+    if not studioMapPreview then return Theme.getBigLabelStyle() end
+    return Theme.resolveBigLabelStyle(studioMapPreview)
 end
 local function mix(a,b,k,alpha)
     return color(a.r+(b.r-a.r)*k,a.g+(b.g-a.g)*k,a.b+(b.b-a.b)*k,alpha or 1)

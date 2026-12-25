@@ -119,18 +119,51 @@ assert(fly.x+fly.width<=map.width/2-half or fly.x>=map.width/2+half or fly.y>=bo
 escape();escape()
 isGamePaused,UIManager=nil,nil
 bar:render()
-for _,k in ipairs({"text","note","number","callout","templates","nextTextColor","nextTextSize","newDraft"}) do assert(find(bar,k),k) end
-assert(not find(bar,"guideList"))
-click(bar,"number");assert(not find(bar,"newDraft"))
+-- P3.26c Scheme 1 desktop text sub-toolbar:
+-- [Text] [Note] [Extended annotations v] | [Templates v] [Color] [Size] [Eyedropper] [New]
+for _,k in ipairs({"text","note","annotations","templates","nextTextColor","nextTextSize","stylePick","newDraft"}) do assert(find(bar,k),k) end
+for _,k in ipairs({"callout","guideList","bracketNote","verticalShop","number"}) do assert(not find(bar,k),"outer bar should not show "..k) end
+-- Extended annotations dropdown holds all 5 built-in annotation tools and reflects active selection
+click(bar,"annotations")
+local extMenu=bar.popup
+for _,k in ipairs({"callout","guideList","bracketNote","verticalShop","number"}) do assert(find(extMenu,k),k) end
+assert(not find(extMenu,"text") and not find(extMenu,"note"))
+click(extMenu,"number");assert(s.tool=="number" and not find(bar,"newDraft"))
+assert(find(bar,"annotations").title=="number")
 click(bar,"text");click(bar,"newDraft");assert(s.last=="newDraft")
 click(bar,"nextTextSize");assert(s.nextTextSize==22)
+-- Templates dropdown strictly contains player templates + save/manage (no built-in tools, no styles)
 click(bar,"templates")
 local menu=bar.popup
-for _,k in ipairs({"guideList","bracketNote","verticalShop"}) do assert(find(menu,k),k) end
+for _,k in ipairs({"callout","guideList","bracketNote","verticalShop","number","styles"}) do
+    assert(not find(menu,k),"templates must not contain "..k)
+end
 assert(menu.pages>1)
 while menu.page<menu.pages do click(menu,"menuNext") end
-assert(find(menu,"styles"))
+assert(find(menu,"saveTemplate") and find(menu,"manageTemplates"))
+assert(not find(menu,"styles"))
 click(menu,"namedPreset","preset24");assert(s.namedPreset=="preset24" and not bar.popup)
+-- Empty custom templates list shows disabled localized placeholder
+local savedNamed=named
+Styles.namedList=function() return {} end
+click(bar,"templates")
+local emptyMenu=bar.popup
+local ph=assert(find(emptyMenu,"emptyTemplates"))
+assert(ph.enable==false,"emptyTemplates placeholder must be disabled")
+assert(find(emptyMenu,"saveTemplate") and find(emptyMenu,"manageTemplates"))
+escape()
+Styles.namedList=function() return savedNamed end
+-- Narrow / 800x600 auto-collapse to Scheme 2 [textTypes v]
+map.width,map.height,font=800,600,26
+bar:render()
+assert(find(bar,"textTypes") and not find(bar,"annotations"))
+click(bar,"textTypes")
+for _,k in ipairs({"text","note","callout","guideList","bracketNote","verticalShop","number"}) do
+    assert(find(bar.popup,k),"textTypes missing "..k)
+end
+escape()
+map.width,map.height,font=1920,900,18
+bar:render()
 click(bar,"rect");assert(not find(bar,"triangle"))
 click(bar,"shapePicker")
 for _,k in ipairs({"rect","square","circle","ellipse","triangle","polygon","regular"}) do assert(find(bar.popup,k),k) end

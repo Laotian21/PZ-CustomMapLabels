@@ -70,8 +70,17 @@ function Overview.filter(rows,opts)
         local function selected(set,value)
             if not set then return true end
             local hasTrue=false
-            for _,v in pairs(set) do if v==true then hasTrue=true end end
-            return hasTrue and set[value]==true or set[value]~=false
+            local hasFalse=false
+            for _,v in pairs(set) do
+                if v==true then hasTrue=true elseif v==false then hasFalse=true end
+            end
+            if set[value]==false then return false end
+            -- A mixed include/exclude map keeps unspecified sources visible.
+            -- This preserves the provider contract while a single positive
+            -- source filter remains exclusive for the UI chips.
+            if hasTrue and hasFalse then return set[value]~=false end
+            if hasTrue then return set[value]==true end
+            return set[value]~=false
         end
         local sourceOK=selected(sources,row.source)
         local typeOK=selected(types,row.type)

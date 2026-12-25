@@ -313,18 +313,33 @@ local function close(p)
     Layout.dismissButtonHints(p.buttons);p:releasePopup()
     p.bar.popup=nil;p:setVisible(false);p.bar.map:removeChild(p)
 end
+function Styles.startMapPick(bar,reopen)
+    if not bar or not bar.state or bar.map._cmlCanvasToolbar~=bar then return false end
+    if bar.state.controller.gesture or bar.state.modal or bar.state.pen then return false end
+    if bar.popup and bar.popup.kind=="styles" then close(bar.popup) end
+    if bar.state.stylePick and not reopen then
+        bar.state.stylePick,bar.state.stylePickHover,bar.state.stylePickBox=nil,nil,nil
+        bar.state.statusKey="UI_CML_CanvasStyles_PickCancelled"
+        return true
+    end
+    bar.state.stylePick={reopen=reopen==true}
+    bar.state.stylePickHover,bar.state.stylePickBox=nil,nil
+    bar.state.statusKey="UI_CML_CanvasStyles_PickHint"
+    return true
+end
 local function refresh(p)
     local s,b=p.bar.state,p.buttons
     local n=s.controller:selectionCount()
     local active=s.styleSample~=nil
     b.Sample:setEnable(n==1);b.Apply:setEnable(active and n>0)
     b.Draw:setEnable(active);b.Reset:setEnable(s.drawSample~=nil)
+    if b.MapPick then b.MapPick:setEnable(true) end
     for i=1,3 do
         local slot=p.slots[i]
         b["Load"..i]:setEnable(slot~=nil and slot.sample~=nil)
         b["Save"..i]:setEnable(active and slot~=nil)
     end
-    b.Confirm:setEnable(p.pending~=nil)
+    if b.Confirm then b.Confirm:setEnable(p.pending~=nil) end
 end
 local function action(p,b)
     local bar,key=p.bar,b.key
@@ -335,6 +350,9 @@ local function action(p,b)
     local pending=p.pending
     p.pending,p.message=nil,nil
     if key=="Done" then close(p);return
+    elseif key=="MapPick" then
+        close(p)
+        return Styles.startMapPick(bar,true)
     elseif key=="Named" then
         local source=s.styleSample or Styles.sample(s.controller) or Styles.currentText(s) or s.drawSample
         require("CML_CanvasPresetUI").open(p,source,false)
@@ -396,9 +414,11 @@ local function layout(p)
         button("Load"..i,width-16-2*w,y,w,"Load");button("Save"..i,width-12-w,y,w,"Save")
     end
     local bottom=top+step*5+fh+6
-    local third=math.floor((width-32)/3)
-    button("Named",12,bottom,third,nil,"selected")
-    button("Confirm",16+third,bottom,third,nil,"primary");button("Done",20+2*third,bottom,third)
+    local quarter=math.floor((width-40)/4)
+    button("Named",12,bottom,quarter,nil,"selected")
+    button("MapPick",16+quarter,bottom,quarter,nil,"flat")
+    button("Confirm",20+2*quarter,bottom,quarter,nil,"primary")
+    button("Done",24+3*quarter,bottom,quarter)
     refresh(p)
 end
 local function render(p)

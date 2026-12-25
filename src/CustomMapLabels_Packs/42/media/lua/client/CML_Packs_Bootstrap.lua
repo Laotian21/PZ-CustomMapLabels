@@ -84,6 +84,7 @@ function CML.authorStyleBusy(ui)
 end
 local packsLoadedOnce = false
 local loggedMissingByPack = {}
+local buildPackDuplicateIndex
 local hideStalePackDuplicate
 
 local function isInGameSession()
@@ -138,6 +139,7 @@ local vectorPacksProvider = {
     end,
 
     render = function(ctx)
+        Bootstrap._lastContext=ctx
         local missingByPack = {}
         local missingSets = {}
         local packTextRendered = 0
@@ -155,8 +157,11 @@ local vectorPacksProvider = {
         local rollbackFailures = ctx.stats.rollbackFailures or 0
 
         if ctx.masterOn and not (ctx.mapUI and ctx.mapUI._cmlHidePackLayer) then
-            local activePackItems = PackManager._collectActiveSymbolsInternal(ctx.activatedIndex)
+            local activePackItems, coveredPackItems = PackManager._collectActiveSymbolsInternal(ctx.activatedIndex)
             StylePreview.filter(ctx.mapUI,activePackItems)
+            if #activePackItems > 0 or (coveredPackItems and #coveredPackItems > 0) then
+                ctx._packDupIndex = buildPackDuplicateIndex(ctx)
+            end
             for _, item in ipairs(activePackItems) do
                 local s = item.symbol
                 local committed
@@ -200,7 +205,7 @@ local vectorPacksProvider = {
                         end)
                         rollbackFailures = rollbackFailures + (rbFailed or 0)
                         if okTx then
-                            hideStalePackDuplicate(ctx,committed,s)
+                            hideStalePackDuplicate(ctx,committed,s,item.packId)
                             MapText.add(ctx.mapText,"pack",committed,item.uid,s.symbolId,nil,s)
                             packTextureRendered = packTextureRendered + 1
                         else
@@ -252,7 +257,7 @@ local vectorPacksProvider = {
                         end)
                         rollbackFailures = rollbackFailures + (rbFailed or 0)
                         if okTx then
-                            hideStalePackDuplicate(ctx,committed,s)
+                            hideStalePackDuplicate(ctx,committed,s,item.packId)
                             MapText.add(ctx.mapText,"pack",committed,item.uid,s.text,nil,s)
                             packTextRendered = packTextRendered + 1
                         else
@@ -262,7 +267,29 @@ local vectorPacksProvider = {
                     end
                 end
             end
+            if coveredPackItems and #coveredPackItems > 0 and ctx.mapText then
+                for _, item in ipairs(coveredPackItems) do
+                    hideStalePackDuplicate(ctx, nil, item.symbol, item.packId, true)
+                end
+            end
         end
+
+        -- Opt-in per-save + per-pack historical save duplicate hiding (Option B).
+        -- Runs even when the pack or PackLayer is disabled so legacy save copies
+        -- remain reversibly hidden without mutating map_symbols.bin.
+        if ctx.mapText and type(PackManager.collectHistoricalHidePackIds) == "function" then
+            local histPacks = PackManager.collectHistoricalHidePackIds()
+            if #histPacks > 0 then
+                ctx._packDupIndex = ctx._packDupIndex or buildPackDuplicateIndex(ctx)
+                for _, pid in ipairs(histPacks) do
+                    local defs = PackManager.collectPackDefinedSymbols(pid)
+                    for _, item in ipairs(defs) do
+                        hideStalePackDuplicate(ctx, nil, item.symbol, pid, false)
+                    end
+                end
+            end
+        end
+        ctx._packDupIndex = nil
 
         for _,row in ipairs(GuideLayer.sync(ctx.mapUI,ctx.activatedIndex,ctx.masterOn)) do
             if row.item.kind=="icon" and not ctx.isTextureSymbolDefined(row.item.symbolId) then
@@ -311,42 +338,183 @@ local function installSymbolChangeHook()
     CML._packsSymbolHookInstalled = true
 end
 
--- Remove only an exact orphaned pack duplicate left in map_symbols.bin by an
--- older session. Ownership is verified by world position, layer and payload,
--- and tracked symbols are never touched. Vanilla labels and player notes do
--- not satisfy this complete identity check.
-function hideStalePackDuplicate(ctx,committed,spec)
-    if not ctx or not committed or not ctx.symAPI or not ctx.tracker then return end
-    local function call(sym,name,default)
-        local ok,v=pcall(function() return sym[name](sym) end)
-        return ok and v or default
-    end
-    local x,y=call(committed,"getWorldX",nil),call(committed,"getWorldY",nil)
-    local layer=call(committed,"getLayerID",nil)
-    if type(x)~="number" or type(y)~="number" or type(layer)~="string" then return end
-    local kind=spec.kind
-    local text=kind=="text" and call(committed,"getTranslatedText",nil) or nil
-    local symbolId=kind=="texture" and call(committed,"getSymbolID",nil) or nil
-    local ok,n=pcall(function() return ctx.symAPI:getSymbolCount() end)
-    if not ok or type(n)~="number" then return end
+-- Reversibly hide an exact-identity duplicate already present on the map
+-- (either an orphaned non-user pack symbol or an overlapping userDefined copy
+-- from map_symbols.bin whose display is superseded by an enabled pack).
+-- Never invokes missing Java getters (e.g. getLayerID on textures), never
+-- mutates or deletes player symbols, and routes leases through CML_MapText so
+-- disabling the pack, editing notes, or closing the map restores visibility.
+local DUPLICATE_COORD_EPS = 0.02
+
+local function safeSymCall(sym,name,default)
+    if sym==nil then return default end
+    local ok,found,v=pcall(function()
+        local fn=sym[name]
+        if type(fn)~="function" then return false end
+        return true,fn(sym)
+    end)
+    if ok and found then return v end
+    return default
+end
+
+local function duplicateBucketKey(bx,by)
+    return tostring(bx)..":"..tostring(by)
+end
+
+function buildPackDuplicateIndex(ctx, includeSuppressed)
+    if not ctx or not ctx.symAPI or not ctx.tracker then return nil end
+    local n=safeSymCall(ctx.symAPI,"getSymbolCount",nil)
+    if type(n)~="number" or n<=0 then return {} end
+    local buckets={}
     for i=0,n-1 do
-        local candidate=ctx.symAPI:getSymbolByIndex(i)
-        if candidate and candidate~=committed and call(candidate,"isUserDefined",true)==false
-            and call(candidate,"isShared",true)==false
-            and call(candidate,"getWorldX",nil)==x and call(candidate,"getWorldY",nil)==y
-            and call(candidate,"getLayerID",nil)==layer then
-            local same=(kind=="text" and call(candidate,"isText",false)==true
-                and call(candidate,"getTranslatedText",nil)==text)
-                or (kind=="texture" and call(candidate,"isTexture",false)==true
-                and call(candidate,"getSymbolID",nil)==symbolId)
-            local owned=false
-            local okOwned,v=pcall(function() return ctx.tracker:isOwned(ctx.symAPI,candidate) end)
-            if okOwned then owned=v==true end
-            if same and not owned and call(candidate,"isVisible",false)==true then
-                pcall(function() candidate:setVisible(false) end)
+        local okS,candidate=pcall(function() return ctx.symAPI:getSymbolByIndex(i) end)
+        local visible=candidate and safeSymCall(candidate,"isVisible",false)==true
+        local suppressed=not visible and includeSuppressed==true and candidate and ctx.mapText
+            and type(MapText.isSuppressedDuplicate)=="function"
+            and MapText.isSuppressedDuplicate(ctx.mapText,candidate)==true
+        if okS and candidate and safeSymCall(candidate,"isShared",true)==false
+            and (visible or suppressed) then
+            local okOwned,owned=pcall(function() return ctx.tracker:isOwned(ctx.symAPI,candidate) end)
+            if okOwned and owned~=true then
+                local isUser=safeSymCall(candidate,"isUserDefined",nil)
+                local x,y=safeSymCall(candidate,"getWorldX",nil),safeSymCall(candidate,"getWorldY",nil)
+                if type(isUser)=="boolean" and type(x)=="number" and type(y)=="number" then
+                    local isText=safeSymCall(candidate,"isText",false)==true
+                    local isTex=safeSymCall(candidate,"isTexture",false)==true
+                    local entry
+                    if isText and not isTex then
+                        local untran=safeSymCall(candidate,"getUntranslatedText",nil)
+                        if not isUser or untran==nil or untran=="" then
+                            local txt=safeSymCall(candidate,"getTranslatedText",nil)
+                            local layer=safeSymCall(candidate,"getLayerID",nil)
+                            if type(txt)=="string" and txt~="" and type(layer)=="string" then
+                                entry={sym=candidate,user=isUser,kind="text",x=x,y=y,text=txt,layer=layer}
+                            end
+                        end
+                    elseif isTex and not isText then
+                        local sid=safeSymCall(candidate,"getSymbolID",nil)
+                        if type(sid)=="string" and sid~="" then
+                            entry={sym=candidate,user=isUser,kind="texture",x=x,y=y,symbolId=sid}
+                        end
+                    end
+                    if entry then
+                        local key=duplicateBucketKey(math.floor(x+0.5),math.floor(y+0.5))
+                        local list=buckets[key]
+                        if not list then list={}; buckets[key]=list end
+                        list[#list+1]=entry
+                    end
+                end
             end
         end
     end
+    return buckets
+end
+
+-- Compatibility marker for static guards: hideStalePackDuplicate(ctx,committed,spec)
+function hideStalePackDuplicate(ctx,committed,spec,packId,force)
+    if not ctx or not spec or not ctx.symAPI or not ctx.tracker then return end
+    if type(packId)~="string" then return end
+    -- An enabled pack always owns the visible replacement and must suppress an
+    -- exact save-file copy to avoid double rendering.  The opt-in historical
+    -- switch is only needed for the second path, where the pack is already
+    -- disabled or covered and there is no committed replacement to anchor the
+    -- reversible lease.
+    if committed==nil and force~=true then
+        if type(PackManager.isHistoricalDuplicateHidden)~="function"
+            or not PackManager.isHistoricalDuplicateHidden(packId) then return end
+    end
+    local kind=spec.kind
+    if kind~="text" and kind~="texture" then return end
+    local x=committed and safeSymCall(committed,"getWorldX",nil) or spec.x
+    local y=committed and safeSymCall(committed,"getWorldY",nil) or spec.y
+    if type(x)~="number" or type(y)~="number" then return end
+    local text,layer,symbolId
+    if kind=="text" then
+        text=committed and safeSymCall(committed,"getTranslatedText",nil) or spec.text
+        layer=committed and safeSymCall(committed,"getLayerID",nil) or spec.layerID or "text-note"
+        if type(text)~="string" or text=="" or type(layer)~="string" then return end
+    else
+        symbolId=committed and safeSymCall(committed,"getSymbolID",nil) or spec.symbolId
+        if type(symbolId)~="string" or symbolId=="" then return end
+    end
+    local buckets=ctx._packDupIndex
+    if not buckets then buckets=buildPackDuplicateIndex(ctx) end
+    if not buckets then return end
+    local bx,by=math.floor(x+0.5),math.floor(y+0.5)
+    for ox=-1,1 do
+        for oy=-1,1 do
+            local list=buckets[duplicateBucketKey(bx+ox,by+oy)]
+            if list then
+                for _,entry in ipairs(list) do
+                    local candidate=entry.sym
+                    local optInOnly=(committed==nil and force~=true)
+                    if not entry.hidden and candidate~=committed and entry.kind==kind
+                        and (not optInOnly or entry.user==true)
+                        and math.abs(entry.x-x)<=DUPLICATE_COORD_EPS
+                        and math.abs(entry.y-y)<=DUPLICATE_COORD_EPS then
+                        local same=(kind=="text" and entry.text==text and entry.layer==layer)
+                            or (kind=="texture" and entry.symbolId==symbolId)
+                        if same then
+                            local owned=false
+                            local okOwned,v=pcall(function() return ctx.tracker:isOwned(ctx.symAPI,candidate) end)
+                            if okOwned then owned=v==true end
+                            if not owned and safeSymCall(candidate,"isVisible",false)==true then
+                                local hid=false
+                                if ctx.mapText and type(MapText.suppressDuplicate)=="function" then
+                                    hid=MapText.suppressDuplicate(ctx.mapText,candidate)==true
+                                elseif entry.user==false and committed~=nil then
+                                    local okSet=pcall(function() candidate:setVisible(false) end)
+                                    hid=okSet==true
+                                end
+                                if hid then entry.hidden=true end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function historicalMatches(ctx,packId)
+    if not ctx or type(packId)~="string" then return {} end
+    local buckets=buildPackDuplicateIndex(ctx,true)
+    if not buckets then return {} end
+    local defs=(type(PackManager.collectPackDefinedSymbols)=="function" and PackManager.collectPackDefinedSymbols(packId)) or {}
+    local found,seen={},{}
+    for _,item in ipairs(defs) do
+        if item.symbol then
+            local spec=item.symbol
+            local x,y=spec.x,spec.y
+            local kind=spec.kind
+            local text,layer,sid
+            if kind=="text" then text,layer=spec.text,spec.layerID or "text-note"
+            elseif kind=="texture" then sid=spec.symbolId end
+            if type(x)=="number" and type(y)=="number" then
+                local bx,by=math.floor(x+0.5),math.floor(y+0.5)
+                for ox=-1,1 do for oy=-1,1 do
+                    local list=buckets[duplicateBucketKey(bx+ox,by+oy)]
+                    for _,entry in ipairs(list or {}) do
+                        local same=entry.user==true and entry.kind==kind and math.abs(entry.x-x)<=DUPLICATE_COORD_EPS
+                            and math.abs(entry.y-y)<=DUPLICATE_COORD_EPS
+                            and ((kind=="text" and entry.text==text and entry.layer==layer)
+                                or (kind=="texture" and entry.symbolId==sid))
+                        if same and not seen[entry.sym] then
+                            seen[entry.sym]=true;found[#found+1]=entry
+                        end
+                    end
+                end end
+            end
+        end
+    end
+    return found
+end
+
+function Bootstrap.getHistoricalDuplicateStats(mapUI,packId)
+    local ctx=Bootstrap._lastContext
+    if not ctx or (mapUI and ctx.mapUI~=mapUI) then return 0,{} end
+    local list=historicalMatches(ctx,packId)
+    return #list,list
 end
 
 -- Keep the CML entry inside the vanilla symbol panel. B42 lays out the native

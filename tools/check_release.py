@@ -26,7 +26,7 @@ MODULES = {
         Packs_Options Packs_UIUtil SelectionTool Storage StyleEditor StylePreview
         CanvasInspector CanvasToolbarMenu
         CanvasPresetUI CanvasPresets PackDraft PackSession NativeMigration generated/HDIconManifest PackDiffReview IconCatalogUI UnifiedMarkersUI
-        ExportSources""",
+        ExportSources NativeImportUI""",
 }
 
 

@@ -339,6 +339,28 @@ SelectionTool.registerToolSlot("canvasOutline",{
         end
     end,
 })
+SelectionTool.registerToolSlot("nativeImport",{
+    mode="selection",key="UI_CML_Sel_ImportNative",icon="download",
+    available=function() return type(CML.openCanvas)=="function" end,
+    action=function(ui,s)
+        if #s.penVertices>0 or s.dragOwner or s.middlePan or SelectionTool.isExportModalOpen(ui) then return end
+        local NativeUI=require("CML_NativeImportUI")
+        local predicate=nil
+        if type(s.ops)=="table" and #s.ops>0 then
+            local Exporter=require("CML_PackExporter")
+            predicate=function(sym)
+                local ok,x,y=pcall(function() return sym:getWorldX(),sym:getWorldY() end)
+                return ok and Exporter.containsPoint(s.ops,x,y)
+            end
+        end
+        local refs,skipped=NativeUI.scan(ui,predicate)
+        SelectionTool.stop(ui)
+        local ok=CML.openCanvas(ui)
+        if ok==false then return end
+        local bar=ui._cmlCanvasToolbar
+        if bar then NativeUI.open(bar,refs,skipped) end
+    end,
+})
 local function toolbarDefs(mapUI,s)
     local defs={
         {key="UI_CML_Sel_ModeRect",icon="rect",help="UI_CML_Sel_HelpRect",mode="rect"},

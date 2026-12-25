@@ -107,10 +107,12 @@ local function classifyDuplicate(s,private)
 end
 local function hide(st,src)
     local s=src.sym
-    if not s.setVisible or not classify(s,src.kind=="native") or s:isVisible()~=true then return false end
+    local isIcon=src.kind=="native_icon"
+    local okClass=isIcon and classifyDuplicate(s,true) or classify(s,src.kind=="native")
+    if not s.setVisible or not okClass or s:isVisible()~=true then return false end
     local fp,valid=Tracker.buildFingerprint(s)
     if not valid or not fp then return false end
-    local lease={private=src.kind=="native",fp=fp}
+    local lease={private=src.kind=="native" or isIcon,fp=fp}
     st.hidden[s]=lease
     local ok=pcall(function() s:setVisible(false);assert(s:isVisible()==false) end)
     if ok then return true end
@@ -186,8 +188,13 @@ end
 local function register(st,kind,s,key,title,overlay,raw)
     if not s or st.bySymbol[s] then return end
     if kind=="native" then
-        if not st.private or not classify(s,true) or s:isVisible()~=true then return end
-        title=s:getTranslatedText()
+        if not st.private or s:isVisible()~=true then return end
+        if classify(s,true) then
+            title=s:getTranslatedText()
+        elseif st.linked and classifyDuplicate(s,true) and s:isTexture()==true then
+            kind="native_icon"
+            title=s:getSymbolID()
+        else return end
     end
     local src={kind=kind,sym=s,key=key,title=title,overlay=overlay,raw=raw}
     st.items[#st.items+1]=src

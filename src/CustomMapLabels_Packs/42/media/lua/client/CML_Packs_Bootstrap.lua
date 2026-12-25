@@ -159,7 +159,7 @@ local vectorPacksProvider = {
         local rollbackFailures = ctx.stats.rollbackFailures or 0
 
         if ctx.masterOn and not (ctx.mapUI and ctx.mapUI._cmlHidePackLayer) then
-            local activePackItems, coveredPackItems = PackManager._collectActiveSymbolsInternal(ctx.activatedIndex)
+            local activePackItems, coveredPackItems = PackManager._collectActiveSymbolsInternal(ctx.activatedIndex,ctx.mapUI)
             StylePreview.filter(ctx.mapUI,activePackItems)
             if #activePackItems > 0 or (coveredPackItems and #coveredPackItems > 0) then
                 ctx._packDupIndex = buildPackDuplicateIndex(ctx)
@@ -390,13 +390,13 @@ function buildPackDuplicateIndex(ctx, includeSuppressed)
                             local txt=safeSymCall(candidate,"getTranslatedText",nil)
                             local layer=safeSymCall(candidate,"getLayerID",nil)
                             if type(txt)=="string" and txt~="" and type(layer)=="string" then
-                                entry={sym=candidate,user=isUser,kind="text",x=x,y=y,text=txt,layer=layer}
+                                entry={sym=candidate,index=i,user=isUser,kind="text",x=x,y=y,text=txt,layer=layer}
                             end
                         end
                     elseif isTex and not isText then
                         local sid=safeSymCall(candidate,"getSymbolID",nil)
                         if type(sid)=="string" and sid~="" then
-                            entry={sym=candidate,user=isUser,kind="texture",x=x,y=y,symbolId=sid}
+                            entry={sym=candidate,index=i,user=isUser,kind="texture",x=x,y=y,symbolId=sid}
                         end
                     end
                     if entry then
@@ -497,12 +497,47 @@ local function historicalMatches(ctx,packId)
                 for ox=-1,1 do for oy=-1,1 do
                     local list=buckets[duplicateBucketKey(bx+ox,by+oy)]
                     for _,entry in ipairs(list or {}) do
-                        local same=entry.user==true and entry.kind==kind and math.abs(entry.x-x)<=DUPLICATE_COORD_EPS
-                            and math.abs(entry.y-y)<=DUPLICATE_COORD_EPS
+                        local identity=entry.user==true and entry.kind==kind
                             and ((kind=="text" and entry.text==text and entry.layer==layer)
                                 or (kind=="texture" and entry.symbolId==sid))
-                        if same and not seen[entry.sym] then
-                            seen[entry.sym]=true;found[#found+1]=entry
+                        local distance=math.max(math.abs(entry.x-x),math.abs(entry.y-y))
+                        if identity and distance<=2 and not seen[entry.sym] then
+                            seen[entry.sym]=true
+                            entry.packSpec=spec
+                            entry.packRegionId=item.regionId
+                            entry.packSymbolId=spec.id
+                            local changedFields={}
+                            if distance>DUPLICATE_COORD_EPS then
+                                changedFields[#changedFields+1]="x"
+                                changedFields[#changedFields+1]="y"
+                            end
+                            local function changedNum(method,expected,key,eps)
+                                local actual=safeSymCall(entry.sym,method,nil)
+                                if type(actual)=="number" and type(expected)=="number" and math.abs(actual-expected)>(eps or .001) then
+                                    changedFields[#changedFields+1]=key
+                                end
+                            end
+                            changedNum("getScale",spec.scale,"scale")
+                            changedNum("getRotation",spec.rotation,"rotation")
+                            changedNum("getAnchorX",spec.anchorX,"anchorX")
+                            changedNum("getAnchorY",spec.anchorY,"anchorY")
+                            changedNum("getRed",spec.r,"r",.01)
+                            changedNum("getGreen",spec.g,"g",.01)
+                            changedNum("getBlue",spec.b,"b",.01)
+                            changedNum("getAlpha",spec.a,"a",.01)
+                            local mp=safeSymCall(entry.sym,"getMatchPerspective",nil)
+                            if mp==nil then mp=safeSymCall(entry.sym,"isMatchPerspective",nil) end
+                            if type(mp)=="boolean" and spec.matchPerspective~=nil and mp~=spec.matchPerspective then
+                                changedFields[#changedFields+1]="matchPerspective"
+                            end
+                            if #changedFields>0 then
+                                entry.diverged=true
+                                entry.changedFields=changedFields
+                            else
+                                entry.diverged=false
+                                entry.changedFields=nil
+                            end
+                            found[#found+1]=entry
                         end
                     end
                 end end

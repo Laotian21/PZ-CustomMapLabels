@@ -18,6 +18,9 @@ local Tools = require("CML_PackTools")
 local StyleEditor = require("CML_StyleEditor")
 local Desk=require("CML_PackDesk")
 local UIUtil = require("CML_Packs_UIUtil")
+local Json = require("CML_Json")
+local Migration = require("CML_NativeMigration")
+local PackExporter = require("CML_PackExporter")
 
 CustomMapLabels = CustomMapLabels or {}
 local CML = CustomMapLabels
@@ -906,12 +909,147 @@ local function buildPackManagerClass()
         if self:isBlockedByModal() then return end
         local count,list=self:historicalDuplicateStats()
         if count==0 then return self:setStatus(tr("UI_CML_History_None"),false) end
-        local parts={}
-        for i=1,math.min(3,#list) do
-            local e=list[i]
-            parts[#parts+1]=(e.kind or "symbol").." @ "..string.format("%.2f, %.2f",e.x or 0,e.y or 0)
+        if self.historyPopup and self.historyPopup.closePanel then self.historyPopup:closePanel() end
+        local host=self.worldMap or self
+        local hostW=(host.width or self.width or 900)
+        local hostH=(host.height or self.height or 600)
+        local pw=math.min(620,math.max(400,hostW-32))
+        local ph=math.min(280,math.max(220,hostH-64))
+        local p=ISPanel:new(math.floor((hostW-pw)/2),math.floor((hostH-ph)/2),pw,ph)
+        p.background=false;p.border=false
+        p.parentWindow=self;p.host=host
+        function p:onMouseDown() return true end
+        function p:onMouseUp() return true end
+        function p:closePanel()
+            if self.parentWindow.historyPopup==self then self.parentWindow.historyPopup=nil end
+            Frame.dispose(self,"close")
+            if self.setVisible then self:setVisible(false) end
+            if self.removeFromUIManager then self:removeFromUIManager()
+            elseif self.host and self.host.removeChild then self.host:removeChild(self) end
         end
-        self:setStatus(tr("UI_CML_History_Matches",count,table.concat(parts,"; ")),false)
+        function p:render()
+            local c=Theme.current().colors
+            local body=self._cmlFrame and self._cmlFrame.layout and self._cmlFrame.layout.body or {x=16,y=38,w=self.width-32,h=self.height-96}
+            local y=body.y+4
+            for i=1,math.min(5,#list) do
+                local e=list[i]
+                local state=tr(e.diverged and "UI_CML_History_Diverged" or "UI_CML_History_Matched")
+                local name=tostring(e.text or e.symbolId or e.kind or "symbol")
+                local fields=(e.changedFields and #e.changedFields>0) and (" ["..table.concat(e.changedFields,",").."]") or ""
+                local line=name.." / "..state..fields.." @ "..string.format("%.2f, %.2f",e.x or 0,e.y or 0)
+                local shown=UIUtil and UIUtil.truncateText and UIUtil.truncateText(UIFont.Small,line,math.max(80,body.w-8)) or line
+                self:drawText(shown,body.x+2,y,c.fgPrimary.r,c.fgPrimary.g,c.fgPrimary.b,1,UIFont.Small)
+                y=y+22
+            end
+        end
+        if type(p.addToUIManager)=="function" then
+            showMapWindow(p)
+        else
+            p:initialise()
+            if host and host.addChild then host:addChild(p) end
+            if p.bringToTop then p:bringToTop() end
+        end
+        p.actions={}
+        local function add(key,role,fn)
+            local title=tr(key)
+            local b=ISButton:new(0,0,120,30,title,p,function() fn(self);p:closePanel() end)
+            b:initialise();p:addChild(b);UIUtil.paint(b,role)
+            p.actions[#p.actions+1]={title=title,button=b}
+            return b
+        end
+        local entry=self:getSelectedPackEntry()
+        local adoptBtn=add("UI_CML_History_Adopt","primary",function(w) w:onAdoptHistoricalDivergence() end)
+        if not entry or entry.source~="file" or (entry.pack and entry.pack.guide) then
+            if adoptBtn.setEnable then adoptBtn:setEnable(false) end
+        end
+        add("UI_CML_History_Collect","light",function(w) w:onCollectHistoricalDuplicates() end)
+        add("UI_CML_History_Restore","flat",function(w) w:onRestoreMigrationBackup() end)
+        add("UI_CML_CanvasProps_Cancel","flat",function() end)
+        self.historyPopup=p
+        Frame.attachPopup(p,{session=host,key="historyDuplicates",space="screen",drag=true,actions=p.actions,
+            getTitle=function() return tr("UI_CML_History_Show",count) end,
+            onLayout=function(selfPanel,l)
+                for i,r in ipairs(l.actionRects or {}) do
+                    local b=selfPanel.actions[i] and selfPanel.actions[i].button
+                    if b then b:setX(r.x);b:setY(r.y);if b.setWidth then b:setWidth(r.w) else b.width=r.w end;if b.setHeight then b:setHeight(r.h) else b.height=r.h end end
+                end
+            end,
+            onClose=function() p:closePanel() end})
+    end
+
+    function PackManagerWindow:onCollectHistoricalDuplicates()
+        local count,list=self:historicalDuplicateStats();if count==0 then return false end
+        local refs={};for _,e in ipairs(list) do refs[#refs+1]={sym=e.sym,index=e.index,id=e.id} end
+        local api=Engine._resolveMapSymbolsAPI(self.worldMap)
+        local ok,err=Migration.archiveAndClean(self.worldMap,api,refs,{targetKind="pack",targetId=self.selectedPackId})
+        self:setStatus(ok and tr("UI_CML_History_Collect") or tostring(err),not ok)
+        if ok then Engine.sync(self.worldMap);self:refreshData(self.selectedPackId) end
+        return ok
+    end
+
+    function PackManagerWindow:onRestoreMigrationBackup()
+        local list=Migration.listBackups(nil,{targetKind="pack",targetId=self.selectedPackId})
+        if #list==0 then self:setStatus(tr("UI_CML_History_Restore"),true);return false end
+        local api=Engine._resolveMapSymbolsAPI(self.worldMap)
+        local ok,err=Migration.restoreBackup(self.worldMap,api,list[#list])
+        self:setStatus(ok and tr("UI_CML_History_Restore") or tostring(err),not ok)
+        if ok then Engine.sync(self.worldMap);self:refreshData(self.selectedPackId) end
+        return ok
+    end
+
+    function PackManagerWindow:onAdoptHistoricalDivergence()
+        local count,list=self:historicalDuplicateStats();local entry=self:getSelectedPackEntry()
+        if count==0 or not entry or entry.source~="file" or not entry.rawText then return false end
+        if entry.pack and entry.pack.guide then return false end
+        local dto=Json.decode(entry.rawText);if type(dto)~="table" or type(dto.regions)~="table" then return false end
+        local changed=false
+        for _,e in ipairs(list) do
+            if e.diverged and e.packSpec then
+                for _,reg in ipairs(dto.regions) do
+                    if not e.packRegionId or reg.id==e.packRegionId then
+                        for _,sym in ipairs(reg.symbols or {}) do
+                            local exactId=e.packSymbolId~=nil and sym.id==e.packSymbolId
+                            local nearSame=(sym.kind==e.kind)
+                                and ((sym.kind=="text" and sym.text==e.text) or (sym.kind=="texture" and sym.symbolId==e.symbolId))
+                                and type(sym.x)=="number" and type(sym.y)=="number"
+                                and math.max(math.abs(sym.x-(e.packSpec.x or e.x or 0)),math.abs(sym.y-(e.packSpec.y or e.y or 0)))<=2
+                            if exactId or nearSame then
+                                local s=e.sym
+                                local api=Engine._resolveMapSymbolsAPI(self.worldMap)
+                                local snap=api and s and PackExporter.extractSymbolSnapshot(api,s,e.index or 0,{includeShared=false}) or nil
+                                if snap then
+                                    sym.x=snap.x;sym.y=snap.y;sym.scale=snap.scale;sym.rotation=snap.rotation
+                                    sym.anchorX=snap.anchorX;sym.anchorY=snap.anchorY
+                                    sym.r=snap.r;sym.g=snap.g;sym.b=snap.b;sym.a=snap.a
+                                    sym.matchPerspective=snap.matchPerspective==true
+                                else
+                                    local function read(name,default)
+                                        local fn=s and s[name];if type(fn)~="function" then return default end
+                                        local ok,v=pcall(fn,s)
+                                        if ok then return v end
+                                        return default
+                                    end
+                                    sym.x=read("getWorldX",sym.x);sym.y=read("getWorldY",sym.y);sym.scale=read("getScale",sym.scale);sym.rotation=read("getRotation",sym.rotation)
+                                    sym.anchorX=read("getAnchorX",sym.anchorX);sym.anchorY=read("getAnchorY",sym.anchorY)
+                                    sym.r=read("getRed",sym.r);sym.g=read("getGreen",sym.g);sym.b=read("getBlue",sym.b);sym.a=read("getAlpha",sym.a)
+                                    local mp=read("isMatchPerspective",nil)
+                                    if mp==nil then mp=read("getMatchPerspective",nil) end
+                                    if type(mp)=="boolean" then sym.matchPerspective=mp end
+                                end
+                                changed=true
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if not changed then return false end
+        local raw=Json.encode(dto)
+        if not raw then return false end
+        local ok,err=PackManager.importFromJson(raw,{allowOverwrite=true,expectedFilename=entry.sourceId,expectedOriginalRaw=entry.rawText})
+        if not ok then self:setStatus(tostring(err),true);return false end
+        return self:onCollectHistoricalDuplicates()
     end
 
     function PackManagerWindow:drawPackListItem(listSelf, y, item, alt)
@@ -1030,6 +1168,7 @@ local function buildPackManagerClass()
 
     function PackManagerWindow:isBlockedByModal()
         return (self.worldMap and self.worldMap._cmlDesk~=nil) or (self.previewModal ~= nil and self.previewModal:isVisible())
+            or (self.historyPopup ~= nil and self.historyPopup:isVisible())
     end
 
     function PackManagerWindow:onSelectPack(entry)
@@ -1453,6 +1592,7 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:close()
+        if self.historyPopup and self.historyPopup.closePanel then self.historyPopup:closePanel() end
         if self.worldMap and PackDraft and PackDraft.closePreview then PackDraft.closePreview(self.worldMap) end
         Cards.dispose(self)
         if self.worldMap and self.worldMap._cmlDesk then self.worldMap._cmlDesk:close() end

@@ -115,7 +115,7 @@ function Overview.actions(row)
     elseif row.source=="personal" or row.source=="vanilla_note" or row.source=="vanilla_icon" then
         return {"copy_to_canvas","edit_original","locate"}
     elseif row.source=="pack" then
-        return {"open_pack","locate"}
+        return {"open_pack","override_canvas","locate"}
     end
     return {"locate"}
 end

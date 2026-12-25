@@ -78,6 +78,7 @@ function Form.bind(context)
         { key = "regionNameEn", textKey = "UI_CML_Export_Field_RegionNameEn" },
         { key = "author", textKey = "UI_CML_Export_Field_Author" },
         { key = "scope", textKey = "UI_CML_Export_Field_Scope" },
+        { key = "postStrategy", textKey = "UI_CML_Export_Post_Title" },
         { key = "extraIconWid", textKey = "UI_CML_Export_Field_ExtraIconWid" },
     }
 
@@ -270,6 +271,7 @@ function Form.bind(context)
             o.scan = initialScan
             o.metrics = metrics or computeExportModalMetrics(width + 40, height + 40, o.fullMapMode)
             o.includeShared = false
+            o.postStrategy = "handoff"
             o.applyRecommendedMinZoom = (initialScan and initialScan.exportedCount >= Exporter.DENSE_SYMBOL_THRESHOLD) or false
             o.autoGroupFullMap = false
             o.existingPacks = loadExistingPacksWithSnapshots()
@@ -1070,6 +1072,11 @@ function Form.bind(context)
             UIUtil.paint(self.conflictReviewBtn,"flat")
             formParent:addChild(self.conflictReviewBtn)
             y = y + gap
+            addLabel("postStrategy")
+            self.rowY.postStrategy = y
+            self.postStrategyBtn = ISButton:new(fieldX,y,fieldW,rowH,"",self,self.onCyclePostStrategy)
+            self.postStrategyBtn:initialise();UIUtil.paint(self.postStrategyBtn,"flat");formParent:addChild(self.postStrategyBtn)
+            y = y + gap
 
             local function addRow(keyName, initialVal)
                 addLabel(keyName)
@@ -1225,6 +1232,15 @@ function Form.bind(context)
             self:syncToggleTitles()
         end
 
+        function ExportPackWindow:onCyclePostStrategy()
+            local order={"handoff","hide","copy"};local next=1
+            for i,v in ipairs(order) do if v==self.postStrategy then next=i%#order+1;break end end
+            self.postStrategy=order[next]
+            local Sources=require("CML_ExportSources")
+            Sources.setPostStrategy(self.session,self.postStrategy)
+            self:syncToggleTitles();self:invalidateOverwriteConfirm()
+        end
+
         function ExportPackWindow:syncToggleTitles()
             local hasPacks = #(self.existingPacks or {}) > 0
             local isUpdate = (self.targetMode == "update" and hasPacks)
@@ -1293,6 +1309,11 @@ function Form.bind(context)
                     end
                     self.targetRegionBtn:setEnable(false)
                 end
+            end
+            if self.postStrategyBtn then
+                local Sources=require("CML_ExportSources")
+                local labels=Sources.strategyLabels()
+                self.postStrategyBtn:setTitle(tr("UI_CML_Export_Post_Title")..": "..tr(labels[self.postStrategy or "handoff"]))
             end
             ConflictUI.syncButton(self)
 
@@ -1956,13 +1977,29 @@ function Form.bind(context)
                     expectedOriginalRaw = frozen.expectedOriginalRaw,
                 })
                 if ok then
+                    local ExportSources=require("CML_ExportSources")
+                    local postItems=self.scan and self.scan.items or {}
+                    local symAPI=Engine._resolveMapSymbolsAPI(self.mapUI)
+                    local strategy=self.postStrategy or ExportSources.get(self.session).postStrategy
+                    local deferredHandoff=false
+                    if strategy=="handoff" and not PackManager.isPackEnabled(frozen.packId) then
+                        deferredHandoff=true
+                    elseif strategy~="copy" then
+                        local postOk,postErr=ExportSources.postExport(self.session,postItems,{copyOnly=false,verified=true,packSaved=true,
+                            mapUI=self.mapUI,symAPI=symAPI,packId=frozen.packId,saveHash=nil,targetKind="pack",targetId=frozen.packId})
+                        if not postOk then
+                            self.statusMsg=tr("UI_CML_Status_ImportFail",tostring(postErr));self.statusIsError=true;return false
+                        end
+                    end
                     Engine.sync(self.mapUI)
                     if self.mapUI and self.mapUI._cmlPackManagerWin then
                         self.mapUI._cmlPackManagerWin:refreshData(frozen.packId)
                     end
                     -- B1 + B2 + I1: Reload base packs & bind to the ACTUALLY saved packId + regionId!
                     self:refreshExistingPacksAfterSave(frozen.packId, frozen.regionId)
-                    self.statusMsg = tr("UI_CML_Export_SavedOk", tostring(savedFname or frozen.packId))
+                    self.statusMsg = deferredHandoff
+                        and tr("UI_CML_Export_SavedHandoffPending", tostring(savedFname or frozen.packId))
+                        or tr("UI_CML_Export_SavedOk", tostring(savedFname or frozen.packId))
                     self.statusIsError = false
                     return true
                 end
@@ -2045,11 +2082,28 @@ function Form.bind(context)
 
             local ok, err, _, savedFname = PackManager.importFromJson(jsonStr, { allowOverwrite = false })
             if ok then
+                local ExportSources=require("CML_ExportSources")
+                local postItems=self.scan and self.scan.items or {}
+                local symAPI=Engine._resolveMapSymbolsAPI(self.mapUI)
+                local strategy=self.postStrategy or ExportSources.get(self.session).postStrategy
+                local deferredHandoff=false
+                if strategy=="handoff" and not PackManager.isPackEnabled(preview.packId) then
+                    deferredHandoff=true
+                elseif strategy~="copy" then
+                    local postOk,postErr=ExportSources.postExport(self.session,postItems,{copyOnly=false,verified=true,packSaved=true,
+                        mapUI=self.mapUI,symAPI=symAPI,packId=preview.packId,saveHash=nil,targetKind="pack",targetId=preview.packId})
+                    if not postOk then
+                        self.statusMsg=tr("UI_CML_Status_ImportFail",tostring(postErr));self.statusIsError=true;return false
+                    end
+                    Engine.sync(self.mapUI)
+                end
                 if self.mapUI and self.mapUI._cmlPackManagerWin then
                     self.mapUI._cmlPackManagerWin:refreshData(preview.packId)
                 end
                 self:refreshExistingPacksAfterSave(preview.packId, trimmedRegId)
-                self.statusMsg = tr("UI_CML_Export_SavedOk", tostring(savedFname or preview.packId))
+                self.statusMsg = deferredHandoff
+                    and tr("UI_CML_Export_SavedHandoffPending", tostring(savedFname or preview.packId))
+                    or tr("UI_CML_Export_SavedOk", tostring(savedFname or preview.packId))
                 self.statusIsError = false
                 return true
             end

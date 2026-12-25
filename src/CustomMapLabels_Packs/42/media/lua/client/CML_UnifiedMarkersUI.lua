@@ -9,7 +9,7 @@ local UI={}
 local function tr(k) return getText("UI_CML_Overview_"..k) end
 local sourceLabels={canvas="Canvas",vanilla_note="VanillaNote",vanilla_icon="VanillaIcon",pack="Pack"}
 local typeLabels={text="Text",icon="Icon",shape="Shape"}
-local actionLabels={inspect="Inspect",locate="Locate",copy_to_canvas="Copy",edit_original="EditOriginal",open_pack="OpenPack"}
+local actionLabels={inspect="Inspect",locate="Locate",copy_to_canvas="Copy",edit_original="EditOriginal",open_pack="OpenPack",override_canvas="OverrideCanvas"}
 local function sourceLabel(source) return tr(sourceLabels[source] or "Unknown") end
 local function rowLabel(row)
     local summary=tostring(row.text or row.kind or row.type or "")
@@ -83,10 +83,10 @@ local function packRows(map)
     local okE,Engine=pcall(require,"CML_Engine")
     if ok and okE and Pack and Pack.collectActiveSymbols and Engine and Engine.buildActivatedModsIndex then
         local input=Engine.buildActivatedModsIndex()
-        for _,row in ipairs(Pack.collectActiveSymbols(input) or {}) do
+        for _,row in ipairs(Pack.collectActiveSymbols(input,map) or {}) do
             local v=row.symbol or {}
-            out[#out+1]={id=v.id or row.uid,uid=(row.packId or "").."/"..(row.regionId or "").."/"..(row.uid or ""),
-                source="pack",packId=row.packId,regionId=row.regionId,type=v.kind=="texture" and "icon" or v.kind or "text",
+            out[#out+1]={id=v.id or row.uid,origId=v.id,packUid=row.uid,uid=(row.packId or "").."/"..(row.regionId or "").."/"..(row.uid or ""),
+                source="pack",packId=row.packId,regionId=row.regionId,symbol=v,type=v.kind=="texture" and "icon" or v.kind or "text",
                 x=v.x,y=v.y,text=v.text or v.symbolId or row.uid,locatable=true}
         end
     end
@@ -268,7 +268,34 @@ function UI.open(bar,opts)
             end
             return false
         end end
-        if not handlers.open_pack then handlers.open_pack=function() return CML and CML.openPackManager and CML.openPackManager(map) end end
+        if not handlers.open_pack then handlers.open_pack=function(r)
+            local Session=require("CML_PackSession")
+            if r.packId and r.regionId then
+                if p and p.closePanel then p:closePanel() end
+                return Session.open(map,r.packId,r.regionId,{focusUid=r.origId or r.id or r.packUid})~=nil
+            end
+            return false
+        end end
+        if not handlers.override_canvas then handlers.override_canvas=function(r)
+            local state=map._cmlCanvasRuntime
+            if not state or not state.controller or not r.symbol then return false end
+            local s=r.symbol
+            local item={kind=s.kind=="texture" and "icon" or "text",x=s.x,y=s.y,layerId="default"}
+            item.style={ink={r=s.r or 0,g=s.g or 0,b=s.b or 0,a=s.a==nil and 1 or s.a},scale=s.scale or 1,rotation=s.rotation or 0,
+                anchorX=s.anchorX==nil and .5 or s.anchorX,anchorY=s.anchorY==nil and .5 or s.anchorY,
+                matchPerspective=s.matchPerspective==true,fixedSize=s.applyZoom==false,
+                minZoom=s.minZoom or 0,maxZoom=s.maxZoom==nil and 24 or s.maxZoom}
+            if item.kind=="icon" then item.symbolId=s.symbolId else item.text=s.text or "" end
+            local ok=state.controller:create(item)
+            if ok then
+                local PackManager=require("CML_PackManager")
+                PackManager.setCanvasOverride(map,r.packId,r.regionId,r.packUid or r.origId or r.uid,true)
+                state:changed()
+                local Engine=require("CML_Engine");Engine.markDirty(false)
+                if p and p.closePanel then p:closePanel() end
+            end
+            return ok
+        end end
         local ax=0
         for _,action in ipairs(Overview.actions(row)) do
             local label=tr(actionLabels[action] or "Unknown")

@@ -9634,5 +9634,89 @@
   "UI_CML_CanvasProps_TabPoseDisplay": {
     "en": "Pose and display",
     "cn": "姿态与显示"
+  },
+  "UI_CML_Export_Post_Handoff": {
+    "en": "Move source markers after verified save",
+    "cn": "验证保存后搬家清理原版标记"
+  },
+  "UI_CML_Export_Post_Hide": {
+    "en": "Keep source markers and hide duplicates in this save",
+    "cn": "保留原件并按本档隐藏重复标记"
+  },
+  "UI_CML_Export_Post_Copy": {
+    "en": "Export a copy only",
+    "cn": "仅导出副本"
+  },
+  "UI_CML_Export_SavedHandoffPending": {
+    "en": "Saved local pack (%1); enable it to clean up old native markers in Pack Manager.",
+    "cn": "已保存本地标签包（%1）；启用该包后可在包管理器中一键收编清理旧原版标记。"
+  },
+  "UI_CML_Export_Post_Title": {
+    "en": "Source handling after export",
+    "cn": "导出后源头处理"
+  },
+  "UI_CML_Import_Native_Title": {
+    "en": "Import native markers to canvas",
+    "cn": "批量导入原版标记到画板"
+  },
+  "UI_CML_Import_Native_Summary": {
+    "en": "Ready to import: %1 (skipped: %2)",
+    "cn": "可导入标记：%1 项（跳过：%2 项）"
+  },
+  "UI_CML_Import_Native_Move": {
+    "en": "Move to canvas with a reversible backup",
+    "cn": "搬家到画板并保留可还原备份"
+  },
+  "UI_CML_Import_Native_Keep": {
+    "en": "Keep originals and hide linked markers",
+    "cn": "保留原件并隐藏关联标记"
+  },
+  "UI_CML_Import_Native_Restore": {
+    "en": "Restore native markers from migration backup",
+    "cn": "从迁移备份还原原版标记"
+  },
+  "UI_CML_Import_Native_Restore_Count": {
+    "en": "Available migration backups: %s",
+    "cn": "可用迁移备份：%s"
+  },
+  "UI_CML_History_Adopt": {
+    "en": "Adopt native changes into pack and clean with backup",
+    "cn": "采纳原版修改同步进包并备份清理"
+  },
+  "UI_CML_History_Collect": {
+    "en": "Use pack values and collect old copies",
+    "cn": "以包内为准收编清理旧副本"
+  },
+  "UI_CML_History_Restore": {
+    "en": "Restore native markers from backup",
+    "cn": "从备份还原原版标记"
+  },
+  "UI_CML_History_Matched": {
+    "en": "matched",
+    "cn": "精确匹配"
+  },
+  "UI_CML_History_Diverged": {
+    "en": "diverged",
+    "cn": "样式分叉"
+  },
+  "UI_CML_Overview_EditPack": {
+    "en": "Edit owning label pack",
+    "cn": "编辑所属标签包"
+  },
+  "UI_CML_Overview_OverrideCanvas": {
+    "en": "Canvas override for this save",
+    "cn": "画板单条覆写（仅本档）"
+  },
+  "UI_CML_BoardBar_importNative": {
+    "en": "Import native markers",
+    "cn": "导入原版标记"
+  },
+  "UI_CML_BoardBar_restoreNative": {
+    "en": "Restore native markers",
+    "cn": "还原原版标记"
+  },
+  "UI_CML_Sel_ImportNative": {
+    "en": "Import native markers to canvas",
+    "cn": "导入原版标记到画板"
   }
 }

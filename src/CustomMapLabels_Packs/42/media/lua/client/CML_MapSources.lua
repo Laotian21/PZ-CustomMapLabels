@@ -121,15 +121,15 @@ local function bounds(u,s,src,z)
 end
 local function inspect(out,u,st,s,z,x,y,wanted)
     local src=st.bySymbol[s]
-    local private=not src or src.kind=="native"
+    local private=not src or src.kind=="native" or src.kind=="native_icon"
     if wanted and (private and wanted.sym~=s or not private and (wanted.kind~=src.kind or wanted.key~=src.key)) then return end
     if private then
-        if s:isUserDefined()~=true or s:isShared()~=false or not s:isText() then return end
+        if s:isUserDefined()~=true or s:isShared()~=false or (not s:isText() and not s:isTexture()) then return end
     elseif src.kind=="label" and not st.places then return end
     local a,b,c,d=bounds(u,s,src,z)
     if not a or not near(x,y,a,b,c,d) then return end
     local row={x1=a,y1=b,x2=c,y2=d}
-    if private then row.kind,row.sym="native",s
+    if private then row.kind,row.sym=s:isTexture() and "native_icon" or "native",s
     else
         local stamp,snap=public(st,src)
         if not stamp then return end
@@ -195,7 +195,7 @@ local function nativePeers(st,api)
     local n=api:getSymbolCount()
     for i=0,n-1 do
         local s=api:getSymbolByIndex(i)
-        if s:isUserDefined() and s:isText() and s:isShared()==false then
+        if s:isUserDefined() and (s:isText() or s:isTexture()) and s:isShared()==false then
             local row=cells[s:getWorldX()]
             local list=row and row[s:getWorldY()]
             if list then
@@ -225,7 +225,7 @@ local function displayable(u,item,st)
 end
 function S.candidate(u,src,st)
     local item
-    if src.kind=="native" then
+    if src.kind=="native" or src.kind=="native_icon" then
         local id=st.links.bySymbol[src.sym]
         if not id or not st.peers then return end
         local ref=Links.reference(u,id)
@@ -234,7 +234,7 @@ function S.candidate(u,src,st)
         if not live then return end
         local row=st.peers[live.snapshot.x]
         if not row or not Bridge.sameCohort(ref.cohort,row[live.snapshot.y]) then return end
-        item=Links.replacement(u,"native",live.key,live.stamp)
+        item=Links.replacement(u,src.kind,live.key,live.stamp)
         if not item or item.id~=id then return end
     else
         if src.kind=="label" and not st.places then return end

@@ -1313,7 +1313,7 @@ runTest("8. Adaptive large-font layout: 800x600 flow-wrap & scroll, truncated wa
 
     -- Verify zero label/field overlap and zero button overlap under vanilla ISButton min-width rule at 800x600!
     assertEq(modal.packIdBox.x,modal.layoutPad,"full-width field")
-    assertEq(#modal.formLabels,11,"one heading per form row")
+    assertEq(#modal.formLabels,12,"one heading per form row")
     for _,heading in ipairs(modal.formLabels) do
         local field=modal.rowY[heading.key] or modal[heading.key.."RowY"]
         assertTrue(heading.y+#heading.lines*31<=field,"no label overlap: "..heading.key)
@@ -7225,7 +7225,7 @@ runTest("35. Selection island: adaptive icons, fallback, visibility, registered 
         end
     end
     bounds()
-assertEq(#tb.buttons,CustomMapLabels and CustomMapLabels.openCanvasShare and 12 or 9,"includes source chips and canvas outline")
+assertEq(#tb.buttons,CustomMapLabels and CustomMapLabels.openCanvasShare and 13 or 9,"includes source chips, canvas outline, and native import")
     assertTrue(tb.rectBtn.activeTool and tb.rectBtn.title=="","rect icon selected")
     assertEq(tb.penBtn.title,"Pen","missing icon uses text")
     tb.rectBtn:render()
@@ -7282,7 +7282,7 @@ assertEq(#tb.buttons,CustomMapLabels and CustomMapLabels.openCanvasShare and 12 
     assertFalse(SelectionTool.registerToolSlot("test",{mode="selection",key="test",action=action}))
     assertTrue(SelectionTool.start(ui))
     tb=ui._cmlSelectionSession.toolbar
-    assertEq(#tb.buttons,(CustomMapLabels and CustomMapLabels.openCanvasShare) and 13 or 10,"only registered available commands")
+    assertEq(#tb.buttons,(CustomMapLabels and CustomMapLabels.openCanvasShare) and 14 or 10,"only registered available commands")
     assertTrue(tb.toolSlots.test~=nil and not tb.toolSlots.off and not tb.toolSlots.board)
     tb.toolSlots.test.onclick(tb)
     tb:syncButtons()

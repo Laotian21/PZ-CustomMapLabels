@@ -4,7 +4,7 @@ local Json=require("CML_Json")
 local Model=require("CML_CanvasModel")
 local Layers=require("CML_CanvasLayers")
 local Links={}
-local kinds={native=true,label=true,pack=true,guide=true}
+local kinds={native=true,native_icon=true,label=true,pack=true,guide=true}
 local fields={kind=true,key=true,stamp=true,generation=true}
 local function text(s,max) return type(s)=="string" and #s>0 and #s<=max end
 local function valid(v)
@@ -25,7 +25,7 @@ function Links.seal(links,doc,loading)
         if not valid(v) then return end
         if byId[id] and byId[id].generation==v.generation then
             local kind=v.kind
-            if kind=="native" and (v.key~=v.stamp or (byId[id].kind~="text" and byId[id].kind~="note")) then return end
+            if (kind=="native" or kind=="native_icon") and v.key~=v.stamp then return end
             seen[kind]=seen[kind] or {}
             if seen[kind][v.key] then return end
             seen[kind][v.key]=true
@@ -42,7 +42,7 @@ local function index(s)
     local doc=s.doc
     local cache=s.linkIndex
     if cache and cache.revision==doc.revision and cache.links==s.links and cache.items==doc.items then return cache end
-    cache={revision=doc.revision,links=s.links,items=doc.items,byId={},bySymbol={},native={},label={},pack={},guide={}}
+    cache={revision=doc.revision,links=s.links,items=doc.items,byId={},bySymbol={},native={},native_icon={},label={},pack={},guide={}}
     s.linkIndex=cache
     if not s.links then return cache end
     for _,item in ipairs(doc.items) do

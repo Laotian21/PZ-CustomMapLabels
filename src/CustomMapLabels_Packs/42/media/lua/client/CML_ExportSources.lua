@@ -19,12 +19,26 @@ function Sources.setPostStrategy(session, strategy)
 end
 function Sources.postExport(session, items, opts)
     local s=Sources.get(session); opts=opts or {}
-    if s.postStrategy=="copy" or type(items)~="table" or #items==0 then return true,"copy" end
+    if opts.copyOnly==true or s.postStrategy=="copy" or type(items)~="table" or #items==0 then return true,"copy" end
     if s.postStrategy=="hide" then
         if opts.hide then return opts.hide(items),"hide" end
+        if opts.packId and type(Manager.setHistoricalDuplicateHidden)=="function" then
+            local ok,err=Manager.setHistoricalDuplicateHidden(opts.packId,true,{saveKey=opts.saveHash})
+            return ok,"hide",err
+        end
         return false,"hide callback unavailable"
     end
+    if opts.verified~=true and opts.packSaved~=true then return false,"handoff requires verified pack save" end
+    if opts.packId and type(Manager.isPackEnabled)=="function" and Manager.isPackEnabled(opts.packId)~=true then
+        return false,"handoff requires enabled target pack"
+    end
+    if opts.mapUI and opts.symAPI then
+        return Migration.archiveAndClean(opts.mapUI,opts.symAPI,items,{saveHash=opts.saveHash,batchId=opts.batchId,targetKind=opts.targetKind or "pack",targetId=opts.targetId}),"handoff"
+    end
     return Migration.begin(items,opts),"handoff"
+end
+function Sources.strategyLabels()
+    return {handoff="UI_CML_Export_Post_Handoff",hide="UI_CML_Export_Post_Hide",copy="UI_CML_Export_Post_Copy"}
 end
 function Sources.region(s,entries)
     local first,region=1,1

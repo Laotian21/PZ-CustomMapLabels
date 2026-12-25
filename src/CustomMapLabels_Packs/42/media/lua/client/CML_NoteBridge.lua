@@ -16,11 +16,14 @@ function Bridge.available(refresh)
     return ok and ready==true
 end
 local function read(api,sym)
-    if not sym or sym:isText()~=true or sym:isTexture()~=false then return end
-    local key=sym:getUntranslatedText()
-    if key~=nil and key~="" then return end
+    if not sym then return end
+    local isText=type(sym.isText)=="function" and sym:isText()==true
+    local isTexture=type(sym.isTexture)=="function" and sym:isTexture()==true
+    if not isText and not isTexture then return end
+    local key=isText and sym:getUntranslatedText() or nil
+    if isText and key~=nil and key~="" then return end
     local snap=Exporter.extractSymbolSnapshot(api,sym,0,{keepRawColor=true,includeShared=false})
-    if not snap or snap.kind~="text" or not snap.text:find("%S") then return end
+    if not snap or (snap.kind=="text" and not snap.text:find("%S")) then return end
     -- The exporter rounds to standard-pack precision. Compare the actual
     -- native values before granting a local replacement or a write.
     snap.index=nil
@@ -28,10 +31,10 @@ local function read(api,sym)
     snap.scale,snap.rotation=sym:getScale(),sym:getRotation()
     snap.anchorX,snap.anchorY=sym:getAnchorX(),sym:getAnchorY()
     snap.minZoom,snap.maxZoom=sym:getMinZoom(),sym:getMaxZoom()
-    snap.layerID=sym:getLayerID()
+    if isText then snap.layerID=sym:getLayerID() end
     local stamp=Json.encode(snap)
     if not stamp then return end
-    return {kind="native",api=api,sym=sym,key=stamp,stamp=stamp,snapshot=snap,title=snap.text}
+    return {kind=isTexture and "native_icon" or "native",api=api,sym=sym,key=stamp,stamp=stamp,snapshot=snap,title=snap.text or snap.symbolId}
 end
 function Bridge.readNative(api,sym)
     local ok,record=pcall(read,api,sym)
@@ -47,7 +50,7 @@ local function cohort(u,source)
     local list,found={},false
     for i=0,n-1 do
         local sym=api:getSymbolByIndex(i)
-        if sym:isUserDefined() and sym:isText() and sym:getWorldX()==snap.x and sym:getWorldY()==snap.y and sym:isShared()==false then
+        if sym:isUserDefined() and (sym:isText() or sym:isTexture()) and sym:getWorldX()==snap.x and sym:getWorldY()==snap.y and sym:isShared()==false then
             local record=read(api,sym)
             if not record then return end
             if record.stamp==source.stamp then
@@ -76,7 +79,7 @@ local function collect(u,filter,x,y,wanted)
     for _,r in ipairs(rows or {}) do
         if filter(r) then
             local src=r
-            if r.kind=="native" then
+            if r.kind=="native" or r.kind=="native_icon" then
                 src=Bridge.readNative(api,r.sym)
                 if src then
                     local snap=Model.clone(src.snapshot);snap.sym=r.sym
@@ -99,12 +102,12 @@ function Bridge.hits(u,x,y)
 end
 local function refresh(u,chosen,copy)
     local ok,rows=pcall(collect,u,function(r)
-        if chosen.kind=="native" then return r.kind=="native" and r.sym==chosen.sym end
+        if chosen.kind=="native" or chosen.kind=="native_icon" then return r.kind==chosen.kind and r.sym==chosen.sym end
         return r.kind==chosen.kind and r.key==chosen.key
     end,nil,nil,chosen)
     if not ok or not rows[1] or (#rows~=1 and not copy) then return end
     for _,r in ipairs(rows) do
-        if r.stamp==chosen.stamp and r.key==chosen.key and (r.kind~="native" or
+        if r.stamp==chosen.stamp and r.key==chosen.key and ((r.kind~="native" and r.kind~="native_icon") or
             (r.api==chosen.api and (copy or Bridge.sameCohort(chosen.cohort,r.cohort)))) then return r end
     end
 end
@@ -149,7 +152,7 @@ function Bridge.take(state,chosen,action,expected)
     else return false,"Changed" end
     if not copy then
         if not Links.bind(state,c:selected(),r) then c:undoOnce();return false,"Changed" end
-        if r.kind=="native" then
+        if r.kind=="native" or r.kind=="native_icon" then
             local ref=Links.reference(u,c.selectedId)
             ref.cohort=r.cohort
         end

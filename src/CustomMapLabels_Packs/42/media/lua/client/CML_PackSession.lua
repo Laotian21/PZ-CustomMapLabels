@@ -333,6 +333,27 @@ function Session.open(ui,packId,regionId,opts)
     end
     s.state=state
     activeSessions[ui]=s
+    if opts.focusUid then
+        local wanted=tostring(opts.focusUid)
+        local focused=nil
+        for _,item in ipairs(doc.items or {}) do
+            local itemMeta=meta[item.id]
+            local orig=itemMeta and tostring(itemMeta.origId or "") or ""
+            local qualified=orig~="" and (packId.."/"..regionId.."/"..orig) or ""
+            if item.id==wanted or (orig~="" and (orig==wanted or qualified==wanted or wanted:sub(-(#orig+1))=="/"..orig)) then
+                focused=item;break
+            end
+        end
+        if focused and state.controller then
+            state.controller:setSelection({focused.id},focused.id)
+            if focused.x and focused.y and ui.mapAPI and ui.mapAPI.centerOn then
+                pcall(function() ui.mapAPI:centerOn(focused.x,focused.y) end)
+            end
+            local Props=require("CML_CanvasProperties")
+            pcall(function() Props.open(ui,state.controller) end)
+            s.focusedItemId=focused.id
+        end
+    end
     return s
 end
 

@@ -104,7 +104,7 @@ class UiStaticHygieneTests(unittest.TestCase):
         bootstrap = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_Packs_Bootstrap.lua").read_text("ascii")
         hooks = (ROOT / "src/CustomMapLabels/42/media/lua/client/CML_Hooks.lua").read_text("ascii")
         self.assertNotIn('list:addItem("["', overview)
-        self.assertIn('local actionLabels={inspect="Inspect",locate="Locate",copy_to_canvas="Copy",edit_original="EditOriginal",open_pack="OpenPack"}', overview)
+        self.assertIn('local actionLabels={inspect="Inspect",locate="Locate",copy_to_canvas="Copy",edit_original="EditOriginal",open_pack="OpenPack",override_canvas="OverrideCanvas"}', overview)
         self.assertIn('sourceLabels={canvas="Canvas",vanilla_note="VanillaNote",vanilla_icon="VanillaIcon",pack="Pack"}', overview)
         self.assertIn('actionPanel.render=function(self)', overview)
         self.assertIn('panel._cmlAdvancedCanvasEntry', bootstrap)

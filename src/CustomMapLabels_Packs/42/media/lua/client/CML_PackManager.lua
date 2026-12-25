@@ -30,6 +30,7 @@ local saveContextMatcher = nil -- Optional fn(lockSaveContext) -> bool injected 
 local saveKeyProvider = nil    -- Optional fn() -> string injected by CML_PackEditor for per-save historical duplicate state
 local stateRevision = 1      -- Monotonic counter incremented on any pack/state change for UI caching (I4)
 local sessionHidden = setmetatable({}, { __mode = "k" })
+local canvasOverrides = setmetatable({}, { __mode = "k" })
 local lastSuccessfulScanSeq = 0 -- Monotonic counter incremented ONLY when reload() finishes a real directory scan (I3)
 local guardStateWriteAllowed
 
@@ -237,6 +238,18 @@ function PackManager.getSessionHiddenRegion(mapUI)
     local item = mapUI and sessionHidden[mapUI]
     if not item then return nil end
     return { packId=item.packId, regionId=item.regionId, token=item.token }
+end
+function PackManager.setCanvasOverride(mapUI,packId,regionId,uid,enabled)
+    if not mapUI or type(packId)~="string" or type(regionId)~="string" or uid==nil then return false end
+    local byPack=canvasOverrides[mapUI] or {};canvasOverrides[mapUI]=byPack
+    local key=packId.."/"..regionId
+    byPack[key]=byPack[key] or {}
+    if enabled==false then byPack[key][tostring(uid)]=nil else byPack[key][tostring(uid)]=true end
+    bumpRevision();notifyDirty();return true
+end
+function PackManager.isCanvasOverridden(mapUI,packId,regionId,uid)
+    local byPack=mapUI and canvasOverrides[mapUI];local group=byPack and byPack[packId.."/"..regionId]
+    return group and group[tostring(uid)]==true or false
 end
 
 local function buildLockSummary(lockObj)
@@ -1234,9 +1247,10 @@ function PackManager.visitCoverage(activatedInput, visit)
     end)
 end
 
-function PackManager._collectActiveSymbolsInternal(activatedInput)
+function PackManager._collectActiveSymbolsInternal(activatedInput,mapUI)
     local active, covered = {}, {}
     visitActiveSymbols(activatedInput,function(sym,ids,pid,rid)
+        if mapUI and PackManager.isCanvasOverridden(mapUI,pid,rid,sym.uid) then return end
         if not CML.MapIndex or not CML.MapIndex.hidden(sym.x, sym.y, ids) then
             active[#active + 1] = {packId=pid,regionId=rid,uid=sym.uid,symbol=sym}
         else
@@ -1247,8 +1261,8 @@ function PackManager._collectActiveSymbolsInternal(activatedInput)
 end
 
 -- Public collector returns defensive copies so third-party callers cannot mutate validated packs.
-function PackManager.collectActiveSymbols(activatedInput)
-    local raw = PackManager._collectActiveSymbolsInternal(activatedInput)
+function PackManager.collectActiveSymbols(activatedInput, mapUI)
+    local raw = PackManager._collectActiveSymbolsInternal(activatedInput, mapUI)
     local out = {}
     for i = 1, #raw do
         local item = raw[i]

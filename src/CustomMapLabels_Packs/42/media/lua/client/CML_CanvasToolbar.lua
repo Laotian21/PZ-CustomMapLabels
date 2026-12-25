@@ -794,7 +794,7 @@ local function layout(bar)
         bar.more[#bar.more+1]=command(key,title,nil,state[key] and "selected" or "flat")
     end
     bar.fileStart=#bar.more+1
-    for _,key in ipairs({"region","share","import","tutorial","overview"}) do bar.more[#bar.more+1]=command(key) end
+    for _,key in ipairs({"region","share","import","tutorial","overview","importNative","restoreNative"}) do bar.more[#bar.more+1]=command(key) end
     if not state.conflict then bar.more[#bar.more+1]=command("resetFonts") end
     if state.canRestore and state:canRestore() then bar.more[#bar.more+1]=command("restoreV1") end
     if state.packSession and state.standardOnly then
@@ -891,6 +891,14 @@ local function dispatch(bar,key,arg)
     end
     if key=="overview" then
         require("CML_UnifiedMarkersUI").open(bar)
+        return
+    end
+    if key=="importNative" then
+        require("CML_NativeImportUI").open(bar)
+        return
+    end
+    if key=="restoreNative" then
+        require("CML_NativeImportUI").openRestore(bar)
         return
     end
     if key=="iconColor" or key=="nextTextColor" or key=="pencilColor" or key=="shapeFillColor" or key=="shapeStrokeColor" then

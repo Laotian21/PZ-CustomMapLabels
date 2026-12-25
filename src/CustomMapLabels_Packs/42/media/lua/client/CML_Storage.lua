@@ -1709,5 +1709,76 @@ function Storage.iconPrefs(text)
     return result,err
 end
 
+-- Migration journals live beside other per-save state and never participate
+-- in pack enumeration.  The relative path is validated by the caller and is
+-- kept below the mod-storage root on every backend.
+local function migrationIO(path, text)
+    if type(path) ~= "string" or path == "" or path:find("%.%.", 1, false)
+        or path:find("^[\\/]", 1, false) or path:find("[\\]", 1, false) then
+        return nil, "unsafe migration path"
+    end
+    if customBackend then
+        customBackend.migrations = customBackend.migrations or {}
+        if text ~= nil then
+            customBackend.migrations[path] = text
+            return true
+        end
+        return customBackend.migrations[path]
+    end
+    local ms, msErr = resolveModStorage(nil, true)
+    if msErr then return nil, msErr end
+    if not ms then return nil, "no ModStorage" end
+    if text ~= nil then
+        local ok, writer = pcall(function() return ms:writer(path) end)
+        if not ok or not writer then return nil, "migration writer unavailable" end
+        return writeAllToWriter(writer, text)
+    end
+    local exists = ms:exists(path)
+    if exists == false then return nil end
+    if exists ~= true then return nil, "cannot check migration file" end
+    return readAllFromReader(ms:reader(path), Schema.LIMITS.MAX_FILE_CHARS)
+end
+
+function Storage.migrationFile(path, text)
+    local ok, result, err = pcall(migrationIO, path, text)
+    if not ok then return nil, tostring(result) end
+    if err then return nil, err end
+    return result
+end
+
+function Storage.listMigrationFiles(saveHash)
+    local prefix = "migrations/" .. tostring(saveHash or "default") .. "/"
+    if customBackend then
+        local out = {}
+        for path in pairs(customBackend.migrations or {}) do
+            if path:sub(1, #prefix) == prefix then out[#out + 1] = path end
+        end
+        table.sort(out)
+        return out
+    end
+    local ms, msErr = resolveModStorage("list")
+    if msErr then return nil, msErr end
+    if not ms then return nil, "no ModStorage" end
+    local ok, raw = pcall(function() return ms:list(prefix) end)
+    if not ok or raw == nil then return nil, "migration list failed" end
+    local out = {}
+    local sizeOk, n = pcall(function() return raw:size() end)
+    if sizeOk and type(n) == "number" then
+        for i = 0, n - 1 do
+            local item = raw:get(i)
+            if type(item) == "string" then
+                local clean = item:gsub("^migrations[/\\]", "migrations/")
+                if clean:sub(1, #prefix) == prefix then out[#out + 1] = clean end
+            end
+        end
+    elseif type(raw) == "table" then
+        for _, item in ipairs(raw) do
+            if type(item) == "string" and item:sub(1, #prefix) == prefix then out[#out + 1] = item end
+        end
+    end
+    table.sort(out)
+    return out
+end
+
 CML.Storage = Storage
 return Storage

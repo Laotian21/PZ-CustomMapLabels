@@ -65,7 +65,7 @@ class PipelineTests(unittest.TestCase):
         # intentionally has no redundant mask files.
         self.assertEqual(len(hdicons), 696)
         filenames = {name.rsplit("/", 1)[-1] for name in icons}
-        self.assertEqual(len(filenames), 64)
+        self.assertEqual(len(filenames), 66)
         self.assertEqual(len(icons), len(filenames) * 3)
         for size in (16, 24, 32):
             variants = {name.rsplit("/", 1)[-1] for name in icons if f"/icons/{size}/" in name}

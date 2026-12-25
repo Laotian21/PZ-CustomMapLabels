@@ -91,7 +91,7 @@ def expected_files() -> set[str]:
             root = base + "media/ui/cml/"
             icons = """arrow check chevron_down chevron_right close copy edit eraser export eye eye_off filter help info layers lock more palette pencil pin plus rect redo refresh search select tag text trash undo unlock warning
                 line polyline polygon ellipse circle triangle regular square note number callout marquee styles smartSnap guides measure
-                guideList bracketNote verticalShop multi objects arrange clearSelection cycle group ungroup back closePath save tools whole selectedOnly""".split()
+                guideList bracketNote verticalShop multi objects arrange clearSelection cycle group ungroup back closePath save tools whole selectedOnly rotate eyedropper""".split()
             names.update(root + f"icons/{size}/{icon}.png" for icon in icons for size in (16, 24, 32))
             names.update(root + path for path in """emblems/compass.png
                 emblems/obsidian_mark.png

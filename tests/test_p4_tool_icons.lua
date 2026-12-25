@@ -6,7 +6,7 @@ local Theme=require("CML_Theme")
 local names={"line","polyline","polygon","ellipse","circle","triangle","regular","square",
     "note","number","callout","marquee","styles","smartSnap","guides","measure",
     "guideList","bracketNote","verticalShop","multi","objects","arrange","clearSelection","cycle",
-    "group","ungroup","back","closePath","save","tools","whole","selectedOnly"}
+    "group","ungroup","back","closePath","save","tools","whole","selectedOnly","rotate","eyedropper"}
 local expected,draws=nil,0
 function getTexture(path)
     if path==expected then return {path=path} end

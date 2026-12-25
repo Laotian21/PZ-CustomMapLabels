@@ -2305,6 +2305,52 @@ runTest("12. P3.5b unlock/edit/diff/crash-recovery/save/discard/API-fork & perso
     assertEq(#userAfterDiscard, 1, "All draft symbols cleaned on discard")
     assertEq(userAfterDiscard[1], "My Personal Stash", "Personal note preserved on discard")
 
+    do
+        assertTrue(PackEditor.unlockRegion(wm,"edit_pack","r1"),"open isolated copy test")
+        local review=PackEditor.computeEditDiff(wm,{strictDisk=true})
+        local initial=PackManager.getCurrentEditingLockSummary()
+        local original=Storage.readPack(initial.sourceId)
+        local banner=wm._cmlEditBanner
+        local reviewed=false
+        local sample={ok=true,added=0,modified=1,deleted=1,deletedLabels={"Private"},
+            modifiedItems={{before={text="Old",x=1,y=2},after={text="New",x=3,y=2}}}}
+        local popup=require("CML_PackDiffReview")
+        assertTrue(popup.open(banner,sample,function() reviewed=true end))
+        local panel=banner._cmlPackDiffReview
+        panel:prerender();panel:render()
+        assertFalse(panel.okBtn.enabled,"explicit deletion must be checked")
+        panel.okBtn.onclick()
+        assertFalse(reviewed,"unchecked callback cannot bypass deletion gate")
+        for _,a in ipairs(panel.actions) do
+            assertTrue(a.button.x>=0 and a.button.x+a.button.width<=panel.width,"review action within frame")
+        end
+        panel.deleteBtn.onclick()
+        assertTrue(panel.okBtn.enabled,"checked deletion enables confirmation")
+        panel.okBtn.onclick()
+        assertTrue(reviewed and not popup.isOpen(banner),"confirmation closes review")
+        assertFalse(PackEditor.saveCopy(wm,{expectedSessionId=initial.sessionId,expectedSig="stale"}),"stale copy rejected")
+        assertTrue(memEditLock~=nil,"stale copy keeps lock")
+        local write=Storage.writePack
+        Storage.writePack=function() return false,"simulated write error" end
+        assertFalse(PackEditor.saveAndRelock(wm,{expectedSessionId=initial.sessionId,expectedSig=review.sig}),"failed reviewed write")
+        Storage.writePack=write
+        assertEq(PackManager.getCurrentEditingLockSummary().phase,"EDITING","proven unwritten draft can fork")
+        memFiles[initial.sourceId]=original.." "
+        banner:onSaveAndRelock()
+        assertTrue(banner._cmlPackDiffReview.copyBtn and not banner._cmlPackDiffReview.okBtn,"conflict prevents overwrite")
+        assertTrue(popup.handleEscape(banner),"escape closes conflict review")
+        assertFalse(PackEditor.saveAndRelock(wm,{expectedSessionId=initial.sessionId,expectedSig=review.sig}),"external edit prevents overwrite")
+        local okCopy,whyCopy,resultCopy=PackEditor.saveCopy(wm,{expectedSessionId=initial.sessionId,expectedSig=review.sig})
+        assertTrue(okCopy,"save copy: "..tostring(whyCopy))
+        assertEq(Storage.readPack(initial.sourceId),original.." ","copy never changes external edit")
+        memFiles[initial.sourceId]=original
+        PackManager.reload()
+        assertEq(memEditLock,nil,"verified fork closes lock")
+        assertEq(resultCopy.targetPackId,"edit_pack_draft","new copy identity")
+        local copy=PackManager.getPack(resultCopy.targetPackId)
+        assertTrue(copy and copy.regionsById.r1 and copy.regionsById.r2,"copy preserves all regions")
+    end
+
     -- Test stage-spawn rollback on mid-spawn failure!
     local origAddTex = symAPI.addTexture
     local function failTex() error("injected spawn failure") end

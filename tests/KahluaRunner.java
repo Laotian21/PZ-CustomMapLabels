@@ -13,10 +13,36 @@ import java.nio.charset.StandardCharsets;
  */
 public class KahluaRunner {
     public static void main(String[] args) throws Exception {
-        if (args.length < 2) {
-            System.err.println("Usage: KahluaRunner <luaClientDirs(path-sep)> <testScript>");
+        boolean batch = args.length >= 3 && "--multi".equals(args[2]);
+        if (args.length < 2 || (!batch && args.length > 3)) {
+            System.err.println("Usage: KahluaRunner <luaClientDirs(path-sep)> <testScript> [benchmark.lua | --multi <script> ...]");
             System.exit(2);
         }
+        if (!batch) {
+            runOne(args);
+            return;
+        }
+        // A new environment, thread, module cache and fixtures per file.
+        // Restarting the JVM for each script would dominate the gate time.
+        int passed = 0, failed = 0;
+        for (int i = 1; i < args.length; i++) {
+            if (i == 2) continue;
+            String name = new File(args[i]).getName();
+            try {
+                runOne(new String[] {args[0], args[i]});
+                System.out.println("[Kahlua PASS] " + name);
+                passed++;
+            } catch (Exception | AssertionError e) {
+                System.err.println("[Kahlua FAIL] " + name);
+                e.printStackTrace();
+                failed++;
+            }
+        }
+        System.out.printf("Kahlua scripts: %d/%d%n", passed, passed + failed);
+        if (failed != 0) System.exit(1);
+    }
+
+    private static void runOne(String[] args) throws Exception {
         String[] rawDirs = args[0].split(java.util.regex.Pattern.quote(File.pathSeparator));
         final File[] clientDirs = new File[rawDirs.length];
         for (int i = 0; i < rawDirs.length; i++) {
@@ -155,7 +181,7 @@ public class KahluaRunner {
                 if (ret.length > 2 && ret[2] != null) {
                     System.err.println(ret[2]);
                 }
-                System.exit(1);
+                throw new AssertionError(testFile.getName());
             }
         }
     }

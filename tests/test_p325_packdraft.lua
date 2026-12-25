@@ -13,7 +13,7 @@ function require(k)
         return {
             unlockRegion=function(map,id,reg,opts) calls.unlock={map=map,id=id,reg=reg,opts=opts}; return true,"ok" end,
             computeEditDiff=function(map,opts) calls.diff={map=map,opts=opts}; return {ok=true} end,
-            saveAndRelock=function(map,opts) calls.save={map=map,opts=opts}; return true,nil,{filename="x.json",targetPackId="x"},{ok=true} end,
+            saveAndRelock=function(map,opts) calls.save={map=map,opts=opts}; return true,nil,{filename="x.json",targetPackId="x",originalPackId="base"},{ok=true} end,
             discardAndRelock=function(map,opts) calls.discard={map=map,opts=opts}; return true end,
         }
     end
@@ -24,9 +24,9 @@ local p=assert(Draft.policy("standard")); assert(p.canEdit and p.canSaveInPlace 
 local a=assert(Draft.policy("guide")); assert(a.readOnly and not a.canEdit and a.canDerive and a.mode=="guide_read_only")
 local q=assert(Draft.preview("standard","r1")); assert(q.symbolCount==1 and not q.requiresNewFile)
 local ok=assert(Draft.begin("map","standard","r1")); assert(calls.unlock.opts.draftPolicy=="standard_draft")
-local bad,why=Draft.begin("map","guide","r1"); assert(not bad and why=="UI_CML_Guide_ReadOnly")
+local guideOk=assert(Draft.begin("map","guide","r1")); assert(guideOk and calls.unlock.opts.draftPolicy=="guide_read_only")
 local d=assert(Draft.diff("map")); assert(calls.diff.opts.strictDisk==true)
-local s=assert(Draft.save("map")); assert(s==true and calls.save)
+local s,saveErr,saveReview=Draft.save("map"); assert(s==true and not saveErr and calls.save and saveReview.derived==true)
 assert(Draft.discard("map")); assert(calls.discard)
 local cap=Draft.bannerCapabilities(); assert(cap.canvasEditing and cap.sourceReview and cap.safeDerivedGuide)
 print("P3.25 pack draft core PASS")

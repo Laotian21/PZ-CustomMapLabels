@@ -90,6 +90,7 @@ local function packRows(map)
 end
 local function allRows(bar,opts)
     opts=opts or {}
+    if opts.rows then return Overview.collect({rows=opts.rows}) end
     return Overview.collect({canvas=canvasRows(bar),
         vanillaNotes=nativeRows(bar.map),vanillaIcons=opts.vanillaIcons or {},packs=opts.packs or packRows(bar.map)})
 end
@@ -164,10 +165,23 @@ function UI.open(bar,opts)
     local view=ISButton:new(contentX,viewY,viewW,24,tr("Viewport"),p,function() p.viewportOnly=not p.viewportOnly;rebuild() end)
     view:initialise();p:addChild(view);Controls.paint(view,"flat")
     local listY=viewY+32
+    local themeC=Theme.current().colors
     local actionPanel=ISPanel:new(contentX,p.height-64,contentW,28);actionPanel:initialise();p:addChild(actionPanel);p.actionPanel=actionPanel
-    local list=ISScrollingListBox:new(contentX,listY,contentW,math.max(80,p.height-listY-72));list:initialise();p:addChild(list);p.list=list;list.itemheight=map.width<900 and 52 or 42
+    actionPanel.backgroundColor={r=themeC.content2.r,g=themeC.content2.g,b=themeC.content2.b,a=.95}
+    actionPanel.borderColor={r=themeC.borderStrong.r,g=themeC.borderStrong.g,b=themeC.borderStrong.b,a=.75}
+    local list=ISScrollingListBox:new(contentX,listY,contentW,math.max(80,p.height-listY-72));list:initialise();p:addChild(list);p.list=list
+    list.backgroundColor={r=themeC.content2.r,g=themeC.content2.g,b=themeC.content2.b,a=.96}
+    list.borderColor={r=themeC.borderStrong.r,g=themeC.borderStrong.g,b=themeC.borderStrong.b,a=.85}
+    local rowFh=Layout.getFontHeight and Layout.getFontHeight(font) or 18
+    list.itemheight=math.max(map.width<900 and 56 or 44,rowFh*2+12)
     list.doDrawItem=function(box,y,item,alt)
         local c=Theme.current().colors
+        local bg=(box.selected==item.index) and c.content3 or (alt and c.content2 or c.content1)
+        if box.drawRect then
+            box:drawRect(0,y,box.width,box.itemheight,.95,bg.r,bg.g,bg.b)
+            box:drawRect(0,y+box.itemheight-1,box.width,1,.35,c.borderStrong.r,c.borderStrong.g,c.borderStrong.b)
+        end
+        local fh=Layout.getFontHeight and Layout.getFontHeight(UIFont.Small) or 18
         box:drawText(item.text,10,y+4,c.fgPrimary.r,c.fgPrimary.g,c.fgPrimary.b,1,UIFont.Small)
         local row=item.item
         local sub=row and tr(typeLabels[row.type] or "Unknown") or ""
@@ -176,7 +190,7 @@ function UI.open(bar,opts)
             local extra=row.layerId or row.layerID or row.packId or row.regionId
             if extra then sub=sub.."  "..tostring(extra) end
         end
-        if sub~="" then box:drawText(sub,10,y+22,c.fgSecondary.r,c.fgSecondary.g,c.fgSecondary.b,1,UIFont.Small) end
+        if sub~="" then box:drawText(sub,10,y+fh+6,c.fgSecondary.r,c.fgSecondary.g,c.fgSecondary.b,1,UIFont.Small) end
         return y+box.itemheight
     end
     rebuild=function()

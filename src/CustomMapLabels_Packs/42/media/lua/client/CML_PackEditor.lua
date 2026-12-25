@@ -348,6 +348,36 @@ local function findPackEntryById(packId)
     return nil
 end
 
+local function cloneTable(value)
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for key, item in pairs(value) do out[key] = cloneTable(item) end
+    return out
+end
+
+local function deriveGuidePack(entry, packId)
+    local Json = require("CML_Json")
+    local PackSchema = require("CML_PackSchema")
+    local candidate = cloneTable(entry.pack)
+    candidate.packId = packId
+    candidate.guide = nil
+    candidate.kind = nil
+    candidate.canvasCount = nil
+    candidate.regionsById = nil
+    candidate.symbolCount = nil
+    local valid, validErr = PackSchema.validatePack(candidate)
+    if not valid then return nil, "guide base pack is invalid: " .. tostring(validErr) end
+    local raw, encErr = Json.encode(candidate)
+    if not raw then return nil, "failed to encode guide-derived pack: " .. tostring(encErr) end
+    local filename, fileErr = PackManager.chooseImportFilename(packId)
+    if not filename then return nil, fileErr end
+    local ok, importErr = PackManager.importFromJson(raw, { allowOverwrite = false, expectedNewFilename = filename })
+    if not ok then return nil, importErr end
+    local derived = findPackEntryById(packId)
+    if not derived or not derived.pack then return nil, "derived guide pack did not load" end
+    return derived
+end
+
 local function removeSymbolRefs(symAPI, refs)
     if not symAPI or type(refs) ~= "table" or #refs == 0 then
         return 0, {}
@@ -870,11 +900,45 @@ function PackEditor.getActiveLockSummary()
     return PackManager.getCurrentEditingLockSummary()
 end
 
+function PackEditor.getActiveDraftRefs(symAPI)
+    local lockObj = PackManager.getEditingLock(false)
+    local live = getLiveSessionState(lockObj, symAPI)
+    if not live or type(live.draftRefs) ~= "table" then
+        return nil
+    end
+    local out = {}
+    for sym, owned in pairs(live.draftRefs) do
+        if owned then out[sym] = true end
+    end
+    return out
+end
+
+function PackEditor.registerDraftRef(symAPI, sym)
+    if not sym then return false end
+    local lockObj = PackManager.getEditingLock(false)
+    if not lockObj or lockObj.phase ~= "EDITING" then return false end
+    local live = getLiveSessionState(lockObj, symAPI)
+    if not live or (live.personalRefs and live.personalRefs[sym]) then return false end
+    live.draftRefs[sym] = true
+    return true
+end
+
+function PackEditor.unregisterDraftRef(symAPI, sym)
+    if not sym then return false end
+    local lockObj = PackManager.getEditingLock(false)
+    if not lockObj or lockObj.phase ~= "EDITING" then return false end
+    local live = getLiveSessionState(lockObj, symAPI)
+    if not live or not live.draftRefs then return false end
+    live.draftRefs[sym] = nil
+    return true
+end
+
 -- =========================================================================
 -- 2. Core Unlock / Diff / Save / Discard / Export Pipeline
 -- =========================================================================
 
-function PackEditor.unlockRegion(mapUI, packId, regionId)
+function PackEditor.unlockRegion(mapUI, packId, regionId, opts)
+    opts = opts or {}
     if Exporter.clientMode() == nil then return false, tr("UI_CML_Edit_ErrWrongSaveContext") end
     local targetMap = mapUI or ISWorldMap_instance
     local lockStatus = PackManager.getEditingLockStatus(true)
@@ -903,8 +967,28 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
         return false, "unknown regionId: " .. tostring(regionId)
     end
 
-    -- The vanilla edit session can only persist a standard v1 snapshot.
-    if entry.pack.guide then return false,tr("UI_CML_Guide_ReadOnly") end
+    local expectedPolicy = entry.pack.guide and "guide_read_only"
+        or (entry.source == "api" and "standard_derived" or "standard_draft")
+    if opts.draftPolicy ~= nil and opts.draftPolicy ~= expectedPolicy then
+        return false, "draft policy changed while opening pack"
+    end
+    if opts.expectedSource ~= nil and tostring(opts.expectedSource) ~= tostring(entry.source or "") then
+        return false, "pack source changed while opening draft"
+    end
+    if opts.expectedSourceId ~= nil and tostring(opts.expectedSourceId) ~= tostring(entry.sourceId or "") then
+        return false, "pack source identity changed while opening draft"
+    end
+    local originalPackId = packId
+    if entry.pack.guide then
+        if opts.draftPolicy ~= "guide_read_only" then return false, tr("UI_CML_Guide_ReadOnly") end
+        local derivedId = tostring(packId) .. "_local"
+        if findPackEntryById(derivedId) then
+            return false, tr("UI_CML_Edit_ErrApiLocalExists", derivedId)
+        end
+        local derived, deriveErr = deriveGuidePack(entry, derivedId)
+        if not derived then return false, deriveErr end
+        packId, entry = derivedId, derived
+    end
     local targetPackId = packId
     if entry.source == "api" then
         targetPackId = packId .. "_local"
@@ -990,6 +1074,7 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
         phase = "PREPARING",
         saveContext = saveCtx,
         packId = packId,
+        originalPackId = originalPackId,
         targetPackId = targetPackId,
         regionId = regionId,
         source = entry.source,
@@ -1138,6 +1223,9 @@ function PackEditor.unlockRegion(mapUI, packId, regionId)
     PackEditor.syncBanner(targetMap)
     return true, nil, {
         sessionId = sid,
+        packId = originalPackId,
+        targetPackId = targetPackId,
+        derived = targetPackId ~= originalPackId,
         spawned = #spawnableBaseline,
         preservedMissing = #preservedMissing,
         editBounds = editBounds,
@@ -1220,6 +1308,7 @@ function PackEditor.computeEditDiff(mapUI, opts)
     local draftMatched = {}
     local unchanged = 0
     local modified = 0
+    local modifiedItems = {}
 
     local baseByKey = {}
     for j = 1, #baseline do
@@ -1279,23 +1368,30 @@ function PackEditor.computeEditDiff(mapUI, opts)
                 baseMatched[bestJ] = true
                 draftMatched[i] = true
                 modified = modified + 1
+                modifiedItems[#modifiedItems + 1] = {
+                    before = baseline[bestJ],
+                    after = d,
+                }
             end
         end
     end
 
-    local added = 0
+    local added, addedItems = 0, {}
     for i = 1, #draftItems do
         if not draftMatched[i] then
             added = added + 1
+            addedItems[added] = draftItems[i]
         end
     end
 
     local deleted = 0
     local deletedLabels = {}
+    local deletedItems = {}
     for j = 1, #baseline do
         if not baseMatched[j] then
             deleted = deleted + 1
             deletedLabels[#deletedLabels + 1] = (baseline[j].kind == "text") and baseline[j].text or baseline[j].symbolId
+            deletedItems[#deletedItems + 1] = baseline[j]
         end
     end
 
@@ -1337,11 +1433,16 @@ function PackEditor.computeEditDiff(mapUI, opts)
         sortedDraftKeys = sortedDraftKeys,
         added = added,
         modified = modified,
+        modifiedItems = modifiedItems,
+        addedItems = addedItems,
         deleted = deleted,
         deletedLabels = deletedLabels,
+        deletedItems = deletedItems,
         unchanged = unchanged,
         preservedMissing = #preserved,
         totalRegionSymbols = #finalItems,
+        currentRegionSymbols = #finalItems,
+        otherRegionSymbols = otherRegionsCount,
         totalPackSymbols = totalPackSymbols,
         overLimit = overLimit,
         readErrorCount = 0,
@@ -1359,9 +1460,9 @@ function PackEditor.computeEditDiff(mapUI, opts)
     }
 end
 
-local function buildUpdatedJsonFromLock(lockObj, diff)
+local function buildUpdatedJsonFromLock(lockObj, diff, snapshot)
     local baseEntry = findPackEntryById(lockObj.packId)
-    local basePack = baseEntry and baseEntry.pack or nil
+    local basePack = snapshot or (baseEntry and baseEntry.pack or nil)
     local scope = lockObj.regionScope or { type = "vanilla", modIds = {} }
     local center = (scope.center and isFinite(scope.center.x) and isFinite(scope.center.y))
         and scope.center
@@ -1473,6 +1574,44 @@ function PackEditor.exportEditingJson(mapUI, opts)
     return true, nil, jsonStr, diff
 end
 
+-- Only a new, verified file can release a conflicted draft. Rebuild unchanged
+-- regions from the original file image, never from an external replacement.
+function PackEditor.saveCopy(mapUI, opts)
+    opts = opts or {}
+    local lock, err = requireOwnedEditingLock(opts.expectedSessionId)
+    if not lock then return false, err end
+    if lock.phase ~= "EDITING" or not opts.expectedSig then return false, tr("UI_CML_Edit_ErrSessionChanged") end
+    local diff = PackEditor.computeEditDiff(mapUI, {strictDisk=true,expectedSessionId=lock.sessionId})
+    local blocked = checkDiffSaveBlockers(diff, opts)
+    if blocked then return false, blocked end
+    if diff.sig ~= opts.expectedSig then return false, tr("UI_CML_Edit_ErrSessionChanged") end
+    local base
+    if lock.source == "file" then
+        base = require("CML_Guide").readPack(lock.rawSnapshot)
+    else
+        local entry = findPackEntryById(lock.packId)
+        if entry and entry.source == lock.source and entry.sourceId == lock.sourceId then base = entry.pack end
+    end
+    if not base or base.guide or base.packId ~= lock.packId or not base.regionsById[lock.regionId] then
+        return false, tr("UI_CML_Edit_ErrBasePackStale")
+    end
+    local id = lock.packId:sub(1,Schema.LIMITS.MAX_ID_LENGTH-6).."_draft"
+    if findPackEntryById(id) then return false,tr("UI_CML_Edit_ErrApiLocalExists",id) end
+    local filename, nameErr = PackManager.chooseImportFilename(id)
+    if not filename then return false,nameErr end
+    local fork = {}
+    for k,v in pairs(lock) do fork[k]=v end
+    fork.targetPackId = id
+    local raw, buildErr = buildUpdatedJsonFromLock(fork,diff,base)
+    if not raw then return false,buildErr end
+    local ok, why = PackManager.importFromJson(raw,{allowOverwrite=false,expectedNewFilename=filename})
+    if not ok then return false,why end
+    local current = PackEditor.computeEditDiff(mapUI,{strictDisk=true,expectedSessionId=lock.sessionId})
+    if not current.ok or current.sig ~= diff.sig then return false,tr("UI_CML_Edit_ErrSessionChanged") end
+    local done, cleanupErr = PackEditor.discardAndRelock(mapUI,{expectedSessionId=lock.sessionId})
+    return done,cleanupErr,{filename=filename,targetPackId=id,originalPackId=lock.packId,derived=true}
+end
+
 function PackEditor.saveAndRelock(mapUI, opts)
     opts = opts or {}
     local targetMap = mapUI or ISWorldMap_instance
@@ -1508,7 +1647,13 @@ function PackEditor.saveAndRelock(mapUI, opts)
         if activeSessionId == lockObj.sessionId then activeSessionId = nil end
         PackEditor.closeBanner(targetMap)
         Engine.sync(targetMap)
-        return true, nil, { targetPackId = lockObj.targetPackId, resumedCleanup = true }
+        local originalPackId = lockObj.originalPackId or lockObj.packId
+        return true, nil, {
+            originalPackId = originalPackId,
+            targetPackId = lockObj.targetPackId,
+            derived = lockObj.targetPackId ~= originalPackId,
+            resumedCleanup = true,
+        }
     end
 
     -- I2: Recover cleanly from interrupted SAVING phase (e.g. pack wrote OK, SAVE_CLEANUP_PENDING write failed!)
@@ -1555,7 +1700,14 @@ function PackEditor.saveAndRelock(mapUI, opts)
         if activeSessionId == lockObj.sessionId then activeSessionId = nil end
         PackEditor.closeBanner(targetMap)
         Engine.sync(targetMap)
-        return true, nil, { filename = savedFilename, targetPackId = lockObj.targetPackId, resumedSave = true }
+        local originalPackId = lockObj.originalPackId or lockObj.packId
+        return true, nil, {
+            filename = savedFilename,
+            originalPackId = originalPackId,
+            targetPackId = lockObj.targetPackId,
+            derived = lockObj.targetPackId ~= originalPackId,
+            resumedSave = true,
+        }
     end
 
     if lockObj.phase ~= "EDITING" then
@@ -1567,6 +1719,7 @@ function PackEditor.saveAndRelock(mapUI, opts)
     if blockErr then
         return false, blockErr, diff
     end
+    if opts.expectedSig and opts.expectedSig ~= diff.sig then return false,tr("UI_CML_Edit_ErrSessionChanged"),diff end
 
     local jsonStr, buildErr, baseEntry, nextVersion = buildUpdatedJsonFromLock(lockObj, diff)
     if not jsonStr then
@@ -1584,6 +1737,10 @@ function PackEditor.saveAndRelock(mapUI, opts)
             return false, tr("UI_CML_Edit_ErrBasePackStale")
         end
         importOpts.allowOverwrite = true
+        local onDisk, diskErr = Storage.readPack(baseEntry.sourceId)
+        if diskErr or not onDisk or Storage.normalizeNewlines(onDisk) ~= lockObj.rawSnapshot then
+            return false,tr("UI_CML_Edit_ErrBasePackStale"),diff
+        end
         importOpts.expectedFilename = baseEntry.sourceId
         importOpts.expectedOriginalRaw = lockObj.rawSnapshot
     else
@@ -1612,6 +1769,18 @@ function PackEditor.saveAndRelock(mapUI, opts)
 
     local okImport, importErr, _, savedFilename = PackManager.importFromJson(jsonStr, importOpts)
     if not okImport then
+        -- A reviewed UI write may return to editing only if the WAL and the
+        -- untouched original are both still provable. Uncertain writes retain
+        -- their recovery intent and must never be forked or retried blindly.
+        if opts.expectedSig and classifyPendingSaveDiskState(lockObj)=="uncommitted" then
+            local current=requireOwnedEditingLock(lockObj.sessionId)
+            if current and current.phase=="SAVING" and current.pendingSaveMeta
+                and current.pendingSaveMeta.expectedJson==jsonStr
+                and current.pendingSaveMeta.expectedFilename==lockObj.pendingSaveMeta.expectedFilename then
+                current.phase,current.cleanupTargets,current.pendingSaveMeta="EDITING",nil,nil
+                if PackManager.updateEditingLock(lockObj.sessionId,current) and live then live.cleanupRefSet=nil end
+            end
+        end
         return false, importErr
     end
 
@@ -1641,7 +1810,9 @@ function PackEditor.saveAndRelock(mapUI, opts)
         filename = savedFilename,
         diff = diff,
         cleanupErrors = 0,
+        originalPackId = lockObj.originalPackId or lockObj.packId,
         targetPackId = lockObj.targetPackId,
+        derived = lockObj.targetPackId ~= (lockObj.originalPackId or lockObj.packId),
     }
 end
 

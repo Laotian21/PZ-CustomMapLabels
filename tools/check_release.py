@@ -25,7 +25,7 @@ MODULES = {
         MixedExport ExportPreview ExportForm ExportReview PackConflicts ConflictUI PackExporter PackGuide PackManager PackManagerUI PackImportPreview PackSchema PackTools Packs_Bootstrap CanvasToolbarControls
         Packs_Options Packs_UIUtil SelectionTool Storage StyleEditor StylePreview
         CanvasInspector CanvasToolbarMenu
-        CanvasPresetUI CanvasPresets PackDraft IconCatalogUI UnifiedMarkersUI
+        CanvasPresetUI CanvasPresets PackDraft PackCanvas PackDiffReview IconCatalogUI UnifiedMarkersUI
         ExportSources""",
 }
 

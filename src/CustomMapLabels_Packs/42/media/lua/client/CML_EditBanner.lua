@@ -7,6 +7,7 @@ local Engine = require("CML_Engine")
 local UIUtil = require("CML_Packs_UIUtil")
 local Theme = require("CML_Theme")
 local ThemeControls = require("CML_ThemeControls")
+local PackDiffReview = require("CML_PackDiffReview")
 
 local function isChineseLocale()
     if Translator and type(Translator.getLanguage) == "function" then
@@ -50,6 +51,16 @@ function Banner.bind(PackEditor, context)
     local view = {}
     local EditDraftBanner = nil
 
+    local function isRecoverySummary(summary)
+        if not summary then return false end
+        local phase = tostring(summary.phase or "")
+        return summary.needsRecovery == true
+            or phase=="SAVING" or phase=="PREPARING"
+            or phase == "SAVE_CLEANUP_PENDING"
+            or phase == "DISCARD_CLEANUP_PENDING"
+            or phase == "ROLLBACK_CLEANUP_PENDING"
+    end
+
     -- Map-local bounds. B42 anchors the symbols palette on the right and the
     -- zoom/close row at the bottom. Inspect only these fixed controls, never rows.
     function view.hudArea(map)
@@ -72,7 +83,7 @@ function Banner.bind(PackEditor, context)
             local edge=(key.x or 0)+key.width+8
             if right-edge>=300 then left=edge end
         end
-        local width=math.min(960,right-left)
+        local width=math.min(1120,right-left)
         return width,left+math.floor((right-left-width)/2),bottom
     end
 
@@ -121,6 +132,7 @@ function Banner.bind(PackEditor, context)
                 {"copyBtn","UI_CML_Edit_Btn_CopyJson",self.onCopyJson,"light"},
                 {"discardBtn","UI_CML_Edit_Btn_Discard",self.onDiscard,"danger","UI_CML_Edit_Btn_ConfirmDiscard"},
                 {"keepBtn","UI_CML_Edit_Btn_Keep",self.onKeepNotes,"selected","UI_CML_Edit_Btn_KeepConfirm"},
+                {"recoverBtn","UI_CML_Edit_Btn_Recovery",self.onRecovery,"primary"},
                 {"jumpBtn","UI_CML_Btn_Jump",self.onJump,"light"},
             }) do
                 local b=ISButton:new(0,0,1,1,"",self,spec[3])
@@ -133,6 +145,22 @@ function Banner.bind(PackEditor, context)
             self:layoutActions()
         end
 
+        function EditDraftBanner:applyButtonPolicy(summary)
+            local recovery=isRecoverySummary(summary)
+            local readOnly=summary and (summary.readOnly==true or summary.source=="guide")
+            local function enable(button,value)
+                if button and button.setEnable then button:setEnable(value==true)
+                elseif button then button.enable=value==true end
+            end
+            enable(self.saveBtn,not recovery and not readOnly)
+            enable(self.discardBtn,not recovery and not readOnly)
+            enable(self.copyBtn,not recovery)
+            enable(self.jumpBtn,not recovery)
+            enable(self.keepBtn,true)
+            enable(self.recoverBtn,recovery)
+            self.recoveryMode=recovery
+        end
+
         function EditDraftBanner:caption(b,key)
             local text=tr(key)
             local shown=UIUtil.truncateText(UIFont.Small,text,b.width-18)
@@ -140,37 +168,83 @@ function Banner.bind(PackEditor, context)
             b.tooltip=shown~=text and text or nil
         end
 
-        function EditDraftBanner:layoutActions()
+        function EditDraftBanner:layoutActions(summary,diff)
+            summary=summary or PackManager.getCurrentEditingLockSummary()
+            if not summary then return end
             local width,x,bottom=bannerWidth(self.mapUI)
-            local fh=UIUtil.getFontHeight(UIFont.Small)
+            local font=UIFont.Small
+            local fh=UIUtil.getFontHeight(font)
             self.bottom=bottom
             if self.x~=x then self:setX(x) end
-            if self.layoutWidth==width and self.fh==fh then return end
-            self.layoutWidth,self.fh=width,fh
+            local recovery=isRecoverySummary(summary)
+            local api=summary.source=="api"
+            local key=table.concat({tostring(width),tostring(fh),tostring(summary.phase),tostring(recovery),
+                tostring(self.keepPhase~=nil),tostring(self.confirmDiscardSig~=nil),tostring(UIUtil.fontRevision()),
+                tostring(diff and diff.added),tostring(diff and diff.modified),tostring(diff and diff.deleted)},"|")
+            if self.layoutKey==key then return end
+            self.layoutKey=key
+            self:applyButtonPolicy(summary)
             if self.setWidth then self:setWidth(width) else self.width=width end
-            local inner=width-20
-            local specs={}
-            for i,a in ipairs(self.actions) do
-                local w=UIUtil.calcButtonWidth(tr(a.key),56,20)
-                if a.confirm then w=math.max(w,UIUtil.calcButtonWidth(tr(a.confirm),56,20)) end
-                specs[i]={w=math.min(inner,w)}
+            local inner=width-16
+            local height=math.max(28,fh+10)
+            local function measure(s) return math.ceil(UIUtil.measureTextWidth(font,s)) end
+            local badge=tr(recovery and "UI_CML_Edit_PolicyRecovery" or api and "UI_CML_Edit_PolicyAPI" or "UI_CML_Edit_PolicyFile")
+            local badgeW=math.min(inner,measure(badge)+16)
+            local order=recovery and {self.recoverBtn,self.keepBtn} or {self.jumpBtn,self.copyBtn,self.discardBtn,self.keepBtn,self.saveBtn}
+            local full={[self.jumpBtn]="UI_CML_Btn_Jump",[self.copyBtn]="UI_CML_Edit_Btn_CopyJson",
+                [self.discardBtn]=self.confirmDiscardSig and "UI_CML_Edit_Btn_ConfirmDiscard" or "UI_CML_Edit_Btn_Discard",
+                [self.keepBtn]=self.keepPhase and "UI_CML_Edit_Btn_KeepConfirm" or "UI_CML_Edit_Btn_Keep",
+                [self.recoverBtn]="UI_CML_Edit_Btn_Recovery",[self.saveBtn]=api and "UI_CML_Edit_ReviewAPI" or "UI_CML_Edit_ReviewLocal"}
+            local short={[self.saveBtn]="UI_CML_Edit_ShortSave",[self.copyBtn]="UI_CML_Edit_ShortCopy"}
+            if not self.confirmDiscardSig then short[self.discardBtn]="UI_CML_Edit_ShortDiscard" end
+            if not self.keepPhase then short[self.keepBtn]="UI_CML_Edit_ShortKeep" end
+            local function arrange(compact)
+                local specs,used,chips,chipW={},0,{},0
+                for i,b in ipairs(order) do
+                    local label=tr(compact and short[b] or full[b])
+                    local w=math.min(inner,math.max(42,measure(label)+18))
+                    specs[i]={w=w,title=label};used=used+w+(i>1 and 5 or 0)
+                end
+                if not recovery then
+                    for i,field in ipairs({"Added","Modified","Deleted"}) do
+                        local n=tostring(diff and diff[field:lower()] or 0)
+                        local label=compact and ({" +"," ~"," -"})[i]..n or tr("UI_CML_Edit_"..field,n)
+                        local w=measure(label)+12
+                        chips[i]={label=label,w=w};chipW=chipW+w+4
+                    end
+                end
+                return specs,used,chips,chipW
             end
-            local pos,block=UIUtil.layoutButtonRows(specs,10,0,inner,math.max(26,fh+8),6,5)
-            self.buttonY,self.buttonBlockH=0,block
-            for i,a in ipairs(self.actions) do
-                local b,r=a.button,pos[i]
-                b:setX(r.x); b:setY(r.y)
+            local specs,used,chips,chipW=arrange(false)
+            if used+badgeW+chipW+100>inner and not recovery then specs,used,chips,chipW=arrange(true) end
+            local stacked=used+badgeW+chipW+48>inner
+            local start=stacked and 8 or width-8-used
+            local pos,block=UIUtil.layoutButtonRows(specs,start,stacked and height+10 or 6,inner,height,5,4)
+            local shown={}
+            for i,b in ipairs(order) do
+                local r=pos[i]
+                shown[b]=true
+                b:setX(r.x);b:setY(r.y)
                 if b.setWidth then b:setWidth(r.w) else b.width=r.w end
                 if b.setHeight then b:setHeight(r.h) else b.height=r.h end
-                local confirm=(b==self.saveBtn and self.saveReview) or (b==self.keepBtn and self.keepPhase)
-                    or (b==self.discardBtn and self.confirmDiscardSig)
-                self:caption(b,confirm and a.confirm or a.key)
+                local label=UIUtil.truncateText(font,specs[i].title,r.w-12)
+                b:setTitle(label)
+                b.tooltip=label~=tr(full[b]) and tr(full[b]) or nil
             end
+            for _,a in ipairs(self.actions) do a.button:setVisible(shown[a.button]==true) end
+            self.chips=chips
+            self.chipX=(stacked and width-8 or start-6)-chipW
+            self.badge,self.badgeW=badge,badgeW
+            local name=resolveLocName(summary.packName,summary.packId).." / "..resolveLocName(summary.regionName,summary.regionId)
+            self.header=UIUtil.truncateText(font,name,math.max(1,self.chipX-badgeW-22))
+            self.controlHeight=height
+            self.statusLineY=(stacked and height+10 or 6)+block+4
+            UIUtil.fitHud(self,self.statusLineY+2)
         end
 
         function EditDraftBanner:resetSaveConfirm()
             self.saveReview,self.confirmCrossSaveSig=nil,nil
-            self:caption(self.saveBtn,"UI_CML_Edit_Btn_SaveLock")
+            self.layoutKey=nil
         end
 
         function EditDraftBanner:resetDiscardConfirm()
@@ -209,6 +283,27 @@ function Banner.bind(PackEditor, context)
                 return false
             end
             return true
+        end
+
+        function EditDraftBanner:onRecovery()
+            local summary=PackManager.getCurrentEditingLockSummary()
+            if not isRecoverySummary(summary) then return false end
+            PackDiffReview.close(self)
+            self:resetKeepConfirm()
+            local phase=tostring(summary.phase or "")
+            if phase=="SAVE_CLEANUP_PENDING" or phase=="SAVING" then
+                local ok=PackEditor.saveAndRelock(self.mapUI,{expectedSessionId=self.boundSessionId})
+                if not ok then self.statusMsg,self.statusIsError=tr("UI_CML_Edit_ReviewBlocked"),true end
+                return ok
+            end
+            if phase=="DISCARD_CLEANUP_PENDING" or phase=="ROLLBACK_CLEANUP_PENDING" or phase=="PREPARING" then
+                local ok=PackEditor.discardAndRelock(self.mapUI,{expectedSessionId=self.boundSessionId})
+                if not ok then self.statusMsg,self.statusIsError=tr("UI_CML_Edit_ReviewBlocked"),true end
+                return ok
+            end
+            self.statusMsg=tr("UI_CML_Edit_RecoveryOnly")
+            self.statusIsError=true
+            return false
         end
 
         function EditDraftBanner:markChanged()
@@ -259,53 +354,71 @@ function Banner.bind(PackEditor, context)
             return self.cachedDiff
         end
 
-        function EditDraftBanner:onSaveAndRelock()
-            self:resetKeepConfirm()
-            self:resetDiscardConfirm()
-            -- Only the editing phase creates a new save. A pending transaction
-            -- must still be resumable through its original recovery path.
-            local summary=PackManager.getCurrentEditingLockSummary()
-            if summary and summary.phase=="EDITING" then
-                local diff=self:refreshDiffIfNeeded(true)
-                local blocked=checkDiffSaveBlockers(diff,{confirmCrossSessionDeletions=true})
-                if blocked or not diff.sig then
-                    self:resetSaveConfirm()
-                    self.statusMsg,self.statusIsError=blocked or tr("UI_CML_Edit_ErrAmbiguous"),true
-                    return false
+        function EditDraftBanner:reviewDraft(diff, failure, conflict)
+            local blocked=checkDiffSaveBlockers(diff,{confirmCrossSessionDeletions=true})
+            if not diff.ok or not diff.complete then blocked=tr("UI_CML_Edit_WarnIncomplete",diff.readErrorCount or 1) end
+            if not diff.sig and not blocked then blocked=tr("UI_CML_Edit_ErrAmbiguous") end
+            local target
+            if not blocked and PackEditor.reviewTarget then
+                local stale
+                target,stale=PackEditor.reviewTarget(self.mapUI,self.boundSessionId)
+                if stale then failure,conflict=tr("UI_CML_Edit_ErrBasePackStale"),true end
+            elseif not blocked and not failure then
+                local lock=requireOwnedEditingLock(self.boundSessionId)
+                if lock and lock.source=="file" and not PackManager.sourceIsCurrent(lock) then
+                    failure,conflict=tr("UI_CML_Edit_ErrBasePackStale"),true
                 end
-                if self.saveReview~=diff.sig then
-                    self.saveReview=diff.sig
-                    self.confirmCrossSaveSig=diff.crossSessionDeletions and diff.sig or nil
-                    self:caption(self.saveBtn,"UI_CML_Edit_Btn_ConfirmSave")
-                    self.statusMsg=diff.crossSessionDeletions and tr("UI_CML_Edit_ErrCrossSessionDeleteConfirm",tostring(diff.deleted))
-                        or tr("UI_CML_Edit_ReviewSave")
-                    self.statusIsError=diff.crossSessionDeletions==true
-                    return false
-                end
-            end
-            -- Validate the stored confirmation against the fresh save scan itself.
-            local ok, errOrWarn, resOrDiff = PackEditor.saveAndRelock(self.mapUI, {
-                expectedSessionId = self.boundSessionId,
-                confirmCrossSaveSig = self.confirmCrossSaveSig,
-            })
-            if not ok then
-                if resOrDiff and resOrDiff.crossSessionDeletions and resOrDiff.sig then
-                    self.confirmCrossSaveSig = resOrDiff.sig
-                end
-                self.statusMsg = tostring(errOrWarn or "save failed")
-                self.statusIsError = true
-                if resOrDiff and resOrDiff.ok then
-                    resOrDiff.draftRecords = nil
-                    self.cachedDiff = resOrDiff
-                    self.previewJob, self.previewDirty = nil, false
-                end
-                return false
             end
             self:resetSaveConfirm()
-            return true
+            return PackDiffReview.open(self,diff,function(copy)
+                local summary=PackManager.getCurrentEditingLockSummary()
+                if not summary or summary.sessionId~=self.boundSessionId or summary.phase~="EDITING" or isRecoverySummary(summary) then
+                    self.statusMsg,self.statusIsError=tr("UI_CML_Edit_ErrSessionChanged"),true
+                    return
+                end
+                local save=copy and PackEditor.saveCopy or PackEditor.saveAndRelock
+                local ok,why=save(self.mapUI,{expectedSessionId=self.boundSessionId,expectedSig=diff.sig,
+                    confirmCrossSaveSig=diff.crossSessionDeletions and diff.sig or nil})
+                if ok then return end
+                local state=PackManager.getCurrentEditingLockSummary()
+                if not state or state.sessionId~=self.boundSessionId then return end
+                local stale=why==tr("UI_CML_Edit_ErrBasePackStale")
+                local msg=stale and why or tr("UI_CML_Edit_WriteFailed")
+                if why==tr("UI_CML_Edit_ErrSessionChanged") then msg=why end
+                self.statusMsg,self.statusIsError=msg,true
+                if state.phase=="EDITING" and not isRecoverySummary(state) then
+                    self:reviewDraft(self:refreshDiffIfNeeded(true),msg,stale)
+                end
+            end,{failure=blocked or failure,blocked=blocked~=nil,conflict=conflict,target=target})
+        end
+
+        function EditDraftBanner:flushInspector()
+            local props=require("CML_CanvasProperties")
+            if not props.flushPack then return true end
+            local ok,key=props.flushPack(self.mapUI)
+            if not ok then self.statusMsg,self.statusIsError=tr(key or "UI_CML_Edit_ErrAmbiguous"),true end
+            return ok
+        end
+
+        function EditDraftBanner:onSaveAndRelock()
+            if PackDiffReview.isOpen(self) then return true end
+            self:resetKeepConfirm()
+            self:resetDiscardConfirm()
+            local summary=PackManager.getCurrentEditingLockSummary()
+            if not summary or summary.sessionId~=self.boundSessionId then return false end
+            if summary.phase=="EDITING" then
+                if isRecoverySummary(summary) then return false end
+                if not self:flushInspector() then return false end
+                self:reviewDraft(self:refreshDiffIfNeeded(true))
+                return false
+            end
+            local ok,why=PackEditor.saveAndRelock(self.mapUI,{expectedSessionId=self.boundSessionId})
+            if not ok then self.statusMsg,self.statusIsError=why or tr("UI_CML_Edit_WriteFailed"),true end
+            return ok
         end
 
         function EditDraftBanner:onCopyJson()
+            if isRecoverySummary(PackManager.getCurrentEditingLockSummary()) or not self:flushInspector() then return false end
             self:resetSaveConfirm()
             self:resetKeepConfirm()
             self:resetDiscardConfirm()
@@ -322,6 +435,7 @@ function Banner.bind(PackEditor, context)
         end
 
         function EditDraftBanner:onDiscard()
+            if isRecoverySummary(PackManager.getCurrentEditingLockSummary()) then return false end
             self:resetKeepConfirm()
             self:resetSaveConfirm()
             local diff = self:refreshDiffIfNeeded(true)
@@ -368,110 +482,69 @@ function Banner.bind(PackEditor, context)
 
         function EditDraftBanner:render()
             ISPanel.render(self)
-            local summary = PackManager.getCurrentEditingLockSummary()
-            if not summary then
+            local summary=PackManager.getCurrentEditingLockSummary()
+            if not summary or summary.sessionId~=self.boundSessionId then return end
+            local recovery=isRecoverySummary(summary)
+            if recovery then PackDiffReview.close(self) end
+            local diff
+            if not recovery then diff=self:refreshDiffIfNeeded(false) end
+            self:layoutActions(summary,diff)
+            local font=UIFont.Small
+            local colors=Theme.current().colors
+            local fg=colors.fgPrimary
+            local stripe=recovery and colors.danger or (summary.source=="api" and colors.info or colors.warning)
+            local y=6+math.floor((self.controlHeight-UIUtil.getFontHeight(font))/2)
+            self:drawRect(0,0,3,self.height,1,stripe.r,stripe.g,stripe.b)
+            self:drawRect(8,6,self.badgeW,self.controlHeight,.18,stripe.r,stripe.g,stripe.b)
+            self:drawText(self.badge,16,y,fg.r,fg.g,fg.b,1,font)
+            self:drawText(self.header,self.badgeW+15,y,fg.r,fg.g,fg.b,1,font)
+            local x=self.chipX
+            for i,chip in ipairs(self.chips) do
+                local c=({colors.success,colors.info,colors.danger})[i]
+                self:drawRect(x,6,chip.w,self.controlHeight,.15,c.r,c.g,c.b)
+                self:drawRect(x,6,chip.w,2,1,c.r,c.g,c.b)
+                self:drawText(chip.label,x+6,y,fg.r,fg.g,fg.b,1,font)
+                x=x+chip.w+4
+            end
+            local msg=self.statusMsg or ""
+            local alert=self.statusIsError
+            if recovery then
+                local phase=summary.phase
+                local reason=summary.needsRecovery and "UI_CML_Edit_ReasonUnknown"
+                    or (phase=="SAVE_CLEANUP_PENDING" or phase=="SAVING") and "UI_CML_Edit_ReasonSave"
+                    or phase=="DISCARD_CLEANUP_PENDING" and "UI_CML_Edit_ReasonDiscard"
+                    or "UI_CML_Edit_ReasonRollback"
+                local who=summary.saveContext and summary.saveContext.saveName or "?"
+                msg=tr(reason,who)..(msg~="" and "  "..msg or "")
+                alert=true
+            elseif msg=="" and diff then
+                if not diff.ok then msg=tr("UI_CML_Edit_WarnIncomplete",tostring(diff.readErrorCount or 1))
+                elseif diff.personalConflict then msg=tr("UI_CML_Edit_WarnPersonal",diff.missingPersonalCount)
+                elseif diff.draftsUncommitted then msg=tr("UI_CML_Edit_ErrUncommittedCrash")
+                elseif diff.hasOutOfBoundsDraft then msg=tr("UI_CML_Edit_WarnOutOfBounds",diff.outOfBoundsCount)
+                elseif diff.hasUntrackableDraft then msg=tr("UI_CML_Edit_WarnUntrackable",diff.untrackableCount)
+                elseif diff.overLimit then msg=tr("UI_CML_Edit_ErrOverLimit",diff.totalPackSymbols,Schema.LIMITS.MAX_SYMBOLS_PER_PACK) end
+                alert=true
+            end
+            if msg=="" then
+                self.maxOffset=0
+                UIUtil.fitHud(self,self.statusLineY+2)
                 return
             end
-            self:layoutActions()
-            local pad = 10
-            local fontS = UIFont and UIFont.Small
-            local innerW = self.width - pad * 2
-            local diff = self:refreshDiffIfNeeded(false)
-
-            local pName = resolveLocName(summary.packName, summary.packId)
-            local rName = resolveLocName(summary.regionName, summary.regionId)
-            local colors=Theme.current().colors
-            local header=tr("UI_CML_Edit_Context",pName,rName)
-            local title=UIUtil.hudLines(self,"headerLayout",header,innerW-8)
-            local top=pad+math.min(2,#title.lines)*title.step+4
-            local review=self.saveReview or self.confirmDiscardSig or self.keepPhase
-            local stripe=review and colors.danger or colors.warning
-            self:drawRect(0,0,4,self.height,1,stripe.r,stripe.g,stripe.b)
-            local fg=colors.fgPrimary
-            for i=1,math.min(2,#title.lines) do
-                self:drawText(title.lines[i],pad+4,pad+(i-1)*title.step,fg.r,fg.g,fg.b,1,fontS)
+            local lines=UIUtil.hudLines(self,"statusLayout",msg,self.width-24)
+            if self.lastStatus~=lines then self.statusOffset,self.lastStatus=0,lines end
+            local showing=math.min(4,#lines.lines,math.max(1,math.floor((self.bottom-self.y-self.statusLineY-8)/lines.step)))
+            self.maxOffset=math.max(0,#lines.lines-showing)
+            self.statusOffset=math.min(self.statusOffset,self.maxOffset)
+            UIUtil.fitHud(self,self.statusLineY+showing*lines.step+6)
+            local c=alert and colors.danger or colors.fgSecondary
+            for i=1,showing do
+                self:drawText(lines.lines[i+self.statusOffset],10,self.statusLineY+(i-1)*lines.step,c.r,c.g,c.b,1,font)
             end
-            local buttonY=top
-            if diff and diff.ok then
-                local cell=math.floor((innerW-12)/3)
-                local h=title.step+8
-                if self.countDiff~=diff or self.countWidth~=cell or self.countStep~=title.step then
-                    self.countDiff,self.countWidth,self.countStep=diff,cell,title.step
-                    self.counts={}
-                    for i,field in ipairs({"Added","Modified","Deleted"}) do
-                        local n=tostring(diff[field:lower()] or 0)
-                        local label=tr("UI_CML_Edit_"..field,n)
-                        if UIUtil.measureTextWidth(fontS,label)>cell-10 then
-                            label=({"+","~","-"})[i]..n
-                        end
-                        self.counts[i]={text=label,offset=math.floor((cell-UIUtil.measureTextWidth(fontS,label))/2)}
-                    end
-                end
-                for i,v in ipairs(self.counts) do
-                    local x=pad+(i-1)*(cell+6)
-                    local c=(i==1 and colors.success) or (i==2 and colors.info) or colors.danger
-                    self:drawRect(x,top,cell,h,review and .21 or .11,c.r,c.g,c.b)
-                    self:drawRect(x,top,cell,2,1,c.r,c.g,c.b)
-                    self:drawText(v.text,x+v.offset,top+5,fg.r,fg.g,fg.b,1,fontS)
-                end
-                buttonY=top+h+6
-            end
-            if buttonY~=self.buttonY then
-                for _,b in ipairs({self.saveBtn,self.copyBtn,self.discardBtn,self.keepBtn,self.jumpBtn}) do
-                    local top=b.y+buttonY-self.buttonY
-                    if b.setY then b:setY(top) else b.y=top end
-                end
-                self.buttonY=buttonY
-                self.statusLineY=buttonY+self.buttonBlockH+6
-            end
-
-            local statusTxt = self.statusMsg or ""
-            local isErr = self.statusIsError == true
-            if statusTxt == "" then
-                if summary.needsRecovery then
-                    statusTxt = tr("UI_CML_Edit_ErrAmbiguous")
-                    isErr = true
-                elseif diff and not diff.ok then
-                    statusTxt = tostring(diff.err or "")
-                    isErr = true
-                elseif diff and diff.personalConflict then
-                    statusTxt = tr("UI_CML_Edit_ErrPersonalConflict", tostring(diff.missingPersonalCount))
-                    isErr = true
-                elseif diff and diff.draftsUncommitted then
-                    statusTxt = tr("UI_CML_Edit_ErrUncommittedCrash")
-                    isErr = true
-                elseif diff and diff.hasOutOfBoundsDraft then
-                    statusTxt = tr("UI_CML_Edit_ErrOutOfBounds", tostring(diff.outOfBoundsCount))
-                    isErr = true
-                elseif diff and diff.hasUntrackableDraft then
-                    statusTxt = tr("UI_CML_Edit_ErrUntrackableText", tostring(diff.untrackableCount))
-                    isErr = true
-                elseif diff and diff.overLimit then
-                    statusTxt = tr("UI_CML_Edit_ErrOverLimit", diff.totalPackSymbols, Schema.LIMITS.MAX_SYMBOLS_PER_PACK)
-                    isErr = true
-                elseif summary.source == "api" then
-                    statusTxt = tr("UI_CML_Edit_ApiBannerHint", tostring(summary.targetPackId))
-                else
-                    statusTxt = tr("UI_CML_Edit_BannerHint")
-                end
-            end
-            if statusTxt ~= "" then
-                local c=isErr and colors.danger or colors.fgSecondary
-                local lines=UIUtil.hudLines(self,"statusLayout",statusTxt,innerW)
-                if self.lastStatus~=lines then self.statusOffset,self.lastStatus=0,lines end
-                local available=math.max(1,math.floor((self.bottom-self.y-self.statusLineY-pad)/lines.step))
-                self.maxOffset=math.max(0,#lines.lines-available)
-                self.statusOffset=math.min(self.statusOffset,self.maxOffset)
-                local showing=math.min(available,#lines.lines)
-                UIUtil.fitHud(self,self.statusLineY+showing*lines.step+pad)
-                for i=1,showing do
-                    self:drawText(lines.lines[i+self.statusOffset],pad,self.statusLineY+(i-1)*lines.step,c.r,c.g,c.b,1,fontS)
-                end
-                if self.maxOffset>0 then
-                    local track=showing*lines.step
-                    local size=math.max(5,track*showing/#lines.lines)
-                    self:drawRect(self.width-6,self.statusLineY+(track-size)*self.statusOffset/self.maxOffset,3,size,1,c.r,c.g,c.b)
-                end
+            if self.maxOffset>0 then
+                local track=showing*lines.step
+                local size=math.max(5,track*showing/#lines.lines)
+                self:drawRect(self.width-6,self.statusLineY+(track-size)*self.statusOffset/self.maxOffset,3,size,1,c.r,c.g,c.b)
             end
         end
 
@@ -486,6 +559,10 @@ function Banner.bind(PackEditor, context)
     function view.handleEscape(mapUI,release)
         local b=mapUI and mapUI._cmlEditBanner
         if not b or Visibility.paused(mapUI) or Visibility.hidden(b) then return false end
+        if PackDiffReview.isOpen(b) then
+            if release then PackDiffReview.close(b) end
+            return true
+        end
         if not (b.saveReview or b.confirmDiscardSig or b.keepPhase or b.confirmCrossSaveSig) then return false end
         if release then
             b:resetKeepConfirm()
@@ -498,12 +575,33 @@ function Banner.bind(PackEditor, context)
 
     function view.closeBanner(mapUI)
         local targetMap = mapUI or ISWorldMap_instance
+        if targetMap and targetMap._cmlPackCanvas then require("CML_PackCanvas").close(targetMap) end
         if targetMap and targetMap._cmlEditBanner then
             local b = targetMap._cmlEditBanner
+            PackDiffReview.close(b)
             if b.setVisible then b:setVisible(false) end
             if targetMap.removeChild then targetMap:removeChild(b) end
             b.previewJob, b.cachedDiff = nil, nil
             targetMap._cmlEditBanner = nil
+        end
+    end
+
+    local function syncCanvas(map,banner,summary)
+        local recover=isRecoverySummary(summary)
+        if banner.canvasRecovery==recover and banner.canvasPhase==summary.phase
+            and (recover or summary.phase~="EDITING" or map._cmlPackCanvas~=nil) then return end
+        banner.canvasRecovery,banner.canvasPhase=recover,summary.phase
+        if recover then
+            PackDiffReview.close(banner)
+            if map._cmlPackCanvas then require("CML_PackCanvas").close(map) end
+            banner:resetKeepConfirm()
+            banner:resetSaveConfirm()
+            banner:resetDiscardConfirm()
+            banner.statusMsg=""
+            banner.layoutKey=nil
+            banner:layoutActions(summary)
+        elseif summary.phase=="EDITING" then
+            require("CML_PackCanvas").open(map,PackEditor)
         end
     end
 
@@ -519,6 +617,7 @@ function Banner.bind(PackEditor, context)
         end
         if targetMap._cmlEditBanner then
             if targetMap._cmlEditBanner.boundSessionId == summary.sessionId then
+                syncCanvas(targetMap,targetMap._cmlEditBanner,summary)
                 return targetMap._cmlEditBanner
             end
             PackEditor.closeBanner(targetMap)
@@ -538,6 +637,7 @@ function Banner.bind(PackEditor, context)
             banner:bringToTop()
         end
         targetMap._cmlEditBanner = banner
+        syncCanvas(targetMap,banner,summary)
         return banner
     end
 
@@ -554,6 +654,8 @@ function Banner.bind(PackEditor, context)
         end
         local banner=PackEditor.syncBanner(mapUI)
         if Visibility.paused(mapUI) or Visibility.hidden(banner) then return end
+        if mapUI._cmlPackDiffReview or mapUI._cmlPackGuidePreview then return end
+        if (mapUI.width or 1280)<900 and mapUI._cmlPackProps then return end
 
         local mapAPI = mapUI.mapAPI
         local eb = summary.editBounds

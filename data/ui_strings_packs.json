@@ -1791,6 +1791,190 @@
     "en": "Confirm save",
     "cn": "确认保存"
   },
+  "UI_CML_Edit_Btn_Recovery": {
+    "en": "Run cleanup recovery",
+    "cn": "执行清理恢复"
+  },
+  "UI_CML_Edit_RecoveryHint": {
+    "en": "Recovery mode: saving, discarding, and continued editing are locked until cleanup completes.",
+    "cn": "异常待恢复：清理完成前禁止保存、放弃和继续编辑。"
+  },
+  "UI_CML_Edit_RecoveryOnly": {
+    "en": "Only cleanup recovery or keeping notes is available.",
+    "cn": "当前仅可执行清理恢复或保留笔记退出。"
+  },
+  "UI_CML_Edit_Summary": {
+    "en": "Review: +%1 added, ~%2 modified, -%3 deleted",
+    "cn": "复核：新增 %1，修改 %2，明确删除 %3"
+  },
+  "UI_CML_Edit_SaveTarget": {
+    "en": "Save target: %1",
+    "cn": "保存去向：%1"
+  },
+  "UI_CML_Pack_Tool_Select": {
+    "en": "Select / move",
+    "cn": "选择 / 拖位"
+  },
+  "UI_CML_Pack_Tool_Text": {
+    "en": "+ standard text",
+    "cn": "+ 标准文字"
+  },
+  "UI_CML_Pack_Tool_Icon": {
+    "en": "+ standard icon",
+    "cn": "+ 标准图标"
+  },
+  "UI_CML_Pack_Tool_Align": {
+    "en": "Align grid",
+    "cn": "对齐网格"
+  },
+  "UI_CML_Pack_Tool_Undo": {
+    "en": "Undo",
+    "cn": "撤销"
+  },
+  "UI_CML_Pack_Tool_Redo": {
+    "en": "Redo",
+    "cn": "重做"
+  },
+  "UI_CML_Pack_Tool_Delete": {
+    "en": "Mark delete",
+    "cn": "标记删除"
+  },
+  "UI_CML_Pack_Tool_line": {
+    "en": "Line (disabled)",
+    "cn": "线条（禁用）"
+  },
+  "UI_CML_Pack_Tool_shape": {
+    "en": "Shape (disabled)",
+    "cn": "形状（禁用）"
+  },
+  "UI_CML_Pack_Tool_pencil": {
+    "en": "Pencil (disabled)",
+    "cn": "铅笔（禁用）"
+  },
+  "UI_CML_Pack_Tool_RestrictedHint": {
+    "en": "Restricted pack editing. Standard pack format and B42 map symbols cannot save disabled attributes.",
+    "cn": "受限标签包编辑。标准标签包格式与 B42 原版地图符号无法保存禁用属性。"
+  },
+  "UI_CML_Pack_UnsupportedReason": {
+    "en": "Standard pack format and B42 map symbols cannot save this attribute.",
+    "cn": "标准标签包格式与 B42 原版地图符号无法保存该属性。"
+  },
+  "UI_CML_Pack_Inspector_Text": {
+    "en": "Text / ID",
+    "cn": "正文 / 图标 ID"
+  },
+  "UI_CML_Pack_Inspector_X": {
+    "en": "World X",
+    "cn": "世界 X"
+  },
+  "UI_CML_Pack_Inspector_Y": {
+    "en": "World Y",
+    "cn": "世界 Y"
+  },
+  "UI_CML_Pack_Inspector_Scale": {
+    "en": "Scale",
+    "cn": "倍率"
+  },
+  "UI_CML_Pack_Inspector_Rotation": {
+    "en": "Rotation",
+    "cn": "旋转"
+  },
+  "UI_CML_Pack_Inspector_Alpha": {
+    "en": "Alpha",
+    "cn": "透明度"
+  },
+  "UI_CML_Pack_Inspector_Close": {
+    "en": "Close",
+    "cn": "关闭"
+  },
+  "UI_CML_Edit_ModifiedDetail": {
+    "en": "Modified: %1",
+    "cn": "修改：%1"
+  },
+  "UI_CML_Edit_DeletedDetail": {
+    "en": "Deleted: %1",
+    "cn": "删除：%1"
+  },
+  "UI_CML_Edit_MissingKept": {
+    "en": "Missing icons kept unchanged: %1",
+    "cn": "缺失图标已按原样保留 %1 项"
+  },
+  "UI_CML_Edit_Before": {
+    "en": "Before",
+    "cn": "修改前"
+  },
+  "UI_CML_Edit_After": {
+    "en": "After",
+    "cn": "修改后"
+  },
+  "UI_CML_Edit_NoChanges": {
+    "en": "No changes to this region.",
+    "cn": "本区暂无变更。"
+  },
+  "UI_CML_Edit_TargetDerived": {
+    "en": "Create a local copy of the API pack · %1",
+    "cn": "派生本地副本 · %1，原 API 包保持不变"
+  },
+  "UI_CML_Edit_TargetOverwrite": {
+    "en": "Update the original local file · %1",
+    "cn": "原位覆写本地文件 · %1"
+  },
+  "UI_CML_Edit_CopyTarget": {
+    "en": "Save a new local copy · %1",
+    "cn": "另存本地副本 · %1，原文件保持不变"
+  },
+  "UI_CML_Edit_WriteFailed": {
+    "en": "Save failed. The draft and lock are retained. Retry or save a new copy.",
+    "cn": "保存失败。已保留草稿与编辑锁，可重试或另存新副本。"
+  },
+  "UI_CML_Edit_ReviewTitle": {
+    "en": "Review changes before saving",
+    "cn": "保存前差异复核"
+  },
+  "UI_CML_Edit_Cancel": {
+    "en": "Cancel",
+    "cn": "取消"
+  },
+  "UI_CML_Edit_DeleteConfirm": {
+    "en": "Confirm explicit deletions",
+    "cn": "确认明确删除"
+  },
+  "UI_CML_Edit_DeleteConfirmed": {
+    "en": "Deletion confirmation recorded",
+    "cn": "已确认明确删除"
+  },
+  "UI_CML_Edit_ContinueEditing": {
+    "en": "Continue editing",
+    "cn": "退回继续编辑"
+  },
+  "UI_CML_Edit_SaveCopy": {
+    "en": "Save as new copy",
+    "cn": "另存为新副本"
+  },
+  "UI_CML_Edit_RegionTotals": {
+    "en": "This region %1 · other regions %2 · pack total %3",
+    "cn": "本区 %1 · 其他区域 %2 · 整包合计 %3"
+  },
+  "UI_CML_Edit_WarnOutOfBounds": {
+    "en": "Out-of-bounds draft symbols: %1",
+    "cn": "越界草稿符号：%1"
+  },
+  "UI_CML_Edit_WarnUntrackable": {
+    "en": "Untrackable text symbols: %1",
+    "cn": "无法追踪文字：%1"
+  },
+  "UI_CML_Edit_WarnPersonal": {
+    "en": "Personal mark conflicts: %1",
+    "cn": "个人标记冲突：%1"
+  },
+  "UI_CML_Edit_WarnIncomplete": {
+    "en": "Scan incomplete: %1",
+    "cn": "扫描不完整：%1"
+  },
+  "UI_CML_Edit_MoreItems": {
+    "en": "and %1 more",
+    "cn": "另有 %1 项"
+  },
   "UI_CML_Style_Collapse": {
     "en": "Collapse",
     "cn": "收起"
@@ -4184,8 +4368,8 @@
     "en": "Updated. Existing region switches were kept."
   },
   "UI_CML_Guide_Unavailable": {
-    "cn": "无法读取标签包目录，请重载后再试。",
-    "en": "Cannot read the pack directory. Reload and try again."
+    "en": "Guide preview is unavailable.",
+    "cn": "攻略预览暂不可用。"
   },
   "UI_CML_Guide_InstallFailed": {
     "cn": "安装失败。请核对文件变化、编辑锁和存储空间。",
@@ -5918,5 +6102,153 @@
   "UI_CML_Mix_Status": {
     "en": "Originals  %1 notes, %2 icons (%3 custom)   Shift add   Alt subtract   MMB pan   RMB undo",
     "cn": "原版 %1 文字、%2 图标（%3 扩展）    Shift 加选   Alt 减选   中键平移   右键撤点"
+  },
+  "UI_CML_Edit_Btn_Cancel": {
+    "en": "Continue editing",
+    "cn": "退回继续编辑"
+  },
+  "UI_CML_Edit_PolicyFile": {
+    "en": "Local draft",
+    "cn": "本地草稿"
+  },
+  "UI_CML_Edit_PolicyAPI": {
+    "en": "Local copy",
+    "cn": "派生副本"
+  },
+  "UI_CML_Edit_PolicyRecovery": {
+    "en": "Recovery required",
+    "cn": "异常待恢复"
+  },
+  "UI_CML_Edit_ReviewLocal": {
+    "en": "Review & lock",
+    "cn": "复核并回锁"
+  },
+  "UI_CML_Edit_ReviewAPI": {
+    "en": "Review copy",
+    "cn": "复核另存"
+  },
+  "UI_CML_Edit_ShortKeep": {
+    "en": "Keep notes",
+    "cn": "保留退出"
+  },
+  "UI_CML_Edit_ShortSave": {
+    "en": "Review",
+    "cn": "复核"
+  },
+  "UI_CML_Edit_ShortDiscard": {
+    "en": "Discard",
+    "cn": "放弃"
+  },
+  "UI_CML_Edit_ShortCopy": {
+    "en": "JSON",
+    "cn": "复制"
+  },
+  "UI_CML_Edit_ReasonSave": {
+    "en": "Save %1 · Verify the write and clean up draft marks.",
+    "cn": "存档 %1 · 需核实写入并清理残余草稿。"
+  },
+  "UI_CML_Edit_ReasonDiscard": {
+    "en": "Save %1 · Finish removing discarded draft marks.",
+    "cn": "存档 %1 · 放弃后仍有待清理的草稿。"
+  },
+  "UI_CML_Edit_ReasonRollback": {
+    "en": "Save %1 · Interrupted setup left draft marks to check.",
+    "cn": "存档 %1 · 编辑准备中断，需核查残余草稿。"
+  },
+  "UI_CML_Edit_ReasonUnknown": {
+    "en": "Save %1 · Ownership or write status could not be verified. Keep notes to exit safely.",
+    "cn": "存档 %1 · 暂无法核实归属或写入结果，可保留笔记退出。"
+  },
+  "UI_CML_Edit_ReviewBlocked": {
+    "en": "Recovery could not be verified. The lock and notes are preserved.",
+    "cn": "无法核实恢复条件，已保留编辑锁和笔记。"
+  },
+  "UI_CML_Pack_Inspector_Title": {
+    "en": "Standard marker",
+    "cn": "标准标记属性"
+  },
+  "UI_CML_Pack_Inspector_Body": {
+    "en": "Text",
+    "cn": "正文"
+  },
+  "UI_CML_Pack_Inspector_Icon": {
+    "en": "Icon ID",
+    "cn": "图标 ID"
+  },
+  "UI_CML_Pack_Inspector_RGBA": {
+    "en": "RGBA",
+    "cn": "RGBA"
+  },
+  "UI_CML_Pack_Inspector_Icons": {
+    "en": "Library",
+    "cn": "图标库"
+  },
+  "UI_CML_Pack_Inspector_Color": {
+    "en": "Palette",
+    "cn": "色板"
+  },
+  "UI_CML_Pack_Inspector_Restore": {
+    "en": "Restore",
+    "cn": "恢复"
+  },
+  "UI_CML_Pack_Inspector_Ground": {
+    "en": "View · Ground",
+    "cn": "视角 · 贴地"
+  },
+  "UI_CML_Pack_Inspector_Front": {
+    "en": "View · Upright",
+    "cn": "视角 · 正视"
+  },
+  "UI_CML_Pack_Inspector_Deleted": {
+    "en": "Marked for deletion. Restore it here before saving.",
+    "cn": "已标记删除。保存前可在此恢复。"
+  },
+  "UI_CML_Guide_ReadOnlyTitle": {
+    "en": "Guide pack preview",
+    "cn": "攻略包只读预览"
+  },
+  "UI_CML_Guide_ReadOnlyHint": {
+    "en": "This guide pack is read-only. Choose an explicit action. The original guide and other regions stay unchanged.",
+    "cn": "攻略包只读。请明确选择操作，原攻略包与其他区域保持不变。"
+  },
+  "UI_CML_Guide_ReadOnlyRegion": {
+    "en": "Region %1 · %2 marks",
+    "cn": "区域 %1 · %2 个标记"
+  },
+  "UI_CML_Guide_Derive": {
+    "en": "Copy as local editable pack",
+    "cn": "复制为可编辑本地副本"
+  },
+  "UI_CML_Guide_CopyBoard": {
+    "en": "Copy to personal board",
+    "cn": "复制到个人画板"
+  },
+  "UI_CML_Guide_Exit": {
+    "en": "Exit preview",
+    "cn": "退出预览"
+  },
+  "UI_CML_Guide_NotReadOnly": {
+    "en": "This pack is not a read-only guide.",
+    "cn": "该包不是只读攻略包。"
+  },
+  "UI_CML_Pack_Tool_Inspect": {
+    "cn": "检查器",
+    "en": "Inspector"
+  },
+  "UI_CML_Pack_Tool_Line": {
+    "cn": "线条",
+    "en": "Line"
+  },
+  "UI_CML_Pack_Tool_Shape": {
+    "cn": "形状",
+    "en": "Shape"
+  },
+  "UI_CML_Pack_Tool_Pencil": {
+    "cn": "铅笔",
+    "en": "Pencil"
+  },
+  "UI_CML_Pack_NewLabel": {
+    "en": "New label",
+    "cn": "新标注"
   }
 }

@@ -109,7 +109,7 @@ function UI.preview(bar,b,d)
     end
 end
 local function swallow() return true end
-function UI.open(bar,relayout)
+function UI.open(bar,relayout,onPick)
     if bar.popup then return end
     if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
     local map=bar.map
@@ -117,12 +117,12 @@ function UI.open(bar,relayout)
     p:initialise();p.bar=bar;p.kind="iconCatalog";p.dropdown=true
     p.buttons={};p.cells={};p.tab=1;p.firstTab=4;p.offset=0;p.query=""
     p.onMouseDown,p.onMouseUp,p.onRightMouseDown,p.onRightMouseUp=swallow,swallow,swallow,swallow
-    local function active() return bar.popup==p and map._cmlCanvasToolbar==bar end
+    local function active() return bar.popup==p and ((bar._packMode and map._cmlPackIconBar==bar) or (not bar._packMode and map._cmlCanvasToolbar==bar)) end
     function p:closePanel()
         if not active() then return end
         self.entry:unfocus();Frame.dispose(self,"dismiss")
         Layout.dismissButtonHints(self.buttons)
-        self:setVisible(false);map:removeChild(self);bar.popup=nil
+        self:setVisible(false);map:removeChild(self);bar.popup=nil;if bar._packMode and map._cmlPackIconBar==bar then map._cmlPackIconBar=nil end
     end
     local all=Catalog.refresh()
     local tabs={{title=tr("All")},{title=tr("Favorites")},{title=tr("Recent")}}
@@ -296,8 +296,12 @@ function UI.open(bar,relayout)
         local apply=button("apply",tr("Apply"),function()
             if not p.selected or (bar.state.validateContext and not bar.state:validateContext()) then return end
             local id=p.selected.id
-            p:closePanel()
-            if bar.state:action("iconSymbol",id) and relayout and map._cmlCanvasToolbar==bar then relayout(bar) end
+            if onPick then
+                if onPick(id)~=false then p:closePanel() end
+            else
+                p:closePanel()
+                if bar.state:action("iconSymbol",id) and relayout and map._cmlCanvasToolbar==bar then relayout(bar) end
+            end
         end)
         local aw=Layout.calcButtonWidth(tr("Apply"),84,26)
         place(apply,self.width-pad-aw,self.footer,aw,h)
@@ -342,6 +346,22 @@ function UI.open(bar,relayout)
     end
     p.onMouseMoveOutside=p.onMouseMove
     map:addChild(p);bar.popup=p;p:layout()
+    return p
+end
+function UI.openPack(map,state,onPick)
+    if not map or not state or map._cmlPackIconBar then return nil end
+    local anchor=map._cmlPackCanvasToolbar or map._cmlEditBanner
+    local ay=anchor and (anchor.getY and anchor:getY() or anchor.y) or 0
+    local ah=anchor and (anchor.getHeight and anchor:getHeight() or anchor.height) or 0
+    local bar={map=map,state=state,popup=nil,_packMode=true,y=ay,height=ah}
+    map._cmlPackIconBar=bar
+    local p=UI.open(bar,nil,onPick)
+    if not p then map._cmlPackIconBar=nil;return nil end
+    local origClose=p.closePanel
+    function p:closePanel()
+        if origClose then origClose(self) end
+        if map._cmlPackIconBar==bar then map._cmlPackIconBar=nil end
+    end
     return p
 end
 return UI

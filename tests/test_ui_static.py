@@ -120,3 +120,18 @@ class UiStaticHygieneTests(unittest.TestCase):
         self.assertIn('hideStalePackDuplicate(ctx,committed,spec)', bootstrap)
         for token in ('isUserDefined', 'isShared', 'getWorldX', 'getWorldY', 'getLayerID', 'isOwned'):
             self.assertIn(token, bootstrap)
+
+    def test_p325b_recovery_banner_has_safe_action_split(self):
+        banner = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_EditBanner.lua").read_text("ascii")
+        self.assertIn('UI_CML_Edit_Btn_Recovery', banner)
+        self.assertIn('function EditDraftBanner:onRecovery()', banner)
+        self.assertIn('phase=="SAVE_CLEANUP_PENDING" or phase=="SAVING"', banner)
+        self.assertIn('phase=="DISCARD_CLEANUP_PENDING" or phase=="ROLLBACK_CLEANUP_PENDING"', banner)
+        self.assertIn('enable(self.recoverBtn,recovery)', banner)
+        self.assertIn('enable(self.keepBtn,true)', banner)
+
+    def test_p325b_pack_manager_uses_draft_policy_entrypoint(self):
+        ui = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_PackManagerUI.lua").read_text("ascii")
+        self.assertIn('local PackDraft = require("CML_PackDraft")', ui)
+        self.assertIn('local ok, err = PackDraft.begin(self.worldMap, data.packId, reg.id)', ui)
+        self.assertIn('if policy and policy.readOnly then', ui)

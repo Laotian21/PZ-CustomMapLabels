@@ -11,6 +11,7 @@ local Visibility = require("CML_MapVisibility")
 local Options = require("CML_Options")
 local PacksOptions = require("CML_Packs_Options")
 local PackManager = require("CML_PackManager")
+local PackDraft = require("CML_PackDraft")
 local GuideImport=require("CML_GuideImport")
 local Engine = require("CML_Engine")
 local Tools = require("CML_PackTools")
@@ -994,6 +995,14 @@ local function buildPackManagerClass()
             if reg.canvasCount then
                 local entry=self:getSelectedPackEntry()
                 if not entry or entry.packId~=data.packId then return self:setStatus(tr("UI_CML_Guide_Recheck"),true) end
+                local policy = PackDraft.policy(data.packId)
+                if policy and policy.readOnly then
+                    local ok, err = PackDraft.openPreview(self.worldMap, data.packId, reg.id, entry)
+                    if not ok then
+                        return self:setStatus(tostring(err), true)
+                    end
+                    return
+                end
                 local raw,why=GuideImport.personalRegion(entry,reg.id)
                 if not raw then return self:setStatus(tr(why),reg.canvasCount>0) end
                 return self:openPersonal(raw)
@@ -1008,8 +1017,8 @@ local function buildPackManagerClass()
                 self:close()
                 return
             end
-            if CML.PackEditor and type(CML.PackEditor.unlockRegion) == "function" then
-                local ok, err = CML.PackEditor.unlockRegion(self.worldMap, data.packId, reg.id)
+            if PackDraft and type(PackDraft.begin) == "function" then
+                local ok, err = PackDraft.begin(self.worldMap, data.packId, reg.id)
                 if not ok then
                     self:setStatus(tostring(err), true)
                 end
@@ -1364,6 +1373,7 @@ local function buildPackManagerClass()
     end
 
     function PackManagerWindow:close()
+        if self.worldMap and PackDraft and PackDraft.closePreview then PackDraft.closePreview(self.worldMap) end
         Cards.dispose(self)
         if self.worldMap and self.worldMap._cmlDesk then self.worldMap._cmlDesk:close() end
         if self.previewModal and self.previewModal.returnDesk then
@@ -1464,6 +1474,7 @@ function PackManagerUI.open(worldMap)
 end
 
 function PackManagerUI.closeForWorldMap(worldMap)
+    if worldMap and PackDraft and PackDraft.closePreview then PackDraft.closePreview(worldMap) end
     if worldMap and worldMap._cmlDesk and not worldMap._cmlPackManagerWin then worldMap._cmlDesk:close() end
     if worldMap and worldMap._cmlPackManagerWin then
         worldMap._cmlPackManagerWin:close()
@@ -1515,16 +1526,22 @@ local function keyboardOwner(ui)
 end
 
 function PackManagerUI.hasOpenWindow(ui)
+    if ui and ui._cmlPackGuidePreview then return true end
     return keyboardOwner(ui)~=nil
 end
 
 function PackManagerUI.consumesToolKeys(ui)
+    if ui and ui._cmlPackGuidePreview then return true end
     local owner=keyboardOwner(ui)
     return owner~=nil and (owner~=ui._cmlPackManagerWin or owner.toolMode==true)
 end
 
 -- ESC priority: preview -> style editor layers -> pack manager -> world map.
 function PackManagerUI.handleEscapeKey(mapUI)
+    if mapUI and mapUI._cmlPackGuidePreview then
+        PackDraft.closePreview(mapUI)
+        return true
+    end
     local owner=keyboardOwner(mapUI)
     if not owner then return false end
     if owner==mapUI._cmlDesk then owner:close(); return true end

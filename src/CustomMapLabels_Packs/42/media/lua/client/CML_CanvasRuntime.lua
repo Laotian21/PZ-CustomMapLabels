@@ -16,6 +16,7 @@ local ShareUI=require("CML_CanvasShareUI")
 local Pan=require("CML_MapPan")
 local Visibility=require("CML_MapVisibility")
 local IconCatalog=require("CML_IconCatalog")
+local PackCanvas=require("CML_PackCanvas")
 local Runtime={}
 local State={};State.__index=State
 local maps=setmetatable({},{__mode="k"})
@@ -45,7 +46,7 @@ local function stopSlider(u)
     local slider=draggedSlider(u)
     if slider then slider:stopDrag() end
 end
-function Runtime.isEditing(u) return u~=nil and (u._cmlCanvasToolbar~=nil or modal(u)) end
+function Runtime.isEditing(u) return u~=nil and (u._cmlCanvasToolbar~=nil or u._cmlPackCanvas~=nil or modal(u)) end
 local function paused(u)
     return Visibility.paused(u) or Visibility.hidden(u._cmlCanvasToolbar) or Visibility.hidden(u)
 end
@@ -515,6 +516,11 @@ end
 local DialogFrame=require("CML_DialogFrame")
 function Runtime.close(u,force)
     if not u then return false end
+    if u._cmlPackCanvas then
+        PackCanvas.close(u)
+        if force then DialogFrame.clearSession(u) end
+        return true
+    end
     local s=u._cmlCanvasRuntime
     if Props.mapActive and Props.mapActive(u) then Props.mapCancel(u) end
     ShareUI.close(u);Props.close(u)
@@ -553,6 +559,7 @@ local function gestureInput(s)
     return d and (d.tool=="freehand" or d.tool=="eraser")
 end
 function Runtime.down(u,x,y,outside)
+    if u and u._cmlPackCanvas then return PackCanvas.down(u,x,y,outside) end
     local s=input(u);if not s then return false end
     -- B42 reports the child's consumed down to its parent as an outside
     -- down, synchronously. Only acknowledge that callback once per press.
@@ -583,6 +590,7 @@ function Runtime.down(u,x,y,outside)
     return true
 end
 function Runtime.move(u,x,y,outside)
+    if u and u._cmlPackCanvas then return PackCanvas.move(u,x,y,outside) end
     local s=input(u);if not s then return false end
     local slider=draggedSlider(u)
     if slider then slider:onMouseMove();return true end
@@ -599,6 +607,7 @@ function Runtime.move(u,x,y,outside)
     return true
 end
 function Runtime.up(u,x,y,outside)
+    if u and u._cmlPackCanvas then return PackCanvas.up(u,x,y,outside) end
     local s=input(u);if not s then return false end
     if draggedSlider(u) then stopSlider(u);return true end
     capture(s,false)
@@ -627,8 +636,14 @@ function Runtime.right(u,x,y,down)
     end
     return true
 end
-function Runtime.consumesKey(u,key) return input(u)~=nil end
+function Runtime.consumesKey(u,key)
+    if u and u._cmlPackCanvas then
+        return key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and PackCanvas.consumesEscape(u)
+    end
+    return input(u)~=nil
+end
 function Runtime.key(u,key,release)
+    if u and u._cmlPackCanvas then return PackCanvas.key(u,key,release) end
     local s=input(u);if not s then return false end
     local bar=u._cmlCanvasToolbar
     if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1)
@@ -668,6 +683,7 @@ function Runtime.key(u,key,release)
     return true
 end
 function Runtime.render(u)
+    if u and u._cmlPackCanvas then return PackCanvas.render(u) end
     local s=ensure(u,false);if not s then return false end
     require("CML_MapSources").beforeDraw(u)
     if Runtime.isEditing(u) and (not u._cmlCanvasClose or u._cmlCanvasClose.button~=u.closeBtn) then guardClose(u) end

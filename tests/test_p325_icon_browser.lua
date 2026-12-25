@@ -103,7 +103,7 @@ for _,preset in ipairs({"obsidian","atlas_light","classic_vanilla"}) do
     local p=assert(bar.popup)
     assert(p.y>=bar.y+bar.height and p.y+p.height<=map.height)
     p:prerender();p:render();inside(p)
-    assert(#p.tabs==15 and #p.rows>145 and #p.cells<#p.rows)
+    assert(#p.tabs==9 and #p.rows>145 and #p.cells<#p.rows)
     local first=p.cells[1].item
     p.cells[1]:render();p.cells[1]:onMouseWheel(1)
     assert(p.offset==1 and p.cells[1].item~=first)
@@ -111,8 +111,8 @@ for _,preset in ipairs({"obsidian","atlas_light","classic_vanilla"}) do
     click(p,"category",2);assert(#p.rows==1)
     p.cells[1]:onRightMouseUp();assert(#p.rows==0)
     click(p,"category",1);assert(#p.rows>145)
-    while not find(p,"category",15) do click(p,"tabNext") end
-    click(p,"category",15);assert(#p.rows>0 and #p.rows<145)
+    while not find(p,"category",8) do click(p,"tabNext") end
+    click(p,"category",8);assert(#p.rows>0 and #p.rows<=#Catalog.list())
     click(p,"category",1)
     p.entry:setText("MissingFixture");p.entry:onTextChange();assert(#p.rows==1 and not p.cells[1].tex)
     p.cells[1]:render();p.cells[1]:click();p:render()

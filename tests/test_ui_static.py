@@ -146,3 +146,12 @@ class UiStaticHygieneTests(unittest.TestCase):
         self.assertIn('local PackDraft = require("CML_PackDraft")', ui)
         self.assertIn('local ok, err = PackDraft.begin(self.worldMap, data.packId, reg.id)', ui)
         self.assertIn('if policy and policy.readOnly then', ui)
+
+    def test_p327_icon_inspector_has_effects_page_and_sticker_preset(self):
+        props = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_CanvasProperties.lua").read_text("ascii")
+        self.assertIn('page(w,"Effects")', props)
+        self.assertIn('"stickerPreset"', props)
+        self.assertIn('style.stroke=2', props)
+        self.assertIn('style.halo={r=1,g=1,b=1,a=1}', props)
+        self.assertIn('style.shadow={color={r=0,g=0,b=0,a=1},strength=.18}', props)
+        self.assertIn('{"Basic","Effects","Position"}', props)

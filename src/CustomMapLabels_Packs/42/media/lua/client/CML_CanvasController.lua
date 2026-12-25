@@ -409,7 +409,7 @@ function Controller:batchCapabilities()
     if not entries then return nil,err end
     local caps={move=true,scale=true,color=false,width=false,zoom=true,count=#entries,
         perspective=false,rotation=false,fixedSize=false,textStyle=false,font=false,
-        decorations=false,halo=false,dash=false,fill=false}
+        decorations=false,halo=false,dash=false,fill=false,typography=false,opacity=false,iconEffects=false}
     for _,e in ipairs(entries) do
         local k=e.original.kind
         if k=="text" or k=="note" or k=="icon" or k=="line" or k=="polyline"
@@ -421,7 +421,10 @@ function Controller:batchCapabilities()
         end
         if k=="text" or k=="note" then
             caps.textStyle,caps.font,caps.decorations,caps.halo=true,true,true,true
+            caps.typography,caps.opacity=true,true
         end
+        if k=="icon" then caps.iconEffects,caps.opacity=true,true end
+        if k~="text" and k~="note" and k~="icon" then caps.opacity=true end
         if k=="line" or k=="polyline" or k=="arrow" or k=="freehand"
             or k=="rect" or k=="polygon" or k=="circle" or k=="ellipse" then caps.dash=true end
         if k=="rect" or k=="polygon" or k=="circle" or k=="ellipse" then caps.fill=true end
@@ -440,6 +443,9 @@ function Controller:previewColor(original,value,fields)
         if item.kind~="text" and item.kind~="note" and item.kind~="icon" and fields.width then style.width=fields.width end
         local low,high=fields.minZoom or style.minZoom,fields.maxZoom or style.maxZoom
         if (low or 0)<=(high or 24) then style.minZoom,style.maxZoom=low,high end
+        for _,key in ipairs({"opacity","letterSpacing","lineSpacing","paragraphSpacing","rotation","matchPerspective","fixedSize","fontSize","fontId","bold","italic","underline","strike","stroke","halo","shadow","glow","background","backgroundBorder","padding","tintMode"}) do
+            if fields[key]~=nil then style[key]=clone(fields[key]) end
+        end
     end
     return item
 end
@@ -447,7 +453,9 @@ local editFields={dx=true,dy=true,scale=true,style=true,layerId=true,anchor=true
 local styleFields={color=true,width=true,minZoom=true,maxZoom=true,visible=true,
     matchPerspective=true,rotation=true,fixedSize=true,fontSize=true,fontId=true,
     bold=true,italic=true,underline=true,strike=true,stroke=true,halo=true,
-    dash=true,fillState=true,fill=true,fillOpacity=true}
+    dash=true,fillState=true,fill=true,fillOpacity=true,letterSpacing=true,lineSpacing=true,
+    paragraphSpacing=true,opacity=true,shadow=true,glow=true,background=true,backgroundBorder=true,
+    padding=true,tintMode=true}
 function Controller:batchEdit(patch)
     if type(patch)~="table" then return false,"invalid batch" end
     for k in pairs(patch) do if not editFields[k] then return false,"invalid batch" end end
@@ -462,6 +470,13 @@ function Controller:batchEdit(patch)
     for k,value in pairs(style) do
         if (k=="color" or k=="fill" or k=="halo") and not validBatchColor(value) then return false,"invalid style" end
         if k=="fillOpacity" and (not finite(tonumber(value)) or tonumber(value)<0 or tonumber(value)>1) then return false,"invalid style" end
+        if k=="letterSpacing" and (not finite(tonumber(value)) or tonumber(value)<-10 or tonumber(value)>64) then return false,"invalid style" end
+        if k=="lineSpacing" and (not finite(tonumber(value)) or tonumber(value)<-32 or tonumber(value)>128) then return false,"invalid style" end
+        if k=="paragraphSpacing" and (not finite(tonumber(value)) or tonumber(value)<0 or tonumber(value)>128) then return false,"invalid style" end
+        if k=="opacity" and (not finite(tonumber(value)) or tonumber(value)<0 or tonumber(value)>1) then return false,"invalid style" end
+        if k=="tintMode" and value~="auto" and value~="none" and value~="tint" then return false,"invalid style" end
+        if (k=="shadow" or k=="glow") and (type(value)~="table" or not validBatchColor(value.color or {r=0,g=0,b=0,a=1})
+            or not finite(tonumber(value.strength)) or tonumber(value.strength)<0 or tonumber(value.strength)>1) then return false,"invalid style" end
     end
     -- Validate once before applying caller-supplied style values to every copy.
     local entries,err=targets(self);if not entries then return false,err end
@@ -478,10 +493,12 @@ function Controller:batchEdit(patch)
             local text=v.kind=="text" or v.kind=="note"
             local icon=v.kind=="icon"
             local path=not text and not icon
-            local applies=(k=="color" or k=="minZoom" or k=="maxZoom" or k=="visible")
+            local applies=(k=="color" or k=="minZoom" or k=="maxZoom" or k=="visible" or k=="opacity")
                 or ((k=="width" or k=="dash") and path)
                 or ((k=="matchPerspective" or k=="rotation" or k=="fixedSize") and (text or icon))
                 or ((k=="fontSize" or k=="fontId" or k=="bold" or k=="italic" or k=="underline" or k=="strike" or k=="stroke" or k=="halo") and text)
+                or ((k=="letterSpacing" or k=="lineSpacing" or k=="paragraphSpacing") and text)
+                or ((k=="shadow" or k=="glow" or k=="background" or k=="backgroundBorder" or k=="padding" or k=="tintMode") and (text or icon))
             if applies then
                 v.style=v.style or {}
                 if k=="color" then changed=setColor(v.style,v.kind,value) or changed

@@ -21,6 +21,15 @@ local function color(v,d)
     return {r=number(v.r or v[1],d.r),g=number(v.g or v[2],d.g),
         b=number(v.b or v[3],d.b),a=number(v.a or v[4],d.a)}
 end
+local function clamp(v,a,b,d)
+    v=number(v,d)
+    return math.max(a,math.min(b,v))
+end
+local function applyOpacity(c,opacity)
+    if not c then return end
+    c.a=math.max(0,math.min(1,number(c.a,0)*opacity))
+    return c
+end
 local function effect(v,factor)
     if type(v)~="table" or number(v.strength,0)<=0 then return end
     local c=color(v.color,white)
@@ -31,7 +40,8 @@ end
 -- line. All soft-wrapped fragments of that line share the same resolved ink.
 local function prepareColors(self)
     local s=self.style
-    self.border=s.background and s.backgroundBorder and color(s.backgroundBorder,s.background) or nil
+    local opacity=clamp(s.opacity,0,1,1)
+    self.border=s.background and s.backgroundBorder and applyOpacity(color(s.backgroundBorder,s.background),opacity) or nil
     local colors=s.lineColors
     local inks
     if type(colors)=="table" then
@@ -41,26 +51,30 @@ local function prepareColors(self)
                 local v=colors[i] or colors[tostring(i)]
                 if v then
                     inks=inks or {}
-                    inks[i]=color(v,s.ink)
+                    inks[i]=applyOpacity(color(v,s.ink),opacity)
                 end
             end
         end
     end
     if s.layout=="list" and s.titleInk then
         inks=inks or {}
-        inks[1]=color(s.titleInk,inks[1] or s.ink)
+        inks[1]=applyOpacity(color(s.titleInk,inks[1] or s.ink),opacity)
     end
     if self.runs then
         for i,run in ipairs(self.runs) do
             if run.ink then
                 inks=inks or {}
-                inks[i]=color(run.ink,inks[i] or s.ink)
+                inks[i]=applyOpacity(color(run.ink,inks[i] or s.ink),opacity)
             end
         end
     end
     self.inks=inks
-    self.shadow=effect(s.shadow,1)
-    self.glow,self.glowFar=effect(s.glow,.22),effect(s.glow,.08)
+    if not inks then inks={} end
+    if not inks[1] then inks[1]=applyOpacity(color(s.ink,white),opacity) end
+    self.baseInk=applyOpacity(color(s.ink,white),opacity)
+    self.halo=applyOpacity(color(s.halo,clear),opacity)
+    self.shadow=effect(s.shadow,opacity)
+    self.glow,self.glowFar=effect(s.glow,.22*opacity),effect(s.glow,.08*opacity)
 end
 local function copy(v)
     if type(v)~="table" then return v end
@@ -183,11 +197,14 @@ local function parse(text,style,adapter,fontHeight,measureRows)
     end
     local caches,measured={},{}
     local face=adapter
+    local letterSpacing=clamp(style.letterSpacing,-10,64,0)
     local function width(line,temporary)
         local w=measured[line]
         if w==nil then
             if face and face.measure then w=number(face:measure(font,line),nil) end
             if not w or w<0 then w=(Text.measureNativeWidth or Text.measureTextWidth)(font,line) end
+            local chars=Text.splitChars(line)
+            if letterSpacing~=0 and #chars>1 then w=math.max(0,w+(#chars-1)*letterSpacing) end
             -- Do not hold every intermediate prefix of a long wrapped line.
             if not temporary then measured[line]=w end
         end
@@ -305,6 +322,10 @@ function CanvasText:setStyle(patch)
     n.stroke=math.max(0,number(n.stroke,0))
     n.background=n.background and color(n.background,shade) or nil
     n.padding=math.max(0,number(n.padding,4))
+    n.letterSpacing=clamp(n.letterSpacing,-10,64,0)
+    n.lineSpacing=clamp(n.lineSpacing,-32,128,0)
+    n.paragraphSpacing=clamp(n.paragraphSpacing,0,128,0)
+    n.opacity=clamp(n.opacity,0,1,1)
     return self:_rebuild(fontHeight)
 end
 function CanvasText:update(p)
@@ -334,6 +355,8 @@ function CanvasText:_rebuild(fontHeight)
         or self.lineStyles~=s.lineStyles or self.fontId~=s.fontId or self.fontVersion~=s.fontVersion
         or self.measuredAdapter~=self.adapter or self.revision~=revision or self.environment~=environment
         or self.resource~=resource or self.bold~=s.bold or self.italic~=s.italic
+        or self.letterSpacing~=s.letterSpacing or self.lineSpacing~=s.lineSpacing
+        or self.paragraphSpacing~=s.paragraphSpacing or self.opacity~=s.opacity
         or (not manager and not self.adapter) then
         self.input,self.font,self.scale,self.wrapWidth=self.text,s.font,s.scale,s.wrapWidth
         self.fontHeight,self.manager=fontHeight,manager
@@ -341,6 +364,7 @@ function CanvasText:_rebuild(fontHeight)
         self.measuredAdapter,self.revision=self.adapter,revision
         self.environment=environment
         self.lineStyles,self.fontId,self.fontVersion=s.lineStyles,s.fontId,s.fontVersion
+        self.letterSpacing,self.lineSpacing,self.paragraphSpacing,self.opacity=s.letterSpacing,s.lineSpacing,s.paragraphSpacing,s.opacity
         self.lines,self.sourceLines,self.columns,self.widths,self.scales,self.runs,self.fontIssue=
             parse(self.text,s,self.adapter,fontHeight,true)
         self.bold,self.italic=s.bold,s.italic
@@ -366,7 +390,10 @@ function CanvasText:_rebuild(fontHeight)
         local run=self.runs and self.runs[self.sourceLines[i]]
         local step=run and run.leading or self.scales[i]
         if s.layout or run or s.underline or s.strike then height=math.max(height,y+fontHeight*step) end
-        y=y+s.lineHeight*step
+        y=y+s.lineHeight*step+number(s.lineSpacing,0)*step
+        if i<#self.lines and self.sourceLines[i+1]~=self.sourceLines[i] then
+            y=y+number(s.paragraphSpacing,0)*step
+        end
         height=math.max(height,y)
     end
     local align=s.align=="center" and .5 or (s.align=="right" and 1 or 0)
@@ -408,12 +435,23 @@ local function rules(ui,s,x,y,w,h,c)
 end
 local function paint(ui,face,font,text,x,y,scale,ink)
     if face and face.draw then face:draw(ui,font,text,x,y,scale,ink)
-    else ui:drawTextZoomed(text,x,y,scale,ink.r,ink.g,ink.b,ink.a,font) end
+    elseif ui.drawTextZoomed then ui:drawTextZoomed(text,x,y,scale,ink.r,ink.g,ink.b,ink.a,font)
+    elseif ui.drawText then ui:drawText(text,x,y,ink.r,ink.g,ink.b,ink.a,font) end
 end
-local function ring(ui,face,font,line,x,y,scale,ink,radius,first,last)
+local function paintSpaced(ui,face,font,text,x,y,scale,ink,spacing)
+    if spacing==0 or text=="" then paint(ui,face,font,text,x,y,scale,ink);return end
+    local chars=Text.splitChars(text)
+    local advance=0
+    for i,ch in ipairs(chars) do
+        paint(ui,face,font,ch,x+advance*scale,y,scale,ink)
+        local w=face and face.measure and face:measure(font,ch) or (Text.measureNativeWidth or Text.measureTextWidth)(font,ch)
+        advance=advance+(number(w,0)+(i<#chars and spacing or 0))
+    end
+end
+local function ring(ui,face,font,line,x,y,scale,ink,radius,first,last,spacing)
     for j=first,last do
         local d=offsets[j]
-        paint(ui,face,font,line,x+d[1]*radius,y+d[2]*radius,scale,ink)
+        paintSpaced(ui,face,font,line,x+d[1]*radius,y+d[2]*radius,scale,ink,spacing or 0)
     end
     return last-first+1
 end
@@ -424,23 +462,25 @@ function CanvasText:draw(ui,z)
     local width,pad=self.width*ratio,s.padding*ratio
     if s.background and ui.drawRect then
         local bg=s.background
+        local opacity=clamp(s.opacity,0,1,1)
         local x,y,w,h=self.x-pad,self.y-pad,width+pad*2,self.height*ratio+pad*2
-        ui:drawRect(x,y,w,h,bg.a,bg.r,bg.g,bg.b)
+        ui:drawRect(x,y,w,h,bg.a*opacity,bg.r,bg.g,bg.b)
         if s.backgroundBorder then
             local b=self.border
-            if ratio==1 and ui.drawRectBorder then ui:drawRectBorder(x,y,w,h,b.a,b.r,b.g,b.b)
+            local borderAlpha=(b.a or 1)*opacity
+            if ratio==1 and ui.drawRectBorder then ui:drawRectBorder(x,y,w,h,borderAlpha,b.r,b.g,b.b)
             else
                 local t=math.min(ratio,w*.5,h*.5)
-                ui:drawRect(x,y,w,t,b.a,b.r,b.g,b.b)
-                ui:drawRect(x,y+h-t,w,t,b.a,b.r,b.g,b.b)
-                ui:drawRect(x,y+t,t,h-2*t,b.a,b.r,b.g,b.b)
-                ui:drawRect(x+w-t,y+t,t,h-2*t,b.a,b.r,b.g,b.b)
+                ui:drawRect(x,y,w,t,borderAlpha,b.r,b.g,b.b)
+                ui:drawRect(x,y+h-t,w,t,borderAlpha,b.r,b.g,b.b)
+                ui:drawRect(x,y+t,t,h-2*t,borderAlpha,b.r,b.g,b.b)
+                ui:drawRect(x+w-t,y+t,t,h-2*t,borderAlpha,b.r,b.g,b.b)
             end
         end
     end
     local lines,inks=self.lines,self.inks
     local zoomed,plain=ui.drawTextZoomed,ui.drawText
-    local halo,stroke=s.halo,s.stroke*ratio
+    local halo,stroke=self.halo,s.stroke*ratio
     local outlined=stroke>0 and halo.a>0
     for i=1,#lines do
         if ui._cmlFull then break end
@@ -458,30 +498,30 @@ function CanvasText:draw(ui,z)
             local pixels=self.fontHeight*(run and run.leading or self.scales[i])*ratio
             if self.shadow and line~="" then
                 local off=math.max(1,math.min(5,pixels*.07))+stroke
-                paint(ui,face,s.font,line,left+off*.7,top+off,scale,self.shadow)
+                paintSpaced(ui,face,s.font,line,left+off*.7,top+off,scale,self.shadow,s.letterSpacing)
                 drawn=drawn+1
             end
             if self.glow and line~="" then
                 local reach=math.max(1,math.min(6,pixels*.09))
                 if pixels>=12 then
-                    drawn=drawn+ring(ui,face,s.font,line,left,top,scale,self.glowFar,stroke+reach*1.85,1,8)
+                    drawn=drawn+ring(ui,face,s.font,line,left,top,scale,self.glowFar,stroke+reach*1.85,1,8,s.letterSpacing)
                 end
-                drawn=drawn+ring(ui,face,s.font,line,left,top,scale,self.glow,stroke+reach,pixels>=12 and 1 or 5,8)
+                drawn=drawn+ring(ui,face,s.font,line,left,top,scale,self.glow,stroke+reach,pixels>=12 and 1 or 5,8,s.letterSpacing)
             end
-            if outlined then drawn=drawn+ring(ui,face,s.font,line,left,top,scale,halo,stroke,1,8) end
+            if outlined then drawn=drawn+ring(ui,face,s.font,line,left,top,scale,halo,stroke,1,8,s.letterSpacing) end
             -- Below 8 px a second rasterized fill closes small CJK counters.
             if run and run.bold>0 and pixels>=8 and line~="" then
-                paint(ui,face,s.font,line,left+math.min(2,run.bold*ratio),top,scale,ink)
+                paintSpaced(ui,face,s.font,line,left+math.min(2,run.bold*ratio),top,scale,ink,s.letterSpacing)
                 drawn=drawn+1
             end
-            paint(ui,face,s.font,line,left,top,scale,ink)
+            paintSpaced(ui,face,s.font,line,left,top,scale,ink,s.letterSpacing)
             drawn=drawn+1
         elseif plain then
             if run and run.bold>0 and self.fontHeight*run.leading*ratio>=8 and line~="" then
-                plain(ui,line,left+math.min(2,run.bold*ratio),top,ink.r,ink.g,ink.b,ink.a,s.font)
+                paintSpaced(ui,nil,s.font,line,left+math.min(2,run.bold*ratio),top,scale,ink,s.letterSpacing)
                 drawn=drawn+1
             end
-            plain(ui,line,left,top,ink.r,ink.g,ink.b,ink.a,s.font)
+            paintSpaced(ui,nil,s.font,line,left,top,scale,ink,s.letterSpacing)
             drawn=drawn+1
         end
         if (s.underline or s.strike) and line~="" then

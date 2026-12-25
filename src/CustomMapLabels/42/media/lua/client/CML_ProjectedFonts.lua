@@ -6,12 +6,13 @@ local function metricRevision(adapter)
     local pages=adapter and adapter.pages
     return tostring(adapter and adapter.revision or 0)..":"..tostring(pages and pages.revision or 0)
 end
-local function prepare(ui,adapter,text)
+local function prepare(ui,adapter,text,letterSpacing)
     local pages,why=adapter:projectPages()
     if not pages then return nil,why end
+    letterSpacing=type(letterSpacing)=="number" and letterSpacing or 0
     local height=adapter:height()
     local top=adapter.data.inkTop or 0
-    local run={adapter=adapter,text=text,height=height,inkTop=top,
+    local run={adapter=adapter,text=text,letterSpacing=letterSpacing,height=height,inkTop=top,
         inkHeight=height,baseline=top+height,metricRevision=metricRevision(adapter),ink={}}
     local advance,i,cp=0,1,nil
     while i<=#text do
@@ -25,6 +26,7 @@ local function prepare(ui,adapter,text)
             run[#run+1]={tile=g.tile,x=advance+g.dx,y=g.dy-top,w=g.w,h=g.h}
         end
         advance=advance+g.advance
+        if i<=#text and letterSpacing~=0 then advance=advance+letterSpacing end
     end
     run.width=advance
     run.advance=advance
@@ -33,9 +35,9 @@ end
 function Project.available(ui)
     return ui and ui.javaObject and type(ui.javaObject.DrawPolygon)=="function" and ui._cmlBadPolygon~=ui.javaObject
 end
-function Project.prepare(ui,adapter,text)
+function Project.prepare(ui,adapter,text,letterSpacing)
     if not adapter or not Project.available(ui) then return nil,"missing" end
-    local ok,run,why=pcall(prepare,ui,adapter,text)
+    local ok,run,why=pcall(prepare,ui,adapter,text,letterSpacing)
     if ok then return run,why end
     return nil,"missing"
 end
@@ -76,7 +78,7 @@ function Project.place(run,scale,ux,uy,vx,vy,shear)
     return l,t,r,b
 end
 local function paint(ui,run,x,y,r,g,b,a)
-    if run.flat and not ui._cmlFontBatch and (run.adapter.face or ui.drawSubTexture) then
+    if run.flat and run.letterSpacing==0 and not ui._cmlFontBatch and (run.adapter.face or ui.drawSubTexture) then
         local ink=run.ink
         ink.r,ink.g,ink.b,ink.a=r,g,b,a
         run.adapter:drawFlat(ui,run.text,x,y,run.scale,ink)

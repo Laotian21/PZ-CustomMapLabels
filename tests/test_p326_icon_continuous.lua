@@ -1,4 +1,8 @@
 -- Static regression checks for P3.26a-e routing and isolation contracts.
+if CML_JAVA_FIXTURES then
+    print("p326_icon_continuous_static: skipped under Kahlua file-less runner")
+    return
+end
 local function read(path)
     local f = assert(io.open(path, "rb")); local s = f:read("*a"); f:close(); return s
 end

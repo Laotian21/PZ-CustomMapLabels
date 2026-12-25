@@ -16,7 +16,7 @@ local ShareUI=require("CML_CanvasShareUI")
 local Pan=require("CML_MapPan")
 local Visibility=require("CML_MapVisibility")
 local IconCatalog=require("CML_IconCatalog")
-local PackCanvas=require("CML_PackCanvas")
+local PackCanvas=require("CML_PackSession")
 local Runtime={}
 local State={};State.__index=State
 local maps=setmetatable({},{__mode="k"})

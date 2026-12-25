@@ -25,7 +25,7 @@ MODULES = {
         MixedExport ExportPreview ExportForm ExportReview PackConflicts ConflictUI PackExporter PackGuide PackManager PackManagerUI PackImportPreview PackSchema PackTools Packs_Bootstrap CanvasToolbarControls
         Packs_Options Packs_UIUtil SelectionTool Storage StyleEditor StylePreview
         CanvasInspector CanvasToolbarMenu
-        CanvasPresetUI CanvasPresets PackDraft PackCanvas PackDiffReview IconCatalogUI UnifiedMarkersUI
+        CanvasPresetUI CanvasPresets PackDraft PackCanvas PackSession NativeMigration generated/HDIconManifest PackDiffReview IconCatalogUI UnifiedMarkersUI
         ExportSources""",
 }
 
@@ -110,6 +110,11 @@ def expected_files() -> set[str]:
                 widgets/modal_shadow_b42_9patch.png
                 widgets/pill_track_b42_9patch.png
                 widgets/toggle_knob_24.png""".split())
+        if mod == PACKS:
+            hd_root = Path(__file__).resolve().parents[1] / "src" / PACKS / "42" / "media" / "ui" / "cml" / "hdicons"
+            if hd_root.exists():
+                names.update((Path(PACKS) / "42" / "media" / "ui" / "cml" / "hdicons" / p.relative_to(hd_root)).as_posix()
+                             for p in hd_root.rglob("*.png"))
         for lang in ("CN", "EN"):
             directory = base + f"media/lua/shared/Translate/{lang}/"
             names.update({directory + "UI.json", directory + "Mod.json"})

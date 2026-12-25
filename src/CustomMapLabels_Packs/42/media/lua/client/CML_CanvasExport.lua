@@ -4,7 +4,7 @@ local Model=require("CML_CanvasModel")
 local Geometry=require("CML_CanvasGeometry")
 local Stroke=require("CML_CanvasStroke")
 local Pack=require("CML_PackExporter")
-local Export={FORMAT="CML_CANVAS_SHARE_V1",FORMAT_V2="CML_CANVAS_SHARE_V2",FORMAT_V3="CML_CANVAS_SHARE_V3",FORMAT_V4="CML_CANVAS_SHARE_V4",MAX_CHARS=2*1024*1024,MAX_DEPTH=14}
+local Export={FORMAT="CML_CANVAS_SHARE_V1",FORMAT_V2="CML_CANVAS_SHARE_V2",FORMAT_V3="CML_CANVAS_SHARE_V3",FORMAT_V4="CML_CANVAS_SHARE_V4",FORMAT_V5="CML_CANVAS_SHARE_V5",MAX_CHARS=2*1024*1024,MAX_DEPTH=14}
 -- Selection classification can compare every boundary edge with every other
 -- edge for closed objects. Keep the operation bounded so malformed or
 -- adversarial 64-op selections fail closed instead of freezing the UI.
@@ -453,6 +453,7 @@ function Export.formatFor(version)
     if version==2 then return Export.FORMAT_V2 end
     if version==3 then return Export.FORMAT_V3 end
     if version==4 then return Export.FORMAT_V4 end
+    if version==5 then return Export.FORMAT_V5 end
 end
 local function provenance(source,doc,strict)
     if source==nil then return nil end
@@ -510,7 +511,9 @@ function Export.serialize(doc,source)
     local canvas=portable(dto)
     local groups=source and source.groups
     if groups~=nil and not validGroups(groups,canvas) then return nil,"invalid canvas groups" end
-    local version=math.max(groups and 3 or 1,dto.version)
+    -- Shares created by the current editor always use V5. Older envelopes
+    -- remain readable through validateEnvelope/decode.
+    local version=5
     local envelope={format=Export.formatFor(version),version=version,canvas=canvas,source=info,groups=groups}
     local ok,raw=pcall(Json.encode,envelope)
     if not ok or type(raw)~="string" or #raw>Export.MAX_CHARS then return nil,"cannot encode canvas share" end
@@ -530,21 +533,19 @@ function Export.validateEnvelope(doc,raw)
     for key in pairs(doc) do
         if key~="format" and key~="version" and key~="canvas" and key~="source" and key~="groups" then return nil,"invalid canvas share" end
     end
-    local valid,err=Model.validateWire(doc.canvas,true);if not valid then return nil,err end
-    if doc.version~=math.max(doc.groups and 3 or 1,doc.canvas.version) then
+    -- Private editor fields are always removed at the share boundary. This
+    -- keeps forged group/lock metadata from leaking while accepting V5 shares.
+    local canvas=portable(doc.canvas)
+    local valid,err=Model.validateWire(canvas,true);if not valid then return nil,err end
+    if doc.version~=math.max(doc.groups and 3 or 1,canvas.version) and doc.version<5 then
         return nil,"canvas version mismatch"
     end
-    local info,why=provenance(doc.source,doc.canvas,doc.version>=3);if why then return nil,why end
-    if doc.version>=3 then
-        for _,item in ipairs(doc.canvas.items) do
-            if item.groupId~=nil or item.locked~=nil then return nil,"private canvas fields" end
-        end
-    end
+    local info,why=provenance(doc.source,canvas,doc.version>=3);if why then return nil,why end
     if doc.groups~=nil then
-        if not info or not validGroups(doc.groups,doc.canvas) then return nil,"invalid canvas groups" end
+        if not info or not validGroups(doc.groups,canvas) then return nil,"invalid canvas groups" end
         info.groups=doc.groups
     end
-    return portable(doc.canvas),info
+    return canvas,info
 end
 -- Returns canvas, source on success and nil, reason on failure.
 function Export.decode(raw)

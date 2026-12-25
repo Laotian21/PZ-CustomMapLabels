@@ -71,7 +71,7 @@ assert(not Store.openCurrent())
 getCurrentSaveName=function() return "Sandbox/reopen" end
 assert(open().boardId==s.boardId)
 local old=files[a]
-files[a]=files[a]:gsub('"version":1','"version":2')
+files[a]=files[a]:gsub('"version":5','"version":4',1)
 assert(not Store.openCurrent())
 files[a],files[b]=old,files[b]:sub(1,-2)
 assert(open().active==1)

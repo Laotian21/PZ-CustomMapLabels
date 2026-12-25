@@ -464,9 +464,13 @@ function G.down(s,x,y,blocked)
         end
         if k=="icon" then
             d.symbolId=s.iconSymbolId or "Apple"
-            if not IconCatalog.get(d.symbolId) then d.symbolId="Apple" end
+            local icon=IconCatalog.get(d.symbolId)
+            if not icon then d.symbolId="Apple";icon=IconCatalog.get(d.symbolId) end
             d.style.scale=s.iconScale or 1
             d.style.matchPerspective=s.iconPerspective==true
+            if icon and icon.defaultAnchor then
+                d.style.anchorX=icon.defaultAnchor[1] or .5;d.style.anchorY=icon.defaultAnchor[2] or .5
+            end
             if s.iconColor then d.style.ink=M.clone(s.iconColor) end
         end
     end
@@ -871,11 +875,13 @@ function G.draw(s)
             Styles.override(s,"icon",style)
             local sid=s.iconSymbolId or "Apple"
             if not IconCatalog.get(sid) then sid="Apple" end
+        local icon=IconCatalog.get(sid)
             -- Keep the placement ghost visibly translucent without changing
             -- the committed style that the next click will save.
             style=M.clone(style or {})
             style.scale=s.iconScale or 1
             style.matchPerspective=s.iconPerspective==true
+        if icon and icon.defaultAnchor then style.anchorX=icon.defaultAnchor[1] or .5;style.anchorY=icon.defaultAnchor[2] or .5 end
             style.ink=M.clone(s.iconColor or style.ink or Styles.quick(s,"iconColor") or {r=1,g=1,b=1,a=1})
             style.ink.a=math.min(style.ink.a or 1,.72)
             preview[1]={kind="icon",x=p.x,y=p.y,symbolId=sid,style=style,layerId=c.activeLayerId}

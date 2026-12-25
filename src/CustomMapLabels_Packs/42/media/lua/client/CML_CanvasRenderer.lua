@@ -133,7 +133,11 @@ local function prepare(item,r)
     local s=item.style or {}
     local ink=Renderer.styleInk(s,item.kind=="text" or item.kind=="note" or item.kind=="icon")
     r.ink=ink
-    if item.kind=="icon" then return r end
+    if item.kind=="icon" then
+        ink.a=ink.a*bounded(s.opacity,1,0,1)
+        r.ink,r.iconStyle=ink,s
+        return r
+    end
     if item.kind=="text" or item.kind=="note" then
         local font=UIFont and (UIFont[s.font or "Small"] or UIFont.Small)
         local scale=bounded(s.scale,1,.01,32)
@@ -156,12 +160,15 @@ local function prepare(item,r)
             fontId=s.fontId,fontVersion=s.fontVersion,lineStyles=s.lineStyles,shadow=s.shadow,glow=s.glow,
             titleInk=s.titleInk and rgba(s.titleInk,ink),columnGap=s.columnGap,
             lineColors=colors,wrapWidth=s.wrapWidth,padding=s.padding,lineHeight=s.lineHeight or nativeHeight+2,
+            letterSpacing=s.letterSpacing,lineSpacing=s.lineSpacing,paragraphSpacing=s.paragraphSpacing,opacity=s.opacity,
             stroke=bounded(s.stroke,0,0,16),halo=rgba(s.halo,{r=0,g=0,b=0,a=.9}),
             background=bg and rgba(bg,{r=.1,g=.1,b=.1,a=.8}),backgroundBorder=s.backgroundBorder and rgba(s.backgroundBorder,ink),
             minZoom=s.minZoom,maxZoom=s.maxZoom}}
         r.fontIssue=r.text.fontIssue or issue
         return r
     end
+    ink.a=ink.a*bounded(s.opacity,1,0,1)
+    r.ink=ink
     r.world,r.closed=path(item)
     if r.closed and s.fill then
         r.fill=rgba(s.fill,{r=ink.r,g=ink.g,b=ink.b,a=bounded(s.fillAlpha,ink.a*.25,0,1)})

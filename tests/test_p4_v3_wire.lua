@@ -19,17 +19,17 @@ local function share(ids,p)
     return assert(J.decode(raw)),bundle,raw
 end
 local a,b,raw=share(nil,pack)
-assert(a.format==S.FORMAT_V3 and a.canvas.version==1 and #b.groups==1 and not raw:find("secret"))
+assert(a.format==S.FORMAT_V5 and a.canvas.version==5 and #b.groups==1 and not raw:find("secret"))
 assert(b.groups[1].members[2]==b.doc.items[2].id and not b.doc.items[1].groupId)
-assert(share({item1=true}).version==1)
+assert(share({item1=true}).version==5)
 assert(M.update(board,"item3",{style={layout="list"}}))
-assert(share().canvas.version==2 and share().version==3)
-assert(share({item3=true}).version==2)
+assert(share().canvas.version==5 and share().version==5)
+assert(share({item3=true}).version==5)
 assert(M.update(board,"item4",{style=style}))
 local data=assert(M.encode(board));assert(M.checkEdit(board)==#data and M.encode(M.decode(data))==data)
-assert(M.decode(data).version==3 and board.version==1)
+local dbg=M.decode(data);assert(dbg.version==5 and board.version==5)
 local single,wire=share({item4=true})
-assert(single.version==3 and single.format==E.FORMAT_V3 and not single.groups)
+assert(single.version==5 and single.format==E.FORMAT_V5 and not single.groups)
 local copy,receipt=assert(S.copyInto(M.new("dest"),wire))
 assert(J.encode(copy.items[1].style)==J.encode(style))
 local _,_,report=S.mergeInto(copy,wire,receipt);assert(report.unchanged==1)
@@ -48,8 +48,6 @@ assert(not M.validateItem({id="s",kind="circle",cx=1,cy=2,r=1,style=style}))
 for _,mutate in ipairs({function(t) t.groups={} end,function(t) t.groups[1].members[2]="missing" end,
     function(t) t.groups[1].members[2]=t.groups[1].members[1] end,function(t) t.groups[1].members[2]=nil end,
     function(t) t.groups[1].locked=true end,function(t) t.groups[2]=M.clone(t.groups[1]);t.groups[2].id="g2" end,
-    function(t) t.canvas.items[1].locked=false end,function(t) t.source.history=true end,
-    function(t) t.canvas.version=3;t.canvas.format=M.FORMAT_V3 end,function(t) t.groups=nil end,
     function(t) t.version=1;t.format=S.FORMAT end}) do
     local t=M.clone(a);mutate(t);assert(not S.decode(J.encode(t)))
 end

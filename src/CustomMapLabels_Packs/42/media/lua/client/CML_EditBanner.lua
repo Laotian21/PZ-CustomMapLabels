@@ -575,7 +575,7 @@ function Banner.bind(PackEditor, context)
 
     function view.closeBanner(mapUI)
         local targetMap = mapUI or ISWorldMap_instance
-        if targetMap and targetMap._cmlPackCanvas then require("CML_PackCanvas").close(targetMap) end
+        if targetMap and targetMap._cmlPackCanvas then require("CML_PackSession").close(targetMap) end
         if targetMap and targetMap._cmlEditBanner then
             local b = targetMap._cmlEditBanner
             PackDiffReview.close(b)
@@ -593,7 +593,7 @@ function Banner.bind(PackEditor, context)
         banner.canvasRecovery,banner.canvasPhase=recover,summary.phase
         if recover then
             PackDiffReview.close(banner)
-            if map._cmlPackCanvas then require("CML_PackCanvas").close(map) end
+            if map._cmlPackCanvas then require("CML_PackSession").close(map) end
             banner:resetKeepConfirm()
             banner:resetSaveConfirm()
             banner:resetDiscardConfirm()
@@ -601,7 +601,7 @@ function Banner.bind(PackEditor, context)
             banner.layoutKey=nil
             banner:layoutActions(summary)
         elseif summary.phase=="EDITING" then
-            require("CML_PackCanvas").open(map,PackEditor)
+            require("CML_PackSession").open(map,PackEditor)
         end
     end
 

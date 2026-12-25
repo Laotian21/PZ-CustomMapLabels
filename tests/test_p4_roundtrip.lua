@@ -314,7 +314,7 @@ do
         local wire=assert(Share.encode(out,report.source))
         assert(#out.items==3 and not wire:find("cmlfonts",1,true) and not wire:find("adapter",1,true))
         local decoded=assert(Share.decode(wire))
-        assert(decoded.doc.version==2 and decoded.doc.items[1].style.fontId=="ink")
+        assert(decoded.doc.version==5 and decoded.doc.items[1].style.fontId=="ink")
         return decoded
     end
     sender,pen=reopen(sender)

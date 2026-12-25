@@ -155,6 +155,7 @@ local ranges={
     fontSize={4,256,1},titleSize={4,256,1},columnGap={0,128,1},scale={.05,16,.05},
     rotation={-360,360,1},
     width={.1,128,.1},fillOpacity={0,100,1},stroke={0,12,.1},padding={0,64,1},
+    letterSpacing={-10,64,1},lineSpacing={-32,128,1},paragraphSpacing={0,128,1},opacity={0,100,1},
     wrapWidth={1,4096,1},lineHeight={1,512,1},smoothing={0,1,.01},
     minZoom={0,24,.1},maxZoom={0,24,.1},dashLength={.5,1024,.5},dashGap={.5,1024,.5},
     dashPhase={-4096,4096,1}
@@ -243,7 +244,7 @@ local function entry(w,key,title,value,rows)
         x,y=0,y+w.rh
     else label(w,title,y+4,x-6) end
     local h=(rows or 1)*w.rh-5
-    local color=key=="color" or key=="titleInk" or key=="halo" or key=="background" or key=="fill"
+    local color=key=="color" or key=="titleInk" or key=="halo" or key=="background" or key=="backgroundBorder" or key=="fill"
         or key=="rowInk" or key=="glowColor" or key=="shadowColor"
     local width=w.inner-x-(color and w.rh+6 or 0)
     local range=ranges[key]
@@ -354,7 +355,7 @@ local function cycle(w,key,title,initial,values)
     local b=button(w,w.body,key,w.choices[key],toggle and w.inner-width or x,w.nextY,width,"flat",function(_,b)
         if w.map._cmlCanvasProps~=w or w.picker or w.presetDialog then return end
         if key=="italic" and not w.ids and not w:refreshItalic() then return end
-        local reflow=key=="layout" or key=="shadow" or key=="glow"
+        local reflow=key=="layout" or key=="shadow" or key=="glow" or key=="fillState" or key=="dash"
         if reflow and w.live and not w:flushFields() then return end
         local i=1
         for j,v in ipairs(values) do if v==w.choices[key] then i=j%#values+1 end end
@@ -444,14 +445,14 @@ local function readChanges(w,preview,only)
             elseif k=="points" then
                 item.points=readPoints(v)
                 if not item.points then return nil end
-            elseif k=="color" or k=="fill" or k=="halo" or k=="background" or k=="titleInk" then
+            elseif k=="color" or k=="fill" or k=="halo" or k=="background" or k=="backgroundBorder" or k=="titleInk" then
                 local old,alpha,inherited=style[k],nil,nil
                 if k=="color" then old,alpha=primary(style,w.isText or item.kind=="icon")
                 elseif k=="fill" and old then
                     local _,inkAlpha=primary(w.original.style,false)
                     inherited=style.fillAlpha or (inkAlpha or 1)*.25
                 elseif k=="halo" then inherited=.9
-                elseif k=="background" then inherited=.8 end
+                elseif k=="background" or k=="backgroundBorder" then inherited=.8 end
                 local c=parseColor(v,old,alpha,inherited,k=="halo" or k=="background")
                 if not c and (k=="color" or v:find("%S")) then return nil end
                 if k=="color" then
@@ -466,6 +467,17 @@ local function readChanges(w,preview,only)
                 if not n or n~=n or math.abs(n)==math.huge then return nil end
                 if k=="dashLength" then dash[1]=n
                 elseif k=="dashGap" then dash[2]=n
+                elseif k=="opacity" then
+                    if n<0 or n>100 then return nil end
+                    style.opacity=n/100
+                elseif k=="shadowStrength" or k=="glowStrength" then
+                    if n<0 or n>100 then return nil end
+                    local name=k=="shadowStrength" and "shadow" or "glow"
+                    local fx=style[name] or {}
+                    fx=Model.clone(fx)
+                    fx.color=fx.color or {r=k=="shadowStrength" and 0 or 1,g=k=="shadowStrength" and 0 or 1,b=k=="shadowStrength" and 0 or 1,a=1}
+                    fx.strength=n/100
+                    style[name]=fx
                 elseif k=="fillOpacity" then
                     if n<0 or n>100 then return nil end
                     fillOpacity=n/100
@@ -665,6 +677,108 @@ local function endSection(w)
     end
     w.section=nil
 end
+
+-- Lightweight visual cards shared by the single-object and batch forms.  The
+-- controls remain native children, while the viewport paints the card behind
+-- them.  Keeping the geometry in the form builder avoids a second layout tree.
+local function beginGroup(w,titleKey,opts)
+    opts=opts or {}
+    local group={y=w.nextY,title=tr(titleKey),titleY=w.nextY+2,indent=opts.indent or 0,accent=opts.accent}
+    w.groups[#w.groups+1]=group
+    w.nextY=w.nextY+w.rh+4
+    w._group=group
+    return group
+end
+local function endGroup(w)
+    local group=w._group
+    if not group then return end
+    group.h=math.max(w.rh+4,w.nextY-group.y+4)
+    w._group=nil
+end
+
+local function compactDecorations(w,s)
+    label(w,tr("Decorations"),w.nextY+4,w.split-6)
+    local count=4
+    local gap=4
+    local x=w.split
+    local width=math.floor((w.inner-x-gap*(count-1))/count)
+    for _,key in ipairs({"bold","italic","underline","strike"}) do
+        if not w.choices[key] or w.syncFields then w.choices[key]=s[key] and "fillOn" or "fillOff";w.initial[key]=w.choices[key] end
+        local glyph=key:sub(1,1):upper()
+        local b=button(w,w.body,key,decorations[key],x,w.nextY,width,"flat",function()
+            if w.map._cmlCanvasProps~=w or w.picker or w.presetDialog then return end
+            if key=="italic" and not w.ids and not w:refreshItalic() then return end
+            local old=w.choices[key]
+            w.choices[key]=old=="fillOn" and "fillOff" or "fillOn"
+            if w.live and not w:commitField(key) then w.choices[key]=old end
+            Controls.paint(b,w.choices[key]=="fillOn" and "selected" or "flat")
+            if w.draft then w:previewColors({}) end
+        end)
+        b:setTitle(glyph)
+        b.tooltip=tr(decorations[key])
+        Controls.paint(b,w.choices[key]=="fillOn" and "selected" or "flat")
+        fieldVisible(w,b)
+        x=x+width+gap
+    end
+    w.nextY=w.nextY+w.rh
+end
+
+local anchorPresets={
+    {key="AnchorTL",x=0,y=0},{key="AnchorC",x=.5,y=.5},{key="AnchorML",x=0,y=.5},
+    {key="AnchorBC",x=.5,y=1},{key="AnchorMR",x=1,y=.5},{key="AnchorBR",x=1,y=1}
+}
+local function anchorPresetRow(w,s)
+    label(w,tr("AnchorPreset"),w.nextY+4,w.split-6)
+    local ax,ay=tonumber(s.anchorX),tonumber(s.anchorY)
+    if ax==nil then ax=w.original and w.original.kind=="icon" and .5 or 0 end
+    if ay==nil then ay=w.original and w.original.kind=="icon" and .5 or 0 end
+    local cols,gap=3,4
+    local x0=w.split
+    local bw=math.floor((w.inner-x0-gap*(cols-1))/cols)
+    for i,preset in ipairs(anchorPresets) do
+        local col=(i-1)%cols
+        local row=math.floor((i-1)/cols)
+        local bx=x0+col*(bw+gap)
+        local by=w.nextY+row*w.rh
+        local active=math.abs(ax-preset.x)<.05 and math.abs(ay-preset.y)<.05
+        local b=button(w,w.body,"anchor"..preset.key,preset.key,bx,by,bw,active and "selected" or "flat",function()
+            if w.map._cmlCanvasProps~=w or w.picker or w.presetDialog then return end
+            if w.live then
+                if not w:current() or not w:flushFields() then return end
+                local cur=w.controller:selected()
+                if not cur then return end
+                local st=Model.clone(cur.style or {})
+                st.anchorX,st.anchorY=preset.x,preset.y
+                if w.controller:updateSelected({style=st}) then w:refresh(true,true) end
+            elseif w.draft then
+                w.original.style=w.original.style or {}
+                w.original.style.anchorX,w.original.style.anchorY=preset.x,preset.y
+                w:previewColors({});w:reflow()
+            end
+        end)
+        fieldVisible(w,b)
+    end
+    w.nextY=w.nextY+w.rh*2
+end
+
+local function segmentedAlign(w,s)
+    label(w,tr("Align"),w.nextY+4,w.split-6)
+    local values={"left","center","right"}
+    local x=w.split
+    local width=math.floor((w.inner-x-8)/3)
+    for _,value in ipairs(values) do
+        local b=button(w,w.body,"align"..value,value,x,w.nextY,width,"flat",function()
+            if w.map._cmlCanvasProps~=w or w.picker or w.presetDialog then return end
+            w.choices.align=value
+            if w.live then w:commitField("align") else w:previewColors({}) end
+            for _,v in ipairs(values) do Controls.paint(w.buttons["align"..v],w.choices.align==v and "selected" or "flat") end
+        end)
+        Controls.paint(b,w.choices.align==value and "selected" or "flat")
+        fieldVisible(w,b)
+        x=x+width+4
+    end
+    w.nextY=w.nextY+w.rh
+end
 local fontOrder={"@follow","default","reed","rice","slate","ink"}
 local fontNames={["@follow"]="FontFollow",default="FontDefault",reed="FontReed",rice="FontRice",slate="FontSlate",ink="FontInk",unknown="FontUnknown"}
 local function fontChoices(w,s)
@@ -755,6 +869,7 @@ local function buildSingle(w)
         end
         w.conditional=nil
     end
+    beginGroup(w,"ContentFont")
     if item.numbered then field("text","Number",item.text)
     elseif w.isText then
         field("text","Text",item.text,3)
@@ -771,7 +886,10 @@ local function buildSingle(w)
         cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
         field("fontSize","FontSize",s.fontSize or w.fh)
         field("scale","Scale",s.scale or 1)
+        field("opacity","Opacity",100*(s.opacity==nil and 1 or s.opacity))
+        endGroup(w)
         page(w,"Layout")
+        beginGroup(w,"LayoutBackground")
         if not item.numbered then
             cycle(w,"layout","Layout",s.layout or "plain",{"plain","list","vertical","columns"})
             local mode=w.choices.layout
@@ -781,15 +899,20 @@ local function buildSingle(w)
             if item.leader then cycle(w,"leaderRoute","LeaderRoute",item.leaderRoute or "direct",{"direct","hv","vh"}) end
             cycle(w,"bracket","Bracket",bracketKeys[s.bracket] or "none",{"none","bracketLeft","bracketRight","bracketBoth"})
         end
-        cycle(w,"align","Align",s.align or "left",{"left","center","right"})
+        if not w.choices.align or w.syncFields then w.choices.align=s.align or "left";w.initial.align=w.choices.align end
+        segmentedAlign(w,s)
         field("wrapWidth","Wrap",s.wrapWidth)
         field("lineHeight","LineHeight",s.lineHeight)
+        field("letterSpacing","LetterSpacing",s.letterSpacing or 0)
+        field("lineSpacing","LineSpacing",s.lineSpacing or 0)
+        field("paragraphSpacing","ParagraphSpacing",s.paragraphSpacing or 0)
         field("background","Background",hex(s.background or (item.kind=="note" and "#1A1A1A"),.8))
+        field("backgroundBorder","BackgroundBorder",s.backgroundBorder and hex(s.backgroundBorder) or "")
         field("padding","Padding",s.padding or 4)
+        endGroup(w)
         page(w,"Effects")
-        for _,key in ipairs({"bold","underline","strike","italic"}) do
-            cycle(w,key,decorations[key],s[key] and "fillOn" or "fillOff",{"fillOff","fillOn"})
-        end
+        beginGroup(w,"StrokeEffects")
+        compactDecorations(w,s)
         field("stroke","Stroke",s.stroke or 0)
         field("halo","Halo",hex(s.halo or "#000000",.9))
         for _,key in ipairs({"shadow","glow"}) do
@@ -800,13 +923,44 @@ local function buildSingle(w)
             conditional(enabled,key.."Color",title.."Color",hex(fx and fx.color or (key=="shadow" and "#000000" or "#FFFFFF")))
             conditional(enabled,key.."Strength",title.."Strength",fx and fx.strength*100 or 50)
         end
+        endGroup(w)
 
-    elseif item.kind~="icon" then
+    elseif item.kind=="icon" then
+        endGroup(w)
+        page(w,"Effects")
+        beginGroup(w,"Appearance")
+        local sticker=button(w,w.body,"stickerPreset","StickerPreset",0,w.nextY,w.inner,"flat",function()
+            if not w:current() or not w:flushFields() then return end
+            local selected=w.controller:selected()
+            if not selected or selected.kind~="icon" then return end
+            local style=Model.clone(selected.style or {})
+            style.stroke=2
+            style.halo={r=1,g=1,b=1,a=1}
+            style.shadow={color={r=0,g=0,b=0,a=1},strength=.18}
+            if w.controller:updateSelected({style=style}) then
+                w:refresh(true,true)
+            end
+        end)
+        w.nextY=w.nextY+w.rh
+        field("opacity","Opacity",100*(s.opacity==nil and 1 or s.opacity))
+        cycle(w,"tintMode","TintMode",s.tintMode or "auto",{"auto","none","tint"})
+        field("stroke","Stroke",s.stroke or 0)
+        field("halo","Halo",hex(s.halo or "#FFFFFF",1))
+        field("shadowStrength","ShadowStrength",s.shadow and (s.shadow.strength or 0)*100 or 0)
+        field("glowStrength","GlowStrength",s.glow and (s.glow.strength or 0)*100 or 0)
+        field("background","Background",s.background and hex(s.background) or "")
+        field("backgroundBorder","BackgroundBorder",s.backgroundBorder and hex(s.backgroundBorder) or "")
+        field("padding","Padding",s.padding or 0)
+        endGroup(w)
+    else
+        endGroup(w)
+        beginGroup(w,"LineFill")
         field("width","Width",s.width or 2)
         local d=type(s.dash)=="table" and "custom" or s.dash or "solid"
         cycle(w,"dash","Dash",d,{"solid","dashed","dotted","custom"})
-        field("dashLength","DashLength",d=="custom" and s.dash[1] or (d=="dotted" and 1 or 8))
-        field("dashGap","DashGap",d=="custom" and s.dash[2] or (d=="dotted" and math.max(3,(s.width or 2)+1) or 5))
+        local customDash=w.choices.dash=="custom"
+        conditional(customDash,"dashLength","DashLength",d=="custom" and s.dash[1] or 8)
+        conditional(customDash,"dashGap","DashGap",d=="custom" and s.dash[2] or 5)
         field("dashPhase","Phase",s.dashPhase or 0)
         if item.kind=="arrow" then cycle(w,"arrow","Arrow",s.arrow or "end",{"end","both","start"})
         elseif item.kind=="line" or item.kind=="polyline" then
@@ -816,14 +970,18 @@ local function buildSingle(w)
         if item.kind=="rect" or item.kind=="polygon" or item.kind=="circle" or item.kind=="ellipse" then
             local opacity=(type(s.fill)=="table" and s.fill.a) or s.fillAlpha or (alpha or 1)*.25
             cycle(w,"fillState","FillState",s.fill and opacity>0 and "fillOn" or "fillOff",{"fillOff","fillOn"})
-            field("fill","Fill",hex(s.fill,s.fillAlpha or (alpha or 1)*.25))
-            field("fillOpacity","FillOpacity",100*(opacity==0 and s.fillAlpha or opacity))
+            local fillOn=w.choices.fillState=="fillOn"
+            conditional(fillOn,"fill","Fill",hex(s.fill,s.fillAlpha or (alpha or 1)*.25))
+            conditional(fillOn,"fillOpacity","FillOpacity",100*(opacity==0 and s.fillAlpha or opacity))
         end
+        endGroup(w)
     end
     page(w,"Position")
+    beginGroup(w,"PoseDisplay")
     if w.isText or item.kind=="icon" then
         field("rotation","Rotation",s.rotation or 0)
         cycle(w,"matchPerspective","Grounding",s.matchPerspective and "ground" or "flat",{"flat","ground"})
+        anchorPresetRow(w,s)
     end
     cycle(w,"visible","Visibility",s.visible==false and "hidden" or "shown",{"shown","hidden"})
     field("minZoom","MinZoom",s.minZoom or 0)
@@ -852,24 +1010,27 @@ local function buildSingle(w)
             field("leaderY","LeaderY",item.leader.y)
         end
     end
+    endGroup(w)
 end
 local function buildForm(w)
     w.groups,w.pageKey,w.pageLayout={},nil,nil
     if w.ids then
+        beginGroup(w,"MoveScale")
         entry(w,"dx",tr("BatchMoveX"))
         entry(w,"dy",tr("BatchMoveY"))
         entry(w,"scale",tr("BatchScale"))
+        endGroup(w)
+        beginGroup(w,"AppearanceOpacity")
         if not w.batchCaps or w.batchCaps.color then entry(w,"color",tr("Color")) end
         if not w.batchCaps or w.batchCaps.width then entry(w,"width",tr("Width")) end
         cycle(w,"visible","Visibility","keep",{"keep","shown","hidden"})
-        if not w.batchCaps or w.batchCaps.zoom then
-            entry(w,"minZoom",tr("MinZoom"))
-            entry(w,"maxZoom",tr("MaxZoom"))
-        end
-        if w.batchCaps and w.batchCaps.perspective then
-            cycle(w,"matchPerspective","Grounding","keep",{"keep","ground","flat"})
-            entry(w,"rotation",tr("Rotation"))
-            cycle(w,"fixedSize","SizeMode","keep",{"keep","mapSize","screenSize"})
+        if w.batchCaps and w.batchCaps.opacity then entry(w,"opacity",tr("Opacity")) end
+        endGroup(w)
+        beginGroup(w,"Typography")
+        if w.batchCaps and w.batchCaps.typography then
+            entry(w,"letterSpacing",tr("LetterSpacing"))
+            entry(w,"lineSpacing",tr("LineSpacing"))
+            entry(w,"paragraphSpacing",tr("ParagraphSpacing"))
         end
         if w.batchCaps and w.batchCaps.textStyle then entry(w,"fontSize",tr("FontSize")) end
         if w.batchCaps and w.batchCaps.font then
@@ -881,6 +1042,11 @@ local function buildForm(w)
             end
         end
         if w.batchCaps and w.batchCaps.halo then entry(w,"stroke",tr("Stroke"));entry(w,"halo",tr("Halo")) end
+        endGroup(w)
+        beginGroup(w,"LineFill")
+        if w.batchCaps and w.batchCaps.iconEffects then
+            cycle(w,"tintMode","TintMode","keep",{"keep","auto","none","tint"})
+        end
         if w.batchCaps and w.batchCaps.dash then
             cycle(w,"dash","Dash","keep",{"keep","solid","dashed","dotted"})
         end
@@ -889,6 +1055,18 @@ local function buildForm(w)
             entry(w,"fill",tr("Fill"))
             entry(w,"fillOpacity",tr("FillOpacity"))
         end
+        endGroup(w)
+        beginGroup(w,"PoseDisplay")
+        if not w.batchCaps or w.batchCaps.zoom then
+            entry(w,"minZoom",tr("MinZoom"))
+            entry(w,"maxZoom",tr("MaxZoom"))
+        end
+        if w.batchCaps and w.batchCaps.perspective then
+            cycle(w,"matchPerspective","Grounding","keep",{"keep","ground","flat"})
+            entry(w,"rotation",tr("Rotation"))
+            cycle(w,"fixedSize","SizeMode","keep",{"keep","mapSize","screenSize"})
+        end
+        endGroup(w)
     else buildSingle(w) end
     if not w.draft then
         local half=math.floor((w.inner-6)/2)
@@ -984,8 +1162,16 @@ local function installEditing(w)
             return
         end
         local new,old=item.style or {},self.original.style or {}
+        local function isFillOn(st)
+            if not st or not st.fill then return false end
+            local _,a=primary(st,false)
+            local op=(type(st.fill)=="table" and st.fill.a) or st.fillAlpha or (a or 1)*.25
+            return op>0
+        end
         local relayout=new.layout~=old.layout or item.text~=self.original.text
             or (new.shadow~=nil)~=(old.shadow~=nil) or (new.glow~=nil)~=(old.glow~=nil)
+            or isFillOn(new)~=isFillOn(old)
+            or (type(new.dash)=="table")~=(type(old.dash)=="table")
         self.source,self.original,self.revision=item,Model.clone(item),c.doc.revision
         self.syncFields,self.preview,self.status=fields,nil,nil
         self.labels,self.nextY={},2
@@ -1157,7 +1343,8 @@ function Props.open(ui,c,onClose,draft)
     w.live,w.fieldOrder=not batch and not draft,{}
     w.tab,w.scrolls="Basic",{}
     w.tabs=not batch and ((item.kind=="text" or item.kind=="note")
-        and {"Basic","Layout","Effects","Position"} or {"Basic","Position"}) or nil
+        and {"Basic","Layout","Effects","Position"}
+        or (item.kind=="icon" and {"Basic","Effects","Position"} or {"Basic","Position"})) or nil
     installEditing(w)
     w.source,w.sourceDoc=item,c.doc
     function w:previewColors(values)
@@ -1260,8 +1447,22 @@ function Props.open(ui,c,onClose,draft)
         local fg=Theme.current().colors.fgSecondary
         if self.drawRect and not Theme.isClassic() then
             local c=Theme.current().colors.content3
+            local scroll=self.getYScroll and self:getYScroll() or 0
+            local viewTop,viewBot=-scroll,-scroll+(self.height or 0)
             for _,group in ipairs(w.groups) do
-                self:drawRect(0,group.y,w.inner,group.h,.52,c.r,c.g,c.b)
+                local y1=math.max(viewTop,group.y)
+                local y2=math.min(viewBot,group.y+group.h)
+                if y2>y1 then
+                    self:drawRect(0,y1,w.inner,y2-y1,.52,c.r,c.g,c.b)
+                    if group.title then
+                        local fg=Theme.current().colors.fgPrimary
+                        local accent=Theme.current().colors.accent or fg
+                        self:drawRect(0,y1,3,y2-y1,.95,accent.r,accent.g,accent.b)
+                        if Controls.rowVisible(self,group.titleY,w.fh) then
+                            self:drawText(group.title,10,group.titleY,fg.r,fg.g,fg.b,1,UIFont.Small)
+                        end
+                    end
+                end
             end
         end
         for _,l in ipairs(w.labels) do
@@ -1283,7 +1484,12 @@ function Props.open(ui,c,onClose,draft)
         for i,key in ipairs(w.tabs) do
             local tab=key
             local x=14+(i-1)*unit
-            local label=(count==2 and key=="Basic") and "Appearance" or key
+            local label=key
+            if w.original and (w.original.kind=="text" or w.original.kind=="note") then
+                label=({Basic="ContentFont",Layout="LayoutBackground",Effects="StrokeEffects",Position="PoseDisplay"})[key] or key
+            elseif w.original and w.original.kind=="icon" then
+                label=({Basic="Appearance",Effects="StrokeEffects",Position="PoseDisplay"})[key] or key
+            elseif count==2 and key=="Basic" then label="Appearance" end
             local b=button(w,w,"tab"..key,"Tab"..label,x,tabsY()+2,i==count and width-14-x or unit-4,
                 "flat",function() w:switchTab(tab) end)
             Controls.paint(b,w.tab==key and "selected" or "flat")

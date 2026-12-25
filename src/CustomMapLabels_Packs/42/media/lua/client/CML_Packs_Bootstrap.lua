@@ -21,6 +21,8 @@ local PackDraft = require("CML_PackDraft")
 local UnifiedMarkersUI = require("CML_UnifiedMarkersUI")
 local CanvasRuntime = require("CML_CanvasRuntime")
 local IconCatalog = require("CML_IconCatalog")
+local okHD,HDManifest = pcall(require,"generated/CML_HDIconManifest")
+if okHD and HDManifest then IconCatalog.loadManifest(HDManifest) end
 local UnifiedMarkers = require("CML_UnifiedMarkers")
 local PackDraft = require("CML_PackDraft")
 

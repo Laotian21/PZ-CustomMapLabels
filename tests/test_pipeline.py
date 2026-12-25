@@ -59,7 +59,11 @@ class PipelineTests(unittest.TestCase):
         names = check_release.expected_files()
         assets = {name for name in names if "/media/ui/cml/" in name}
         icons = {name for name in assets if "/icons/" in name}
-        self.assertEqual(len(assets - icons), 17)
+        hdicons = {name for name in assets if "/hdicons/" in name}
+        self.assertEqual(len(assets - icons - hdicons), 17)
+        # 392 primary PNGs plus 304 masks.  The pure-white cml_mono pack
+        # intentionally has no redundant mask files.
+        self.assertEqual(len(hdicons), 696)
         filenames = {name.rsplit("/", 1)[-1] for name in icons}
         self.assertEqual(len(filenames), 64)
         self.assertEqual(len(icons), len(filenames) * 3)

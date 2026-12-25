@@ -12,9 +12,18 @@ local function tr(k) return translate("UI_CML_IconCatalog_"..k) end
 local function toolbar(k) return translate("UI_CML_BoardBar_"..k) end
 local function label(v)
     if Catalog.builtin(v.id) then return tr("Name_"..v.id) end
+    if v.nameKey then
+        local named=translate(v.nameKey)
+        if named and named~=v.nameKey then return named end
+    end
     return v.label or v.id
 end
-local fallback={navigation=true,general=true,place=true,nature=true,survival=true,third_party=true}
+local fallback={navigation=true,loot=true,place=true,nature=true,symbol=true,character=true,general=true,survival=true,third_party=true}
+local function directText(key)
+    if not key then return nil end
+    local value=translate(key)
+    return value and value~=key and value or nil
+end
 local function category(v)
     local name=v.tab or v.category
     if not v.tab and fallback[name] then return tr(name) end
@@ -22,6 +31,14 @@ local function category(v)
     local text=getTextOrNull and getTextOrNull(key)
     if not text and (name=="Symbols" or name=="Loot" or name=="Locations") then text=getText(key) end
     return text and text~=key and text or name
+end
+local function sourceLabel(source)
+    if not source then return "" end
+    if source.labelKey then
+        if source.labelKey:sub(1,7)=="UI_CML_" then return directText(source.labelKey) or source.label or source.id end
+        return tr(source.labelKey)
+    end
+    return source.label or source.id or ""
 end
 local function texture(v)
     if not v or not v.texturePath or not getTexture then return end
@@ -47,6 +64,12 @@ local function image(w,v,t,size,ink)
         end
         text(w,"?",math.floor(w.width/2)-4,math.floor((w.height-Layout.getFontHeight(UIFont.Small))/2),size,c)
     end
+end
+local function iconInk(v,ink)
+    if v and (v.tintMode=="none" or (v.tintMode=="auto" and v.colorMode=="fullcolor")) then
+        return {r=1,g=1,b=1,a=(ink and ink.a) or 1}
+    end
+    return ink
 end
 local swatches={"#F59E0B","#EF4444","#38BDF8","#34D399","#FFFFFF"}
 function UI.commands(bar,list,command)
@@ -96,7 +119,7 @@ function UI.preview(bar,b,d)
         if render then render(self) end
         local ink=Styles.quick(bar.state,"iconColor")
         if not swatch then
-            image(self,v,tex,math.min(self.width-6,self.height-6,30),ink)
+            image(self,v,tex,math.min(self.width-6,self.height-6,30),iconInk(v,ink))
             return
         end
         local c=d.arg
@@ -115,7 +138,7 @@ function UI.open(bar,relayout,onPick)
     local map=bar.map
     local p=ISPanel:new(0,0,1,1)
     p:initialise();p.bar=bar;p.kind="iconCatalog";p.dropdown=false
-    p.buttons={};p.cells={};p.tab=1;p.firstTab=4;p.offset=0;p.query=""
+    p.buttons={};p.cells={};p.sourceButtons={};p.tab=1;p.firstTab=4;p.sourceOffset=1;p.source="all";p.offset=0;p.query=""
     p.onMouseDown,p.onMouseUp,p.onRightMouseDown,p.onRightMouseUp=swallow,swallow,swallow,swallow
     local function active() return bar.popup==p and ((bar._packMode and map._cmlPackIconBar==bar) or (not bar._packMode and map._cmlCanvasToolbar==bar)) end
     function p:closePanel()
@@ -125,15 +148,20 @@ function UI.open(bar,relayout,onPick)
         self:setVisible(false);map:removeChild(self);bar.popup=nil;if bar._packMode and map._cmlPackIconBar==bar then map._cmlPackIconBar=nil end
     end
     local all=Catalog.refresh()
-    local tabs={{title=tr("All")},{title=tr("Favorites")},{title=tr("Recent")}}
-    local seen={}
-    for _,v in ipairs(all) do
-        local k=v.tab or v.category
-        if not seen[k] then
-            tabs[#tabs+1]={title=category(v),value=k};seen[k]=true
+    if bar.standardOnly then
+        local filtered={}
+        for _,v in ipairs(all) do
+            if v.source=="vanilla" or v.source=="registry" or v.source=="third_party" and v.packId==nil then
+                filtered[#filtered+1]=v
+            end
         end
-        if v.id==bar.state.iconSymbolId then p.selected=v end
+        all=filtered
     end
+    local tabs={{title=tr("All")},{title=tr("Favorites")},{title=tr("Recent")}}
+    for _,k in ipairs({"place","loot","navigation","nature","symbol","character"}) do
+        tabs[#tabs+1]={title=tr(k),value=k}
+    end
+    for _,v in ipairs(all) do if v.id==bar.state.iconSymbolId then p.selected=v end end
     p.tabs=tabs
     local function button(k,title,fn)
         local b=ISButton:new(0,0,1,1,title,p,function(_,btn)
@@ -160,9 +188,13 @@ function UI.open(bar,relayout,onPick)
         local rows={}
         local source=p.tab==3 and Catalog.recent() or all
         for _,v in ipairs(source) do
-            local match=(p.tab~=2 or Catalog.isFavorite(v.id)) and (not tab.value or tab.value==(v.tab or v.category))
+            local sourceMatch=p.source=="all" or v.source==p.source or v.packId==p.source
+            local catMatch=not tab.value or tab.value==Catalog.semanticCategory(v) or tab.value==v.tab or tab.value==v.category
+            local match=sourceMatch and (p.tab~=2 or Catalog.isFavorite(v.id)) and catMatch
             if match and p.query~="" then
-                local q=v.id.." "..label(v).." "..category(v).." "..v.category.." "..(v.tab or "")
+                local tags=type(v.tags)=="table" and table.concat(v.tags," ") or tostring(v.tags or "")
+                if v.tagsKey then tags=tags.." "..translate(v.tagsKey) end
+                local q=v.id.." "..label(v).." "..category(v).." "..v.category.." "..(v.tab or "").." "..tags
                 match=q:lower():find(p.query,1,true)~=nil
             end
             if match then rows[#rows+1]=v end
@@ -218,7 +250,7 @@ function UI.open(bar,relayout,onPick)
                 self:drawRectBorder(1,1,self.width-2,self.height-2,1,fg.r,fg.g,fg.b)
                 self:drawRectBorder(2,2,self.width-4,self.height-4,1,fg.r,fg.g,fg.b)
             end
-            image(self,v,self.tex,math.min(42,self.width-14,self.height-14),ink)
+            image(self,v,self.tex,math.min(42,self.width-14,self.height-14),iconInk(v,ink))
             if v.overridden then text(self,tr("Override"),4,1,self.width-6,c.fgPrimary) end
             if Catalog.isFavorite(v.id) then
                 self:drawRect(self.width-10,4,6,6,1,1,.64,.1)
@@ -238,6 +270,7 @@ function UI.open(bar,relayout,onPick)
         Frame.clamp(self,safe)
         for _,b in ipairs(self.buttons) do b.detached=true;self:removeChild(b) end
         self.buttons={};self.cells={}
+        self.sourceButtons={}
         local fold=button("fold","",function()
             p.collapsed=not p.collapsed;entry:unfocus();p:layout()
         end)
@@ -253,6 +286,29 @@ function UI.open(bar,relayout,onPick)
         if self.collapsed then return end
         local inner=self.width-2*pad
         local y=head+8
+        local sources=Catalog.sources()
+        local visibleSources=math.min(5,#sources)
+        local sourceOverflow=#sources>visibleSources
+        local sourceLeft=pad+(sourceOverflow and (h+4) or 0)
+        local sourceAvail=inner-(sourceOverflow and 2*(h+4) or 0)
+        local sourceW=math.max(40,math.floor((sourceAvail-((visibleSources-1)*4))/math.max(1,visibleSources)))
+        self.sourceOffset=math.max(1,math.min(self.sourceOffset,#sources-visibleSources+1))
+        if sourceOverflow then
+            local prev=button("sourcePrev","<",function() p.sourceOffset=math.max(1,p.sourceOffset-1);p:layout() end)
+            local next=button("sourceNext",">",function() p.sourceOffset=math.min(#sources-visibleSources+1,p.sourceOffset+1);p:layout() end)
+            place(prev,pad,y,h,h);place(next,self.width-pad-h,y,h,h)
+        end
+        for i=0,visibleSources-1 do
+            local source=sources[self.sourceOffset+i]
+            local shownSource=sourceLabel(source)
+            local b=button("source",Layout.truncateText(UIFont.Small,shownSource,sourceW-8),function()
+                p.source=source.id;p.offset=0;p:layout()
+            end)
+            b.sourceId=source.id;b.tooltip=shownSource
+            if p.source==source.id then Controls.paint(b,"selected") end
+            place(b,sourceLeft+i*(sourceW+4),y,sourceW,h);self.sourceButtons[#self.sourceButtons+1]=b
+        end
+        y=y+h+5
         local x=self.width-pad
         local function tabButton(index,left,top,w)
             local option=tabs[index]
@@ -327,9 +383,12 @@ function UI.open(bar,relayout,onPick)
         local v=self.selected
         local line=tr("Details")
         if v then
-            local source=tr(v.source=="vanilla" and "Vanilla" or v.source=="third_party" and "ThirdParty" or "Registry")
+            local meta=v.packId and Catalog.packMeta(v.packId)
+            local source=meta and (directText(meta.nameKey) or meta.name or v.packId)
+                or tr(v.source=="vanilla" and "Vanilla" or v.source=="third_party" and "ThirdParty" or "Registry")
             local status=not texture(v) and tr("Missing") or v.overridden and tr("Replaced") or tr("Ready")
-            line=v.id.."  /  "..source.."  /  "..tostring(v.width or "?").."x"..tostring(v.height or "?").."  /  "..status
+            local size=v.displaySize or v.width or "?"
+            line=label(v).."  /  "..source.."  /  "..tostring(size).."x"..tostring(v.displaySize or v.height or size).."  /  "..status
         end
         text(self,line,pad,self.detailsY,self.width-pad*2,c.fgPrimary)
         local first=#self.rows==0 and 0 or self.offset*self.cols+1
@@ -363,7 +422,7 @@ function UI.openPack(map,state,onPick)
     local anchor=map._cmlPackCanvasToolbar or map._cmlEditBanner
     local ay=anchor and (anchor.getY and anchor:getY() or anchor.y) or 0
     local ah=anchor and (anchor.getHeight and anchor:getHeight() or anchor.height) or 0
-    local bar={map=map,state=state,popup=nil,_packMode=true,y=ay,height=ah}
+    local bar={map=map,state=state,popup=nil,_packMode=true,standardOnly=state.packContext and state.packContext.standardOnly==true,y=ay,height=ah}
     map._cmlPackIconBar=bar
     local p=UI.open(bar,nil,onPick)
     if not p then map._cmlPackIconBar=nil;return nil end

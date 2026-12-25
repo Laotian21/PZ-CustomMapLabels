@@ -2,6 +2,7 @@
 local Project=require("CML_ProjectedFonts")
 local Scale=require("CML_CanvasScale")
 local Geometry=require("CML_CanvasGeometry")
+local IconCatalog=require("CML_IconCatalog")
 local P={}
 P.available=Project.available
 local function basis(ui,s,x,y)
@@ -30,7 +31,18 @@ local function box(r,p,x,y,w,h)
     return q
 end
 local function symbol(id)
-    if type(id)~="string" or id:find("[/\\:]") or id:find("%.%.") then return end
+    if type(id)~="string" or id:find("/") or id:find("\\") or id:find("%.%.") then return end
+    local item=IconCatalog.get(id)
+    if item and item.texturePath then
+        local okTex,tex=pcall(getTexture,item.texturePath)
+        if not okTex then tex=nil end
+        local w,h=item.width or item.displaySize or 128,item.height or item.displaySize or 128
+        local mask
+        if item.maskPath then local okMask,v=pcall(getTexture,item.maskPath);if okMask then mask=v end end
+        if item.displaySize then w,h=item.displaySize,item.displaySize end
+        return tex,w,h,nil,mask,item
+    end
+    if not MapSymbolDefinitions or not MapSymbolDefinitions.getInstance then return end
     local def=MapSymbolDefinitions.getInstance():getSymbolById(id)
     if not def then return end
     local path=def:getTexturePath()
@@ -39,10 +51,14 @@ local function symbol(id)
     if not (w>0 and h>0 and w<=8192 and h<=8192) then return end
     local tex=getTexture(path)
     if tex and tex.isReady and not tex:isReady() then return nil,w,h,tex end
-    return tex,w,h
+    return tex,w,h,nil,nil
+end
+local function tint(v,d)
+    if type(v)~="table" then return d end
+    return {r=v.r or v[1] or d.r,g=v.g or v[2] or d.g,b=v.b or v[3] or d.b,a=v.a or v[4] or d.a}
 end
 local function icon(ui,r,p,s)
-    local ok,tex,w,h,pending=pcall(symbol,r.item.symbolId)
+    local ok,tex,w,h,pending,mask,item=pcall(symbol,r.item.symbolId)
     if not ok then tex=nil end
     local size=(s.scale or 1)*r.ratio
     w,h=(w or 18)*size,(h or 18)*size
@@ -50,13 +66,58 @@ local function icon(ui,r,p,s)
     r.pendingIcon=pending
     r.shape=box(r,p,l,t,w,h)
     r.points,r.closed,r.fill,r.quad=r.shape,true,r.ink,true
-    if tex then p[1]={quad=r.shape,tex=tex,ink=r.ink}
+    local function shifted(q,dx,dy)
+        local out={}
+        for i,v in ipairs(q) do out[i]={x=v.x+dx,y=v.y+dy} end
+        return out
+    end
+    local function add(q,texture,ink,kind,maskTex)
+        p[#p+1]={quad=q,tex=texture,mask=maskTex,ink=ink,iconEffect=kind}
+    end
+    local style=r.iconStyle or {}
+    local opacity=math.max(0,math.min(1,tonumber(style.opacity) or 1))
+    local pad=math.max(0,tonumber(style.padding) or 0)*r.ratio
+    if style.background then
+        local q=shifted(box(r,p,l-pad,t-pad,w+pad*2,h+pad*2),0,0)
+        local bg=tint(style.background,{r=.1,g=.1,b=.1,a=.8});bg.a=bg.a*opacity
+        add(q,nil,bg,"background")
+    end
+    local base=r.shape
+    local shadow=style.shadow
+    if type(shadow)=="table" and (tonumber(shadow.strength) or 0)>0 then
+        local c=shadow.color or {r=0,g=0,b=0,a=.45}
+        c={r=c.r or c[1] or 0,g=c.g or c[2] or 0,b=c.b or c[3] or 0,
+            a=(c.a or c[4] or .45)*(tonumber(shadow.strength) or 0)*opacity}
+        add(shifted(base,math.max(1,r.ratio*2),math.max(1,r.ratio*2)),tex,c,"shadow",mask)
+    end
+    local glow=style.glow
+    if type(glow)=="table" and (tonumber(glow.strength) or 0)>0 then
+        local c=glow.color or {r=1,g=1,b=1,a=.6}
+        c={r=c.r or c[1] or 1,g=c.g or c[2] or 1,b=c.b or c[3] or 1,
+            a=(c.a or c[4] or .6)*(tonumber(glow.strength) or 0)*opacity}
+        local reach=math.max(1,r.ratio*2)
+        for _,d in ipairs({{-reach,0},{reach,0},{0,-reach},{0,reach}}) do add(shifted(base,d[1],d[2]),tex,c,"glow",mask) end
+    end
+    local stroke=tonumber(style.stroke) or 0
+    local halo=style.halo
+    if stroke>0 and type(halo)=="table" then
+        local c={r=halo.r or halo[1] or 1,g=halo.g or halo[2] or 1,b=halo.b or halo[3] or 1,a=(halo.a or halo[4] or 1)*opacity}
+        local reach=math.max(1,stroke*r.ratio)
+        for _,d in ipairs({{-reach,-reach},{0,-reach},{reach,-reach},{-reach,0},{reach,0},{-reach,reach},{0,reach},{reach,reach}}) do add(shifted(base,d[1],d[2]),tex,c,"stroke",mask) end
+    end
+    local mainInk=r.ink
+    local mode=item and item.colorMode or "tint"
+    local tintMode=style.tintMode or "auto"
+    if tintMode=="none" or (tintMode=="auto" and mode=="fullcolor") then
+        mainInk={r=1,g=1,b=1,a=(r.ink and r.ink.a) or 1}
+    end
+    if tex then add(base,tex,mainInk,"main")
     else
         r.failure="icon"
-        p[1]={quad=r.shape,ink={r=.18,g=.12,b=.09,a=.85}}
+        p[#p+1]={quad=r.shape,ink={r=.18,g=.12,b=.09,a=.85}}
         local ink={r=1,g=.7,b=.25,a=1}
-        p[2]={quad=box(r,p,l+w*.44,t+h*.16,w*.12,h*.42),ink=ink}
-        p[3]={quad=box(r,p,l+w*.44,t+h*.7,w*.12,h*.12),ink=ink}
+        p[#p+1]={quad=box(r,p,l+w*.44,t+h*.16,w*.12,h*.42),ink=ink}
+        p[#p+1]={quad=box(r,p,l+w*.44,t+h*.7,w*.12,h*.12),ink=ink}
     end
     p.cost=#p
 end
@@ -76,9 +137,10 @@ local function text(ui,r,p,s,ratio)
         local row={width=0,line=line}
         rows[i]=row
         if line~="" then
-            row.run=Project.prepare(ui,face,line)
+            row.run=Project.prepare(ui,face,line,t.style.letterSpacing or 0)
             local scale=t.scales[i]
             row.face,row.font,row.flatScale,row.ratio=face,t.style.font,scale*ratio,ratio
+            row.letterSpacing=t.style.letterSpacing or 0
             row.offset=(run and run.offsetY or 0)*ratio
             row.height=t.fontHeight*(run and run.leading or scale)
             local bold=run and row.height*ratio>=8 and math.min(run.bold,2/ratio) or 0
@@ -95,6 +157,12 @@ local function text(ui,r,p,s,ratio)
                 layer=layer or assert(api:getDefaultTextLayerID())
                 local h,w=api:getTextLayoutHeight(line,layer),api:getTextLayoutWidth(line,layer)
                 assert(h>0 and w>=0)
+                local chars=require("CML_TextLayout").splitChars(line)
+                local sdfGap=(t.style.letterSpacing or 0)*(h/math.max(1,row.height))
+                if #chars>1 and sdfGap~=0 then
+                    w=math.max(0,w+(#chars-1)*sdfGap)
+                end
+                row.sdfSpacing=sdfGap
                 row.scale,row.width,row.layer=row.height*ratio/h,w*row.height/h,layer
                 row.inset=run and run.offsetY or 0
             end
@@ -182,6 +250,23 @@ local function fallback(ui,p,row,x,y,c)
     if row.face then row.face:draw(ui,row.font,row.line,x,y,row.flatScale,c)
     else ui:drawTextZoomed(row.line,x,y,row.flatScale,c.r,c.g,c.b,c.a,row.font) end
 end
+local function drawSdfRow(ui,p,row,x,y,c)
+    if not row.line or row.line=="" then return true end
+    local api=ui.mapAPI:getSymbolsAPIv2()
+    local chars=require("CML_TextLayout").splitChars(row.line)
+    local advance=0
+    for i,ch in ipairs(chars) do
+        local ok,w=pcall(api.getTextLayoutWidth,api,ch,row.layer)
+        if not ok or type(w)~="number" or w<0 then return false end
+        local px=x+p.a*advance*row.scale
+        local py=y+p.b*advance*row.scale
+        local okDraw=pcall(ui.javaObject.DrawTextSdfRotated,ui.javaObject,row.layer,ch,px,py,0,0,p.angle,row.scale,p.ground,false,c.r,c.g,c.b,c.a)
+        if not okDraw then return false end
+        advance=advance+w
+        if i<#chars then advance=advance+(row.sdfSpacing or 0) end
+    end
+    return true
+end
 local function draw(ui,p,dx,dy)
     for _,op in ipairs(p) do
         local q,c,row=op.quad,op.ink,op.row
@@ -193,7 +278,8 @@ local function draw(ui,p,dx,dy)
                 ui:drawRect(q[1].x+dx,q[1].y+dy,q[2].x-q[1].x,q[4].y-q[1].y,c.a,c.r,c.g,c.b)
                 painted=true
             elseif polygon then
-                painted=pcall(polygon,target,op.tex,q[1].x+dx,q[1].y+dy,q[2].x+dx,q[2].y+dy,q[3].x+dx,q[3].y+dy,q[4].x+dx,q[4].y+dy,c.r,c.g,c.b,c.a)
+                local texture=op.mask or op.tex
+                painted=pcall(polygon,target,texture,q[1].x+dx,q[1].y+dy,q[2].x+dx,q[2].y+dy,q[3].x+dx,q[3].y+dy,q[4].x+dx,q[4].y+dy,c.r,c.g,c.b,c.a)
                 if not painted and target==ui.javaObject then ui._cmlBadPolygon=target end
             end
             if not painted and op.rule and ui.drawLine then
@@ -210,7 +296,11 @@ local function draw(ui,p,dx,dy)
         elseif p.flat then
             fallback(ui,p,row,op.x+dx,op.y+dy,c)
         else
-            ui.javaObject:DrawTextSdfRotated(row.layer,row.line,op.x+dx,op.y+dy,0,0,p.angle,row.scale,p.ground,false,c.r,c.g,c.b,c.a)
+            if row.letterSpacing and row.letterSpacing~=0 then
+                if not drawSdfRow(ui,p,row,op.x+dx,op.y+dy,c) then error("sdf spacing") end
+            else
+                ui.javaObject:DrawTextSdfRotated(row.layer,row.line,op.x+dx,op.y+dy,0,0,p.angle,row.scale,p.ground,false,c.r,c.g,c.b,c.a)
+            end
         end
     end
 end

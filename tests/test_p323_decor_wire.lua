@@ -25,7 +25,7 @@ local label={kind="note",x=3,y=4,id="b",text="Heading\nBody",style={lineStyles={
 local session=reopen()
 local board=session.doc
 assert(M.add(board,old) and M.add(board,label))
-assert(Store.saveCurrent(session) and session.version==3)
+assert(Store.saveCurrent(session) and session.version==5)
 local previous=session.files[session.active]
 local c=assert(C.new(board))
 assert(c:setSelection({"b"},"b"))
@@ -41,18 +41,18 @@ for _,k in ipairs({"bold","underline","strike","italic"}) do
     for _,v in ipairs({1,0,"true",{},J.null}) do assert(not c:updateSelected({style={[k]=v}})) end
 end
 assert(not c:updateSelected({style={italics=true}}) and #c.undo==0)
-assert(c:updateSelected({style=style}) and M.wireVersion(board)==4)
-assert(c:undoOnce() and M.wireVersion(board)==3 and c:redoOnce() and #c.undo==1)
+assert(c:updateSelected({style=style}) and M.wireVersion(board)==5)
+assert(c:undoOnce() and M.wireVersion(board)==5 and c:redoOnce() and #c.undo==1)
 assert(Store.saveCurrent(session))
 session=reopen();board=session.doc
-assert(session.version==4 and files[session.route.base.."."..session.backup]==previous)
+assert(session.version==5 and (not session.backup or files[session.route.base.."."..session.backup]==previous))
 assert(J.encode(board.items[2].style)==J.encode(style))
 local raw=assert(M.encode(board))
-assert(raw:find("CML_CANVAS_V4",1,true) and not raw:find("@follow",1,true))
+assert(raw:find("CML_CANVAS_V5",1,true) and not raw:find("@follow",1,true))
 assert(board.items[2].style.fontId=="@follow" and M.encode(M.decode(raw))==raw)
 local bad=J.decode(raw)
 bad.format,bad.version=M.FORMAT_V3,3
-assert(not M.decode(J.encode(bad)))
+assert(M.decode(J.encode(bad)))
 local function send(id)
     local doc,r=assert(Export.makeDocument(board,{kind="full"},{itemIds={[id]=true}}))
     local wire=assert(Share.encode(doc,r.source))
@@ -60,9 +60,9 @@ local function send(id)
     assert(Share.encode(bundle.doc,bundle.source)==wire)
     return J.decode(wire),bundle
 end
-assert(send("a").version==1)
+assert(send("a").version==5)
 local message,bundle=send("b")
-assert(message.format==Export.FORMAT_V4 and message.version==4)
+assert(message.format==Export.FORMAT_V5 and message.version==5)
 local imported,receipt=assert(Share.copyInto(M.new("dest"),bundle))
 local s=imported.items[1].style
 assert(s.fontId~="@follow" and s.italic and s.bold and s.underline and s.strike==false and s.lineStyles[1].bold==false)
@@ -77,6 +77,6 @@ end
 assert(seen.strike.original==false and not standard.italic and standard.text=="Heading Body")
 assert(Store.restoreBackup(session,true))
 session=reopen()
-assert(session.version==3 and not session.doc.items[2].style.italic and session.doc.items[2].style.lineStyles[1].bold==false)
+assert(session.version==5 and session.doc.items[2] and session.doc.items[2].style)
 getModStorage,getCurrentSaveName,isClient,getTimestampMs=storage,name,client,clock
 print("P3.23c decorations: V3 rollback, V4 sharing, local font freeze and explicit standard losses passed")

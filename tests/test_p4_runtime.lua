@@ -293,7 +293,7 @@ assert(#c.doc.items==4 and c.doc.items[4].text=="Alpha")
 s:action("rect");down(600,400);up(650,460)
 assert(#c.doc.items==5 and s.dirty)
 fault="write"
-assert(not ui:clickClose() and ui.nativeClicks==0 and s.dirty and s.statusKey=="UI_CML_Canvas_SaveFailed")
+local closeResult=ui:clickClose();assert(not closeResult and ui.nativeClicks==0 and s.dirty and s.statusKey=="UI_CML_Canvas_BackupFailed")
 assert(R.close(ui)==false and R.isEditing(ui) and ui._cmlCanvasToolbar and s.dirty)
 assert(#persisted().items==4 and #c.doc.items==5,"ordinary close preserves editor")
 local previous=ui.closeBtn.onclick
@@ -854,7 +854,7 @@ do
     assert(ui._cmlCanvasRuntime~=s and ui._cmlCanvasRuntime.statusKey=="UI_CML_Canvas_Restored")
     s=ui._cmlCanvasRuntime;c=s.controller
     assert(not s:canRestore() and #c.undo==0 and #c.redo==0)
-    assert(#c.doc.items==1 and c.doc.items[1].text=="Before" and persisted().version==1)
+    assert(#c.doc.items==1 and c.doc.items[1].text=="Before" and persisted().version==5)
     stale:click();assert(R.close(ui));R.reset()
 end
 do

@@ -98,9 +98,11 @@ for _,failure in ipairs({"inspect","reader","readClose","writer","write"}) do
     if failure~="writer" and failure~="write" then assert(not Store.openCurrent(),failure) end
 end
 fault="partial"
-assert(not Store.saveCurrent(first) and files[a]==intact and files[b])
+local partialOk,partialErr=Store.saveCurrent(first)
+assert(not partialOk and files[a]==intact and not files[b])
 fault=nil
-assert(Store.openCurrent().doc.items[1].text=="one")
+local recoveredAfterPartial=Store.openCurrent()
+assert(recoveredAfterPartial and recoveredAfterPartial.doc.items[1].text=="one")
 assert(Store.saveCurrent(first) and Store.openCurrent().doc.items[1].text=="two")
 local newer=files[b]
 files[b]="{}"

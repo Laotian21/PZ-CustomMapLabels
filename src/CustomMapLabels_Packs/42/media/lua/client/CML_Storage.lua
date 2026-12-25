@@ -1684,5 +1684,30 @@ function Storage.palette(text)
     return result,err
 end
 
+-- Icon browser preferences are deliberately kept outside packs and state
+-- enumeration.  This uses the same ModStorage backend as the palette, while
+-- remaining harmless in headless tests where no storage API is available.
+local function iconPrefsIO(text)
+    if customBackend then
+        if text then customBackend.iconPrefs=text; return true end
+        return customBackend.iconPrefs
+    end
+    local ms,msErr=resolveModStorage(nil,true)
+    if msErr then return nil,msErr end
+    if not ms then return nil,"no ModStorage" end
+    local file="icon_prefs.json"
+    if text then return writeAllToWriter(ms:writer(file),text) end
+    local exists=ms:exists(file)
+    if exists==false then return nil end
+    if exists~=true then return nil,"no storage status" end
+    return readAllFromReader(ms:reader(file),32768)
+end
+
+function Storage.iconPrefs(text)
+    local ok,result,err=pcall(iconPrefsIO,text)
+    if not ok then return nil,tostring(result) end
+    return result,err
+end
+
 CML.Storage = Storage
 return Storage

@@ -29,6 +29,7 @@ local editingLockLoadStatus = "unloaded" -- "unloaded" | "ok" | "missing" | "cor
 local saveContextMatcher = nil -- Optional fn(lockSaveContext) -> bool injected by CML_PackEditor (B2)
 local saveKeyProvider = nil    -- Optional fn() -> string injected by CML_PackEditor for per-save historical duplicate state
 local stateRevision = 1      -- Monotonic counter incremented on any pack/state change for UI caching (I4)
+local sessionHidden = setmetatable({}, { __mode = "k" })
 local lastSuccessfulScanSeq = 0 -- Monotonic counter incremented ONLY when reload() finishes a real directory scan (I3)
 local guardStateWriteAllowed
 
@@ -215,7 +216,27 @@ function PackManager.reset()
     editingLockSummary = nil
     editingLockLoadStatus = "unloaded"
     lastSuccessfulScanSeq = 0
+    sessionHidden = setmetatable({}, { __mode = "k" })
     bumpRevision()
+end
+
+function PackManager.setSessionHiddenRegion(mapUI, packId, regionId, token)
+    if not mapUI or type(packId) ~= "string" or type(regionId) ~= "string" or token == nil then return false end
+    sessionHidden[mapUI] = { packId = packId, regionId = regionId, token = token }
+    bumpRevision(); notifyDirty(); return true
+end
+function PackManager.clearSessionHiddenRegion(mapUI, token)
+    local item = mapUI and sessionHidden[mapUI]
+    if item and (token == nil or item.token == token) then
+        sessionHidden[mapUI] = nil
+        bumpRevision(); notifyDirty(); return true
+    end
+    return false
+end
+function PackManager.getSessionHiddenRegion(mapUI)
+    local item = mapUI and sessionHidden[mapUI]
+    if not item then return nil end
+    return { packId=item.packId, regionId=item.regionId, token=item.token }
 end
 
 local function buildLockSummary(lockObj)
@@ -1118,6 +1139,10 @@ end
 
 -- Both layers must agree on region, map scope and the current save's lock.
 local function activeRegion(pid,region,index)
+    for mapUI, mask in pairs(sessionHidden) do
+        if (not ISWorldMap_instance or mapUI == ISWorldMap_instance)
+            and mask.packId == pid and mask.regionId == region.id then return false end
+    end
     if editingLock and editingLock.packId==pid and editingLock.regionId==region.id
         and isEditingLockForCurrentSave(editingLock) then return false end
     if not PackManager.isRegionEnabled(pid,region.id) or not isScopeActive(region.scope,index) then return false end

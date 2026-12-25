@@ -51,7 +51,7 @@ assert(Bridge.unlink(state) and not active());assert(c:undoOnce() and active())
 assert(not Links.replacement(ui,"guide",hit.key,"new stamp"))
 local raw=assert(Model.encode(c.doc));assert(not raw:find("private author",1,true))
 assert(Store.saveCurrent(s));Store.releaseCurrent(s);Store.clearReopenCache()
-state,c,s=open();assert(active().id==id and s.version==4 and s.doc.version==1)
+state,c,s=open();assert(active().id==id and s.version==5 and s.doc.version==5)
 assert(c:setSelection({id},id));assert(Bridge.unlink(state));assert(Store.saveCurrent(s));Store.releaseCurrent(s)
 state,c,s=open();assert(not active())
 lock="io_error";assert(not Bridge.hits(ui,11,21));lock="missing"

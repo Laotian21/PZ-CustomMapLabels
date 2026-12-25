@@ -2435,6 +2435,42 @@
     "en": "Opacity",
     "cn": "不透明度"
   },
+  "UI_CML_CanvasProps_AppearanceOpacity": {
+    "en": "Appearance & opacity",
+    "cn": "外观与不透明度"
+  },
+  "UI_CML_CanvasProps_Typography": {
+    "en": "Typography",
+    "cn": "文字与排版"
+  },
+  "UI_CML_CanvasProps_AnchorPreset": {
+    "en": "Anchor",
+    "cn": "锚点预设"
+  },
+  "UI_CML_CanvasProps_AnchorTL": {
+    "en": "Top-Left",
+    "cn": "左上"
+  },
+  "UI_CML_CanvasProps_AnchorC": {
+    "en": "Center",
+    "cn": "居中"
+  },
+  "UI_CML_CanvasProps_AnchorML": {
+    "en": "Left",
+    "cn": "左中"
+  },
+  "UI_CML_CanvasProps_AnchorBC": {
+    "en": "Bottom",
+    "cn": "底中"
+  },
+  "UI_CML_CanvasProps_AnchorMR": {
+    "en": "Right",
+    "cn": "右中"
+  },
+  "UI_CML_CanvasProps_AnchorBR": {
+    "en": "Bottom-Right",
+    "cn": "右下"
+  },
   "UI_CML_CanvasProps_Line": {
     "en": "Line",
     "cn": "行"
@@ -5137,7 +5173,7 @@
   },
   "UI_CML_CanvasProps_TabAppearance": {
     "en": "Appearance",
-    "cn": "外观样式"
+    "cn": "外观"
   },
   "UI_CML_CanvasProps_TabLayout": {
     "en": "Layout",
@@ -6326,5 +6362,3257 @@
   "UI_CML_History_Matches": {
     "en": "%1 matched historical copies: %2",
     "cn": "匹配历史副本 %1 条：%2"
+  },
+  "UI_CML_CanvasProps_LetterSpacing": {
+    "en": "Letter spacing",
+    "cn": "字间距"
+  },
+  "UI_CML_CanvasProps_LineSpacing": {
+    "en": "Line spacing",
+    "cn": "行间距"
+  },
+  "UI_CML_CanvasProps_ParagraphSpacing": {
+    "en": "Paragraph spacing",
+    "cn": "段间距"
+  },
+  "UI_CML_CanvasProps_BackgroundBorder": {
+    "en": "Background border",
+    "cn": "底板边框"
+  },
+  "UI_CML_CanvasProps_TintMode": {
+    "en": "Tint mode",
+    "cn": "配色模式"
+  },
+  "UI_CML_CanvasProps_auto": {
+    "en": "Automatic",
+    "cn": "自动"
+  },
+  "UI_CML_CanvasProps_TintOriginal": {
+    "en": "Original color",
+    "cn": "原色"
+  },
+  "UI_CML_CanvasProps_tint": {
+    "en": "Tint",
+    "cn": "染色"
+  },
+  "UI_CML_CanvasProps_StickerPreset": {
+    "en": "Sticker white border",
+    "cn": "手账贴纸白边"
+  },
+  "UI_CML_IconCatalog_Pack_cml_hand": {
+    "cn": "复古彩笔手绘",
+    "en": "Vintage Marker"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_house": {
+    "cn": "安全屋/建家点",
+    "en": "Safehouse"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_house": {
+    "cn": "家、安全屋、建家、基地、房子、house、home、safehouse、base",
+    "en": "家, 安全屋, 建家, 基地, 房子, house, home, safehouse, base"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_medcross": {
+    "cn": "医院/医疗点",
+    "en": "Medical"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_medcross": {
+    "cn": "医院、诊所、药店、医疗、急救、hospital、clinic、medical",
+    "en": "医院, 诊所, 药店, 医疗, 急救, hospital, clinic, medical"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_gas_pump": {
+    "cn": "加油站",
+    "en": "Gas Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_gas_pump": {
+    "cn": "加油站、汽油、燃油、gas、fuel、petrol、station",
+    "en": "加油站, 汽油, 燃油, gas, fuel, petrol, station"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_tent": {
+    "cn": "营地/户外用品",
+    "en": "Camp & Outdoors"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_tent": {
+    "cn": "帐篷、营地、户外、露营、tent、camp、outdoor",
+    "en": "帐篷, 营地, 户外, 露营, tent, camp, outdoor"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_rifle": {
+    "cn": "枪店/步枪",
+    "en": "Rifle & Gunshop"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_rifle": {
+    "cn": "步枪、枪店、狩猎、枪械、rifle、gun、hunting",
+    "en": "步枪, 枪店, 狩猎, 枪械, rifle, gun, hunting"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_bullets": {
+    "cn": "弹药补给",
+    "en": "Ammo"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_bullets": {
+    "cn": "子弹、弹药、枪店、bullets、ammo",
+    "en": "子弹, 弹药, 枪店, bullets, ammo"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_wrench": {
+    "cn": "汽修/技工扳手",
+    "en": "Mechanic Wrench"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_wrench": {
+    "cn": "扳手、汽修、技工、维修、wrench、mechanic、repair",
+    "en": "扳手, 汽修, 技工, 维修, wrench, mechanic, repair"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_apple": {
+    "cn": "苹果/鲜食",
+    "en": "Fresh Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_apple": {
+    "cn": "苹果、食物、水果、apple、food",
+    "en": "苹果, 食物, 水果, apple, food"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_book": {
+    "cn": "书店/技能书",
+    "en": "Books"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_book": {
+    "cn": "书、书店、图书馆、技能书、book、bookstore、library",
+    "en": "书, 书店, 图书馆, 技能书, book, bookstore, library"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_sedan": {
+    "cn": "轿车",
+    "en": "Sedan Car"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_sedan": {
+    "cn": "轿车、汽车、载具、car、sedan、vehicle",
+    "en": "轿车, 汽车, 载具, car, sedan, vehicle"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_generator": {
+    "cn": "发电机",
+    "en": "Generator"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_generator": {
+    "cn": "发电机、电力、停电、generator、power",
+    "en": "发电机, 电力, 停电, generator, power"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_water_drop": {
+    "cn": "水源",
+    "en": "Water Source"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_water_drop": {
+    "cn": "水、水源、饮水、water、drink",
+    "en": "水, 水源, 饮水, water, drink"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_gas_mask": {
+    "cn": "防毒面具/高危",
+    "en": "Gas Mask"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_gas_mask": {
+    "cn": "防毒、尸臭、生化、危险、gasmask、hazard",
+    "en": "防毒, 尸臭, 生化, 危险, gasmask, hazard"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_roadblock": {
+    "cn": "路障/封路",
+    "en": "Roadblock"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_roadblock": {
+    "cn": "路障、封路、堵车、防线、roadblock、barricade",
+    "en": "路障, 封路, 堵车, 防线, roadblock, barricade"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_basement": {
+    "cn": "地下室",
+    "en": "Basement"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_basement": {
+    "cn": "地下室、地下、地下酒窖、楼梯、basement、cellar、underground",
+    "en": "地下室, 地下, 地下酒窖, 楼梯, basement, cellar, underground"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_star": {
+    "cn": "重点星标",
+    "en": "Star Marker"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_star": {
+    "cn": "星、重点、收藏、必去、star、favorite",
+    "en": "星, 重点, 收藏, 必去, star, favorite"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_checkmark": {
+    "cn": "已搜刮/完成",
+    "en": "Looted Check"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_checkmark": {
+    "cn": "已搜、完成、打勾、清空、check、done、looted",
+    "en": "已搜, 完成, 打勾, 清空, check, done, looted"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_cross_x": {
+    "cn": "跳过/废弃",
+    "en": "Skipped Cross"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_cross_x": {
+    "cn": "跳过、废弃、空房、红叉、cross、skip、empty",
+    "en": "跳过, 废弃, 空房, 红叉, cross, skip, empty"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_question": {
+    "cn": "待探索/未知",
+    "en": "Unknown Question"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_question": {
+    "cn": "未知、待探、问号、question、unknown",
+    "en": "未知, 待探, 问号, question, unknown"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_exclamation": {
+    "cn": "重要警示",
+    "en": "Alert Exclamation"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_exclamation": {
+    "cn": "注意、警告、重要、叹号、alert、warning",
+    "en": "注意, 警告, 重要, 叹号, alert, warning"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_alarm": {
+    "cn": "警报响起",
+    "en": "House Alarm"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_alarm": {
+    "cn": "警报、防盗、吵闹、alarm、siren",
+    "en": "警报, 防盗, 吵闹, alarm, siren"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_skull": {
+    "cn": "高危/阵亡点",
+    "en": "Skull Danger"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_skull": {
+    "cn": "骷髅、危险、死亡、捡尸、skull、danger、death",
+    "en": "骷髅, 危险, 死亡, 捡尸, skull, danger, death"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_padlock": {
+    "cn": "上锁/保险箱",
+    "en": "Locked"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_padlock": {
+    "cn": "上锁、门锁、保险箱、撬锁、lock、locked",
+    "en": "上锁, 门锁, 保险箱, 撬锁, lock, locked"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_flag": {
+    "cn": "旗帜定位",
+    "en": "Flag"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_flag": {
+    "cn": "旗帜、目标、集合、路线、flag、rally",
+    "en": "旗帜, 目标, 集合, 路线, flag, rally"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_police": {
+    "cn": "警察局",
+    "en": "Police Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_police": {
+    "cn": "警局、警察、治安、枪械、police、station",
+    "en": "警局, 警察, 治安, 枪械, police, station"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_military": {
+    "cn": "军事基地/军营",
+    "en": "Military Base"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_military": {
+    "cn": "军事、军营、军备、钢盔、military、army",
+    "en": "军事, 军营, 军备, 钢盔, military, army"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_fire_station": {
+    "cn": "消防局",
+    "en": "Fire Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_fire_station": {
+    "cn": "消防局、消防斧、消防衣、firestation",
+    "en": "消防局, 消防斧, 消防衣, firestation"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_bunker": {
+    "cn": "地堡/地下掩体",
+    "en": "Bunker"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_bunker": {
+    "cn": "地堡、掩体、地下xx、bunker、shelter",
+    "en": "地堡, 掩体, 地下xx, bunker, shelter"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_well": {
+    "cn": "水井",
+    "en": "Water Well"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_well": {
+    "cn": "水井、停水、无限水、well、water",
+    "en": "水井, 停水, 无限水, well, water"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_radio_tower": {
+    "cn": "无线电塔",
+    "en": "Radio Tower"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_radio_tower": {
+    "cn": "无线电、信号塔、广播、radio、tower",
+    "en": "无线电, 信号塔, 广播, radio, tower"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_store_cart": {
+    "cn": "大超市/百货",
+    "en": "Supermarket"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_store_cart": {
+    "cn": "大超市、超市、食物百货、购物、supermarket、grocery",
+    "en": "大超市, 超市, 食物百货, 购物, supermarket, grocery"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_farm_barn": {
+    "cn": "农场/谷仓",
+    "en": "Farm Barn"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_farm_barn": {
+    "cn": "农场、谷仓、农业仓库、畜牧、farm、barn、agriculture",
+    "en": "农场, 谷仓, 农业仓库, 畜牧, farm, barn, agriculture"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_pickup": {
+    "cn": "皮卡车",
+    "en": "Pickup Truck"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_pickup": {
+    "cn": "皮卡、货车、载具、pickup、truck",
+    "en": "皮卡, 货车, 载具, pickup, truck"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_van": {
+    "cn": "面包车",
+    "en": "Cargo Van"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_van": {
+    "cn": "面包车、厢式车、运货、van",
+    "en": "面包车, 厢式车, 运货, van"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_rv": {
+    "cn": "房车 RV",
+    "en": "RV Camper"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_rv": {
+    "cn": "房车、移动基地、rv、camper",
+    "en": "房车, 移动基地, rv, camper"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_truck": {
+    "cn": "大卡车",
+    "en": "Box Truck"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_truck": {
+    "cn": "卡车、货车、运输、truck",
+    "en": "卡车, 货车, 运输, truck"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_trailer": {
+    "cn": "拖车",
+    "en": "Trailer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_trailer": {
+    "cn": "拖车、挂车、搬家、trailer",
+    "en": "拖车, 挂车, 搬家, trailer"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_gas_can": {
+    "cn": "汽油桶",
+    "en": "Gas Can"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_gas_can": {
+    "cn": "油桶、汽油、燃油、gascan、fuel",
+    "en": "油桶, 汽油, 燃油, gascan, fuel"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_car_key": {
+    "cn": "车钥匙",
+    "en": "Car Key"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_car_key": {
+    "cn": "车钥匙、好车、钥匙、key、carkey",
+    "en": "车钥匙, 好车, 钥匙, key, carkey"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_car_battery": {
+    "cn": "汽车电瓶",
+    "en": "Car Battery"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_car_battery": {
+    "cn": "电瓶、汽修、电池、battery、car",
+    "en": "电瓶, 汽修, 电池, battery, car"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_sledgehammer": {
+    "cn": "大锤神器",
+    "en": "Sledgehammer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_sledgehammer": {
+    "cn": "大锤、五金、工具、神器、sledgehammer、hardware",
+    "en": "大锤, 五金, 工具, 神器, sledgehammer, hardware"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_crowbar": {
+    "cn": "撬棍",
+    "en": "Crowbar"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_crowbar": {
+    "cn": "撬棍、工具、近战、crowbar",
+    "en": "撬棍, 工具, 近战, crowbar"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_fire_axe": {
+    "cn": "消防斧",
+    "en": "Fire Axe"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_fire_axe": {
+    "cn": "消防斧、斧头、伐木、axe、fireaxe",
+    "en": "消防斧, 斧头, 伐木, axe, fireaxe"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_saw": {
+    "cn": "手锯/木工锯",
+    "en": "Hand Saw"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_saw": {
+    "cn": "锯子、木工、五金、saw",
+    "en": "锯子, 木工, 五金, saw"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_propane_tank": {
+    "cn": "煤气罐/丙烷",
+    "en": "Propane Tank"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_propane_tank": {
+    "cn": "煤气罐、丙烷、焊枪、金工、propane、gas",
+    "en": "煤气罐, 丙烷, 焊枪, 金工, propane, gas"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_toolbox": {
+    "cn": "工具箱/五金店",
+    "en": "Toolbox & Hardware"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_toolbox": {
+    "cn": "五金、工具箱、五金工具、技工、toolbox、hardware",
+    "en": "五金, 工具箱, 五金工具, 技工, toolbox, hardware"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_anvil": {
+    "cn": "锻造炉/铁砧",
+    "en": "Anvil & Forge"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_anvil": {
+    "cn": "锻造、锻造炉、铁砧、打铁、anvil、forge、smith",
+    "en": "锻造, 锻造炉, 铁砧, 打铁, anvil, forge, smith"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_flashlight": {
+    "cn": "手电筒",
+    "en": "Flashlight"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_flashlight": {
+    "cn": "手电、照明、电池、flashlight",
+    "en": "手电, 照明, 电池, flashlight"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_shotgun": {
+    "cn": "霰弹枪",
+    "en": "Shotgun"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_shotgun": {
+    "cn": "霰弹枪、喷子、枪店、shotgun、gun",
+    "en": "霰弹枪, 喷子, 枪店, shotgun, gun"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_pistol": {
+    "cn": "手枪",
+    "en": "Pistol"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_pistol": {
+    "cn": "手枪、枪械、pistol、handgun",
+    "en": "手枪, 枪械, pistol, handgun"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_katana": {
+    "cn": "武士刀",
+    "en": "Katana"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_katana": {
+    "cn": "武士刀、利器、近战、katana、sword",
+    "en": "武士刀, 利器, 近战, katana, sword"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_ammo_box": {
+    "cn": "弹药箱/军火",
+    "en": "Ammo Box"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_ammo_box": {
+    "cn": "弹药箱、军火、枪店、ammo、crate",
+    "en": "弹药箱, 军火, 枪店, ammo, crate"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_vest_armor": {
+    "cn": "防弹衣/护甲",
+    "en": "Armor Vest"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_vest_armor": {
+    "cn": "防弹衣、护甲、军用、armor、vest",
+    "en": "防弹衣, 护甲, 军用, armor, vest"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_bomb_trap": {
+    "cn": "炸药/陷阱",
+    "en": "Trap & Bomb"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_bomb_trap": {
+    "cn": "炸药、陷阱、地雷、危险、bomb、trap",
+    "en": "炸药, 陷阱, 地雷, 危险, bomb, trap"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_horde": {
+    "cn": "尸潮警戒",
+    "en": "Zombie Horde"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_horde": {
+    "cn": "尸潮、丧尸、危险、horde、zombie",
+    "en": "尸潮, 丧尸, 危险, horde, zombie"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_medkit": {
+    "cn": "急救包",
+    "en": "First Aid Kit"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_medkit": {
+    "cn": "急救包、医疗、绷带、药品、medkit、firstaid",
+    "en": "急救包, 医疗, 绷带, 药品, medkit, firstaid"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_freezer": {
+    "cn": "大冰柜/冷库",
+    "en": "Chest Freezer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_freezer": {
+    "cn": "冰柜、冰箱、冷冻、停电、freezer、fridge",
+    "en": "冰柜, 冰箱, 冷冻, 停电, freezer, fridge"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_antique_stove": {
+    "cn": "古董铸铁炉",
+    "en": "Antique Stove"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_antique_stove": {
+    "cn": "古董炉、炉灶、取暖、烹饪、stove、furnace",
+    "en": "古董炉, 炉灶, 取暖, 烹饪, stove, furnace"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_campfire": {
+    "cn": "篝火",
+    "en": "Campfire"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_campfire": {
+    "cn": "篝火、野外、生火、campfire、fire",
+    "en": "篝火, 野外, 生火, campfire, fire"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_rain_barrel": {
+    "cn": "集雨桶",
+    "en": "Rain Barrel"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_rain_barrel": {
+    "cn": "集雨桶、储水、停水、barrel、water",
+    "en": "集雨桶, 储水, 停水, barrel, water"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_crate": {
+    "cn": "仓库/储物箱",
+    "en": "Warehouse Crate"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_crate": {
+    "cn": "仓库、物资箱、储物、货架、warehouse、crate、storage",
+    "en": "仓库, 物资箱, 储物, 货架, warehouse, crate, storage"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_backpack": {
+    "cn": "登山背包",
+    "en": "Backpack"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_backpack": {
+    "cn": "背包、登山包、户外、backpack、bag",
+    "en": "背包, 登山包, 户外, backpack, bag"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_canned_food": {
+    "cn": "罐头食品",
+    "en": "Canned Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_canned_food": {
+    "cn": "罐头、食物、囤粮、canned、food",
+    "en": "罐头, 食物, 囤粮, canned, food"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_vhs": {
+    "cn": "录像带店/VHS",
+    "en": "VHS Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_vhs": {
+    "cn": "录像带、录像带店、刷技能、vhs、video",
+    "en": "录像带, 录像带店, 刷技能, vhs, video"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_office_briefcase": {
+    "cn": "办公室/写字楼",
+    "en": "Office"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_office_briefcase": {
+    "cn": "办公、写字楼、公司、律所、商业、office、briefcase",
+    "en": "办公, 写字楼, 公司, 律所, 商业, office, briefcase"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_electronics_pc": {
+    "cn": "电脑房/电器店",
+    "en": "Electronics & PC"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_electronics_pc": {
+    "cn": "电脑、电器、电子、拆电工、电玩、computer、pc、electronics",
+    "en": "电脑, 电器, 电子, 拆电工, 电玩, computer, pc, electronics"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_convenience_store": {
+    "cn": "便利店/小铺",
+    "en": "Convenience Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_convenience_store": {
+    "cn": "便利店、杂货、零食、小卖部、store、shop、convenience",
+    "en": "便利店, 杂货, 零食, 小卖部, store, shop, convenience"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_restaurant_dining": {
+    "cn": "餐厅/饭店",
+    "en": "Restaurant"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_restaurant_dining": {
+    "cn": "餐厅、饭店、中餐、西餐、食堂、肉铺、restaurant、dining、food",
+    "en": "餐厅, 饭店, 中餐, 西餐, 食堂, 肉铺, restaurant, dining, food"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_fresh_produce": {
+    "cn": "生鲜果蔬/农产品",
+    "en": "Fresh Produce"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_fresh_produce": {
+    "cn": "果蔬、蔬菜、水果、生鲜、农产品、农业仓库、produce、veggie、fruit",
+    "en": "果蔬, 蔬菜, 水果, 生鲜, 农产品, 农业仓库, produce, veggie, fruit"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_bar_alcohol": {
+    "cn": "酒吧/酒水/酒窖",
+    "en": "Bar & Alcohol"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_bar_alcohol": {
+    "cn": "酒吧、酒水、啤酒、地下酒窖、bar、tavern、liquor、beer、cellar",
+    "en": "酒吧, 酒水, 啤酒, 地下酒窖, bar, tavern, liquor, beer, cellar"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_cigarettes_smoke": {
+    "cn": "香烟/烟草",
+    "en": "Cigarettes"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_cigarettes_smoke": {
+    "cn": "香烟、烟草、老烟枪、烟、cigarettes、smoke、tobacco",
+    "en": "香烟, 烟草, 老烟枪, 烟, cigarettes, smoke, tobacco"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_clothes_shop": {
+    "cn": "服装店/衣物",
+    "en": "Clothing Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_clothes_shop": {
+    "cn": "服装、衣服、裁缝、穿搭、clothes、fashion、apparel",
+    "en": "服装, 衣服, 裁缝, 穿搭, clothes, fashion, apparel"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_fast_food_burger": {
+    "cn": "快餐店/汉堡",
+    "en": "Fast Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_fast_food_burger": {
+    "cn": "快餐、汉堡、披萨、炸鸡、零食、fastfood、burger、pizza",
+    "en": "快餐, 汉堡, 披萨, 炸鸡, 零食, fastfood, burger, pizza"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_dessert_cafe": {
+    "cn": "甜品/冷饮/咖啡",
+    "en": "Dessert & Cafe"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_dessert_cafe": {
+    "cn": "甜品、冰淇淋、冷饮、奶茶、咖啡、蛋糕、dessert、icecream、cafe",
+    "en": "甜品, 冰淇淋, 冷饮, 奶茶, 咖啡, 蛋糕, dessert, icecream, cafe"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_hotel_bed": {
+    "cn": "旅馆/酒店",
+    "en": "Hotel & Motel"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_hotel_bed": {
+    "cn": "旅馆、酒店、宾馆、床、过夜、hotel、motel、bed、sleep",
+    "en": "旅馆, 酒店, 宾馆, 床, 过夜, hotel, motel, bed, sleep"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_laundromat": {
+    "cn": "洗衣房",
+    "en": "Laundromat"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_laundromat": {
+    "cn": "洗衣房、洗衣机、干洗、laundromat、laundry、washer",
+    "en": "洗衣房, 洗衣机, 干洗, laundromat, laundry, washer"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_furniture_sofa": {
+    "cn": "家具店/木工",
+    "en": "Furniture Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_furniture_sofa": {
+    "cn": "家具、沙发、拆家具、木工、furniture、sofa、couch、carpentry",
+    "en": "家具, 沙发, 拆家具, 木工, furniture, sofa, couch, carpentry"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_gym_dumbbell": {
+    "cn": "健身房",
+    "en": "Gym"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_gym_dumbbell": {
+    "cn": "健身房、哑铃、力量、锻炼、gym、fitness、dumbbell",
+    "en": "健身房, 哑铃, 力量, 锻炼, gym, fitness, dumbbell"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_arcade_game": {
+    "cn": "电玩厅/娱乐",
+    "en": "Arcade"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_arcade_game": {
+    "cn": "电玩厅、游戏厅、街机、娱乐、arcade、game",
+    "en": "电玩厅, 游戏厅, 街机, 娱乐, arcade, game"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_barber_salon": {
+    "cn": "美发/理发店",
+    "en": "Barber & Salon"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_barber_salon": {
+    "cn": "美发、理发、剪刀、沙龙、barber、salon、hair",
+    "en": "美发, 理发, 剪刀, 沙龙, barber, salon, hair"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_bank_court": {
+    "cn": "银行/法院/律所",
+    "en": "Bank & Court"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_bank_court": {
+    "cn": "银行、法院、律所、金库、市政、bank、court、law、vault",
+    "en": "银行, 法院, 律所, 金库, 市政, bank, court, law, vault"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_school_cap": {
+    "cn": "学校/学院",
+    "en": "School"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_school_cap": {
+    "cn": "学校、校园、图书馆、技能书、school、college、education",
+    "en": "学校, 校园, 图书馆, 技能书, school, college, education"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_church": {
+    "cn": "教堂",
+    "en": "Church"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_church": {
+    "cn": "教堂、礼拜堂、避难、church、chapel",
+    "en": "教堂, 礼拜堂, 避难, church, chapel"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_cemetery_grave": {
+    "cn": "墓地/墓碑",
+    "en": "Cemetery"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_cemetery_grave": {
+    "cn": "墓地、墓碑、坟场、捡尸、cemetery、grave、tombstone",
+    "en": "墓地, 墓碑, 坟场, 捡尸, cemetery, grave, tombstone"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_park_bench": {
+    "cn": "公园/绿地",
+    "en": "Park"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_park_bench": {
+    "cn": "公园、绿地、搜寻、浆果、park、bench、foraging",
+    "en": "公园, 绿地, 搜寻, 浆果, park, bench, foraging"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_lumber_mill": {
+    "cn": "木材厂/伐木",
+    "en": "Lumber Mill"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_lumber_mill": {
+    "cn": "木材厂、伐木、原木、木头、lumber、wood、logs",
+    "en": "木材厂, 伐木, 原木, 木头, lumber, wood, logs"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_livestock_farm": {
+    "cn": "牧场/畜牧区",
+    "en": "Livestock Ranch"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_livestock_farm": {
+    "cn": "牧场、畜牧、牛圈、猪圈、羊圈、鸡舍、动物、ranch、cow、farm、livestock",
+    "en": "牧场, 畜牧, 牛圈, 猪圈, 羊圈, 鸡舍, 动物, ranch, cow, farm, livestock"
+  },
+  "UI_CML_IconCatalog_Name_cml_hand_garden_plant": {
+    "cn": "园艺/花店/种菜",
+    "en": "Gardening"
+  },
+  "UI_CML_IconCatalog_Tags_cml_hand_garden_plant": {
+    "cn": "园艺、花店、种子、种菜、卷心菜、garden、plant、farm",
+    "en": "园艺, 花店, 种子, 种菜, 卷心菜, garden, plant, farm"
+  },
+  "UI_CML_IconCatalog_Pack_cml_mono": {
+    "cn": "纯白单色线稿",
+    "en": "Pure White Mono"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_gas_pump": {
+    "cn": "加油站",
+    "en": "Gas Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_gas_pump": {
+    "cn": "加油站、汽油、gas、fuel",
+    "en": "加油站, 汽油, gas, fuel"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_generator": {
+    "cn": "发电机",
+    "en": "Generator"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_generator": {
+    "cn": "发电机、电力、generator、power",
+    "en": "发电机, 电力, generator, power"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_basement": {
+    "cn": "地下室",
+    "en": "Basement"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_basement": {
+    "cn": "地下室、地下、地下酒窖、basement",
+    "en": "地下室, 地下, 地下酒窖, basement"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_gas_mask": {
+    "cn": "防毒面具",
+    "en": "Gas Mask"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_gas_mask": {
+    "cn": "防毒、生化、危险、gasmask",
+    "en": "防毒, 生化, 危险, gasmask"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_pickup": {
+    "cn": "皮卡车",
+    "en": "Pickup Truck"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_pickup": {
+    "cn": "皮卡、载具、pickup",
+    "en": "皮卡, 载具, pickup"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_rv": {
+    "cn": "房车 RV",
+    "en": "RV Camper"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_rv": {
+    "cn": "房车、移动基地、rv",
+    "en": "房车, 移动基地, rv"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_roadblock": {
+    "cn": "路障",
+    "en": "Roadblock"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_roadblock": {
+    "cn": "路障、封路、roadblock",
+    "en": "路障, 封路, roadblock"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_radio_tower": {
+    "cn": "无线电塔",
+    "en": "Radio Tower"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_radio_tower": {
+    "cn": "无线电、信号塔、radio",
+    "en": "无线电, 信号塔, radio"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_backpack": {
+    "cn": "登山背包",
+    "en": "Backpack"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_backpack": {
+    "cn": "背包、户外、backpack",
+    "en": "背包, 户外, backpack"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_campfire": {
+    "cn": "篝火",
+    "en": "Campfire"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_campfire": {
+    "cn": "篝火、生火、campfire",
+    "en": "篝火, 生火, campfire"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_padlock": {
+    "cn": "上锁/保险箱",
+    "en": "Locked"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_padlock": {
+    "cn": "上锁、保险箱、lock",
+    "en": "上锁, 保险箱, lock"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_car_battery": {
+    "cn": "汽车电瓶",
+    "en": "Car Battery"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_car_battery": {
+    "cn": "电瓶、汽修、battery",
+    "en": "电瓶, 汽修, battery"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_rain_barrel": {
+    "cn": "集雨桶",
+    "en": "Rain Barrel"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_rain_barrel": {
+    "cn": "集雨桶、水源、barrel",
+    "en": "集雨桶, 水源, barrel"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_store_cart": {
+    "cn": "大超市/百货",
+    "en": "Supermarket"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_store_cart": {
+    "cn": "大超市、百货、supermarket",
+    "en": "大超市, 百货, supermarket"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_warning": {
+    "cn": "三角警示",
+    "en": "Warning"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_warning": {
+    "cn": "警告、危险、注意、warning、alert",
+    "en": "警告, 危险, 注意, warning, alert"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_flag": {
+    "cn": "旗帜定位",
+    "en": "Flag"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_flag": {
+    "cn": "旗帜、集合、目标、flag",
+    "en": "旗帜, 集合, 目标, flag"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_checkmark": {
+    "cn": "已搜刮/完成",
+    "en": "Looted Check"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_checkmark": {
+    "cn": "已搜、完成、打勾、check、done",
+    "en": "已搜, 完成, 打勾, check, done"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_cross_x": {
+    "cn": "跳过/废弃",
+    "en": "Skipped Cross"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_cross_x": {
+    "cn": "跳过、废弃、红叉、cross、skip",
+    "en": "跳过, 废弃, 红叉, cross, skip"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_question": {
+    "cn": "待探索/未知",
+    "en": "Unknown Question"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_question": {
+    "cn": "未知、待探、问号、question",
+    "en": "未知, 待探, 问号, question"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_star": {
+    "cn": "重点星标",
+    "en": "Star Marker"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_star": {
+    "cn": "星、重点、收藏、star",
+    "en": "星, 重点, 收藏, star"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_alarm": {
+    "cn": "警报响起",
+    "en": "House Alarm"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_alarm": {
+    "cn": "警报、防盗、alarm",
+    "en": "警报, 防盗, alarm"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_skull": {
+    "cn": "高危/阵亡点",
+    "en": "Skull Danger"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_skull": {
+    "cn": "骷髅、危险、捡尸、skull",
+    "en": "骷髅, 危险, 捡尸, skull"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_horde": {
+    "cn": "尸潮警戒",
+    "en": "Zombie Horde"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_horde": {
+    "cn": "尸潮、丧尸、horde",
+    "en": "尸潮, 丧尸, horde"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_target": {
+    "cn": "目标定位",
+    "en": "Target"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_target": {
+    "cn": "目标、准星、重点、target",
+    "en": "目标, 准星, 重点, target"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_house": {
+    "cn": "安全屋/建家点",
+    "en": "Safehouse"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_house": {
+    "cn": "安全屋、建家、家、house、base",
+    "en": "安全屋, 建家, 家, house, base"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_medcross": {
+    "cn": "医院/医疗点",
+    "en": "Medical"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_medcross": {
+    "cn": "医院、诊所、医疗、hospital",
+    "en": "医院, 诊所, 医疗, hospital"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_tent": {
+    "cn": "营地/户外",
+    "en": "Camp & Tent"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_tent": {
+    "cn": "帐篷、营地、户外、tent、camp",
+    "en": "帐篷, 营地, 户外, tent, camp"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_police": {
+    "cn": "警察局",
+    "en": "Police Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_police": {
+    "cn": "警局、警察、police",
+    "en": "警局, 警察, police"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_military": {
+    "cn": "军事基地",
+    "en": "Military Base"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_military": {
+    "cn": "军事、军营、military",
+    "en": "军事, 军营, military"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_fire_station": {
+    "cn": "消防局",
+    "en": "Fire Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_fire_station": {
+    "cn": "消防局、消防、firestation",
+    "en": "消防局, 消防, firestation"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_bunker": {
+    "cn": "地堡/掩体",
+    "en": "Bunker"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_bunker": {
+    "cn": "地堡、地下xx、bunker",
+    "en": "地堡, 地下xx, bunker"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_well": {
+    "cn": "水井",
+    "en": "Water Well"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_well": {
+    "cn": "水井、水源、well",
+    "en": "水井, 水源, well"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_sedan": {
+    "cn": "轿车",
+    "en": "Sedan Car"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_sedan": {
+    "cn": "轿车、汽车、sedan、car",
+    "en": "轿车, 汽车, sedan, car"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_van": {
+    "cn": "面包车",
+    "en": "Cargo Van"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_van": {
+    "cn": "面包车、运货、van",
+    "en": "面包车, 运货, van"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_truck": {
+    "cn": "大卡车",
+    "en": "Box Truck"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_truck": {
+    "cn": "卡车、货车、truck",
+    "en": "卡车, 货车, truck"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_trailer": {
+    "cn": "拖车",
+    "en": "Trailer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_trailer": {
+    "cn": "拖车、搬家、trailer",
+    "en": "拖车, 搬家, trailer"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_car_key": {
+    "cn": "车钥匙",
+    "en": "Car Key"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_car_key": {
+    "cn": "车钥匙、好车、key",
+    "en": "车钥匙, 好车, key"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_gas_can": {
+    "cn": "汽油桶",
+    "en": "Gas Can"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_gas_can": {
+    "cn": "油桶、汽油、gascan",
+    "en": "油桶, 汽油, gascan"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_car_wreck": {
+    "cn": "车祸堵路",
+    "en": "Car Wreck"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_car_wreck": {
+    "cn": "车祸、残骸、堵路、wreck、crash",
+    "en": "车祸, 残骸, 堵路, wreck, crash"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_tire": {
+    "cn": "汽修/轮胎",
+    "en": "Tire & Auto"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_tire": {
+    "cn": "轮胎、汽修、技工、tire、auto",
+    "en": "轮胎, 汽修, 技工, tire, auto"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_sledgehammer": {
+    "cn": "大锤神器",
+    "en": "Sledgehammer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_sledgehammer": {
+    "cn": "大锤、五金、神器、sledgehammer",
+    "en": "大锤, 五金, 神器, sledgehammer"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_crowbar": {
+    "cn": "撬棍",
+    "en": "Crowbar"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_crowbar": {
+    "cn": "撬棍、工具、crowbar",
+    "en": "撬棍, 工具, crowbar"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_fire_axe": {
+    "cn": "消防斧",
+    "en": "Fire Axe"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_fire_axe": {
+    "cn": "消防斧、斧头、axe",
+    "en": "消防斧, 斧头, axe"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_wrench": {
+    "cn": "扳手/技工",
+    "en": "Wrench"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_wrench": {
+    "cn": "扳手、技工、汽修、wrench",
+    "en": "扳手, 技工, 汽修, wrench"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_saw": {
+    "cn": "手锯",
+    "en": "Hand Saw"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_saw": {
+    "cn": "锯子、木工、saw",
+    "en": "锯子, 木工, saw"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_propane_tank": {
+    "cn": "煤气罐/丙烷",
+    "en": "Propane Tank"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_propane_tank": {
+    "cn": "煤气罐、丙烷、焊枪、propane",
+    "en": "煤气罐, 丙烷, 焊枪, propane"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_toolbox": {
+    "cn": "工具箱/五金店",
+    "en": "Toolbox & Hardware"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_toolbox": {
+    "cn": "五金、工具箱、五金工具、toolbox、hardware",
+    "en": "五金, 工具箱, 五金工具, toolbox, hardware"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_anvil": {
+    "cn": "锻造炉/铁砧",
+    "en": "Anvil & Forge"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_anvil": {
+    "cn": "锻造、锻造炉、铁砧、anvil、forge",
+    "en": "锻造, 锻造炉, 铁砧, anvil, forge"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_rifle": {
+    "cn": "枪店/步枪",
+    "en": "Rifle & Gunshop"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_rifle": {
+    "cn": "步枪、枪店、狩猎、rifle、gun",
+    "en": "步枪, 枪店, 狩猎, rifle, gun"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_shotgun": {
+    "cn": "霰弹枪",
+    "en": "Shotgun"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_shotgun": {
+    "cn": "霰弹枪、喷子、shotgun",
+    "en": "霰弹枪, 喷子, shotgun"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_pistol": {
+    "cn": "手枪",
+    "en": "Pistol"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_pistol": {
+    "cn": "手枪、pistol",
+    "en": "手枪, pistol"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_bullets": {
+    "cn": "弹药补给",
+    "en": "Ammo"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_bullets": {
+    "cn": "子弹、弹药、bullets、ammo",
+    "en": "子弹, 弹药, bullets, ammo"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_ammo_box": {
+    "cn": "弹药箱",
+    "en": "Ammo Box"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_ammo_box": {
+    "cn": "弹药箱、军火、ammobox",
+    "en": "弹药箱, 军火, ammobox"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_katana": {
+    "cn": "武士刀",
+    "en": "Katana"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_katana": {
+    "cn": "武士刀、近战、katana",
+    "en": "武士刀, 近战, katana"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_vest_armor": {
+    "cn": "防弹衣",
+    "en": "Armor Vest"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_vest_armor": {
+    "cn": "防弹衣、护甲、armor",
+    "en": "防弹衣, 护甲, armor"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_bomb_trap": {
+    "cn": "炸药/陷阱",
+    "en": "Trap & Bomb"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_bomb_trap": {
+    "cn": "炸药、陷阱、bomb、trap",
+    "en": "炸药, 陷阱, bomb, trap"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_freezer": {
+    "cn": "大冰柜",
+    "en": "Chest Freezer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_freezer": {
+    "cn": "冰柜、冰箱、停电、freezer",
+    "en": "冰柜, 冰箱, 停电, freezer"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_antique_stove": {
+    "cn": "古董铸铁炉",
+    "en": "Antique Stove"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_antique_stove": {
+    "cn": "古董炉、炉灶、stove",
+    "en": "古董炉, 炉灶, stove"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_crate": {
+    "cn": "仓库/储物箱",
+    "en": "Warehouse Crate"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_crate": {
+    "cn": "仓库、储物箱、crate、warehouse",
+    "en": "仓库, 储物箱, crate, warehouse"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_canned_food": {
+    "cn": "罐头食品",
+    "en": "Canned Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_canned_food": {
+    "cn": "罐头、食物、canned、food",
+    "en": "罐头, 食物, canned, food"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_water_drop": {
+    "cn": "水源",
+    "en": "Water Source"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_water_drop": {
+    "cn": "水、水源、water",
+    "en": "水, 水源, water"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_book": {
+    "cn": "书店/技能书",
+    "en": "Books"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_book": {
+    "cn": "书、书店、技能书、book",
+    "en": "书, 书店, 技能书, book"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_vhs": {
+    "cn": "录像带店/VHS",
+    "en": "VHS Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_vhs": {
+    "cn": "录像带、录像带店、vhs",
+    "en": "录像带, 录像带店, vhs"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_medkit": {
+    "cn": "急救包",
+    "en": "First Aid Kit"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_medkit": {
+    "cn": "急救包、医疗、medkit",
+    "en": "急救包, 医疗, medkit"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_office_briefcase": {
+    "cn": "办公室/写字楼",
+    "en": "Office"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_office_briefcase": {
+    "cn": "办公、写字楼、公司、律所、商业、office、briefcase",
+    "en": "办公, 写字楼, 公司, 律所, 商业, office, briefcase"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_electronics_pc": {
+    "cn": "电脑房/电器店",
+    "en": "Electronics & PC"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_electronics_pc": {
+    "cn": "电脑、电器、电子、拆电工、电玩、computer、pc、electronics",
+    "en": "电脑, 电器, 电子, 拆电工, 电玩, computer, pc, electronics"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_convenience_store": {
+    "cn": "便利店/小铺",
+    "en": "Convenience Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_convenience_store": {
+    "cn": "便利店、杂货、零食、小卖部、store、shop、convenience",
+    "en": "便利店, 杂货, 零食, 小卖部, store, shop, convenience"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_restaurant_dining": {
+    "cn": "餐厅/饭店",
+    "en": "Restaurant"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_restaurant_dining": {
+    "cn": "餐厅、饭店、中餐、西餐、食堂、肉铺、restaurant、dining、food",
+    "en": "餐厅, 饭店, 中餐, 西餐, 食堂, 肉铺, restaurant, dining, food"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_fresh_produce": {
+    "cn": "生鲜果蔬/农产品",
+    "en": "Fresh Produce"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_fresh_produce": {
+    "cn": "果蔬、蔬菜、水果、生鲜、农产品、农业仓库、produce、veggie、fruit",
+    "en": "果蔬, 蔬菜, 水果, 生鲜, 农产品, 农业仓库, produce, veggie, fruit"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_bar_alcohol": {
+    "cn": "酒吧/酒水/酒窖",
+    "en": "Bar & Alcohol"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_bar_alcohol": {
+    "cn": "酒吧、酒水、啤酒、地下酒窖、bar、tavern、liquor、beer、cellar",
+    "en": "酒吧, 酒水, 啤酒, 地下酒窖, bar, tavern, liquor, beer, cellar"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_cigarettes_smoke": {
+    "cn": "香烟/烟草",
+    "en": "Cigarettes"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_cigarettes_smoke": {
+    "cn": "香烟、烟草、老烟枪、烟、cigarettes、smoke、tobacco",
+    "en": "香烟, 烟草, 老烟枪, 烟, cigarettes, smoke, tobacco"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_clothes_shop": {
+    "cn": "服装店/衣物",
+    "en": "Clothing Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_clothes_shop": {
+    "cn": "服装、衣服、裁缝、穿搭、clothes、fashion、apparel",
+    "en": "服装, 衣服, 裁缝, 穿搭, clothes, fashion, apparel"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_fast_food_burger": {
+    "cn": "快餐店/汉堡",
+    "en": "Fast Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_fast_food_burger": {
+    "cn": "快餐、汉堡、披萨、炸鸡、零食、fastfood、burger、pizza",
+    "en": "快餐, 汉堡, 披萨, 炸鸡, 零食, fastfood, burger, pizza"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_dessert_cafe": {
+    "cn": "甜品/冷饮/咖啡",
+    "en": "Dessert & Cafe"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_dessert_cafe": {
+    "cn": "甜品、冰淇淋、冷饮、奶茶、咖啡、蛋糕、dessert、icecream、cafe",
+    "en": "甜品, 冰淇淋, 冷饮, 奶茶, 咖啡, 蛋糕, dessert, icecream, cafe"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_hotel_bed": {
+    "cn": "旅馆/酒店",
+    "en": "Hotel & Motel"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_hotel_bed": {
+    "cn": "旅馆、酒店、宾馆、床、过夜、hotel、motel、bed、sleep",
+    "en": "旅馆, 酒店, 宾馆, 床, 过夜, hotel, motel, bed, sleep"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_laundromat": {
+    "cn": "洗衣房",
+    "en": "Laundromat"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_laundromat": {
+    "cn": "洗衣房、洗衣机、干洗、laundromat、laundry、washer",
+    "en": "洗衣房, 洗衣机, 干洗, laundromat, laundry, washer"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_furniture_sofa": {
+    "cn": "家具店/木工",
+    "en": "Furniture Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_furniture_sofa": {
+    "cn": "家具、沙发、拆家具、木工、furniture、sofa、couch、carpentry",
+    "en": "家具, 沙发, 拆家具, 木工, furniture, sofa, couch, carpentry"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_gym_dumbbell": {
+    "cn": "健身房",
+    "en": "Gym"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_gym_dumbbell": {
+    "cn": "健身房、哑铃、力量、锻炼、gym、fitness、dumbbell",
+    "en": "健身房, 哑铃, 力量, 锻炼, gym, fitness, dumbbell"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_arcade_game": {
+    "cn": "电玩厅/娱乐",
+    "en": "Arcade"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_arcade_game": {
+    "cn": "电玩厅、游戏厅、街机、娱乐、arcade、game",
+    "en": "电玩厅, 游戏厅, 街机, 娱乐, arcade, game"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_barber_salon": {
+    "cn": "美发/理发店",
+    "en": "Barber & Salon"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_barber_salon": {
+    "cn": "美发、理发、剪刀、沙龙、barber、salon、hair",
+    "en": "美发, 理发, 剪刀, 沙龙, barber, salon, hair"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_bank_court": {
+    "cn": "银行/法院/律所",
+    "en": "Bank & Court"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_bank_court": {
+    "cn": "银行、法院、律所、金库、市政、bank、court、law、vault",
+    "en": "银行, 法院, 律所, 金库, 市政, bank, court, law, vault"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_school_cap": {
+    "cn": "学校/学院",
+    "en": "School"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_school_cap": {
+    "cn": "学校、校园、图书馆、技能书、school、college、education",
+    "en": "学校, 校园, 图书馆, 技能书, school, college, education"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_church": {
+    "cn": "教堂",
+    "en": "Church"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_church": {
+    "cn": "教堂、礼拜堂、避难、church、chapel",
+    "en": "教堂, 礼拜堂, 避难, church, chapel"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_cemetery_grave": {
+    "cn": "墓地/墓碑",
+    "en": "Cemetery"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_cemetery_grave": {
+    "cn": "墓地、墓碑、坟场、捡尸、cemetery、grave、tombstone",
+    "en": "墓地, 墓碑, 坟场, 捡尸, cemetery, grave, tombstone"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_park_bench": {
+    "cn": "公园/绿地",
+    "en": "Park"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_park_bench": {
+    "cn": "公园、绿地、搜寻、浆果、park、bench、foraging",
+    "en": "公园, 绿地, 搜寻, 浆果, park, bench, foraging"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_lumber_mill": {
+    "cn": "木材厂/伐木",
+    "en": "Lumber Mill"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_lumber_mill": {
+    "cn": "木材厂、伐木、原木、木头、lumber、wood、logs",
+    "en": "木材厂, 伐木, 原木, 木头, lumber, wood, logs"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_livestock_farm": {
+    "cn": "牧场/畜牧区",
+    "en": "Livestock Ranch"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_livestock_farm": {
+    "cn": "牧场、畜牧、牛圈、猪圈、羊圈、鸡舍、动物、ranch、cow、farm、livestock",
+    "en": "牧场, 畜牧, 牛圈, 猪圈, 羊圈, 鸡舍, 动物, ranch, cow, farm, livestock"
+  },
+  "UI_CML_IconCatalog_Name_cml_mono_garden_plant": {
+    "cn": "园艺/花店/种菜",
+    "en": "Gardening"
+  },
+  "UI_CML_IconCatalog_Tags_cml_mono_garden_plant": {
+    "cn": "园艺、花店、种子、种菜、卷心菜、garden、plant、farm",
+    "en": "园艺, 花店, 种子, 种菜, 卷心菜, garden, plant, farm"
+  },
+  "UI_CML_IconCatalog_Pack_cml_anime": {
+    "cn": "猫耳手账贴纸",
+    "en": "Catgirl Stickers"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_sleep_safe": {
+    "cn": "安全屋睡觉",
+    "en": "Safehouse Sleep"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_sleep_safe": {
+    "cn": "安全屋、建家、睡觉、房子、sleep、safehouse",
+    "en": "安全屋, 建家, 睡觉, 房子, sleep, safehouse"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_wink_star": {
+    "cn": "眨眼星标",
+    "en": "Star Spot"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_wink_star": {
+    "cn": "重点、星星、打卡、star",
+    "en": "重点, 星星, 打卡, star"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_treasure_star": {
+    "cn": "星星眼宝藏",
+    "en": "Treasure Loot"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_treasure_star": {
+    "cn": "宝藏、稀有、战利品、treasure、loot",
+    "en": "宝藏, 稀有, 战利品, treasure, loot"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_apple_eat": {
+    "cn": "干饭鲜食",
+    "en": "Fresh Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_apple_eat": {
+    "cn": "苹果、食物、干饭、apple、food",
+    "en": "苹果, 食物, 干饭, apple, food"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_binoculars": {
+    "cn": "望远镜侦察",
+    "en": "Scouting"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_binoculars": {
+    "cn": "望远镜、侦察、探图、scout",
+    "en": "望远镜, 侦察, 探图, scout"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_driving": {
+    "cn": "开车好车",
+    "en": "Driving Car"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_driving": {
+    "cn": "汽车、开车、载具、car、drive",
+    "en": "汽车, 开车, 载具, car, drive"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_gas_can": {
+    "cn": "扛油桶加油",
+    "en": "Fuel & Gas"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_gas_can": {
+    "cn": "加油站、油桶、汽油、gas、fuel",
+    "en": "加油站, 油桶, 汽油, gas, fuel"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_wrench": {
+    "cn": "修车扳手",
+    "en": "Mechanic"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_wrench": {
+    "cn": "汽修、技工、扳手、mechanic、wrench",
+    "en": "汽修, 技工, 扳手, mechanic, wrench"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_nurse_med": {
+    "cn": "护士急救医疗",
+    "en": "Medical & Hospital"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_nurse_med": {
+    "cn": "医院、医疗、急救、绷带、medical、hospital",
+    "en": "医院, 医疗, 急救, 绷带, medical, hospital"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_bat_fight": {
+    "cn": "球棒备战",
+    "en": "Combat & Weapons"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_bat_fight": {
+    "cn": "球棒、武器、战斗、weapon、bat",
+    "en": "球棒, 武器, 战斗, weapon, bat"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_panic_alert": {
+    "cn": "惊吓感叹号",
+    "en": "Alert Danger"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_panic_alert": {
+    "cn": "警告、注意、危险、alert",
+    "en": "警告, 注意, 危险, alert"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_cry_skull": {
+    "cn": "哭哭骷髅捡尸",
+    "en": "Died & Skull"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_cry_skull": {
+    "cn": "骷髅、阵亡、捡尸、skull、death",
+    "en": "骷髅, 阵亡, 捡尸, skull, death"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_book_read": {
+    "cn": "看书技能书",
+    "en": "Books & Study"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_book_read": {
+    "cn": "书店、技能书、读书、book",
+    "en": "书店, 技能书, 读书, book"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_fishing": {
+    "cn": "河边钓鱼",
+    "en": "Fishing"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_fishing": {
+    "cn": "钓鱼、河边、水源、fishing",
+    "en": "钓鱼, 河边, 水源, fishing"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_heart_fav": {
+    "cn": "抱爱心收藏",
+    "en": "Favorite"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_heart_fav": {
+    "cn": "最爱、收藏、爱心、favorite、heart",
+    "en": "最爱, 收藏, 爱心, favorite, heart"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_gold_flag": {
+    "cn": "金旗集合点",
+    "en": "Rally Flag"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_gold_flag": {
+    "cn": "旗帜、集合、路线、flag",
+    "en": "旗帜, 集合, 路线, flag"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_checked_ok": {
+    "cn": "已搜刮 OK",
+    "en": "Looted OK"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_checked_ok": {
+    "cn": "已搜、完成、打勾、check、done",
+    "en": "已搜, 完成, 打勾, check, done"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_nope_x": {
+    "cn": "哒咩跳过",
+    "en": "Skip Nope"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_nope_x": {
+    "cn": "跳过、空房、打叉、skip、cross",
+    "en": "跳过, 空房, 打叉, skip, cross"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_question": {
+    "cn": "歪头待探",
+    "en": "Unknown"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_question": {
+    "cn": "未知、待探、问号、question",
+    "en": "未知, 待探, 问号, question"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_alarm_ears": {
+    "cn": "警报捂耳",
+    "en": "House Alarm"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_alarm_ears": {
+    "cn": "警报、防盗、alarm",
+    "en": "警报, 防盗, alarm"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_basement_light": {
+    "cn": "手电探地下室",
+    "en": "Basement"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_basement_light": {
+    "cn": "地下室、地下、地下酒窖、手电、basement",
+    "en": "地下室, 地下, 地下酒窖, 手电, basement"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_horde_run": {
+    "cn": "尸潮狂奔",
+    "en": "Zombie Horde"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_horde_run": {
+    "cn": "尸潮、跑路、危险、horde",
+    "en": "尸潮, 跑路, 危险, horde"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_padlock": {
+    "cn": "研究大铜锁",
+    "en": "Locked"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_padlock": {
+    "cn": "上锁、保险箱、lock",
+    "en": "上锁, 保险箱, lock"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_gasmask": {
+    "cn": "萌版防毒面具",
+    "en": "Gas Mask"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_gasmask": {
+    "cn": "防毒、尸臭、生化、gasmask",
+    "en": "防毒, 尸臭, 生化, gasmask"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_sledgehammer": {
+    "cn": "扛大锤神器",
+    "en": "Sledgehammer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_sledgehammer": {
+    "cn": "大锤、五金、神器、sledgehammer",
+    "en": "大锤, 五金, 神器, sledgehammer"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_tactical_ammo": {
+    "cn": "军营弹药箱",
+    "en": "Military & Ammo"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_tactical_ammo": {
+    "cn": "军营、枪店、弹药箱、military、gun",
+    "en": "军营, 枪店, 弹药箱, military, gun"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_car_key": {
+    "cn": "好车有钥匙",
+    "en": "Car Key"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_car_key": {
+    "cn": "车钥匙、好车、key",
+    "en": "车钥匙, 好车, key"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_trailer_haul": {
+    "cn": "拉拖车搬家",
+    "en": "Trailer Haul"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_trailer_haul": {
+    "cn": "拖车、搬家、运货、trailer",
+    "en": "拖车, 搬家, 运货, trailer"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_generator_zap": {
+    "cn": "发电机电力",
+    "en": "Generator"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_generator_zap": {
+    "cn": "发电机、电力、停电、generator",
+    "en": "发电机, 电力, 停电, generator"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_firefighter": {
+    "cn": "消防局/消防斧",
+    "en": "Fire Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_firefighter": {
+    "cn": "消防局、消防斧、firestation",
+    "en": "消防局, 消防斧, firestation"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_police_salute": {
+    "cn": "警局敬礼",
+    "en": "Police Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_police_salute": {
+    "cn": "警局、警察、police",
+    "en": "警局, 警察, police"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_bomb_trap": {
+    "cn": "炸药陷阱",
+    "en": "Bomb & Trap"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_bomb_trap": {
+    "cn": "炸药、陷阱、bomb、trap",
+    "en": "炸药, 陷阱, bomb, trap"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_freezer": {
+    "cn": "抱大冰柜发抖",
+    "en": "Chest Freezer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_freezer": {
+    "cn": "冰柜、冰箱、停电、freezer",
+    "en": "冰柜, 冰箱, 停电, freezer"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_crate_peek": {
+    "cn": "木箱仓库探头",
+    "en": "Warehouse"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_crate_peek": {
+    "cn": "仓库、物资箱、warehouse、crate",
+    "en": "仓库, 物资箱, warehouse, crate"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_tent_peek": {
+    "cn": "钻帐篷露营",
+    "en": "Camp Tent"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_tent_peek": {
+    "cn": "帐篷、户外、营地、tent、camp",
+    "en": "帐篷, 户外, 营地, tent, camp"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_bunker_hatch": {
+    "cn": "地堡舱盖探头",
+    "en": "Bunker"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_bunker_hatch": {
+    "cn": "地堡、地下xx、掩体、bunker",
+    "en": "地堡, 地下xx, 掩体, bunker"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_campfire": {
+    "cn": "烤篝火取暖",
+    "en": "Campfire"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_campfire": {
+    "cn": "篝火、野外、campfire",
+    "en": "篝火, 野外, campfire"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_water_well": {
+    "cn": "提水桶/水井",
+    "en": "Water Well"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_water_well": {
+    "cn": "水井、水源、停水、well、water",
+    "en": "水井, 水源, 停水, well, water"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_anvil_forge": {
+    "cn": "铁砧锻造炉",
+    "en": "Anvil Forge"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_anvil_forge": {
+    "cn": "锻造、锻造炉、铁砧、anvil、forge",
+    "en": "锻造, 锻造炉, 铁砧, anvil, forge"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_farm_sheep": {
+    "cn": "草帽抱小羊",
+    "en": "Sheep Farm"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_farm_sheep": {
+    "cn": "羊圈、畜牧、农场、sheep、farm",
+    "en": "羊圈, 畜牧, 农场, sheep, farm"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_vhs_tv": {
+    "cn": "抱电视/录像带",
+    "en": "VHS & TV"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_vhs_tv": {
+    "cn": "录像带、录像带店、电视、刷技能、vhs、tv",
+    "en": "录像带, 录像带店, 电视, 刷技能, vhs, tv"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_shopping_cart": {
+    "cn": "推超市购物车",
+    "en": "Supermarket"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_shopping_cart": {
+    "cn": "大超市、百货、购物车、supermarket",
+    "en": "大超市, 百货, 购物车, supermarket"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_backpack_full": {
+    "cn": "超重大登山包",
+    "en": "Heavy Backpack"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_backpack_full": {
+    "cn": "背包、户外、超重、backpack",
+    "en": "背包, 户外, 超重, backpack"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_radio_comms": {
+    "cn": "耳机无线电",
+    "en": "Radio"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_radio_comms": {
+    "cn": "无线电、广播、radio",
+    "en": "无线电, 广播, radio"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_crown_mainbase": {
+    "cn": "皇冠主基地",
+    "en": "Main Base"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_crown_mainbase": {
+    "cn": "主基地、建家、大本营、crown、base",
+    "en": "主基地, 建家, 大本营, crown, base"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_fashion_clothes": {
+    "cn": "服装店穿搭",
+    "en": "Clothing Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_fashion_clothes": {
+    "cn": "服装、衣服、穿搭、clothes",
+    "en": "服装, 衣服, 穿搭, clothes"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_coffee_break": {
+    "cn": "捧咖啡休息",
+    "en": "Cafe Break"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_coffee_break": {
+    "cn": "咖啡、休息、冷饮、cafe",
+    "en": "咖啡, 休息, 冷饮, cafe"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_camera_spot": {
+    "cn": "相机比耶打卡",
+    "en": "Photo Spot"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_camera_spot": {
+    "cn": "打卡、拍照、风景、camera",
+    "en": "打卡, 拍照, 风景, camera"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_office_briefcase": {
+    "cn": "公文包办公室",
+    "en": "Office"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_office_briefcase": {
+    "cn": "办公、写字楼、律所、office",
+    "en": "办公, 写字楼, 律所, office"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_electronics_pc": {
+    "cn": "复古电脑电器店",
+    "en": "Electronics PC"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_electronics_pc": {
+    "cn": "电脑、电器、拆电工、computer、electronics",
+    "en": "电脑, 电器, 拆电工, computer, electronics"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_convenience_store": {
+    "cn": "条纹棚便利店",
+    "en": "Convenience Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_convenience_store": {
+    "cn": "便利店、杂货、零食、convenience",
+    "en": "便利店, 杂货, 零食, convenience"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_fast_food_burger": {
+    "cn": "快餐汉堡店",
+    "en": "Fast Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_fast_food_burger": {
+    "cn": "快餐、汉堡、披萨、fastfood、burger",
+    "en": "快餐, 汉堡, 披萨, fastfood, burger"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_fresh_produce": {
+    "cn": "抱果蔬篮",
+    "en": "Fresh Produce"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_fresh_produce": {
+    "cn": "果蔬、蔬菜、水果、农产品、produce",
+    "en": "果蔬, 蔬菜, 水果, 农产品, produce"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_bar_alcohol": {
+    "cn": "酒吧啤酒杯",
+    "en": "Bar & Alcohol"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_bar_alcohol": {
+    "cn": "酒吧、酒水、地下酒窖、bar、alcohol",
+    "en": "酒吧, 酒水, 地下酒窖, bar, alcohol"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_lighter_smoke": {
+    "cn": "打火机火柴",
+    "en": "Lighter & Smoke"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_lighter_smoke": {
+    "cn": "打火机、香烟、火源、lighter、smoke",
+    "en": "打火机, 香烟, 火源, lighter, smoke"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_laundromat": {
+    "cn": "洗衣房洗衣机",
+    "en": "Laundromat"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_laundromat": {
+    "cn": "洗衣房、洗衣机、laundromat",
+    "en": "洗衣房, 洗衣机, laundromat"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_restaurant_dining": {
+    "cn": "优雅西餐餐厅",
+    "en": "Restaurant"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_restaurant_dining": {
+    "cn": "餐厅、饭店、中餐、肉铺、restaurant、dining",
+    "en": "餐厅, 饭店, 中餐, 肉铺, restaurant, dining"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_dessert_icecream": {
+    "cn": "甜品冰淇淋冷饮",
+    "en": "Dessert & Cold Drinks"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_dessert_icecream": {
+    "cn": "甜品、冰淇淋、冷饮、dessert、icecream",
+    "en": "甜品, 冰淇淋, 冷饮, dessert, icecream"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_hotel_bed": {
+    "cn": "旅馆被窝过夜",
+    "en": "Hotel & Motel"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_hotel_bed": {
+    "cn": "旅馆、酒店、过夜、hotel、bed",
+    "en": "旅馆, 酒店, 过夜, hotel, bed"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_furniture_sofa": {
+    "cn": "拆沙发刷木工",
+    "en": "Furniture Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_furniture_sofa": {
+    "cn": "家具、沙发、木工、furniture、sofa",
+    "en": "家具, 沙发, 木工, furniture, sofa"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_gym_dumbbell": {
+    "cn": "健身举杠铃",
+    "en": "Gym"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_gym_dumbbell": {
+    "cn": "健身房、哑铃、力量、gym",
+    "en": "健身房, 哑铃, 力量, gym"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_arcade_game": {
+    "cn": "电玩厅搓街机",
+    "en": "Arcade"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_arcade_game": {
+    "cn": "电玩厅、街机、游戏、arcade",
+    "en": "电玩厅, 街机, 游戏, arcade"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_barber_salon": {
+    "cn": "美发理发店",
+    "en": "Barber Salon"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_barber_salon": {
+    "cn": "美发、理发、barber、salon",
+    "en": "美发, 理发, barber, salon"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_spiffo_plush": {
+    "cn": "Spiffo浣熊吉祥物",
+    "en": "Spiffo Mascot"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_spiffo_plush": {
+    "cn": "浣熊、汉堡、彩蛋、吉祥物、spiffo",
+    "en": "浣熊, 汉堡, 彩蛋, 吉祥物, spiffo"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_bank_court": {
+    "cn": "墨镜钱袋银行",
+    "en": "Bank & Court"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_bank_court": {
+    "cn": "银行、法院、律所、钱袋、bank、court",
+    "en": "银行, 法院, 律所, 钱袋, bank, court"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_school_cap": {
+    "cn": "学士帽学校",
+    "en": "School"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_school_cap": {
+    "cn": "学校、图书馆、技能书、school",
+    "en": "学校, 图书馆, 技能书, school"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_church": {
+    "cn": "教堂祈祷不咬伤",
+    "en": "Church"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_church": {
+    "cn": "教堂、祈祷、church",
+    "en": "教堂, 祈祷, church"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_cemetery_grave": {
+    "cn": "墓地持铲捡尸",
+    "en": "Cemetery"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_cemetery_grave": {
+    "cn": "墓地、墓碑、捡尸、cemetery、grave",
+    "en": "墓地, 墓碑, 捡尸, cemetery, grave"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_park_bench": {
+    "cn": "公园放大镜搜寻",
+    "en": "Park & Foraging"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_park_bench": {
+    "cn": "公园、绿地、搜寻、浆果、park",
+    "en": "公园, 绿地, 搜寻, 浆果, park"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_lumber_mill": {
+    "cn": "扛原木木材厂",
+    "en": "Lumber Mill"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_lumber_mill": {
+    "cn": "木材厂、伐木、原木、lumber",
+    "en": "木材厂, 伐木, 原木, lumber"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_livestock_farm": {
+    "cn": "牧场摸小花牛",
+    "en": "Livestock Ranch"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_livestock_farm": {
+    "cn": "牧场、畜牧、牛圈、猪圈、鸡舍、ranch、cow",
+    "en": "牧场, 畜牧, 牛圈, 猪圈, 鸡舍, ranch, cow"
+  },
+  "UI_CML_IconCatalog_Name_cml_anime_garden_plant": {
+    "cn": "浇大卷心菜园艺",
+    "en": "Gardening"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anime_garden_plant": {
+    "cn": "园艺、花店、种菜、卷心菜、garden、cabbage",
+    "en": "园艺, 花店, 种菜, 卷心菜, garden, cabbage"
+  },
+  "UI_CML_IconCatalog_Pack_cml_anon": {
+    "cn": "爱音·羽丘校服",
+    "en": "Anon Uniform"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_checked_ok": {
+    "cn": "点赞已搜刮",
+    "en": "Looted OK"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_checked_ok": {
+    "cn": "已搜、完成、打勾、check、done",
+    "en": "已搜, 完成, 打勾, check, done"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_fire_axe": {
+    "cn": "高举消防斧",
+    "en": "Fire Axe"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_fire_axe": {
+    "cn": "消防斧、斧头、战斗、axe",
+    "en": "消防斧, 斧头, 战斗, axe"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_canned_food": {
+    "cn": "干饭吃罐头",
+    "en": "Canned Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_canned_food": {
+    "cn": "罐头、食物、干饭、canned、food",
+    "en": "罐头, 食物, 干饭, canned, food"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_star_peace": {
+    "cn": "比耶金星重点",
+    "en": "Star Peace"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_star_peace": {
+    "cn": "重点、星星、打卡、star",
+    "en": "重点, 星星, 打卡, star"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_glasses_book": {
+    "cn": "黑框眼镜读书",
+    "en": "Books & Study"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_glasses_book": {
+    "cn": "书店、技能书、眼镜、读书、book",
+    "en": "书店, 技能书, 眼镜, 读书, book"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_driving": {
+    "cn": "握方向盘开车",
+    "en": "Driving Car"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_driving": {
+    "cn": "汽车、开车、载具、car、drive",
+    "en": "汽车, 开车, 载具, car, drive"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_gas_can": {
+    "cn": "鼓脸扛油桶",
+    "en": "Fuel & Gas"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_gas_can": {
+    "cn": "加油站、油桶、汽油、gas、fuel",
+    "en": "加油站, 油桶, 汽油, gas, fuel"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_alarm_ears": {
+    "cn": "警报捂耳惊慌",
+    "en": "House Alarm"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_alarm_ears": {
+    "cn": "警报、防盗、alarm",
+    "en": "警报, 防盗, alarm"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_office_briefcase": {
+    "cn": "公文包办公室",
+    "en": "Office"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_office_briefcase": {
+    "cn": "办公、写字楼、律所、office",
+    "en": "办公, 写字楼, 律所, office"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_electronics_pc": {
+    "cn": "黑框眼镜电脑房",
+    "en": "Electronics PC"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_electronics_pc": {
+    "cn": "电脑、电器、拆电工、computer、electronics",
+    "en": "电脑, 电器, 拆电工, computer, electronics"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_convenience_store": {
+    "cn": "条纹棚便利店",
+    "en": "Convenience Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_convenience_store": {
+    "cn": "便利店、杂货、零食、convenience",
+    "en": "便利店, 杂货, 零食, convenience"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_fast_food_burger": {
+    "cn": "快餐大汉堡",
+    "en": "Fast Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_fast_food_burger": {
+    "cn": "快餐、汉堡、披萨、fastfood、burger",
+    "en": "快餐, 汉堡, 披萨, fastfood, burger"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_fresh_produce": {
+    "cn": "抱果蔬箱",
+    "en": "Fresh Produce"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_fresh_produce": {
+    "cn": "果蔬、蔬菜、水果、农产品、produce",
+    "en": "果蔬, 蔬菜, 水果, 农产品, produce"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_bar_alcohol": {
+    "cn": "干杯啤酒酒吧",
+    "en": "Bar & Alcohol"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_bar_alcohol": {
+    "cn": "酒吧、酒水、地下酒窖、bar、alcohol",
+    "en": "酒吧, 酒水, 地下酒窖, bar, alcohol"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_lighter_smoke": {
+    "cn": "打火机火柴",
+    "en": "Lighter & Smoke"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_lighter_smoke": {
+    "cn": "打火机、香烟、火源、lighter、smoke",
+    "en": "打火机, 香烟, 火源, lighter, smoke"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_clothes_shop": {
+    "cn": "服装店穿搭",
+    "en": "Clothing Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_clothes_shop": {
+    "cn": "服装、衣服、穿搭、clothes",
+    "en": "服装, 衣服, 穿搭, clothes"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_nope_x": {
+    "cn": "哒咩红叉跳过",
+    "en": "Skip Nope"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_nope_x": {
+    "cn": "跳过、空房、打叉、skip、cross",
+    "en": "跳过, 空房, 打叉, skip, cross"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_question": {
+    "cn": "歪头大问号",
+    "en": "Unknown"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_question": {
+    "cn": "未知、待探、问号、question",
+    "en": "未知, 待探, 问号, question"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_sleep_safe": {
+    "cn": "安全屋睡觉",
+    "en": "Safehouse Sleep"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_sleep_safe": {
+    "cn": "安全屋、建家、睡觉、sleep、safehouse",
+    "en": "安全屋, 建家, 睡觉, sleep, safehouse"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_crying_skull": {
+    "cn": "爆哭红骷髅",
+    "en": "Died & Skull"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_crying_skull": {
+    "cn": "骷髅、阵亡、捡尸、skull、death",
+    "en": "骷髅, 阵亡, 捡尸, skull, death"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_horde_run": {
+    "cn": "尸潮逃跑",
+    "en": "Zombie Horde"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_horde_run": {
+    "cn": "尸潮、丧尸、跑路、horde",
+    "en": "尸潮, 丧尸, 跑路, horde"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_basement_light": {
+    "cn": "手电探地下室",
+    "en": "Basement"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_basement_light": {
+    "cn": "地下室、地下、地下酒窖、手电、basement",
+    "en": "地下室, 地下, 地下酒窖, 手电, basement"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_gasmask": {
+    "cn": "戴防毒面具",
+    "en": "Gas Mask"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_gasmask": {
+    "cn": "防毒、尸臭、生化、gasmask",
+    "en": "防毒, 尸臭, 生化, gasmask"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_padlock": {
+    "cn": "撬锁大铜锁",
+    "en": "Locked"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_padlock": {
+    "cn": "上锁、保险箱、撬锁、lock",
+    "en": "上锁, 保险箱, 撬锁, lock"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_sledgehammer": {
+    "cn": "扛大锤神器",
+    "en": "Sledgehammer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_sledgehammer": {
+    "cn": "大锤、五金、神器、sledgehammer",
+    "en": "大锤, 五金, 神器, sledgehammer"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_crowbar_pro": {
+    "cn": "撬棍神教",
+    "en": "Crowbar"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_crowbar_pro": {
+    "cn": "撬棍、工具、近战、crowbar",
+    "en": "撬棍, 工具, 近战, crowbar"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_tactical_ammo": {
+    "cn": "军营弹药箱",
+    "en": "Military & Ammo"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_tactical_ammo": {
+    "cn": "军营、枪店、弹药箱、military、gun",
+    "en": "军营, 枪店, 弹药箱, military, gun"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_car_key": {
+    "cn": "晃金车钥匙",
+    "en": "Car Key"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_car_key": {
+    "cn": "车钥匙、好车、key",
+    "en": "车钥匙, 好车, key"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_wrench_mechanic": {
+    "cn": "机油脸修车扳手",
+    "en": "Mechanic Wrench"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_wrench_mechanic": {
+    "cn": "汽修、技工、扳手、wrench、mechanic",
+    "en": "汽修, 技工, 扳手, wrench, mechanic"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_generator_zap": {
+    "cn": "修发电机炸毛",
+    "en": "Generator Zap"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_generator_zap": {
+    "cn": "发电机、电力、停电、炸毛、generator",
+    "en": "发电机, 电力, 停电, 炸毛, generator"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_nurse_bandage": {
+    "cn": "护士绷带急救",
+    "en": "Medical & Bandage"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_nurse_bandage": {
+    "cn": "医院、医疗、急救、绷带、medical、hospital",
+    "en": "医院, 医疗, 急救, 绷带, medical, hospital"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_police_salute": {
+    "cn": "警局敬礼",
+    "en": "Police Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_police_salute": {
+    "cn": "警局、警察、police",
+    "en": "警局, 警察, police"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_freezer_cold": {
+    "cn": "抱冰柜发抖",
+    "en": "Chest Freezer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_freezer_cold": {
+    "cn": "冰柜、冰箱、停电、freezer",
+    "en": "冰柜, 冰箱, 停电, freezer"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_crate_peek": {
+    "cn": "木箱仓库探头",
+    "en": "Warehouse"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_crate_peek": {
+    "cn": "仓库、物资箱、warehouse、crate",
+    "en": "仓库, 物资箱, warehouse, crate"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_tent_camp": {
+    "cn": "露营帐篷篝火",
+    "en": "Camp & Fire"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_tent_camp": {
+    "cn": "帐篷、篝火、户外、营地、tent、camp",
+    "en": "帐篷, 篝火, 户外, 营地, tent, camp"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_bunker_hatch": {
+    "cn": "地堡舱盖探头",
+    "en": "Bunker"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_bunker_hatch": {
+    "cn": "地堡、地下xx、掩体、bunker",
+    "en": "地堡, 地下xx, 掩体, bunker"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_water_well": {
+    "cn": "提水桶水井",
+    "en": "Water Well"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_water_well": {
+    "cn": "水井、水源、停水、well、water",
+    "en": "水井, 水源, 停水, well, water"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_anvil_forge": {
+    "cn": "铁砧锻造打铁",
+    "en": "Anvil Forge"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_anvil_forge": {
+    "cn": "锻造、锻造炉、铁砧、anvil、forge",
+    "en": "锻造, 锻造炉, 铁砧, anvil, forge"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_farm_sheep": {
+    "cn": "草帽抱小绵羊",
+    "en": "Sheep Farm"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_farm_sheep": {
+    "cn": "羊圈、畜牧、农场、sheep、farm",
+    "en": "羊圈, 畜牧, 农场, sheep, farm"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_bomb_trap": {
+    "cn": "抱炸弹陷阱",
+    "en": "Bomb & Trap"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_bomb_trap": {
+    "cn": "炸药、陷阱、bomb、trap",
+    "en": "炸药, 陷阱, bomb, trap"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_vhs_tv": {
+    "cn": "木工频道电视VHS",
+    "en": "VHS & TV"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_vhs_tv": {
+    "cn": "录像带、录像带店、电视、刷技能、vhs、tv",
+    "en": "录像带, 录像带店, 电视, 刷技能, vhs, tv"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_shopping_cart": {
+    "cn": "大超市零元购",
+    "en": "Supermarket"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_shopping_cart": {
+    "cn": "大超市、百货、购物车、supermarket",
+    "en": "大超市, 百货, 购物车, supermarket"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_backpack_full": {
+    "cn": "超重大登山包",
+    "en": "Heavy Backpack"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_backpack_full": {
+    "cn": "背包、户外、超重、backpack",
+    "en": "背包, 户外, 超重, backpack"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_radio_comms": {
+    "cn": "耳机无线电",
+    "en": "Radio"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_radio_comms": {
+    "cn": "无线电、广播、radio",
+    "en": "无线电, 广播, radio"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_crown_mainbase": {
+    "cn": "皇冠主基地",
+    "en": "Main Base"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_crown_mainbase": {
+    "cn": "主基地、建家、大本营、crown、base",
+    "en": "主基地, 建家, 大本营, crown, base"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_selfie_camera": {
+    "cn": "手机比耶自拍",
+    "en": "Anon Selfie"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_selfie_camera": {
+    "cn": "自拍、打卡、拍照、爱音、selfie",
+    "en": "自拍, 打卡, 拍照, 爱音, selfie"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_guitar_music": {
+    "cn": "粉红电吉他彩蛋",
+    "en": "Pink Guitar"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_guitar_music": {
+    "cn": "吉他、乐队、彩蛋、爱音、guitar、mygo",
+    "en": "吉他, 乐队, 彩蛋, 爱音, guitar, mygo"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_flag_rally": {
+    "cn": "举金旗集合",
+    "en": "Rally Flag"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_flag_rally": {
+    "cn": "旗帜、集合、路线、flag",
+    "en": "旗帜, 集合, 路线, flag"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_binoculars": {
+    "cn": "望远镜侦察",
+    "en": "Scouting"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_binoculars": {
+    "cn": "望远镜、侦察、探图、scout",
+    "en": "望远镜, 侦察, 探图, scout"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_fishing": {
+    "cn": "河边钓大鱼",
+    "en": "Fishing"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_fishing": {
+    "cn": "钓鱼、河边、水源、fishing",
+    "en": "钓鱼, 河边, 水源, fishing"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_heart_fav": {
+    "cn": "抱大红心收藏",
+    "en": "Favorite"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_heart_fav": {
+    "cn": "最爱、收藏、爱心、favorite、heart",
+    "en": "最爱, 收藏, 爱心, favorite, heart"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_baseball_bat": {
+    "cn": "扛球棒备战",
+    "en": "Baseball Bat"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_baseball_bat": {
+    "cn": "球棒、武器、近战、bat、weapon",
+    "en": "球棒, 武器, 近战, bat, weapon"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_spiffo_hat": {
+    "cn": "Spiffo浣熊头套",
+    "en": "Spiffo Mascot"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_spiffo_hat": {
+    "cn": "浣熊、汉堡、吉祥物、spiffo",
+    "en": "浣熊, 汉堡, 吉祥物, spiffo"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_trailer_haul": {
+    "cn": "拉拖车搬家",
+    "en": "Trailer Haul"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_trailer_haul": {
+    "cn": "拖车、搬家、运货、trailer",
+    "en": "拖车, 搬家, 运货, trailer"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_fire_helmet": {
+    "cn": "消防局红头盔",
+    "en": "Fire Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_fire_helmet": {
+    "cn": "消防局、消防、firestation",
+    "en": "消防局, 消防, firestation"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_coffee_break": {
+    "cn": "捧咖啡摸鱼",
+    "en": "Cafe Break"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_coffee_break": {
+    "cn": "咖啡、休息、冷饮、cafe",
+    "en": "咖啡, 休息, 冷饮, cafe"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_restaurant_dining": {
+    "cn": "优雅西餐餐厅",
+    "en": "Restaurant"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_restaurant_dining": {
+    "cn": "餐厅、饭店、中餐、肉铺、restaurant、dining",
+    "en": "餐厅, 饭店, 中餐, 肉铺, restaurant, dining"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_dessert_icecream": {
+    "cn": "甜品冰淇淋冷饮",
+    "en": "Dessert & Cold Drinks"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_dessert_icecream": {
+    "cn": "甜品、冰淇淋、冷饮、dessert、icecream",
+    "en": "甜品, 冰淇淋, 冷饮, dessert, icecream"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_hotel_bed": {
+    "cn": "旅馆被窝过夜",
+    "en": "Hotel & Motel"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_hotel_bed": {
+    "cn": "旅馆、酒店、过夜、hotel、bed",
+    "en": "旅馆, 酒店, 过夜, hotel, bed"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_laundromat": {
+    "cn": "洗衣房洗衣机",
+    "en": "Laundromat"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_laundromat": {
+    "cn": "洗衣房、洗衣机、laundromat",
+    "en": "洗衣房, 洗衣机, laundromat"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_furniture_sofa": {
+    "cn": "拆沙发刷木工",
+    "en": "Furniture Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_furniture_sofa": {
+    "cn": "家具、沙发、木工、furniture、sofa",
+    "en": "家具, 沙发, 木工, furniture, sofa"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_gym_dumbbell": {
+    "cn": "健身举杠铃",
+    "en": "Gym"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_gym_dumbbell": {
+    "cn": "健身房、哑铃、力量、gym",
+    "en": "健身房, 哑铃, 力量, gym"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_arcade_game": {
+    "cn": "电玩厅搓街机",
+    "en": "Arcade"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_arcade_game": {
+    "cn": "电玩厅、街机、游戏、arcade",
+    "en": "电玩厅, 街机, 游戏, arcade"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_barber_salon": {
+    "cn": "美发店照镜子",
+    "en": "Barber Salon"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_barber_salon": {
+    "cn": "美发、理发、barber、salon",
+    "en": "美发, 理发, barber, salon"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_bank_court": {
+    "cn": "墨镜钱袋银行",
+    "en": "Bank & Court"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_bank_court": {
+    "cn": "银行、法院、律所、钱袋、bank、court",
+    "en": "银行, 法院, 律所, 钱袋, bank, court"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_school_cap": {
+    "cn": "学士帽学校",
+    "en": "School"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_school_cap": {
+    "cn": "学校、图书馆、技能书、school",
+    "en": "学校, 图书馆, 技能书, school"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_church": {
+    "cn": "教堂祈祷不咬伤",
+    "en": "Church"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_church": {
+    "cn": "教堂、祈祷、church",
+    "en": "教堂, 祈祷, church"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_cemetery_grave": {
+    "cn": "墓地持铲敬礼",
+    "en": "Cemetery"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_cemetery_grave": {
+    "cn": "墓地、墓碑、捡尸、cemetery、grave",
+    "en": "墓地, 墓碑, 捡尸, cemetery, grave"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_park_bench": {
+    "cn": "公园放大镜搜寻",
+    "en": "Park & Foraging"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_park_bench": {
+    "cn": "公园、绿地、搜寻、浆果、park",
+    "en": "公园, 绿地, 搜寻, 浆果, park"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_lumber_mill": {
+    "cn": "扛原木木材厂",
+    "en": "Lumber Mill"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_lumber_mill": {
+    "cn": "木材厂、伐木、原木、lumber",
+    "en": "木材厂, 伐木, 原木, lumber"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_livestock_farm": {
+    "cn": "牧场摸小花牛",
+    "en": "Livestock Ranch"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_livestock_farm": {
+    "cn": "牧场、畜牧、牛圈、猪圈、鸡舍、ranch、cow",
+    "en": "牧场, 畜牧, 牛圈, 猪圈, 鸡舍, ranch, cow"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_garden_plant": {
+    "cn": "浇大卷心菜园艺",
+    "en": "Gardening"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_garden_plant": {
+    "cn": "园艺、花店、种菜、卷心菜、garden、cabbage",
+    "en": "园艺, 花店, 种菜, 卷心菜, garden, cabbage"
+  },
+  "UI_CML_IconCatalog_Pack_cml_anon_head": {
+    "cn": "爱音·僵毁大头贴",
+    "en": "Anon PZ Heads"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_spiffo_sledgehammer": {
+    "cn": "Spiffo帽扛大锤",
+    "en": "Sledgehammer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_spiffo_sledgehammer": {
+    "cn": "大锤、五金、神器、浣熊、sledgehammer、spiffo",
+    "en": "大锤, 五金, 神器, 浣熊, sledgehammer, spiffo"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_gasmask": {
+    "cn": "防毒面具绿领带",
+    "en": "Gas Mask"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_gasmask": {
+    "cn": "防毒、尸臭、生化、gasmask",
+    "en": "防毒, 尸臭, 生化, gasmask"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_freezer_cold": {
+    "cn": "抱冰柜哈白气",
+    "en": "Chest Freezer"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_freezer_cold": {
+    "cn": "冰柜、冰箱、停电、freezer",
+    "en": "冰柜, 冰箱, 停电, freezer"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_generator_zap": {
+    "cn": "护目镜发电机",
+    "en": "Generator"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_generator_zap": {
+    "cn": "发电机、电力、停电、generator",
+    "en": "发电机, 电力, 停电, generator"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_electronics_pc": {
+    "cn": "黑框眼镜电脑房",
+    "en": "Electronics PC"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_electronics_pc": {
+    "cn": "电脑、电器、拆电工、computer、electronics",
+    "en": "电脑, 电器, 拆电工, computer, electronics"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_office_briefcase": {
+    "cn": "眨眼公文包办公",
+    "en": "Office"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_office_briefcase": {
+    "cn": "办公、写字楼、律所、office",
+    "en": "办公, 写字楼, 律所, office"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_bar_alcohol": {
+    "cn": "绿领带举啤酒杯",
+    "en": "Bar & Alcohol"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_bar_alcohol": {
+    "cn": "酒吧、酒水、地下酒窖、bar、alcohol",
+    "en": "酒吧, 酒水, 地下酒窖, bar, alcohol"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_fresh_produce": {
+    "cn": "抱果蔬篮",
+    "en": "Fresh Produce"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_fresh_produce": {
+    "cn": "果蔬、蔬菜、水果、农产品、produce",
+    "en": "果蔬, 蔬菜, 水果, 农产品, produce"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_checked_ok": {
+    "cn": "点赞已搜刮",
+    "en": "Looted OK"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_checked_ok": {
+    "cn": "已搜、完成、打勾、check、done",
+    "en": "已搜, 完成, 打勾, check, done"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_nope_x": {
+    "cn": "哒咩红叉跳过",
+    "en": "Skip Nope"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_nope_x": {
+    "cn": "跳过、空房、打叉、skip、cross",
+    "en": "跳过, 空房, 打叉, skip, cross"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_question": {
+    "cn": "歪头大问号",
+    "en": "Unknown"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_question": {
+    "cn": "未知、待探、问号、question",
+    "en": "未知, 待探, 问号, question"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_alarm_ears": {
+    "cn": "头顶红警报灯",
+    "en": "House Alarm"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_alarm_ears": {
+    "cn": "警报、防盗、alarm",
+    "en": "警报, 防盗, alarm"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_crying_skull": {
+    "cn": "爆哭红骷髅",
+    "en": "Died & Skull"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_crying_skull": {
+    "cn": "骷髅、阵亡、捡尸、skull、death",
+    "en": "骷髅, 阵亡, 捡尸, skull, death"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_horde_run": {
+    "cn": "尸潮逃跑",
+    "en": "Zombie Horde"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_horde_run": {
+    "cn": "尸潮、丧尸、跑路、horde",
+    "en": "尸潮, 丧尸, 跑路, horde"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_basement_light": {
+    "cn": "手电探地下室",
+    "en": "Basement"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_basement_light": {
+    "cn": "地下室、地下、地下酒窖、手电、basement",
+    "en": "地下室, 地下, 地下酒窖, 手电, basement"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_padlock": {
+    "cn": "撬锁大铜锁",
+    "en": "Locked"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_padlock": {
+    "cn": "上锁、保险箱、撬锁、lock",
+    "en": "上锁, 保险箱, 撬锁, lock"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_sleep_safe": {
+    "cn": "弯月安全屋睡觉",
+    "en": "Safehouse Sleep"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_sleep_safe": {
+    "cn": "安全屋、建家、睡觉、sleep、safehouse",
+    "en": "安全屋, 建家, 睡觉, sleep, safehouse"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_star_peace": {
+    "cn": "星星眼比耶",
+    "en": "Star Peace"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_star_peace": {
+    "cn": "重点、星星、打卡、star",
+    "en": "重点, 星星, 打卡, star"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_crown_mainbase": {
+    "cn": "皇冠主基地",
+    "en": "Main Base"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_crown_mainbase": {
+    "cn": "主基地、建家、大本营、crown、base",
+    "en": "主基地, 建家, 大本营, crown, base"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_tent_camp": {
+    "cn": "钻帐篷露营",
+    "en": "Camp Tent"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_tent_camp": {
+    "cn": "帐篷、户外、营地、tent、camp",
+    "en": "帐篷, 户外, 营地, tent, camp"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_bunker_hatch": {
+    "cn": "地堡舱盖探头",
+    "en": "Bunker"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_bunker_hatch": {
+    "cn": "地堡、地下xx、掩体、bunker",
+    "en": "地堡, 地下xx, 掩体, bunker"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_crate_peek": {
+    "cn": "木箱仓库探头",
+    "en": "Warehouse"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_crate_peek": {
+    "cn": "仓库、物资箱、warehouse、crate",
+    "en": "仓库, 物资箱, warehouse, crate"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_campfire": {
+    "cn": "烤篝火取暖",
+    "en": "Campfire"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_campfire": {
+    "cn": "篝火、野外、campfire",
+    "en": "篝火, 野外, campfire"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_water_well": {
+    "cn": "水桶大水井",
+    "en": "Water Well"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_water_well": {
+    "cn": "水井、水源、停水、well、water",
+    "en": "水井, 水源, 停水, well, water"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_crowbar_pro": {
+    "cn": "撬棍神教",
+    "en": "Crowbar"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_crowbar_pro": {
+    "cn": "撬棍、工具、近战、crowbar",
+    "en": "撬棍, 工具, 近战, crowbar"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_fire_axe": {
+    "cn": "消防局/消防斧",
+    "en": "Fire Station & Axe"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_fire_axe": {
+    "cn": "消防局、消防斧、斧头、firestation、axe",
+    "en": "消防局, 消防斧, 斧头, firestation, axe"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_tactical_ammo": {
+    "cn": "军营弹药箱",
+    "en": "Military & Ammo"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_tactical_ammo": {
+    "cn": "军营、枪店、弹药箱、military、gun",
+    "en": "军营, 枪店, 弹药箱, military, gun"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_baseball_bat": {
+    "cn": "拿球棒备战",
+    "en": "Baseball Bat"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_baseball_bat": {
+    "cn": "球棒、武器、近战、bat、weapon",
+    "en": "球棒, 武器, 近战, bat, weapon"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_bomb_trap": {
+    "cn": "抱炸弹陷阱",
+    "en": "Bomb & Trap"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_bomb_trap": {
+    "cn": "炸药、陷阱、bomb、trap",
+    "en": "炸药, 陷阱, bomb, trap"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_anvil_forge": {
+    "cn": "铁砧锻造打铁",
+    "en": "Anvil Forge"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_anvil_forge": {
+    "cn": "锻造、锻造炉、铁砧、anvil、forge",
+    "en": "锻造, 锻造炉, 铁砧, anvil, forge"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_backpack_full": {
+    "cn": "埋进超大登山包",
+    "en": "Heavy Backpack"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_backpack_full": {
+    "cn": "背包、户外、超重、backpack",
+    "en": "背包, 户外, 超重, backpack"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_radio_comms": {
+    "cn": "耳机无线电",
+    "en": "Radio"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_radio_comms": {
+    "cn": "无线电、广播、radio",
+    "en": "无线电, 广播, radio"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_driving": {
+    "cn": "握方向盘开车",
+    "en": "Driving Car"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_driving": {
+    "cn": "汽车、开车、载具、car、drive",
+    "en": "汽车, 开车, 载具, car, drive"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_gas_can": {
+    "cn": "鼓脸红油桶",
+    "en": "Fuel & Gas"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_gas_can": {
+    "cn": "加油站、油桶、汽油、gas、fuel",
+    "en": "加油站, 油桶, 汽油, gas, fuel"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_car_key": {
+    "cn": "晃金车钥匙",
+    "en": "Car Key"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_car_key": {
+    "cn": "车钥匙、好车、key",
+    "en": "车钥匙, 好车, key"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_wrench_mechanic": {
+    "cn": "机油脸大扳手",
+    "en": "Mechanic Wrench"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_wrench_mechanic": {
+    "cn": "汽修、技工、扳手、wrench、mechanic",
+    "en": "汽修, 技工, 扳手, wrench, mechanic"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_trailer_haul": {
+    "cn": "搬家货箱拖车",
+    "en": "Trailer Haul"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_trailer_haul": {
+    "cn": "拖车、搬家、运货、trailer",
+    "en": "拖车, 搬家, 运货, trailer"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_nurse_medkit": {
+    "cn": "护士急救箱绷带",
+    "en": "Medical & Hospital"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_nurse_medkit": {
+    "cn": "医院、医疗、急救、绷带、medical、hospital",
+    "en": "医院, 医疗, 急救, 绷带, medical, hospital"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_police_salute": {
+    "cn": "警局敬礼",
+    "en": "Police Station"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_police_salute": {
+    "cn": "警局、警察、police",
+    "en": "警局, 警察, police"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_binoculars": {
+    "cn": "望远镜侦察",
+    "en": "Scouting"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_binoculars": {
+    "cn": "望远镜、侦察、探图、scout",
+    "en": "望远镜, 侦察, 探图, scout"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_glasses_book": {
+    "cn": "黑框眼镜技能书",
+    "en": "Books & Study"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_glasses_book": {
+    "cn": "书店、技能书、眼镜、读书、book",
+    "en": "书店, 技能书, 眼镜, 读书, book"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_vhs_tv": {
+    "cn": "木工频道电视VHS",
+    "en": "VHS & TV"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_vhs_tv": {
+    "cn": "录像带、录像带店、电视、刷技能、vhs、tv",
+    "en": "录像带, 录像带店, 电视, 刷技能, vhs, tv"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_shopping_cart": {
+    "cn": "大超市罐头车",
+    "en": "Supermarket"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_shopping_cart": {
+    "cn": "大超市、百货、购物车、supermarket",
+    "en": "大超市, 百货, 购物车, supermarket"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_canned_food": {
+    "cn": "挖大罐头干饭",
+    "en": "Canned Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_canned_food": {
+    "cn": "罐头、食物、干饭、canned、food",
+    "en": "罐头, 食物, 干饭, canned, food"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_fishing": {
+    "cn": "河边钓大鱼",
+    "en": "Fishing"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_fishing": {
+    "cn": "钓鱼、河边、水源、fishing",
+    "en": "钓鱼, 河边, 水源, fishing"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_guitar_music": {
+    "cn": "粉红电吉他彩蛋",
+    "en": "Pink Guitar"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_guitar_music": {
+    "cn": "吉他、乐队、彩蛋、爱音、guitar、mygo",
+    "en": "吉他, 乐队, 彩蛋, 爱音, guitar, mygo"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_selfie_camera": {
+    "cn": "手机比耶自拍",
+    "en": "Anon Selfie"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_selfie_camera": {
+    "cn": "自拍、打卡、拍照、爱音、selfie",
+    "en": "自拍, 打卡, 拍照, 爱音, selfie"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_flag_rally": {
+    "cn": "举金旗集合",
+    "en": "Rally Flag"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_flag_rally": {
+    "cn": "旗帜、集合、路线、flag",
+    "en": "旗帜, 集合, 路线, flag"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_convenience_store": {
+    "cn": "条纹棚便利店",
+    "en": "Convenience Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_convenience_store": {
+    "cn": "便利店、杂货、零食、convenience",
+    "en": "便利店, 杂货, 零食, convenience"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_fast_food_burger": {
+    "cn": "快餐汉堡可乐",
+    "en": "Fast Food"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_fast_food_burger": {
+    "cn": "快餐、汉堡、披萨、fastfood、burger",
+    "en": "快餐, 汉堡, 披萨, fastfood, burger"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_restaurant_dining": {
+    "cn": "优雅西餐餐厅",
+    "en": "Restaurant"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_restaurant_dining": {
+    "cn": "餐厅、饭店、中餐、肉铺、restaurant、dining",
+    "en": "餐厅, 饭店, 中餐, 肉铺, restaurant, dining"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_lighter_smoke": {
+    "cn": "打火机火柴",
+    "en": "Lighter & Smoke"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_lighter_smoke": {
+    "cn": "打火机、香烟、火源、lighter、smoke",
+    "en": "打火机, 香烟, 火源, lighter, smoke"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_clothes_shop": {
+    "cn": "服装店棒球服",
+    "en": "Clothing Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_clothes_shop": {
+    "cn": "服装、衣服、穿搭、clothes",
+    "en": "服装, 衣服, 穿搭, clothes"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_coffee_break": {
+    "cn": "捧热咖啡休息",
+    "en": "Cafe Break"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_coffee_break": {
+    "cn": "咖啡、休息、冷饮、cafe",
+    "en": "咖啡, 休息, 冷饮, cafe"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_heart_fav": {
+    "cn": "抱大红心收藏",
+    "en": "Favorite"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_heart_fav": {
+    "cn": "最爱、收藏、爱心、favorite、heart",
+    "en": "最爱, 收藏, 爱心, favorite, heart"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_dessert_icecream": {
+    "cn": "甜品冰淇淋甜甜圈",
+    "en": "Dessert & Cold Drinks"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_dessert_icecream": {
+    "cn": "甜品、冰淇淋、冷饮、dessert、icecream",
+    "en": "甜品, 冰淇淋, 冷饮, dessert, icecream"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_hotel_bed": {
+    "cn": "旅馆被窝过夜",
+    "en": "Hotel & Motel"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_hotel_bed": {
+    "cn": "旅馆、酒店、过夜、hotel、bed",
+    "en": "旅馆, 酒店, 过夜, hotel, bed"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_laundromat": {
+    "cn": "洗衣房洗衣机",
+    "en": "Laundromat"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_laundromat": {
+    "cn": "洗衣房、洗衣机、laundromat",
+    "en": "洗衣房, 洗衣机, laundromat"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_furniture_sofa": {
+    "cn": "拆沙发刷木工",
+    "en": "Furniture Store"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_furniture_sofa": {
+    "cn": "家具、沙发、木工、furniture、sofa",
+    "en": "家具, 沙发, 木工, furniture, sofa"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_gym_dumbbell": {
+    "cn": "健身举杠铃",
+    "en": "Gym"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_gym_dumbbell": {
+    "cn": "健身房、哑铃、力量、gym",
+    "en": "健身房, 哑铃, 力量, gym"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_arcade_game": {
+    "cn": "电玩厅搓街机",
+    "en": "Arcade"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_arcade_game": {
+    "cn": "电玩厅、街机、游戏、arcade",
+    "en": "电玩厅, 街机, 游戏, arcade"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_barber_salon": {
+    "cn": "美发店剪刀",
+    "en": "Barber Salon"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_barber_salon": {
+    "cn": "美发、理发、barber、salon",
+    "en": "美发, 理发, barber, salon"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_apple_fresh": {
+    "cn": "红苹果鲜食",
+    "en": "Fresh Apple"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_apple_fresh": {
+    "cn": "苹果、水果、鲜食、apple、food",
+    "en": "苹果, 水果, 鲜食, apple, food"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_spiffo_plush": {
+    "cn": "Spiffo浣熊玩偶",
+    "en": "Spiffo Mascot"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_spiffo_plush": {
+    "cn": "浣熊、汉堡、吉祥物、spiffo",
+    "en": "浣熊, 汉堡, 吉祥物, spiffo"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_bank_court": {
+    "cn": "墨镜钱袋银行",
+    "en": "Bank & Court"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_bank_court": {
+    "cn": "银行、法院、律所、钱袋、bank、court",
+    "en": "银行, 法院, 律所, 钱袋, bank, court"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_school_cap": {
+    "cn": "学士帽学校",
+    "en": "School"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_school_cap": {
+    "cn": "学校、图书馆、技能书、school",
+    "en": "学校, 图书馆, 技能书, school"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_church": {
+    "cn": "教堂祈祷不咬伤",
+    "en": "Church"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_church": {
+    "cn": "教堂、祈祷、church",
+    "en": "教堂, 祈祷, church"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_cemetery_grave": {
+    "cn": "墓地持铲敬礼",
+    "en": "Cemetery"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_cemetery_grave": {
+    "cn": "墓地、墓碑、捡尸、cemetery、grave",
+    "en": "墓地, 墓碑, 捡尸, cemetery, grave"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_park_bench": {
+    "cn": "公园放大镜搜寻",
+    "en": "Park & Foraging"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_park_bench": {
+    "cn": "公园、绿地、搜寻、浆果、park",
+    "en": "公园, 绿地, 搜寻, 浆果, park"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_lumber_mill": {
+    "cn": "扛原木木材厂",
+    "en": "Lumber Mill"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_lumber_mill": {
+    "cn": "木材厂、伐木、原木、lumber",
+    "en": "木材厂, 伐木, 原木, lumber"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_livestock_farm": {
+    "cn": "牧场牛羊畜牧",
+    "en": "Livestock Ranch"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_livestock_farm": {
+    "cn": "牧场、畜牧、牛圈、羊圈、猪圈、鸡舍、ranch、cow、sheep",
+    "en": "牧场, 畜牧, 牛圈, 羊圈, 猪圈, 鸡舍, ranch, cow, sheep"
+  },
+  "UI_CML_IconCatalog_Name_cml_anon_head_garden_plant": {
+    "cn": "浇大卷心菜园艺",
+    "en": "Gardening"
+  },
+  "UI_CML_IconCatalog_Tags_cml_anon_head_garden_plant": {
+    "cn": "园艺、花店、种菜、卷心菜、garden、cabbage",
+    "en": "园艺, 花店, 种菜, 卷心菜, garden, cabbage"
+  },
+  "UI_CML_CanvasProps_Decorations": {
+    "en": "Style",
+    "cn": "装饰"
+  },
+  "UI_CML_CanvasProps_ContentFont": {
+    "en": "Content and font",
+    "cn": "内容与字体"
+  },
+  "UI_CML_CanvasProps_LayoutBackground": {
+    "en": "Layout and background",
+    "cn": "排版与底板"
+  },
+  "UI_CML_CanvasProps_StrokeEffects": {
+    "en": "Stroke and effects",
+    "cn": "描边与光效"
+  },
+  "UI_CML_CanvasProps_PoseDisplay": {
+    "en": "Pose and display",
+    "cn": "姿态与显示"
+  },
+  "UI_CML_CanvasProps_Appearance": {
+    "en": "Appearance",
+    "cn": "外观"
+  },
+  "UI_CML_CanvasProps_LineFill": {
+    "en": "Lines and fill",
+    "cn": "线条与填充"
+  },
+  "UI_CML_CanvasProps_MoveScale": {
+    "en": "Move and scale",
+    "cn": "位移与缩放"
+  },
+  "UI_CML_IconCatalog_loot": {
+    "en": "Loot and supplies",
+    "cn": "物资补给"
+  },
+  "UI_CML_IconCatalog_symbol": {
+    "en": "Symbols and status",
+    "cn": "符号状态"
+  },
+  "UI_CML_IconCatalog_character": {
+    "en": "Characters and decor",
+    "cn": "角色装饰"
+  },
+  "UI_CML_CanvasProps_TabContentFont": {
+    "en": "Content and font",
+    "cn": "内容与字体"
+  },
+  "UI_CML_CanvasProps_TabLayoutBackground": {
+    "en": "Layout and background",
+    "cn": "排版与底板"
+  },
+  "UI_CML_CanvasProps_TabStrokeEffects": {
+    "en": "Stroke and effects",
+    "cn": "描边与光效"
+  },
+  "UI_CML_CanvasProps_TabPoseDisplay": {
+    "en": "Pose and display",
+    "cn": "姿态与显示"
   }
 }

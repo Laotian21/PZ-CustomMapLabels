@@ -10,8 +10,8 @@ local text={text=true,note=true}
 local closed={rect=true,polygon=true,circle=true,ellipse=true,square=true,triangle=true,regular=true}
 local paths={freehand=true,arrow=true,line=true,polyline=true}
 local function fields(kind)
-    if text[kind] then return "ink fontSize scale align stroke halo background backgroundBorder padding lineHeight wrapWidth fixedSize layout titleSize titleInk columnGap bracket fontId fontVersion lineStyles shadow glow bold underline strike italic" end
-    if kind=="icon" then return "ink scale fixedSize" end
+    if text[kind] then return "ink fontSize scale align stroke halo background backgroundBorder padding lineHeight wrapWidth fixedSize layout titleSize titleInk columnGap bracket fontId fontVersion lineSpacing letterSpacing paragraphSpacing opacity lineStyles shadow glow bold underline strike italic" end
+    if kind=="icon" then return "ink scale fixedSize stroke halo shadow glow background backgroundBorder padding opacity tintMode" end
     local list="color width dash dashPhase"
     if closed[kind] then return list.." fill fillAlpha" end
     if kind=="arrow" or kind=="line" or kind=="polyline" then return list.." arrow" end

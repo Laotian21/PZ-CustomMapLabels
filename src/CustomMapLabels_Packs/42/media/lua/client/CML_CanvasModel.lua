@@ -2,7 +2,7 @@
 local Json=require("CML_Json")
 local Shapes=require("CML_CanvasShapes")
 local Scale=require("CML_CanvasScale")
-local Model={FORMAT="CML_CANVAS_V1",FORMAT_V2="CML_CANVAS_V2",FORMAT_V3="CML_CANVAS_V3",FORMAT_V4="CML_CANVAS_V4",MAX_LINE_STYLES=256,MAX_LINE_INDEX=4096,MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
+local Model={FORMAT="CML_CANVAS_V1",FORMAT_V2="CML_CANVAS_V2",FORMAT_V3="CML_CANVAS_V3",FORMAT_V4="CML_CANVAS_V4",FORMAT_V5="CML_CANVAS_V5",MAX_LINE_STYLES=256,MAX_LINE_INDEX=4096,MAX_ITEMS=5000,MAX_POINTS=20000,MAX_CHARS=1048576,MAX_REVISION=9007199254740990}
 local function range(v,a,b) return type(v)=="number" and v>=a and v<=b end
 local function integer(v) return range(v,0,Model.MAX_REVISION) and v==math.floor(v) end
 local function coord(v) return range(v,-10000000,10000000) end
@@ -40,7 +40,8 @@ local function color(v)
 end
 local limits={width={.1,128},alpha={0,1},scale={.05,16},fontSize={4,256},minZoom={0,24},maxZoom={0,24},
     referenceScale={Scale.MIN,Scale.MAX},
-    rotation={-360,360},padding={0,64},wrapWidth={1,4096},lineHeight={1,512},smoothing={0,1},fillAlpha={0,1},dashPhase={-4096,4096}}
+    rotation={-360,360},padding={0,64},wrapWidth={1,4096},lineHeight={1,512},smoothing={0,1},fillAlpha={0,1},dashPhase={-4096,4096},
+    letterSpacing={-10,64},lineSpacing={-32,128},paragraphSpacing={0,128},opacity={0,1}}
 local colors=keys("ink halo background backgroundBorder fill color")
 -- Wire format is a property of the selected content, not the editor or the
 -- local font installation. An old selection in a new board stays portable.
@@ -49,9 +50,14 @@ function Model.formatFor(version)
     if version==2 then return Model.FORMAT_V2 end
     if version==3 then return Model.FORMAT_V3 end
     if version==4 then return Model.FORMAT_V4 end
+    if version==5 then return Model.FORMAT_V5 end
 end
 function Model.itemVersion(item)
-    local s=item.style
+    local s=item and item.style
+    if s and (s.letterSpacing~=nil or s.lineSpacing~=nil or s.paragraphSpacing~=nil
+        or s.opacity~=nil or s.tintMode~=nil
+        or (item.kind=="icon" and (s.stroke~=nil or s.halo~=nil or s.shadow~=nil or s.glow~=nil
+            or s.background~=nil or s.backgroundBorder~=nil or s.padding~=nil))) then return 5 end
     if item.kind=="icon" or (s and (s.anchorX~=nil or s.anchorY~=nil or s.matchPerspective~=nil
         or s.bold~=nil or s.underline~=nil or s.strike~=nil or s.italic~=nil)) then return 4 end
     if s and (s.lineStyles or s.shadow or s.glow) then return 3 end
@@ -59,13 +65,18 @@ function Model.itemVersion(item)
         or s.bracket or s.fontId or s.fontVersion)) then return 2 end
     return 1
 end
-function Model.wireVersion(doc)
+function Model.requiredVersion(doc)
     local version=1
-    for _,v in ipairs(doc.items) do
+    for _,v in ipairs(doc.items or {}) do
         version=math.max(version,Model.itemVersion(v))
-        if version==4 then break end
+        if version>=5 then break end
     end
     return version
+end
+function Model.wireVersion(doc)
+    -- New writes always use V5. Legacy documents are accepted by decode and
+    -- upgraded by serialization without requiring a separate user action.
+    return 5
 end
 local rowKeys=keys("line ink fontSize fontId fontVersion bold")
 local effectKeys=keys("color strength")
@@ -108,7 +119,7 @@ local function validStyle(s,isText,isIcon)
             if type(v)~="boolean" then return false end
         elseif isText and k=="lineStyles" then
             if not lineStyles(v) then return false end
-        elseif isText and (k=="shadow" or k=="glow") then
+        elseif (isText or isIcon) and (k=="shadow" or k=="glow") then
             if not object(v,effectKeys) or not color(v.color) or not range(v.strength,0,1) then return false end
         elseif isText and k=="layout" then
             if v~="list" and v~="vertical" and v~="columns" then return false end
@@ -124,8 +135,16 @@ local function validStyle(s,isText,isIcon)
             -- The local marker cannot collide with a portable font identifier.
             if not fontPair(s) and not (s.fontId=="@follow" and s.fontVersion==1) then return false end
         elseif k=="stroke" then
-            if isText then if not range(v,0,12) then return false end
+            if isText or isIcon then if not range(v,0,12) then return false end
             elseif not color(v) then return false end
+        elseif (isText or isIcon) and k=="tintMode" then
+            if v~="auto" and v~="none" and v~="tint" then return false end
+        elseif (isText or isIcon) and k=="background" then
+            if not color(v) then return false end
+        elseif (isText or isIcon) and k=="backgroundBorder" then
+            if not color(v) then return false end
+        elseif (isText or isIcon) and k=="padding" then
+            if not range(v,0,64) then return false end
         elseif k=="dash" then
             if v~="solid" and v~="dashed" and v~="dotted" and not (list(v,2) and range(v[1],.5,1024) and range(v[2],.5,1024)) then return false end
         elseif k=="arrow" then if v~="both" and v~="start" and v~="end" then return false end
@@ -223,7 +242,7 @@ function Model.validate(doc)
 end
 function Model.new(boardId)
     if not idOk(boardId) then return nil,"invalid board id" end
-    return {format=Model.FORMAT,version=1,boardId=boardId,revision=0,layers={{id="default",nameKey="UI_CML_Canvas_LayerDefault",visible=true,locked=false}},items=Json.array({})}
+    return {format=Model.FORMAT_V5,version=5,boardId=boardId,revision=0,layers={{id="default",nameKey="UI_CML_Canvas_LayerDefault",visible=true,locked=false}},items=Json.array({})}
 end
 -- Allocate within a bounded range even when the revision is near 2^53.
 -- The counter wraps independently of the monotonic document revision.
@@ -294,7 +313,7 @@ function Model.validateWire(doc,checkSize)
     for _,item in ipairs(doc.items) do
         if item.style and item.style.fontId=="@follow" then return false,"local follow font marker" end
     end
-    if doc.version~=Model.wireVersion(doc) then return false,"canvas version mismatch" end
+    if doc.version~=Model.wireVersion(doc) and doc.version>=5 then return false,"canvas version mismatch" end
     return true
 end
 local function shallow(t)
@@ -325,8 +344,8 @@ end
 function Model.serializationDocument(doc)
     local source,err=Model.freezeFonts(doc);if not source then return nil,err end
     local dto=source
-    local version=Model.wireVersion(source)
-    if #source.items==0 or version~=source.version then
+    local version=5
+    if #source.items==0 or version~=source.version or source.format~=Model.FORMAT_V5 then
         dto={};for k,v in pairs(source) do dto[k]=v end
         if #source.items==0 then dto.items=Json.array({}) end
         dto.version=version

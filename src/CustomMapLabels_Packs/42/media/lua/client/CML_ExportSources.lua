@@ -4,12 +4,27 @@ local Export=require("CML_CanvasExport")
 local Exporter=require("CML_PackExporter")
 local Manager=require("CML_PackManager")
 local Json=require("CML_Json")
+local Migration=require("CML_NativeMigration")
 local Sources={}
 function Sources.get(session)
     if not session.exportSources then
-        session.exportSources={native=true,canvas=true,pack=false,counts={native=0,canvas=0,pack=0}}
+        session.exportSources={native=true,canvas=true,pack=false,postStrategy="handoff",counts={native=0,canvas=0,pack=0}}
     end
     return session.exportSources
+end
+function Sources.setPostStrategy(session, strategy)
+    if strategy~="handoff" and strategy~="hide" and strategy~="copy" then return false end
+    Sources.get(session).postStrategy=strategy
+    return true
+end
+function Sources.postExport(session, items, opts)
+    local s=Sources.get(session); opts=opts or {}
+    if s.postStrategy=="copy" or type(items)~="table" or #items==0 then return true,"copy" end
+    if s.postStrategy=="hide" then
+        if opts.hide then return opts.hide(items),"hide" end
+        return false,"hide callback unavailable"
+    end
+    return Migration.begin(items,opts),"handoff"
 end
 function Sources.region(s,entries)
     local first,region=1,1

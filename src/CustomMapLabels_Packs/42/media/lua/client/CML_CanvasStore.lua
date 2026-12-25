@@ -212,6 +212,8 @@ end
 local function backupVersion(key)
     if type(key)~="string" or #key>35 then return nil end
     if key:match("^v3_%d+_%d+_%d+$") then return 3 end
+    if key:match("^v4_%d+_%d+_%d+$") then return 4 end
+    if key:match("^v5_%d+_%d+_%d+$") then return 5 end
     if key:match("^v2_%d+_%d+_%d+$") then return 2 end
     if #key<=32 and key:match("^%d+_%d+_%d+$") then return 1 end
 end
@@ -230,14 +232,14 @@ local function unpackSlot(raw,route)
         end
         return nil,"unreadable canvas snapshot"
     end
-    if (rec.version~=nil and rec.version~=1 and rec.version~=2 and rec.version~=3 and rec.version~=4) or (rec.scope~=nil and rec.scope~=route.key) then
-        return nil,"foreign or unsupported canvas snapshot"
+    if (rec.version~=nil and rec.version~=1 and rec.version~=2 and rec.version~=3 and rec.version~=4 and rec.version~=5) or (rec.scope~=nil and rec.scope~=route.key) then
+    return nil,"foreign or unsupported canvas snapshot"
     end
     local empty=true
     for k in pairs(rec) do
         empty=false
         if k~="version" and k~="scope" and k~="generation" and k~="payload" and k~="receipts" and k~="links" and k~="follow"
-            and not ((rec.version==2 or rec.version==3 or rec.version==4) and k=="backup") then
+            and not ((rec.version==2 or rec.version==3 or rec.version==4 or rec.version==5) and k=="backup") then
             return nil,"unsupported canvas snapshot fields"
         end
     end
@@ -248,14 +250,21 @@ local function unpackSlot(raw,route)
     local doc=Model.decode(rec.payload)
     if doc then
         local ok,rv=true,1
-        if rec.receipts~=nil then ok,rv=validReceipts(rec.receipts,doc) end
+        if rec.receipts~=nil then
+            ok,rv=validReceipts(rec.receipts,doc)
+            -- Invalid receipts are rejected below. Keep the version
+            -- calculation numeric so Kahlua does not compare Java null.
+            rv=rv or 1
+        end
         if ok and rec.follow~=nil and route.legacy then ok=false end
         if ok and rec.follow~=nil and not restoreFollow(doc,rec.follow) then ok=false end
         local links=rec.links~=nil and Links.seal(rec.links,doc,true) or nil
         if rec.links~=nil and (route.legacy or not links) then return nil,"invalid canvas associations" end
         local old=backupVersion(rec.backup)
-        if ok and (rec.backup==nil or old) and rec.version==math.max(Model.wireVersion(doc),rv,(old or 0)+1,
-            links and 4 or 1,rec.follow and 4 or 1) then
+        local required=math.max(Model.requiredVersion(doc),rv,(old or 0)+1,
+            links and 4 or 1,rec.follow and 4 or 1)
+        if rec.version>=5 then required=5 end
+        if ok and (rec.backup==nil or old) and rec.version==required then
             return {doc=doc,generation=n,links=links,receipts=rec.receipts or {},receiptVersion=rv,
                 follow=rec.follow,version=rec.version,backup=rec.backup}
         end
@@ -395,8 +404,9 @@ local function packSlot(session,n,payload,receipts,follow)
     if not seq or not body or not scope then return nil end
     -- A reference requires a newer reader. Keep it across both
     -- slot rotations even when the payload and all receipts return to v1.
-    slot.version=math.max(Model.wireVersion(doc),slot.receiptVersion,(backupVersion(session.backup) or 0)+1,
-        associations~="" and 4 or 1,followJson and 4 or 1)
+    -- The envelope is part of the V5 store contract. Backup generations are
+    -- tracked by their key and never inflate the public wire version.
+    slot.version=5
     local followPart=followJson and ',"follow":'..followJson or ""
     local raw='{"generation":'..seq..associations..followPart..',"payload":'..body..extra..',"scope":'..scope..',"version":'..tostring(slot.version)..'}'
     if #raw<=LIMIT then return raw,slot end
@@ -481,7 +491,13 @@ local function commit(session,doc,importReceipts)
         end
         -- Keep the previous snapshot, including the rest of its backup chain.
         -- Upgrading from v3 therefore preserves the earlier v2 and v1 links.
-        if prior.version<verified.version and (not key or prior.version>backupVersion(key)) then
+        -- Keep a recoverable snapshot when a follow-font association is
+        -- explicitly removed, even though both documents already use V5.
+        -- This is an internal safety backup, not a V4 export path.
+        local contentChanged=Model.encode(prior.doc)~=payload
+        if contentChanged and (prior.version<verified.version or (prior.follow and not verified.follow)
+            or (session.receipts~=nil and not key))
+            and (not key or prior.version>backupVersion(key)) then
             verified.backup=protectSlot(s,route,before[session.active],prior.version)
             if not verified.backup then return false,"canvas backup failed" end
             backupProof={raw=before[session.active],key=verified.backup,scope=route.key,

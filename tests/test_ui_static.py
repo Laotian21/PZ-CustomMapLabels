@@ -145,7 +145,8 @@ class UiStaticHygieneTests(unittest.TestCase):
         ui = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_PackManagerUI.lua").read_text("ascii")
         self.assertIn('local PackDraft = require("CML_PackDraft")', ui)
         self.assertIn('local ok, err = PackDraft.begin(self.worldMap, data.packId, reg.id)', ui)
-        self.assertIn('if policy and policy.readOnly then', ui)
+        self.assertNotIn('if policy and policy.readOnly then', ui)
+        self.assertIn('CML_PackSession', (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_PackDraft.lua").read_text("ascii"))
 
     def test_p327_icon_inspector_has_effects_page_and_sticker_preset(self):
         props = (ROOT / "src/CustomMapLabels_Packs/42/media/lua/client/CML_CanvasProperties.lua").read_text("ascii")

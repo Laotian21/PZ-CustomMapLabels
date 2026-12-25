@@ -1086,21 +1086,6 @@ local function buildPackManagerClass()
         end
 
         if mx>=ex and mx<ex+editW then
-            if reg.canvasCount then
-                local entry=self:getSelectedPackEntry()
-                if not entry or entry.packId~=data.packId then return self:setStatus(tr("UI_CML_Guide_Recheck"),true) end
-                local policy = PackDraft.policy(data.packId)
-                if policy and policy.readOnly then
-                    local ok, err = PackDraft.openPreview(self.worldMap, data.packId, reg.id, entry)
-                    if not ok then
-                        return self:setStatus(tostring(err), true)
-                    end
-                    return
-                end
-                local raw,why=GuideImport.personalRegion(entry,reg.id)
-                if not raw then return self:setStatus(tr(why),reg.canvasCount>0) end
-                return self:openPersonal(raw)
-            end
             if PackManager.isRegionEditing(data.packId, reg.id) then
                 if reg.scope and reg.scope.center then
                     self:jumpToWorldPos(reg.scope.center.x, reg.scope.center.y)

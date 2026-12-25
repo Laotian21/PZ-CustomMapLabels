@@ -60,6 +60,7 @@ local function content(p)
         rows[#rows+1]={left=label,right=other,tone=tone}
     end
     if p.failure then add(p.failure,"danger") end
+    if d.upgraded then add(tr("UI_CML_Edit_TargetUpgrade"),"info") end
     if d.crossSessionDeletions then add(tr("UI_CML_Edit_ErrCrossSessionDeleteConfirm",d.deleted),"warning") end
     if (d.preservedMissing or 0)>0 then add(tr("UI_CML_Edit_MissingKept",d.preservedMissing),"warning") end
     for _,w in ipairs({{d.outOfBoundsCount,"UI_CML_Edit_WarnOutOfBounds"},
@@ -120,8 +121,13 @@ end
 function Review.open(owner,diff,accept,opts)
     if not owner or not ISPanel or not ISButton then return false end
     opts=opts or {}
-    local map=owner.mapUI or owner
+    local map=owner.mapUI or owner.ui or owner
     local summary=require("CML_PackManager").getCurrentEditingLockSummary()
+    if not summary and owner.packSession then
+        local s=owner.packSession
+        summary={sessionId=s.token,phase="EDITING",packId=s.originalPackId,targetPackId=s.targetPackId,
+            source=s.source,sourceId=s.sourceId,saveContext={saveName="current save"}}
+    end
     if not summary or not map.addChild then return false end
     close(owner)
     local shade=ISPanel:new(0,0,map.width,map.height)

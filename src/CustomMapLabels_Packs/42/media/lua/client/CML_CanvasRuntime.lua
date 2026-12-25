@@ -26,7 +26,7 @@ local errors={ ["too few units"]="FewUnits", ["hidden selection"]="HiddenSelecti
     ["projection unavailable"]="ProjectionUnavailable",["number limit"]="NumberLimit",
     ["short path"]="PathShort",["invalid path"]="PathInvalid" }
 local function dialog(u)
-    return Props.isOpen(u) or ShareUI.isOpen(u)
+    return Props.isOpen(u) or ShareUI.isOpen(u) or u._cmlPackDiffReview~=nil
 end
 local function iconCatalogNonModal(u)
     local bar=u and u._cmlCanvasToolbar
@@ -82,7 +82,7 @@ local function stopSlider(u)
     local slider=draggedSlider(u)
     if slider then slider:stopDrag() end
 end
-function Runtime.isEditing(u) return u~=nil and (u._cmlCanvasToolbar~=nil or u._cmlPackCanvas~=nil or modal(u)) end
+function Runtime.isEditing(u) return u~=nil and (u._cmlCanvasToolbar~=nil or u._cmlPackSession~=nil or modal(u)) end
 local function paused(u)
     return Visibility.paused(u) or Visibility.hidden(u._cmlCanvasToolbar) or Visibility.hidden(u)
 end
@@ -139,6 +139,7 @@ end
 function State:changed()
     self:cancelReload()
     self.dirty,self.statusKey=true,nil
+    if self.packSession then self.packSession.dirty=true end
     if self.session.links or self.session.linkIndex then require("CML_Engine").markDirty(false) end
     Renderer.invalidate(self.ui)
 end
@@ -147,6 +148,12 @@ function State:fail(reason)
     return false,self.statusKey
 end
 function State:save()
+    if self.packSession then
+        require("CML_PackSession").requestSave(self.ui)
+        -- The review is a pending confirmation, so the map must remain open
+        -- until its accept callback commits and detaches the session.
+        return false,"pack save review pending"
+    end
     self:cancelReload()
     local ok,why=not self.controller.gesture and Store.isCurrent(self.session)
     if ok and self.dirty then ok,why=Store.saveCurrent(self.session) end
@@ -168,6 +175,7 @@ local function boundController(session)
     Store.releaseCurrent(session)
 end
 function State:canRestore()
+    if self.packSession then return false end
     return not self.conflict and not self.dirty and Store.hasV1Backup(self.session)
 end
 local function restoreBoard(s,ticket)
@@ -189,6 +197,7 @@ local function restoreBoard(s,ticket)
     return true
 end
 function State:reloadDisk(confirm)
+    if self.packSession then return false end
     local pending=self.reload
     self:cancelReload()
     if not self.conflict or (confirm and not pending) or not Store.isCurrent(self.session) then return false end
@@ -220,6 +229,9 @@ function State:reloadDisk(confirm)
     return true
 end
 function State:validateContext()
+    if self.packSession then
+        return self.ui and self.ui._cmlPackSession==self.packSession and self.packSession.active==true
+    end
     local u=self.ui
     if not u or u._cmlCanvasRuntime~=self then return false end
     if Store.isCurrent(self.session) then return true end
@@ -293,6 +305,22 @@ function State:action(key,arg)
     self.notePick=nil
     self.stylePick,self.stylePickHover,self.stylePickBox=nil,nil,nil
     local c,u=self.controller,self.ui
+    if self.packSession then
+        if key=="upgradePack" then
+            if not self.upgradePending then
+                self.upgradePending=true
+                self.statusKey="UI_CML_Pack_UpgradeConfirm"
+                return false
+            end
+            self.upgradePending=nil
+            return require("CML_PackSession").upgrade(u)
+        end
+        if self.standardOnly and (key=="lines" or key=="shapes" or key=="line" or key=="arrow" or key=="polyline" or key=="polygon"
+            or key=="rect" or key=="square" or key=="circle" or key=="ellipse" or key=="triangle"
+            or key=="regular" or key=="freehand" or key=="eraser") then
+            self.statusKey="UI_CML_Pack_StandardOnly";return false
+        end
+    end
     if key~="discard" then self:cancelReload() end
     if key=="changed" then self:changed();return true end
     if u._cmlCanvasRuntime~=self or modal(u) or Gestures.active(self) or paused(u) then return false end
@@ -376,7 +404,12 @@ function State:action(key,arg)
     elseif key=="properties" then return self:openText()
     elseif key=="newDraft" then return Gestures.newDraft(self)
     elseif key=="iconSymbol" or key=="iconRecent" then
-        if type(arg)~="string" or not IconCatalog.get(arg) then return false end
+        local icon=type(arg)=="string" and IconCatalog.get(arg) or nil
+        if not icon then return false end
+        if self.standardOnly and icon.packId then
+            self.statusKey="UI_CML_Pack_StandardOnly"
+            return false
+        end
         self.iconSymbolId=arg
         IconCatalog.noteRecent(arg)
         return true
@@ -464,6 +497,7 @@ local function ensure(u,retry)
     if not u or not u.mapAPI then return nil,unavailable end
     local s=u._cmlCanvasRuntime
     if s then
+        if s.packSession then return s end
         if (not retry and Store.isViewing(s.session)) or (retry and Store.isCurrent(s.session)) then return s end
         Runtime.close(u,true)
     end
@@ -500,6 +534,9 @@ function Runtime.canUserClose(u)
     if modal(u) or Gestures.pending(s) then return s:fail("unfinished") end
     return not s.dirty or s:save()
 end
+function Runtime.restoreCloseBinding(u)
+    if u then restoreClose(u) end
+end
 local function guardClose(u)
     local button=u.closeBtn
     local bound=u._cmlCanvasClose
@@ -522,6 +559,27 @@ function Runtime.open(u)
     end
     guardClose(u)
     return true
+end
+
+-- Attach a pack document to the same controller, gesture, toolbar, inspector,
+-- history and renderer used by the personal canvas.  Pack sessions bypass the
+-- canvas storage backend and are owned by CML_PackSession instead.
+function Runtime.attachPackSession(u, pack)
+    if not u or not pack or not pack.doc then return nil,"invalid pack session" end
+    if u._cmlCanvasRuntime or u._cmlPackSession then Runtime.close(u,true) end
+    local c=Controller.new(pack.doc)
+    if not c then return nil,"invalid pack document" end
+    local s=setmetatable({ui=u,session=pack,packSession=pack,controller=c,tool="select",
+        iconSymbolId="Apple",iconScale=1,iconPerspective=true,radius=8,sides=6,grid=false,snap=false,gridStep=10,
+        smartSnap=true,guides=true,measure=true,whole=false,selectedOnly=false,dirty=false,saveAttempt=0,
+        standardOnly=pack.standardOnly,packMode=pack.standardOnly and "standard" or "guide"},State)
+    pack.state=s
+    u._cmlPackSession=pack
+    u._cmlCanvasRuntime=s
+    maps[u]=true
+    Toolbar.open(u,s)
+    guardClose(u)
+    return s
 end
 function Runtime.openShare(u,opts)
     if not u or paused(u) or modal(u) then return false,unavailable end
@@ -553,10 +611,11 @@ end
 local DialogFrame=require("CML_DialogFrame")
 function Runtime.close(u,force)
     if not u then return false end
-    if u._cmlPackCanvas then
-        PackCanvas.close(u)
+    if u._cmlPackSession then
+        local ok=PackCanvas.close(u,force)
+        if ok then restoreClose(u) end
         if force then DialogFrame.clearSession(u) end
-        return true
+        return ok
     end
     local s=u._cmlCanvasRuntime
     if Props.mapActive and Props.mapActive(u) then Props.mapCancel(u) end
@@ -583,7 +642,7 @@ local function input(u)
     if not Runtime.isEditing(u) then return nil end
     local s=u._cmlCanvasRuntime
     if not s then return nil end
-    if not Store.isViewing(s.session) then Runtime.close(u,true);return nil end
+    if not s.packSession and not Store.isViewing(s.session) then Runtime.close(u,true);return nil end
     if paused(u) then stopSlider(u);interrupt(s);return nil end
     return s
 end
@@ -595,7 +654,6 @@ local function gestureInput(s)
     return d and (d.tool=="freehand" or d.tool=="eraser")
 end
 function Runtime.down(u,x,y,outside)
-    if u and u._cmlPackCanvas then return PackCanvas.down(u,x,y,outside) end
     local s=input(u);if not s then return false end
     -- B42 reports the child's consumed down to its parent as an outside
     -- down, synchronously. Only acknowledge that callback once per press.
@@ -617,7 +675,9 @@ function Runtime.down(u,x,y,outside)
     end
     if s.reload and (outside or not x or not y or not Toolbar.contains(u,x,y)) then s:cancelReload() end
     if s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then return true end
-    if not Store.isCurrent(s.session) then Runtime.close(u,true);return true end
+    if s.packSession then
+        if not s:validateContext() then Runtime.close(u,true);return true end
+    elseif not Store.isCurrent(s.session) then Runtime.close(u,true);return true end
     if Props.isOpen(u) then
         if not outside and not mapBusy(u) and not blocked(s,x,y) and Props.mapDown(u,x,y,false) then capture(s,true) end
         return true
@@ -631,7 +691,6 @@ function Runtime.down(u,x,y,outside)
     return true
 end
 function Runtime.move(u,x,y,outside)
-    if u and u._cmlPackCanvas then return PackCanvas.move(u,x,y,outside) end
     local s=input(u);if not s then return false end
     if s.stylePick then
         s.stylePickHover,s.stylePickBox=stylePickHit(s,x,y,outside)
@@ -652,7 +711,6 @@ function Runtime.move(u,x,y,outside)
     return true
 end
 function Runtime.up(u,x,y,outside)
-    if u and u._cmlPackCanvas then return PackCanvas.up(u,x,y,outside) end
     local s=input(u);if not s then return false end
     if draggedSlider(u) then stopSlider(u);return true end
     capture(s,false)
@@ -687,13 +745,9 @@ function Runtime.right(u,x,y,down)
     return true
 end
 function Runtime.consumesKey(u,key)
-    if u and u._cmlPackCanvas then
-        return key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and PackCanvas.consumesEscape(u)
-    end
     return input(u)~=nil
 end
 function Runtime.key(u,key,release)
-    if u and u._cmlPackCanvas then return PackCanvas.key(u,key,release) end
     local s=input(u);if not s then return false end
     local bar=u._cmlCanvasToolbar
     if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1)
@@ -738,7 +792,6 @@ function Runtime.key(u,key,release)
     return true
 end
 function Runtime.render(u)
-    if u and u._cmlPackCanvas then return PackCanvas.render(u) end
     local s=ensure(u,false);if not s then return false end
     require("CML_MapSources").beforeDraw(u)
     if Runtime.isEditing(u) and (not u._cmlCanvasClose or u._cmlCanvasClose.button~=u.closeBtn) then guardClose(u) end

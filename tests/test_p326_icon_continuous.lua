@@ -7,14 +7,11 @@ local function read(path)
     local f = assert(io.open(path, "rb")); local s = f:read("*a"); f:close(); return s
 end
 local gestures = read("src/CustomMapLabels_Packs/42/media/lua/client/CML_CanvasGestures.lua")
-local pack = read("src/CustomMapLabels_Packs/42/media/lua/client/CML_PackCanvas.lua")
+local pack = read("src/CustomMapLabels_Packs/42/media/lua/client/CML_PackSession.lua")
 assert(gestures:find('s%.tool=="icon" and s%.cursor'), "personal icon preview guard missing")
 assert(gestures:find('kind="icon".-symbolId=sid') or gestures:find('kind="icon".-symbolId=s%.iconSymbolId'), "personal icon preview does not use selected symbol")
-assert(pack:find('self%.tool ~= "icon" then self%.tool = "select" end'), "pack icon placement still exits icon mode")
-assert(pack:find('self%.tool == "icon" and self%.cursor'), "pack cursor preview guard missing")
-assert(pack:find('IconCatalog%.get%(self%.iconSymbolId'), "pack preview does not resolve icon registry")
-assert(pack:find('function State:openIcons'), "pack inspector icon replacement entry missing")
-assert(pack:find('getActiveLockSummary'), "pack canvas must use lightweight lock summary")
+assert(pack:find("attachPackSession") or pack:find("Runtime"), "pack session must use shared runtime")
+assert(not pack:find("unlockRegion"), "pack session must not spawn native draft symbols")
 
 local runtime = read("src/CustomMapLabels_Packs/42/media/lua/client/CML_CanvasRuntime.lua")
 local toolbar = read("src/CustomMapLabels_Packs/42/media/lua/client/CML_CanvasToolbar.lua")

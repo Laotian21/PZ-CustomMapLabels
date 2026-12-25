@@ -2,7 +2,7 @@
 -- This module owns no files and never mutates a loaded pack.  It gives UI code
 -- a single safe decision point before handing a region to CML_PackEditor.
 local PackManager = require("CML_PackManager")
-local PackEditor = require("CML_PackEditor")
+local PackSession = require("CML_PackSession")
 local GuideImport = require("CML_GuideImport")
 local Theme = require("CML_Theme")
 local Controls = require("CML_ThemeControls")
@@ -58,8 +58,8 @@ local function filenameFor(packId)
     return id .. "_draft.json"
 end
 
--- Returns a read-only policy record.  API packs are never overwritten. Guide
--- packs are immutable and can only be copied into a new standard draft.
+-- Returns the source-bound policy used by the in-memory session. API sources
+-- are forked on save. Local guide files remain editable in place.
 function Draft.policy(packId)
     local pack, source, sourceId = PackManager.getPack(packId)
     if not pack then return nil, "UI_CML_PackDraft_UnknownPack" end
@@ -67,10 +67,10 @@ function Draft.policy(packId)
     local api = source == "api"
     return {
         packId = tostring(packId), source = source or "", sourceId = sourceId or "",
-        guide = guide, readOnly = guide, api = api,
-        canEdit = not guide, canSaveInPlace = (not guide and not api),
+        guide = guide, readOnly = false, api = api,
+        canEdit = true, canSaveInPlace = source == "file",
         canDerive = true, draftFilename = filenameFor(packId),
-        mode = guide and "guide_read_only" or (api and "standard_derived" or "standard_draft"),
+        mode = guide and (api and "guide_derived" or "guide") or (api and "standard_derived" or "standard_draft"),
     }, nil
 end
 
@@ -87,42 +87,30 @@ function Draft.preview(packId, regionId)
     }, nil
 end
 
--- Begin always delegates to the existing lock/WAL implementation.  The guide
--- guard is repeated here so a new UI cannot accidentally bypass read-only.
 function Draft.begin(mapUI, packId, regionId, opts)
     local p, err = Draft.policy(packId)
     if not p then return false, err end
     opts = copy(opts or {})
-    opts.draftPolicy = p.mode
-    opts.expectedSource = p.source
-    opts.expectedSourceId = p.sourceId
-    return PackEditor.unlockRegion(mapUI, packId, regionId, opts)
+    if opts.expectedSource and tostring(opts.expectedSource) ~= tostring(p.source) then return false,"pack source changed while opening draft" end
+    if opts.expectedSourceId and tostring(opts.expectedSourceId) ~= tostring(p.sourceId) then return false,"pack source identity changed while opening draft" end
+    local session, why = PackSession.open(mapUI, packId, regionId, opts)
+    if not session then return false, why end
+    return true, nil, session
 end
 
 function Draft.diff(mapUI, opts)
-    opts = copy(opts or {})
-    opts.strictDisk = true
-    return PackEditor.computeEditDiff(mapUI, opts)
+    return PackSession.diff(mapUI)
 end
 
 -- Save requires the existing editor's source-bound compare and conflict guard.
 -- The result includes a small review record suitable for a confirmation pane.
 function Draft.save(mapUI, opts)
-    opts = copy(opts or {})
-    local result = { requested = true, review = true }
-    local ok, err, payload, diff = PackEditor.saveAndRelock(mapUI, opts)
-    result.ok, result.error, result.payload, result.diff = ok == true, err, payload, diff
-    if type(payload) == "table" then
-        result.filename = payload.filename or payload.targetPackId
-        result.derived = payload.derived == true
-            or (payload.targetPackId and payload.originalPackId
-                and payload.targetPackId ~= payload.originalPackId)
-    end
-    return ok, err, result
+    local ok, err, payload = PackSession.commit(mapUI, copy(opts or {}))
+    return ok, err, payload
 end
 
 function Draft.discard(mapUI, opts)
-    return PackEditor.discardAndRelock(mapUI, copy(opts or {}))
+    return PackSession.discard(mapUI, false)
 end
 
 local function currentEntry(packId)

@@ -873,12 +873,16 @@ local function buildSingle(w)
     if item.numbered then field("text","Number",item.text)
     elseif w.isText then
         field("text","Text",item.text,3)
-        Rows.layout(w,button,field,cycle,hex,tr)
+        if not w.standardOnly then Rows.layout(w,button,field,cycle,hex,tr) end
     end
     local ink,alpha=primary(s,w.isText or item.kind=="icon")
     field("color",w.isText and "WholeText" or "Color",hex(ink,alpha))
     if item.kind=="icon" then field("scale","Scale",s.scale or 1) end
-    if w.isText then
+    if w.isText and w.standardOnly then
+        cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
+        field("scale","Scale",s.scale or 1)
+        endGroup(w)
+    elseif w.isText then
         local preset=button(w,w.body,"presets","NamedPresets",0,w.nextY,w.inner,"flat",function() w:openPresets() end)
         fieldVisible(w,preset)
         w.nextY=w.nextY+w.rh
@@ -925,6 +929,8 @@ local function buildSingle(w)
         end
         endGroup(w)
 
+    elseif item.kind=="icon" and w.standardOnly then
+        endGroup(w)
     elseif item.kind=="icon" then
         endGroup(w)
         page(w,"Effects")
@@ -1022,10 +1028,11 @@ local function buildForm(w)
         endGroup(w)
         beginGroup(w,"AppearanceOpacity")
         if not w.batchCaps or w.batchCaps.color then entry(w,"color",tr("Color")) end
-        if not w.batchCaps or w.batchCaps.width then entry(w,"width",tr("Width")) end
+        if not w.standardOnly and (not w.batchCaps or w.batchCaps.width) then entry(w,"width",tr("Width")) end
         cycle(w,"visible","Visibility","keep",{"keep","shown","hidden"})
-        if w.batchCaps and w.batchCaps.opacity then entry(w,"opacity",tr("Opacity")) end
+        if not w.standardOnly and w.batchCaps and w.batchCaps.opacity then entry(w,"opacity",tr("Opacity")) end
         endGroup(w)
+        if not w.standardOnly then
         beginGroup(w,"Typography")
         if w.batchCaps and w.batchCaps.typography then
             entry(w,"letterSpacing",tr("LetterSpacing"))
@@ -1056,6 +1063,7 @@ local function buildForm(w)
             entry(w,"fillOpacity",tr("FillOpacity"))
         end
         endGroup(w)
+        end
         beginGroup(w,"PoseDisplay")
         if not w.batchCaps or w.batchCaps.zoom then
             entry(w,"minZoom",tr("MinZoom"))
@@ -1341,10 +1349,12 @@ function Props.open(ui,c,onClose,draft)
     local batch=not draft and c:selectionCount()>1
     w.original,w.draft,w.revision=batch and {id=item.id} or Model.clone(item),draft~=nil,c.doc.revision
     w.live,w.fieldOrder=not batch and not draft,{}
+    w.standardOnly=(ui._cmlPackSession and ui._cmlPackSession.standardOnly==true) or false
     w.tab,w.scrolls="Basic",{}
-    w.tabs=not batch and ((item.kind=="text" or item.kind=="note")
-        and {"Basic","Layout","Effects","Position"}
-        or (item.kind=="icon" and {"Basic","Effects","Position"} or {"Basic","Position"})) or nil
+    w.tabs=not batch and (w.standardOnly and {"Basic","Position"}
+        or ((item.kind=="text" or item.kind=="note")
+            and {"Basic","Layout","Effects","Position"}
+            or (item.kind=="icon" and {"Basic","Effects","Position"} or {"Basic","Position"}))) or nil
     installEditing(w)
     w.source,w.sourceDoc=item,c.doc
     function w:previewColors(values)
@@ -1666,228 +1676,4 @@ end
 
 function Props.packIsOpen(ui) return ui~=nil and ui._cmlPackProps~=nil end
 
-function Props.openPack(ui,state,entry,onChange)
-    if not ui or not state or not state.canEdit or not entry or not entry.snap or ui._cmlCanvasProps
-        or ui._cmlPackCanvas~=state or state.selected~=entry or ui._cmlPackDiffReview or not state:canEdit() then return false end
-    local previous=ui._cmlPackProps
-    if previous then
-        if previous.entry==entry and previous.state==state then previous:sync();return true,previous end
-        Props.closePack(ui)
-    end
-    if not ISPanel then require("ISUI/ISPanel") end
-    if not ISButton then require("ISUI/ISButton") end
-    if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
-    local Palette=require("CML_Palette")
-    local font=UIFont.Small
-    local isText=entry.snap.kind=="text"
-    local content=isText and "text" or "symbolId"
-    local w=ISPanel:new(0,0,360,320)
-    w:initialise()
-    w.map,w.state,w.entry,w.boxes,w.buttons=ui,state,entry,{},{}
-    w.background,w.border=false,false
-    local function current()
-        return ui._cmlPackProps==w and ui._cmlPackCanvas==state and state.selected==entry
-    end
-    local function ready()
-        return current() and not ui._cmlPackDiffReview and not w.picker and not state.drag and state:canEdit()
-    end
-    local function color()
-        local s=entry.snap
-        return {r=s.r or 0,g=s.g or 0,b=s.b or 0,a=s.a or 1}
-    end
-    local function report(key)
-        w.issue=key and uiText(key) or tr("Invalid")
-        return false,key
-    end
-    local function caption(b,title)
-        local short=Layout.truncateText(font,title,b.width-12)
-        b:setTitle(short)
-        Layout.captionHint(b,short,title)
-    end
-    function w:sync(force)
-        if not current() then return end
-        local s=entry.snap
-        local gone=entry.deleted==true
-        if not force and self.revision==entry.revision and self.gone==gone and self.x0==s.x and self.y0==s.y then return end
-        self.revision,self.gone,self.x0,self.y0=entry.revision,gone,s.x,s.y
-        self.issue=nil
-        for key,box in pairs(self.boxes) do
-            local value=key=="rgba" and hex(color()) or formatField(key,s[key])
-            if raw(box)~=value then box:setText(value) end
-            box.initial=raw(box)
-            if box.setEditable then box:setEditable(not gone) end
-            if gone then box:unfocus() end
-        end
-        for key,b in pairs(self.buttons) do
-            if b.setEnable then b:setEnable(key=="delete" or not gone) end
-        end
-        caption(self.buttons.delete,gone and packText("Restore") or tr("Delete"))
-        caption(self.buttons.view,packText(s.matchPerspective and "Ground" or "Front"))
-        Controls.paint(self.buttons.delete,gone and "flat" or "danger")
-    end
-    local function apply(patch)
-        if not current() or ui._cmlPackDiffReview or entry.deleted or state.drag or not state:canEdit()
-            or w.revision~=entry.revision then return false end
-        local ok,reason=state:edit(entry,patch)
-        if not ok then return report(reason) end
-        w:sync(true)
-        if onChange then onChange() end
-        return true
-    end
-    function w:flush()
-        if not ready() then return false end
-        if self.revision~=entry.revision or self.gone~=(entry.deleted==true) then self:sync();return false end
-        if self.gone then return true end
-        local patch,changed={},false
-        for key,box in pairs(self.boxes) do
-            local value=raw(box)
-            if value~=box.initial then
-                changed=true
-                if key==content then
-                    if not value:find("%S") then return report() end
-                    patch[key]=value
-                elseif key=="rgba" then
-                    local c=parseColor(value,color())
-                    if not c then return report() end
-                    patch.r,patch.g,patch.b,patch.a=c.r,c.g,c.b,c.a
-                else
-                    local n=tonumber(value)
-                    if not n or n~=n or math.abs(n)>1000000 or (key=="scale" and (n<=0 or n>50))
-                        or (key=="rotation" and math.abs(n)>360) then return report() end
-                    patch[key]=n
-                end
-            end
-        end
-        if not changed then self.issue=nil;return true end
-        if self.flushing then return false end
-        self.flushing=true
-        local ok,reason=apply(patch)
-        self.flushing=nil
-        return ok,reason
-    end
-    local function field(key)
-        local b=ISTextEntryBox:new("",0,0,120,24)
-        b:initialise();b:instantiate();w:addChild(b);w.boxes[key]=b
-        function b:onCommandEntered()
-            if ready() and w:flush() then self:unfocus() end
-        end
-        function b:onOtherKey(k)
-            if ready() and k==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
-                self:setText(self.initial);self:unfocus();w.issue=nil
-            end
-        end
-    end
-    local function action(key,title,fn,role)
-        local b=ISButton:new(0,0,100,24,title,w,function()
-            if ready() and w:flush() and ready() and (not entry.deleted or key=="delete") then fn() end
-        end)
-        b:initialise();Controls.paint(b,role or "flat")
-        b.fullTitle=title;w:addChild(b);w.buttons[key]=b
-    end
-    for _,key in ipairs({content,"rgba","scale","rotation","x","y"}) do field(key) end
-    if not isText then action("icons",packText("Icons"),function() state:openIcons(entry) end) end
-    action("view","",function() apply({matchPerspective=not entry.snap.matchPerspective}) end)
-    action("palette",packText("Color"),function()
-        local revision=entry.revision
-        w.picker=Palette.open(ui,{color=color(),onApply=function(c)
-            if not current() or not w.picker or entry.revision~=revision then return false end
-            return apply({r=c.r,g=c.g,b=c.b,a=c.a})
-        end,onClose=function(p) if w.picker==p then w.picker=nil end end})
-    end)
-    action("delete","",function()
-        if entry.deleted then state:restoreSelected() else state:deleteSelected() end
-        w:sync(true)
-    end)
-    action("apply",tr("Apply"),function() for _,box in pairs(w.boxes) do box:unfocus() end end,"primary")
-    local function top()
-        local bar=ui._cmlPackCanvasToolbar
-        return bar and ((bar.getBottom and bar:getBottom() or bar.y+bar.height)+6) or 8
-    end
-    local function layout()
-        local fh=Layout.getFontHeight(font)
-        local row=math.max(fh+10,Theme.density().controlHeight+4)
-        local width=math.min(ui.width-16,math.max(360,math.min(488,fh*21)))
-        local low=top()
-        local room=ui.height-low-8
-        local note=uiText("UI_CML_Pack_UnsupportedReason")
-        local help=Layout.hudLines(w,"help",note,width-24)
-        local height=math.min(room,row*7+help.height+22)
-        row=math.min(row,math.floor((height-16-fh)/7))
-        w.row,w.fh,w.low,w.mapW,w.mapH,w.theme=row,fh,low,ui.width,ui.height,Theme.revision()
-        w:setWidth(width);w:setHeight(height)
-        w:setX(w.moved and math.min(w.x,ui.width-width) or ui.width-width-10)
-        w:setY(w.moved and math.max(low,math.min(w.y,ui.height-height)) or low)
-        local gap,left=8,12
-        local inner=width-left*2
-        local half=math.floor((inner-gap)/2)
-        local right=left+half+gap
-        local function at(b,x,n,size)
-            bounds(b,x,n*row+5,size,row-4)
-            if b.fullTitle then caption(b,b.fullTitle) end
-        end
-        w.labels={}
-        local function labeled(key,label,x,n,span)
-            local text=packText(label)
-            local size=math.min(math.floor(span*.5),Layout.measureTextWidth(font,text)+8)
-            w.labels[#w.labels+1]={text=Layout.truncateText(font,text,size-5),x=x,y=n*row+3+math.floor((row-fh)/2)}
-            at(w.boxes[key],x+size,n,span-size)
-        end
-        labeled(content,isText and "Body" or "Icon",left,1,isText and inner or inner-100)
-        if not isText then at(w.buttons.icons,width-left-92,1,92) end
-        labeled("rgba","RGBA",left,2,inner-112-row)
-        at(w.buttons.palette,width-left-104,2,104)
-        labeled("scale","Scale",left,3,half)
-        labeled("rotation","Rotation",right,3,half)
-        labeled("x","X",left,4,half)
-        labeled("y","Y",right,4,half)
-        at(w.buttons.view,left,5,inner)
-        bounds(w.buttons.delete,left,height-row-6,half,row-4)
-        bounds(w.buttons.apply,right,height-row-6,half,row-4)
-        caption(w.buttons.apply,tr("Apply"))
-        local pending={}
-        if w.revision==entry.revision and not entry.deleted then
-            for k,b in pairs(w.boxes) do
-                if b.initial and raw(b)~=b.initial then pending[k]=raw(b) end
-            end
-        end
-        w:sync(true)
-        for k,v in pairs(pending) do w.boxes[k]:setText(v) end
-    end
-    ui._cmlPackProps=w
-    layout()
-    function w:render()
-        self:checkDrag()
-        local c=Theme.current().colors
-        local ink=c.fgSecondary
-        for _,l in ipairs(self.labels) do self:drawText(l.text,l.x,l.y,ink.r,ink.g,ink.b,1,font) end
-        if self.drawRect and self.drawRectBorder then
-            local swatch=color()
-            local x,y,size=self.buttons.palette.x-self.row,2*self.row+7,self.row-8
-            self:drawRect(x,y,size,size,swatch.a,swatch.r,swatch.g,swatch.b)
-            self:drawRectBorder(x,y,size,size,.8,ink.r,ink.g,ink.b)
-        end
-        local fg=self.issue and c.danger or ink
-        local y=6*self.row+5
-        local h=self.height-self.row-8-y
-        Layout.footer(self,self.issue or (self.gone and packText("Deleted") or self.help.text),12,y,self.width-24,h,
-            math.max(1,math.floor(h/(self.fh+2))),fg.r,fg.g,fg.b)
-    end
-    Controls.window(w,{popup=true,key="pack.inspector",placement="free",space="map",session=ui,
-        headerHeight=function() return w.row end,getTitle=function() return packText("Title") end,
-        onClose=function() if ready() and w:flush() then Props.closePack(ui) end end})
-    ui:addChild(w)
-    Layout.dragMapPanel(w,ui,function() return w.row end,ready)
-    local pre=w.prerender
-    function w:prerender()
-        if ui._cmlPackProps~=self then return end
-        if not current() then Props.closePack(ui);return end
-        if self.mapW~=ui.width or self.mapH~=ui.height or self.low~=top() or self.fh~=Layout.getFontHeight(font)
-            or self.theme~=Theme.revision() then layout() end
-        if self.y<self.low then self:setY(self.low) end
-        self:sync()
-        pre(self)
-    end
-    if w.bringToTop then w:bringToTop() end
-    return true,w
-end
 return Props

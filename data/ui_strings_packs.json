@@ -1859,6 +1859,26 @@
     "en": "Standard pack format and B42 map symbols cannot save this attribute.",
     "cn": "标准标签包格式与 B42 原版地图符号无法保存该属性。"
   },
+  "UI_CML_BoardBar_upgradePack": {
+    "en": "Upgrade to rich guide pack",
+    "cn": "升级为富样式攻略包"
+  },
+  "UI_CML_BoardBar_overview": {
+    "en": "Marker Overview",
+    "cn": "全图标记总览"
+  },
+  "UI_CML_Edit_TargetUpgrade": {
+    "en": "Upgrades standard pack to rich guide pack",
+    "cn": "将同步升级为富样式攻略包（支持线条/形状/排版特效与高清图标）"
+  },
+  "UI_CML_Pack_StandardOnly": {
+    "en": "This standard pack session supports only B42-compatible attributes.",
+    "cn": "标准包会话仅支持 B42 原版地图符号可表达的属性。"
+  },
+  "UI_CML_Pack_UpgradeConfirm": {
+    "en": "Click again to upgrade this standard pack to a rich guide pack.",
+    "cn": "再次点击即可将此标准包升级为富样式攻略包。"
+  },
   "UI_CML_Pack_Inspector_Text": {
     "en": "Text / ID",
     "cn": "正文 / 图标 ID"

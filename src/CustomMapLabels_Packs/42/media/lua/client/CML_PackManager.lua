@@ -360,6 +360,9 @@ function PackManager.getCurrentEditingLockSummary()
 end
 
 function PackManager.isRegionEditing(packId, regionId)
+    for mapUI, mask in pairs(sessionHidden) do
+        if mapUI and mask.packId == packId and mask.regionId == regionId then return true end
+    end
     ensureEditingLockLoaded(false)
     return editingLock ~= nil
         and editingLock.packId == packId
@@ -367,6 +370,9 @@ function PackManager.isRegionEditing(packId, regionId)
 end
 
 function PackManager.isPackEditing(packId)
+    for _, mask in pairs(sessionHidden) do
+        if mask.packId == packId then return true end
+    end
     ensureEditingLockLoaded(false)
     return editingLock ~= nil and (editingLock.packId == packId or editingLock.targetPackId == packId)
 end

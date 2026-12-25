@@ -151,7 +151,7 @@ function UI.open(bar,relayout,onPick)
     if bar.standardOnly then
         local filtered={}
         for _,v in ipairs(all) do
-            if v.source=="vanilla" or v.source=="registry" or v.source=="third_party" and v.packId==nil then
+            if (v.source=="vanilla" or v.source=="registry" or v.source=="third_party") and v.packId==nil then
                 filtered[#filtered+1]=v
             end
         end
@@ -287,6 +287,13 @@ function UI.open(bar,relayout,onPick)
         local inner=self.width-2*pad
         local y=head+8
         local sources=Catalog.sources()
+        if bar.standardOnly then
+            local kept={}
+            for _,src in ipairs(sources) do
+                if src.id=="all" or src.id=="vanilla" or src.id=="third_party" then kept[#kept+1]=src end
+            end
+            sources=kept
+        end
         local visibleSources=math.min(5,#sources)
         local sourceOverflow=#sources>visibleSources
         local sourceLeft=pad+(sourceOverflow and (h+4) or 0)
@@ -415,22 +422,6 @@ function UI.open(bar,relayout,onPick)
     end
     p.onMouseMoveOutside=p.onMouseMove
     map:addChild(p);bar.popup=p;p:layout()
-    return p
-end
-function UI.openPack(map,state,onPick)
-    if not map or not state or map._cmlPackIconBar then return nil end
-    local anchor=map._cmlPackCanvasToolbar or map._cmlEditBanner
-    local ay=anchor and (anchor.getY and anchor:getY() or anchor.y) or 0
-    local ah=anchor and (anchor.getHeight and anchor:getHeight() or anchor.height) or 0
-    local bar={map=map,state=state,popup=nil,_packMode=true,standardOnly=state.packContext and state.packContext.standardOnly==true,y=ay,height=ah}
-    map._cmlPackIconBar=bar
-    local p=UI.open(bar,nil,onPick)
-    if not p then map._cmlPackIconBar=nil;return nil end
-    local origClose=p.closePanel
-    function p:closePanel()
-        if origClose then origClose(self) end
-        if map._cmlPackIconBar==bar then map._cmlPackIconBar=nil end
-    end
     return p
 end
 return UI

@@ -575,7 +575,7 @@ function Banner.bind(PackEditor, context)
 
     function view.closeBanner(mapUI)
         local targetMap = mapUI or ISWorldMap_instance
-        if targetMap and targetMap._cmlPackCanvas then require("CML_PackSession").close(targetMap) end
+        if targetMap and targetMap._cmlPackSession then require("CML_PackSession").close(targetMap,true) end
         if targetMap and targetMap._cmlEditBanner then
             local b = targetMap._cmlEditBanner
             PackDiffReview.close(b)
@@ -589,11 +589,11 @@ function Banner.bind(PackEditor, context)
     local function syncCanvas(map,banner,summary)
         local recover=isRecoverySummary(summary)
         if banner.canvasRecovery==recover and banner.canvasPhase==summary.phase
-            and (recover or summary.phase~="EDITING" or map._cmlPackCanvas~=nil) then return end
+            and (recover or summary.phase~="EDITING" or map._cmlPackSession~=nil) then return end
         banner.canvasRecovery,banner.canvasPhase=recover,summary.phase
         if recover then
             PackDiffReview.close(banner)
-            if map._cmlPackCanvas then require("CML_PackSession").close(map) end
+            if map._cmlPackSession then require("CML_PackSession").close(map,true) end
             banner:resetKeepConfirm()
             banner:resetSaveConfirm()
             banner:resetDiscardConfirm()
@@ -601,7 +601,8 @@ function Banner.bind(PackEditor, context)
             banner.layoutKey=nil
             banner:layoutActions(summary)
         elseif summary.phase=="EDITING" then
-            require("CML_PackSession").open(map,PackEditor)
+            -- Legacy editing locks are recovered by PackEditor only. New
+            -- sessions never create this banner or a disk lock.
         end
     end
 

@@ -591,7 +591,13 @@ local function drawButton(p,d,x,y,w,h)
     if d.icon and Util.measureTextWidth(UIFont.Small,title)>w-14 then
         title=Util.splitChars(title)[1] or ""
     end
-    local b=button(p,d.key,d.ink and not p.bar and "" or title,x,y,w,h,d.role,d.arg,d.enabled~=false and d.key~="vertices")
+    local state=(p.bar and p.bar.state) or p.state
+    local restricted=d.key=="lines" or d.key=="shapes" or d.key=="shapePicker" or d.key=="annotations"
+        or d.key=="line" or d.key=="arrow" or d.key=="polyline" or d.key=="polygon"
+        or d.key=="rect" or d.key=="square" or d.key=="circle" or d.key=="ellipse"
+        or d.key=="triangle" or d.key=="regular" or d.key=="freehand" or d.key=="eraser"
+    local allowed=not (state and state.standardOnly and restricted)
+    local b=button(p,d.key,d.ink and not p.bar and "" or title,x,y,w,h,d.role,d.arg,d.enabled~=false and allowed and d.key~="vertices")
     if d.preview and not p.bar then Icons.preview(p,b,d) end
     if (d.key=="templates" or d.key=="annotations" or d.key=="textTypes" or d.key=="shapePicker" or d.key=="iconLibrary") and not p.bar then
         local render=b.render
@@ -791,6 +797,9 @@ local function layout(bar)
     for _,key in ipairs({"region","share","import","tutorial","overview"}) do bar.more[#bar.more+1]=command(key) end
     if not state.conflict then bar.more[#bar.more+1]=command("resetFonts") end
     if state.canRestore and state:canRestore() then bar.more[#bar.more+1]=command("restoreV1") end
+    if state.packSession and state.standardOnly then
+        bar.more[#bar.more+1]=command("upgradePack",tr("upgradePack"),nil,"primary")
+    end
     local w=math.max(primary,secondary)+2*pad
     bounds(bar,math.floor((map.width-w)/2),barY,w,2*rowH+6)
     local function rect(width,y)
@@ -987,6 +996,7 @@ function Toolbar.open(map,state)
     local bar=panel(map)
     map._cmlCanvasToolbar=bar
     bar.map,bar.state,bar.memory,bar.dispatch=map,state,{},dispatch
+    bar.standardOnly=state.standardOnly==true
     bar.avoidRect=avoidRect
     bar.makeMovable,bar.addButton=movable,button
     bar.commitInput,bar.cancelInput=Inline.commitInput,Inline.cancelInput
@@ -1063,183 +1073,6 @@ local function packEditable(state)
         if ok then return value~=false end
     end
     return true
-end
-function Toolbar.openPack(map, state)
-    Toolbar.closePack(map)
-    Toolbar.closePackIcons(map)
-    if not ISPanel then require("ISUI/ISPanel") end
-    if not ISButton then require("ISUI/ISButton") end
-    local width=math.min(math.max(320,(map.width or 1280)-20),1040)
-    local p=ISPanel:new(0,0,width,1)
-    p:initialise();p.map=map;p.state=state;p.buttons={};p._packButtons={}
-    p.background=false;p.border=false
-    function p:onMouseDown() return true end
-    function p:onMouseUp() return true end
-    map:addChild(p)
-    local labels={
-        select=uiText("UI_CML_Pack_Tool_Select"), text=uiText("UI_CML_Pack_Tool_Text"),
-        icon=uiText("UI_CML_Pack_Tool_Icon"), align=uiText("UI_CML_Pack_Tool_Align"),
-        undo=uiText("UI_CML_Pack_Tool_Undo"), redo=uiText("UI_CML_Pack_Tool_Redo"),
-        inspect=uiText("UI_CML_Pack_Tool_Inspect"), delete=uiText("UI_CML_Pack_Tool_Delete"),
-        line=uiText("UI_CML_Pack_Tool_Line"), shape=uiText("UI_CML_Pack_Tool_Shape"),
-        pencil=uiText("UI_CML_Pack_Tool_Pencil")
-    }
-    local function add(key)
-        local b
-        b=ISButton:new(0,0,1,1,labels[key],p,function(_,clicked)
-            if clicked and b.enable~=false and b.enabled~=false and packEditable(state) then
-                if key=="icon" then
-                    Toolbar.openPackIcons(map,state,function(id)
-                        if state and state.action then
-                            if state:action("iconSymbol",id) then return true end
-                            return state:action("icon",id)
-                        end
-                        return false
-                    end)
-                elseif state and state.action then state:action(key) end
-            end
-        end)
-        b:initialise();p:addChild(b);b.key=key
-        Controls.paint(b,key=="delete" and "danger" or "light")
-        if key=="line" or key=="shape" or key=="pencil" then
-            b:setEnable(false)
-            b.tooltip=uiText("UI_CML_Pack_UnsupportedReason")
-        end
-        p._packButtons[key]=b
-        return b
-    end
-    for _,key in ipairs({"select","text","icon","align","undo","redo","inspect","delete","line","shape","pencil"}) do add(key) end
-    -- The hint is drawn by the panel. Avoid constructing ISLabel here because
-    -- B42's Java signature differs between small and large-font builds.
-    p.hint=nil
-    local function buttonWidth(key)
-        return math.max(54,Util.measureTextWidth(UIFont.Small,labels[key])+18)
-    end
-    local function placeRow(keys,top,available,rowH)
-        local gap=4
-        local pad=6
-        local inner=math.max(200,available-pad*2)
-        local total=0
-        for _,key in ipairs(keys) do total=total+buttonWidth(key) end
-        local gaps=math.max(0,#keys-1)*gap
-        total=total+gaps
-        local scale=total>inner and (inner-gaps)/math.max(1,total-gaps) or 1
-        local rowW=0
-        local widths={}
-        for i,key in ipairs(keys) do
-            widths[i]=math.max(36,math.floor(buttonWidth(key)*scale))
-            rowW=rowW+widths[i]+(i>1 and gap or 0)
-        end
-        local x=pad+math.max(0,math.floor((inner-rowW)/2))
-        for i,key in ipairs(keys) do
-            local w=widths[i]
-            local b=p._packButtons[key]
-            if b.setX then b:setX(x) else b.x=x end
-            if b.setY then b:setY(top) else b.y=top end
-            if b.setWidth then b:setWidth(w) else b.width=w end
-            if b.setHeight then b:setHeight(rowH) else b.height=rowH end
-            local full=labels[key]
-            local shown=Util.truncateText(UIFont.Small,full,math.max(16,w-10))
-            if b.setTitle then b:setTitle(shown) else b.title=shown end
-            if key~="line" and key~="shape" and key~="pencil" then
-                b.tooltip=shown~=full and full or nil
-            end
-            x=x+w+gap
-        end
-    end
-    local function syncButtons()
-        local editable=packEditable(state)
-        local hasSel=state and state.selected~=nil
-        local selLive=hasSel and not state.selected.deleted
-        local hasAny=hasSel or (state and state.entries and #state.entries>0)
-        local canUndo=state and state.undo and #state.undo>0
-        local canRedo=state and state.redo and #state.redo>0
-        local activeTool=state and state.tool or "select"
-        local enabledMap={
-            select=editable, text=editable, icon=editable,
-            align=editable and selLive,
-            undo=editable and canUndo,
-            redo=editable and canRedo,
-            inspect=editable and hasAny,
-            delete=editable and hasSel,
-        }
-        for key,on in pairs(enabledMap) do
-            local b=p._packButtons[key]
-            if b then
-                if b.setEnable then b:setEnable(on==true) else b.enable=on==true end
-                local role=key=="delete" and (hasSel and state.selected.deleted and "flat" or "danger")
-                    or ((key==activeTool) and "selected" or "light")
-                if b._packRole~=role then
-                    b._packRole=role
-                    Controls.paint(b,role)
-                end
-            end
-        end
-    end
-    function p:layoutToolbar()
-        local by,bh,bx,bw=packBannerBounds(map)
-        local fh=Util.getFontHeight and Util.getFontHeight(UIFont.Small) or 16
-        local rowH=math.max(24,math.min(34,fh+8))
-        local available=bw and math.max(280,math.min(bw,map.width-16)) or math.max(280,math.min(width,map.width-16))
-        local left=bx and math.max(6,math.min(bx,map.width-available-6)) or math.max(6,math.floor((map.width-available)/2))
-        local enabled={"select","text","icon","align","undo","redo","inspect","delete"}
-        local restricted={"line","shape","pencil"}
-        local topY=by+bh+6
-        if self.setX then self:setX(left) else self.x=left end
-        if self.setY then self:setY(topY) else self.y=topY end
-        if self.setWidth then self:setWidth(available) else self.width=available end
-        placeRow(enabled,6,available,rowH)
-        placeRow(restricted,6+rowH+4,available,rowH)
-        local hintY=6+2*(rowH+4)+2
-        local hintH=math.max(18,fh+6)
-        self._packHintY=hintY
-        if self.setHeight then self:setHeight(hintY+hintH) else self.height=hintY+hintH end
-        self._packLayoutWidth=available
-        syncButtons()
-    end
-    function p:prerender()
-        self:layoutToolbar()
-        local c=Theme.current().colors
-        self:drawRect(0,0,self.width,self.height,.96,c.content2.r,c.content2.g,c.content2.b)
-        self:drawRectBorder(0,0,self.width,self.height,.85,c.borderStrong.r,c.borderStrong.g,c.borderStrong.b)
-        self:drawRect(0,0,self.width,2,1,.95,.62,.18)
-        ISPanel.prerender(self)
-    end
-    function p:render()
-        ISPanel.render(self)
-        local c=Theme.current().colors
-        local hint=uiText("UI_CML_Pack_Tool_RestrictedHint")
-        if hint and self._packHintY then
-            local shown=Util.truncateText(UIFont.Small,hint,math.max(40,self.width-16))
-            self:drawText(shown,8,self._packHintY,c.fgSecondary.r,c.fgSecondary.g,c.fgSecondary.b,1,UIFont.Small)
-        end
-    end
-    map._cmlPackCanvasToolbar=p
-    p:layoutToolbar()
-    return p
-end
-function Toolbar.closePack(map)
-    local p=map and map._cmlPackCanvasToolbar
-    if not p then return end
-    Toolbar.closePackIcons(map)
-    if map.removeChild then map:removeChild(p) end
-    map._cmlPackCanvasToolbar=nil
-end
-function Toolbar.openPackIcons(map,state,onPick)
-    Toolbar.closePackIcons(map)
-    if not map or not state or state.recovery then return nil end
-    local p=Icons.openPack and Icons.openPack(map,state,function(id)
-        Toolbar.closePackIcons(map)
-        if onPick then return onPick(id)~=false end
-        return true
-    end)
-    return p
-end
-function Toolbar.closePackIcons(map)
-    local adapter=map and map._cmlPackIconBar
-    if not adapter then return end
-    if adapter.popup and adapter.popup.closePanel then adapter.popup:closePanel() end
-    map._cmlPackIconBar=nil
 end
 function Toolbar.outsideDown(map,x,y)
     local bar=map._cmlCanvasToolbar

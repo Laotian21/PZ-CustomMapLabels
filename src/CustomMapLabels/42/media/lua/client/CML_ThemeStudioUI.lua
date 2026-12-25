@@ -9,6 +9,7 @@ local Assets=require("CML_ThemeAssets")
 local Text=require("CML_TextLayout")
 local Options=require("CML_Options")
 local Style=require("CML_Style")
+local Palette=require("CML_Palette")
 local Picker=require("CML_StyleControls")
 local Renderer=require("CML_LabelRenderer")
 local Fonts=require("CML_UIFonts")
@@ -88,6 +89,7 @@ local function button(parent,w,x,y,width,title,fn,role)
     return b
 end
 local function release(w)
+    if w.colorPopup then w.colorPopup:closePanel() end
     Presets.close(w.themeButton)
     Picker.release(w.picker)
     if w.labelPicker then Picker.release(w.labelPicker) end
@@ -167,7 +169,8 @@ local function colorPicker(w,body,source,field)
     body.scrollStep=scrollStep
     local hueY=bh+paletteH+6
     local alphaY=hueY+bh+3
-    local picker=ISPanel:new(0,body.cursor,body.inner,source and hueY+bh+4 or alphaY+bh+9)
+    local chipsY=(source and hueY or alphaY)+bh+3
+    local picker=ISPanel:new(0,body.cursor,body.inner,chipsY+2*bh+4)
     picker.pickerViewport=body
     picker:initialise()
     Fonts.attach(picker)
@@ -198,7 +201,40 @@ local function colorPicker(w,body,source,field)
             if alphaChanged then w.draft.panelOpacity=value.a end
             if colorChanged or alphaChanged then w:refresh(false) end
         end
-        if finish then self.model=Style.new({value}) end
+        if finish then
+            self.model=Style.new({value})
+            w.lastInk={source=source,field=field,hex=hex}
+        end
+    end
+    function picker:action(action,key)
+        if action=="Palette" then
+            local c=Style.parseRGB(key)
+            self.model:commit(c)
+            self.hue,self.sat,self.bright=Style.hsb(c)
+            self:changed(true)
+        elseif action=="Hex" and not w.colorPopup then
+            local map=w.mapUI
+            local mask=ISPanel:new(0,0,map.width,map.height)
+            mask:initialise();mask.background=false
+            function mask:onMouseDown() return true end
+            mask.onMouseWheel,mask.onMouseUp=mask.onMouseDown,mask.onMouseDown
+            map:addChild(mask)
+            w.colorPopup=Palette.open(map,{color=self.model:current(),title=source and w.colorTitle or w.accentText,
+                alpha=not source,deferRecent=true,
+                onApply=function(c)
+                    if source then c.a=nil end
+                    self.model:commit(c)
+                    self.hue,self.sat,self.bright=Style.hsb(c)
+                    self:changed(true)
+                end,
+                onInherit=source and field=="textColor" and function()
+                    w.draft.sourceProfiles[source].followMapColor=true
+                    w:refresh(false)
+                end or nil,
+                onClose=function()
+                    mask:setVisible(false);map:removeChild(mask);w.colorPopup=nil
+                end})
+        end
     end
     function picker:prerender()
         self.zones={}
@@ -212,10 +248,16 @@ local function colorPicker(w,body,source,field)
         end
         Picker.palette(self,6,bh,self.width-12,paletteH)
         Picker.slider(self,6,hueY,self.width-12,bh,"hue",self.hue)
-        if source then return end
-        if Controls.rowVisible(body,self.y+alphaY,bh) then
+        if not source and Controls.rowVisible(body,self.y+alphaY,bh) then
             label(self,w.opacityText,4,alphaY+3,c.fgPrimary)
             Picker.slider(self,x,alphaY,self.width-x-6,bh,"a",w.displayOpacity)
+        end
+        if Controls.rowVisible(body,self.y,bh) then Picker.zone(self,0,0,self.width,bh,"Hex") end
+        for i,kind in ipairs({"common","recent"}) do
+            local y=chipsY+(i-1)*bh
+            if Controls.rowVisible(body,self.y+y,bh) then
+                Palette.row(self,5,y,self.width-10,bh,kind,self.model:current())
+            end
         end
     end
     function picker:onMouseDown(x,y) return Picker.down(self,x,y) end
@@ -686,6 +728,7 @@ local function build()
         self.mapUI._cmlThemeGuide=nil
     end
     function Panel:escapeStudio(closeAll)
+        if self.colorPopup then self.colorPopup:closePanel();return end
         if endDrag(self,true) or self:closeFontList() or Presets.close(self.themeButton) then return end
         if self.pending then self:notice(nil);return end
         if self.picker.gesture or (self.labelPicker and self.labelPicker.gesture) then release(self);return end
@@ -717,6 +760,10 @@ local function build()
             Theme.preview(preference(self.draft))
             self:notice("Failed",true)
             return false
+        end
+        local ink=self.lastInk
+        if ink and ink.hex==(ink.source and self.draft.sourceProfiles[ink.source][ink.field] or self.displayAccent) then
+            Palette.remember(Style.parseRGB(ink.hex))
         end
         self:close()
         return true

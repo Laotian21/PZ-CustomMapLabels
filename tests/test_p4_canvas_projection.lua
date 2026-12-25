@@ -25,9 +25,9 @@ local ok,why=R.canDisplay(ui,t);assert(ok,tostring(why))
 assert(R.draw(ui,doc)==1 and #labels==3)
 local a,b=labels[2],labels[3]
 assert(a[1]=="map" and a[2]=="AB" and a[7]==90 and a[11]==1 and b[12]==1)
-near(a[3],100);near(a[4],115);near(a[8],1);near(b[8],.5)
+near(a[3],100);near(a[4],115.45);near(a[8],1);near(b[8],.5)
 assert(R.hitTest(ui,doc,108,100,0)==t)
-local l,u,h,v=R.itemBounds(ui,t,doc);near(l,100);near(u,84.1);near(v,115)
+local l,u,h,v=R.itemBounds(ui,t,doc);near(l,100);near(u,84.55);near(v,115.45)
 local tex={ready=false,isReady=function(self) return self.ready end}
 local def={getTexturePath=function() return "media/ui/LootableMaps/map_apple.png" end,getWidth=function() return 20 end,getHeight=function() return 10 end}
 MapSymbolDefinitions={getInstance=function() return {getSymbolById=function(_,id) if id=="Apple" then return def end end} end}

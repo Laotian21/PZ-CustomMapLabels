@@ -70,7 +70,9 @@ do
     click(s,175,250);second(s,175,250)
     assert(not s.pen and #c:selected().points==3);check(c:selected().points[3],175,250)
     s.smartSnap=true;s.tool="polygon"
-    click(s,83,79);check(s.pen.points[1],80,80)
+    -- An idle polygon has a double-click candidate on this existing corner.
+    click(s,83,79);assert(s.deferred and not s.pen)
+    now=now+351;G.draw(s);check(s.pen.points[1],80,80)
     click(s,220,70);click(s,240,120);click(s,83,81)
     assert(not s.pen and c:selected().kind=="polygon" and #c:selected().points==3)
     s.tool="line";s.snap=true;s.gridStep=10;shift=true
@@ -187,6 +189,8 @@ for _,tool in ipairs({"guideList","bracketNote","verticalShop"}) do
     assert(copy.text==v.text and copy.style.lineColors[1]=="#445566" and copy.leaderRoute==v.leaderRoute)
     if v.leader then check(copy.leader,70,85) end
     s.tool="number";s.drawSample=picked;click(s,400,300)
+    -- Long list layouts can cover the chosen numbering point.
+    now=now+351;G.draw(s);assert(not s.deferred and not s.edit)
     local num=c:selected();assert(num.numbered and not num.style.layout and not num.style.bracket and not num.style.columnGap)
     assert(not num.style.titleSize and not num.style.titleInk and num.style.fontId=="test")
     assert(S.apply(c,picked) and not c:selected().style.layout)

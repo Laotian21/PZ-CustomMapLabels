@@ -54,8 +54,8 @@ assert(not G.down(s,5,20) and not G.down(s,20,20,true) and not G.up(s,20,20))
 G.down(s,20,20);G.move(s,30,20);G.move(s,40,20,true);G.move(s,50,20,true);G.move(s,60,20);G.draw(s);G.up(s,60.5,20)
 assert(s.n==1 and #c.doc.items==2 and c.doc.items[2].points[2].x==60.5 and #c.undo==1)
 assert(c:undoOnce() and #c.doc.items==0 and c:redoOnce());G.down(s,20,25);G.up(s,-1,20,true);assert(not G.active(s) and #c.doc.items==3)
-G.down(s,30,30);api.zoom=8;assert(not G.validate(s) and not c.gesture and s.n==2)
-G.down(s,30,30);api.offset=2;G.up(s,40,30);assert(s.n==2 and not G.pending(s));api.offset=0
+G.down(s,30,30);api.zoom=8;assert(G.validate(s) and c.gesture and s.n==2);G.cancel(s)
+G.down(s,30,30);api.offset=2;G.up(s,40,30);assert(s.n==3 and not G.pending(s));api.offset=0
 G.down(s,30,30);c.doc.revision=c.doc.revision+1;assert(not G.validate(s) and not c.gesture)
 assert(c:updateLayer("default",{locked=true}));assert(not G.down(s,50,50))
 assert(c:updateLayer("default",{locked=false,visible=false}));assert(not G.down(s,50,50))
@@ -67,7 +67,8 @@ s.whole=true;ui.red=false;G.down(s,50,100);G.draw(s);assert(ui.red and #c.doc.it
 api.iso=true;api.scale=2;s,c=state("line");drag(s,40,100,80,120)
 local p=c:selected().points;assert(p[1].x==60 and p[1].y==40 and p[2].x==80 and p[2].y==40)
 s.tool="select";drag(s,80,120,100,130);assert(c:selected().points[2].x==90)
-G.down(s,100,130);api.iso=false;G.draw(s);assert(not G.pending(s) and not c.gesture)
+G.down(s,100,130);api.iso=false;G.draw(s);assert(G.pending(s) and c.gesture)
+G.up(s,100,130);assert(not G.pending(s) and not c.gesture and c:selected().points[2].x==90)
 api.scale=.125
 s,c=state("rect");drag(s,10,10,12,12);assert(#c.doc.items==0)
 drag(s,10,10,100,100);s.tool="select"
@@ -138,7 +139,7 @@ assert(#c.doc.items[1].points==1 and #c.doc.items[2].points==1)
 s,c=state("freehand");drag(s,100,10,100,150)
 s.tool="eraser";s.segmentBlocked=barrier
 drag(s,20,50,180,50);assert(s.n==1 and #c.doc.items==1)
-G.down(s,100,50);api.offset=10;G.up(s,100,90);assert(s.n==1 and not c.gesture);api.offset=0
+G.down(s,100,50);api.offset=10;G.up(s,100,90);assert(s.n==2 and not c.gesture and c:undoOnce());api.offset=0
 s,c=state("polyline");click(s,15,15);click(s,30,30)
 s.segmentBlocked=barrier;G.move(s,150,30);assert(s.pen.paused);s.segmentBlocked=nil
 G.down(s,40,40);G.move(s,60,60,true);G.move(s,100,100);G.up(s,110,110)
@@ -156,10 +157,10 @@ api.scale=1;api.offset=0;api.iso=false
 s,c=state("polygon");click(s,20,20);click(s,60,20);click(s,60,60)
 api.offset=5;assert(G.finish(s) and c:selected().points[1].x==20)
 s,c=state("polyline");click(s,20,20);assert(G.down(s,30,30))
-api.offset=10;G.draw(s);assert(not G.active(s) and s.error=="projection changed" and #c.doc.items==0)
-assert(s.pen.paused and #s.pen.points==1 and s.pen.points[1].x==15 and not s.cursor)
-assert(not G.up(s,30,30) and #s.pen.points==1,"late release cannot place a cancelled point")
-api.scale=0;G.draw(s);assert(s.pen.paused and s.error=="projection unavailable")
+api.offset=10;G.draw(s);assert(G.active(s) and not s.error and #c.doc.items==0)
+assert(#s.pen.points==1 and s.pen.points[1].x==15 and not s.pen.lastClick)
+assert(G.up(s,30,30) and #s.pen.points==2 and s.pen.points[2].x==25)
+api.scale=0;G.draw(s);assert(not G.validate(s) and #s.pen.points==2 and not s.error)
 api.scale=1
 click(s,20,20);c.doc.revision=c.doc.revision+1;api.offset=0
 assert(not G.validate(s) and not G.pending(s) and s.error=="stale gesture")
@@ -313,8 +314,8 @@ do
     G.down(st,20,30);G.move(st,60,70,true);G.up(st,60,70)
     assert(ctrl:selectionCount()==3 and not G.pending(st))
     G.down(st,20,30);api.offset=1;G.up(st,60,70);api.offset=0
-    assert(ctrl:selectionCount()==3 and st.error=="projection changed")
-    G.down(st,20,30);G.cancel(st);assert(ctrl:selectionCount()==3)
+    assert(ctrl:selectionCount()==1 and ctrl:isSelected(first) and st.tool=="select" and not st.error)
+    st.tool="marquee";G.down(st,20,30);G.cancel(st);assert(ctrl:selectionCount()==1)
     drag(st,30,40,50,60);assert(ctrl:selectionCount()==0,"stroke must fit entirely")
     st.tool="marquee";api.iso=true;api.offset=100
     drag(st,60,25,115,60);assert(ctrl:selectionCount()==1 and ctrl:isSelected(first),"iso screen bounds")

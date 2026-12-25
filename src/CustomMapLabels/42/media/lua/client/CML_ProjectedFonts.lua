@@ -47,23 +47,32 @@ function Project.metrics(run,scale)
     local s=math.max(0,scale)
     return run.width*s,run.inkHeight*s,run.inkTop*s,(run.inkHeight-run.inkTop)*s
 end
-function Project.place(run,scale,ux,uy,vx,vy)
-    if run.scale==scale and run.ux==ux and run.uy==uy and run.vx==vx and run.vy==vy then
+function Project.place(run,scale,ux,uy,vx,vy,shear)
+    shear=shear or 0
+    if run.scale==scale and run.ux==ux and run.uy==uy and run.vx==vx and run.vy==vy and run.shear==shear then
         return run.left,run.top,run.right,run.bottom
     end
     run.scale,run.ux,run.uy,run.vx,run.vy=scale,ux,uy,vx,vy
-    run.flat=ux==1 and uy==0 and vx==0 and vy==1
+    run.shear=shear
+    run.flat=shear==0 and ux==1 and uy==0 and vx==0 and vy==1
     ux,uy,vx,vy=ux*scale,uy*scale,vx*scale,vy*scale
     local l,t,r,b=math.huge,math.huge,-math.huge,-math.huge
+    local start,finish,top,bottom=0,run.width,0,run.height
     for _,q in ipairs(run) do
-        local x,y=ux*q.x+vx*q.y,uy*q.x+vy*q.y
-        local a,c,d,e=ux*q.w,uy*q.w,vx*q.h,vy*q.h
+        local left=q.x+shear*(run.height-q.y)
+        if shear~=0 then
+            start,finish=math.min(start,left-shear*q.h),math.max(finish,left+q.w)
+            top,bottom=math.min(top,q.y),math.max(bottom,q.y+q.h)
+        end
+        local x,y=ux*left+vx*q.y,uy*left+vy*q.y
+        local a,c,d,e=ux*q.w,uy*q.w,(vx-ux*shear)*q.h,(vy-uy*shear)*q.h
         q[1],q[2],q[3],q[4],q[5],q[6],q[7],q[8]=x,y,x+a,y+c,x+a+d,y+c+e,x+d,y+e
         l,t=math.min(l,x,x+a,x+a+d,x+d),math.min(t,y,y+c,y+c+e,y+e)
         r,b=math.max(r,x,x+a,x+a+d,x+d),math.max(b,y,y+c,y+c+e,y+e)
     end
     if #run==0 then l,t,r,b=0,0,0,0 end
     run.left,run.top,run.right,run.bottom=l,t,r,b
+    run.start,run.finish,run.topInk,run.bottomInk=start,finish,top,bottom
     return l,t,r,b
 end
 local function paint(ui,run,x,y,r,g,b,a)

@@ -2582,5 +2582,33 @@
   "UI_CML_Studio_EditMapStyle": {
     "cn": "编辑地图文字样式",
     "en": "Edit map lettering style"
+  },
+  "UI_CML_Palette_Color": {
+    "en": "Choose color",
+    "cn": "选择颜色"
+  },
+  "UI_CML_Palette_Common": {
+    "en": "Common",
+    "cn": "常用"
+  },
+  "UI_CML_Palette_Recent": {
+    "en": "Recent",
+    "cn": "最近"
+  },
+  "UI_CML_Palette_Cancel": {
+    "en": "Cancel",
+    "cn": "取消"
+  },
+  "UI_CML_Palette_Apply": {
+    "en": "Apply",
+    "cn": "应用"
+  },
+  "UI_CML_Palette_Inherit": {
+    "en": "Inherit",
+    "cn": "恢复继承"
+  },
+  "UI_CML_Palette_Invalid": {
+    "en": "Check the color value",
+    "cn": "请检查颜色值"
   }
 }

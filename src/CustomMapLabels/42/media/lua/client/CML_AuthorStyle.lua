@@ -4,6 +4,7 @@ local Layout=require("CML_TextLayout")
 -- Transient workbench editor. Changes return to the form only on Apply.
 -- A detached modern overlay or a tracker-owned fallback, never a player's note.
 local Style=require("CML_Style")
+local Palette=require("CML_Palette")
 local Templates=require("CML_AuthorTemplates")
 local Pan=require("CML_MapPan")
 local Controls=require("CML_StyleControls")
@@ -233,7 +234,7 @@ local function build()
     function Panel:flush()
         self:blur()
         if self.tab=="Color" and self.rgbBox:getText()~=self.initial then
-            local rgb=Style.parseRGB(self.rgbBox:getText())
+            local rgb=Palette.parse(self.rgbBox:getText())
             if not rgb or not self.model:commit(rgb) then self.status=tr("Invalid"); return false end
             self:changed(true)
         end
@@ -284,6 +285,7 @@ local function build()
             end
             if patch.minZoom or patch.maxZoom then patch.minZoom,patch.maxZoom=s.minZoom,s.maxZoom end
             owner.stylePatch=patch
+            if patch.r or patch.g or patch.b then Palette.remember(s) end
             owner:writeBox(owner.scaleBox,tostring(s.scale))
             owner:writeBox(owner.xBox,tostring(s.x))
             owner:writeBox(owner.yBox,tostring(s.y))
@@ -306,7 +308,11 @@ local function build()
         if k=="Cancel" then self:finish(false); return end
         if k=="Undo" then self:blur(); self.model:undo(); self:changed(true); return end
         if not self:flush() then return end
-        if k=="Apply" then self:finish(true)
+        if k=="Inherit" and self.rec.scope=="vanilla" then
+            if self.model:commit({a=0}) then self:changed(true) end
+        elseif k=="Palette" then
+            if self.model:commit(Style.parseRGB(arg)) then self:changed(true) end
+        elseif k=="Apply" then self:finish(true)
         elseif k=="Tab" then
             self.tab,self.zones=arg,{}
             self:setAlways(arg~="Range")
@@ -367,11 +373,16 @@ local function build()
             self:button(x+(i-1)*(bw+6),y-h,bw,tr(k),"Tab",k,self.tab==k)
         end
         if self.tab=="Color" then
-            Controls.palette(self,x,y,w,h*3-5)
-            Controls.slider(self,x,y+h*3,w,h,"hue",self.hue)
-            self:label(x,y+h*4,w*0.47,tr("Alpha").." "..round(s.a*100).."%")
-            Controls.slider(self,x+w*0.47,y+h*4,w*0.53,h,"a",s.a)
-            self:drawRect(x+w*0.62,y+h*5,w*0.38,h-5,1,s.r,s.g,s.b)
+            Controls.palette(self,x,y,w,h*2-5)
+            Controls.slider(self,x,y+h*2,w*.46,h,"hue",self.hue)
+            self:label(x+w*.47,y+h*2,w*.22,round(s.a*100).."%")
+            Controls.slider(self,x+w*.69,y+h*2,w*.31,h,"a",s.a)
+            Palette.row(self,x,y+h*3,w,h,"common",s)
+            Palette.row(self,x,y+h*4,w,h,"recent",s)
+            if self.rec.scope=="vanilla" then
+                self:drawRect(x+w*.58,y+h*5,w*.08,h-5,1,s.r,s.g,s.b)
+                self:button(x+w*.67,y+h*5,w*.33,uiText("UI_CML_Palette_Inherit"),"Inherit",nil,s.a==0)
+            else self:drawRect(x+w*.62,y+h*5,w*.38,h-5,1,s.r,s.g,s.b) end
         elseif self.tab=="Size" then
             self:label(x,y,w,tr("Scale").."  "..s.scale)
             Controls.slider(self,x,y+h,w,h,"scale",math.sqrt(s.scale/50))

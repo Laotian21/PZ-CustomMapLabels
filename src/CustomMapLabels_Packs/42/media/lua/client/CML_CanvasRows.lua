@@ -422,7 +422,7 @@ function Rows.layout(w,button,field,cycle,hex,tr)
             local target=w.buttons[key]
             if target.rowShown then activate(w,target.rowNumber,action) end
         end)
-        b.rowNumber,b.rowShown=index,visible~=false
+        b.rowNumber,b.rowShown=index,not w.offPage and visible~=false
         if b.setVisible then b:setVisible(b.rowShown) end
         if not b.rowShown and b.setY then b:setY(0) end
         if full then

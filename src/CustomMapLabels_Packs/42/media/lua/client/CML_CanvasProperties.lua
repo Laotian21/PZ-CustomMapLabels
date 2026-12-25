@@ -10,8 +10,10 @@ local Fonts=require("CML_CanvasFonts")
 local Style=require("CML_Style")
 local Picker=require("CML_CanvasColor")
 local Rows=require("CML_CanvasRows")
+local CanvasText=require("CML_CanvasText")
+local Styles=require("CML_CanvasStyles")
 local Frame=require("CML_DialogFrame")
-local Props={}
+local Props=require("CML_CanvasInspector")
 local icons={undo="undo",redo="redo",Apply="check",Duplicate="copy",Delete="trash",RowEdit="edit",RowAdd="plus",RowDelete="trash"}
 local bracketKeys={left="bracketLeft",right="bracketRight",both="bracketBoth"}
 local bracketValues={bracketLeft="left",bracketRight="right",bracketBoth="both"}
@@ -57,6 +59,8 @@ end
 local function finish(w,changed)
     local ui=w.map
     if ui._cmlCanvasProps~=w then return end
+    Props.mapCancel(ui)
+    if w.presetDialog then w.presetDialog:closePanel() end
     if w.sliding then w.sliding:stop(false) end
     Picker.close(w)
     w.preview=nil
@@ -75,6 +79,11 @@ function Props.isOpen(ui) return ui~=nil and ui._cmlCanvasProps~=nil end
 function Props.key(ui,key,release)
     if not Props.isOpen(ui) then return false end
     local w=ui._cmlCanvasProps
+    if w.presetDialog then w.presetDialog:key(key,release);return true end
+    if w.mapDrag then
+        if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then Props.mapCancel(ui) end
+        return true
+    end
     if w.sliding then
         if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then w.sliding:stop(false) end
         return true
@@ -121,8 +130,8 @@ end
 -- Reuse the native entries when toggling a section. Hidden controls keep
 -- their initial value and their edited text, but cannot receive focus.
 local function fieldVisible(w,control)
-    if not control or (not w.section and w.conditional==nil) or w.syncFields then return end
-    local open=w.conditional~=false and (not w.section or w.sections[w.section]==true)
+    if not control or w.syncFields then return end
+    local open=not w.offPage and w.conditional~=false and (not w.section or w.sections[w.section]==true)
     if not open then
         -- B42 calls onLostFocus even on an already unfocused entry.
         if control.unfocus and (not control.isFocused or control:isFocused()) then control:unfocus() end
@@ -158,7 +167,7 @@ local function sliderFor(w,box,key,x,y,width,h,range)
     box.slider=s
     local lo,hi,step=range[1],range[2],range[3]
     local function valid()
-        if w.map._cmlCanvasProps~=w or w.picker or w.dragging or box.cmlInactive
+        if w.map._cmlCanvasProps~=w or w.picker or w.presetDialog or w.dragging or box.cmlInactive
             or (box.cmlSection and not w.sections[box.cmlSection]) then return false end
         if w.live then return w:current() end
         return (not w.validate or w.validate()) and w.sourceDoc==w.controller.doc
@@ -303,12 +312,12 @@ local function entry(w,key,title,value,rows)
     end
     if w.live then
         function box:onLostFocus()
-            if w.formReady and not w.reflowing and not w.syncFields and not w.picker and not w.sliding and w.map._cmlCanvasProps==w then w:commitField(key) end
+            if w.formReady and not w.reflowing and not w.syncFields and not w.picker and not w.presetDialog and not w.sliding and w.map._cmlCanvasProps==w then w:commitField(key) end
         end
         if not rows then box.onCommandEntered=box.onLostFocus end
     elseif w.draft or range then
         function box:onLostFocus()
-            if w.formReady and not w.reflowing and not w.picker and w.map._cmlCanvasProps==w then w:previewColors({}) end
+            if w.formReady and not w.reflowing and not w.picker and not w.presetDialog and w.map._cmlCanvasProps==w then w:previewColors({}) end
         end
         if not rows then box.onCommandEntered=box.onLostFocus end
     end
@@ -323,6 +332,7 @@ local function entry(w,key,title,value,rows)
     if color then fieldVisible(w,w.buttons["pick_"..key]) end
     return box
 end
+local decorations={bold="Bold",underline="Underline",strike="Strike",italic="Italic"}
 local function cycle(w,key,title,initial,values)
     local name,x=tr(title),w.split
     local stacked=Layout.measureTextWidth(UIFont.Small,name)>x-6
@@ -336,13 +346,14 @@ local function cycle(w,key,title,initial,values)
     if not w.buttons[key] or w.syncFields or (w.rowReload and (key=="rowFont" or key=="rowBold")) then
         w.choices[key],w.initial[key]=initial,initial
     end
-    local toggle=key=="visible" or key=="shadow" or key=="glow" or key=="fillState"
+    local toggle=decorations[key]~=nil or key=="visible" or key=="shadow" or key=="glow" or key=="fillState"
     local function checked()
         if toggle then return w.choices[key]=="shown" or w.choices[key]=="fillOn" end
     end
     local width=toggle and math.min(76,w.inner-x) or w.inner-x
     local b=button(w,w.body,key,w.choices[key],toggle and w.inner-width or x,w.nextY,width,"flat",function(_,b)
-        if w.map._cmlCanvasProps~=w or w.picker then return end
+        if w.map._cmlCanvasProps~=w or w.picker or w.presetDialog then return end
+        if key=="italic" and not w:refreshItalic() then return end
         local reflow=key=="layout" or key=="shadow" or key=="glow"
         if reflow and w.live and not w:flushFields() then return end
         local i=1
@@ -490,7 +501,8 @@ local function readChanges(w,preview,only)
     for k,v in pairs(w.choices) do
         if not special[k] and (not only or only[k]) and v~=w.initial[k] then
             changed=true
-            if k=="visible" then style.visible=v=="shown"
+            if decorations[k] then style[k]=v=="fillOn" or nil
+            elseif k=="visible" then style.visible=v=="shown"
             elseif k=="fontId" then
                 if v=="default" then style.fontId,style.fontVersion=nil,nil
                 else style.fontId,style.fontVersion=v,1 end
@@ -587,7 +599,7 @@ local function submitBatch(w,action)
     if ok then finish(w,c.doc.revision~=w.revision) else w.status=tr("Invalid") end
 end
 local function submit(w,action)
-    if w.sliding or w.picker or w.map._cmlCanvasProps~=w or (w.validate and not w.validate()) then return end
+    if w.sliding or w.picker or w.presetDialog or w.mapDrag or w.map._cmlCanvasProps~=w or (w.validate and not w.validate()) then return end
     local c=w.controller
     if c.doc~=w.sourceDoc or c.doc.revision~=w.revision or
         (not w.draft and (c.selectedId~=w.original.id or (not w.ids and c:selectionCount()~=1))) then
@@ -615,6 +627,7 @@ local function startSection(w,key)
     local open=w.sections[key]==true
     local b=button(w,w.body,"fold"..key,(open and "Less" or "More")..key,
         0,w.nextY,w.inner,"flat",function() w:toggleSection(key) end)
+    fieldVisible(w,b)
     Controls.paint(b,open and "selected" or "flat")
     w.nextY=w.nextY+w.rh
     w.section,w.sectionY,w.sectionLabels=key,w.nextY,#w.labels
@@ -694,7 +707,15 @@ end
 local function usesAnchor(item)
     return item.points and (item.kind=="freehand" or #item.points>256)
 end
+-- Lay out each page separately while keeping native entries and pending
+-- draft values alive. Only the active page contributes labels and scrolling.
+local function page(w,key)
+    if w.pageKey==w.tab then w.pageLayout={w.nextY,w.labels,w.groups} end
+    w.pageKey,w.offPage=key,key~=w.tab
+    w.nextY,w.labels,w.groups=2,{},{}
+end
 local function buildSingle(w)
+    page(w,"Basic")
     local item=w.original
     local s=item.style or {}
     local function field(key,title,v,rows) entry(w,key,tr(title),v,rows) end
@@ -716,13 +737,16 @@ local function buildSingle(w)
     end
     local ink,alpha=primary(s,w.isText or item.kind=="icon")
     field("color",w.isText and "WholeText" or "Color",hex(ink,alpha))
-    if w.isText or item.kind=="icon" then
-        if item.kind=="icon" then field("scale","Scale",s.scale or 1) end
-        field("rotation","Rotation",s.rotation or 0)
-        cycle(w,"matchPerspective","Grounding",s.matchPerspective and "ground" or "flat",{"flat","ground"})
-    end
+    if item.kind=="icon" then field("scale","Scale",s.scale or 1) end
     if w.isText then
+        local preset=button(w,w.body,"presets","NamedPresets",0,w.nextY,w.inner,"flat",function() w:openPresets() end)
+        fieldVisible(w,preset)
+        w.nextY=w.nextY+w.rh
         fontChoices(w,s)
+        cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
+        field("fontSize","FontSize",s.fontSize or w.fh)
+        field("scale","Scale",s.scale or 1)
+        page(w,"Layout")
         if not item.numbered then
             cycle(w,"layout","Layout",s.layout or "plain",{"plain","list","vertical","columns"})
             local mode=w.choices.layout
@@ -732,13 +756,15 @@ local function buildSingle(w)
             if item.leader then cycle(w,"leaderRoute","LeaderRoute",item.leaderRoute or "direct",{"direct","hv","vh"}) end
             cycle(w,"bracket","Bracket",bracketKeys[s.bracket] or "none",{"none","bracketLeft","bracketRight","bracketBoth"})
         end
-        cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
-        field("fontSize","FontSize",s.fontSize or w.fh)
-        field("scale","Scale",s.scale or 1)
-        startSection(w,"TextStyle")
         cycle(w,"align","Align",s.align or "left",{"left","center","right"})
         field("wrapWidth","Wrap",s.wrapWidth)
         field("lineHeight","LineHeight",s.lineHeight)
+        field("background","Background",hex(s.background or (item.kind=="note" and "#1A1A1A"),.8))
+        field("padding","Padding",s.padding or 4)
+        page(w,"Effects")
+        for _,key in ipairs({"bold","underline","strike","italic"}) do
+            cycle(w,key,decorations[key],s[key] and "fillOn" or "fillOff",{"fillOff","fillOn"})
+        end
         field("stroke","Stroke",s.stroke or 0)
         field("halo","Halo",hex(s.halo or "#000000",.9))
         for _,key in ipairs({"shadow","glow"}) do
@@ -749,9 +775,7 @@ local function buildSingle(w)
             conditional(enabled,key.."Color",title.."Color",hex(fx and fx.color or (key=="shadow" and "#000000" or "#FFFFFF")))
             conditional(enabled,key.."Strength",title.."Strength",fx and fx.strength*100 or 50)
         end
-        field("background","Background",hex(s.background or (item.kind=="note" and "#1A1A1A"),.8))
-        field("padding","Padding",s.padding or 4)
-        endSection(w)
+
     elseif item.kind~="icon" then
         field("width","Width",s.width or 2)
         local d=type(s.dash)=="table" and "custom" or s.dash or "solid"
@@ -771,12 +795,15 @@ local function buildSingle(w)
             field("fillOpacity","FillOpacity",100*(opacity==0 and s.fillAlpha or opacity))
         end
     end
-    startSection(w,"Range")
+    page(w,"Position")
+    if w.isText or item.kind=="icon" then
+        field("rotation","Rotation",s.rotation or 0)
+        cycle(w,"matchPerspective","Grounding",s.matchPerspective and "ground" or "flat",{"flat","ground"})
+    end
     cycle(w,"visible","Visibility",s.visible==false and "hidden" or "shown",{"shown","hidden"})
     field("minZoom","MinZoom",s.minZoom or 0)
     field("maxZoom","MaxZoom",s.maxZoom or 24)
-    endSection(w)
-    startSection(w,"Position")
+
     if item.points then
         if usesAnchor(item) then
             entry(w,"anchorX",tr("X"),item.points[1].x)
@@ -800,10 +827,9 @@ local function buildSingle(w)
             field("leaderY","LeaderY",item.leader.y)
         end
     end
-    endSection(w)
 end
 local function buildForm(w)
-    w.groups={}
+    w.groups,w.pageKey,w.pageLayout={},nil,nil
     if w.ids then
         entry(w,"dx",tr("BatchMoveX"))
         entry(w,"dy",tr("BatchMoveY"))
@@ -817,10 +843,13 @@ local function buildForm(w)
         local half=math.floor((w.inner-6)/2)
         for i,action in ipairs({"Duplicate","Delete","Front","Back"}) do
             local name=action
-            button(w,w.body,name,name,(i-1)%2*(half+6),w.nextY,half,name=="Delete" and "danger" or "flat",function() submit(w,name) end)
+            local b=button(w,w.body,name,name,(i-1)%2*(half+6),w.nextY,half,name=="Delete" and "danger" or "flat",function() submit(w,name) end)
+            fieldVisible(w,b)
             if i%2==0 then w.nextY=w.nextY+w.rh end
         end
     end
+    if w.pageLayout then w.nextY,w.labels,w.groups=unpack(w.pageLayout) end
+    w.pageKey,w.pageLayout,w.offPage=nil,nil,nil
     w.body:contentHeight(w.nextY-2)
 end
 local function same(a,b)
@@ -830,8 +859,34 @@ local function same(a,b)
     for k in pairs(b) do if a[k]==nil then return false end end
     return true
 end
+local italicReasons={native="ItalicNative",glyph="ItalicGlyph",loading="ItalicLoading",missing="ItalicMissing"}
 local function installEditing(w)
     local c=w.controller
+    function w:refreshItalic()
+        local b=self.buttons.italic
+        if not b then return false end
+        local item=self.preview and self.preview.item or self.original
+        local text=raw(self.boxes.text)
+        if self.draft and not text:find("%S") then text="+" end
+        local revision,follow=Fonts.poll(),Fonts.followFont()
+        local target=self.map.javaObject
+        local polygon=target and target.DrawPolygon and self.map._cmlBadPolygon~=target and target or nil
+        local check=self.italicCheck
+        if not check or check.item~=item or check.text~=text or check.revision~=revision
+            or check.follow~=follow or check.polygon~=polygon then
+            local available,reason=CanvasText.canItalic(self.map,item.style or {},text)
+            check={item=item,text=text,revision=revision,follow=follow,available=available,polygon=polygon,
+                hint=not available and tr(italicReasons[reason] or "ItalicProjection") or nil}
+            self.italicCheck=check
+        end
+        -- A stored italic preference survives a temporary font fallback.
+        -- It can still be switched off without changing the font first.
+        local enabled=check.available or self.choices.italic=="fillOn"
+        History.enable(b,enabled)
+        self.italicHint=check.hint
+        b.tooltip=check.hint or tr(self.choices.italic)
+        return enabled
+    end
     function w:focusedField()
         for k,box in pairs(self.boxes) do
             if box.isFocused and box:isFocused() then return k end
@@ -849,7 +904,7 @@ local function installEditing(w)
         return true
     end
     function w:current()
-        if not self.live or self.map._cmlCanvasProps~=self or self.syncFields then return false end
+        if not self.live or self.map._cmlCanvasProps~=self or self.syncFields or self.mapDrag then return false end
         if self.validate and not self.validate() then return false end
         if self.sourceDoc~=c.doc or self.revision~=c.doc.revision or c:selectionCount()~=1
             or self.source~=c:selected() or not c:canEditItem(self.source) or c.gesture then
@@ -952,8 +1007,55 @@ local function installEditing(w)
         for _,k in ipairs(delayed) do if not self:commitField(k) then return false end end
         return true
     end
+    local function presetItem(self)
+        if self.map._cmlCanvasProps~=self or not self.isText or self.ids or self.mapDrag or self.picker or self.sliding
+            or c.gesture or self.sourceDoc~=c.doc or self.revision~=c.doc.revision
+            or (self.validate and not self.validate()) then return end
+        if self.live then
+            if self:current() then return Model.clone(self.original) end
+        elseif self.draft and c:editable(self.original.layerId or c.activeLayerId) then
+            return readChanges(self)
+        end
+    end
+    function w:openPresets()
+        if self.presetDialog or (self.live and not self:flushFields()) then return false end
+        local item=presetItem(self)
+        if not item then self.status=tr("Invalid");return false end
+        local ok,reason=Styles.saveFromInspector(self,item.kind,Model.clone(item.style or {}))
+        if not ok then
+            self.status=type(reason)=="string" and reason:find("^UI_CML_") and uiText(reason) or tr("Invalid")
+        end
+        return ok
+    end
+    function w:applyPreset(sample)
+        if not self.presetDialog then return false end
+        local item=presetItem(self)
+        if not item then return false end
+        local style=Styles.mergePreset(sample,item.kind,item.style or {},item.numbered)
+        if not style then return false end
+        if self.live then
+            if same(style,item.style or {}) then return true end
+            if not c:updateSelected({style=style}) then return false end
+            self:refresh(true,true)
+        else
+            -- Rebase only the private draft. Its body, moved coordinates and
+            -- callout tip remain pending until the player presses Create.
+            item.style=style
+            local probe=Model.clone(item)
+            probe.id="draft"
+            if not probe.text:find("%S") then probe.text="+" end
+            if not Model.validateItem(probe) then return false end
+            self.original,self.rowBase,self.syncFields=item,nil,true
+            self.labels,self.nextY,self.status={},2,nil
+            buildForm(self)
+            self.syncFields=nil
+            self:reflow()
+            self:previewColors({})
+        end
+        return true
+    end
     function w:history(key)
-        if self.sliding or self.picker or not self:flushFields() then return false end
+        if self.sliding or self.picker or self.presetDialog or self.mapDrag or not self:flushFields() then return false end
         if not History.navigate(c,key) then return false end
         self:refresh(true,true)
         return true
@@ -984,7 +1086,7 @@ function Props.open(ui,c,onClose,draft)
     local rh=math.max(fh+13,Theme.density().controlHeight+4)
     local function dimensions()
         local maxW,preferred=Layout.canvasPanelRoom(ui,fh)
-        local width=math.min(maxW,math.max(440,fh*25))
+        local width=math.min(maxW,math.max(ui.width<900 and 316 or 344,fh*23))
         if ui.width>=1000 then width=math.min(width,math.floor(ui.width*.5)-24) end
         local height=math.min(ui.height-16,rh*16)
         local _,h=Layout.mapPanelBounds(ui,fh,height,rh*6)
@@ -1002,6 +1104,9 @@ function Props.open(ui,c,onClose,draft)
     local batch=not draft and c:selectionCount()>1
     w.original,w.draft,w.revision=batch and {id=item.id} or Model.clone(item),draft~=nil,c.doc.revision
     w.live,w.fieldOrder=not batch and not draft,{}
+    w.tab,w.scrolls="Basic",{}
+    w.tabs=not batch and ((item.kind=="text" or item.kind=="note")
+        and {"Basic","Layout","Effects","Position"} or {"Basic","Position"}) or nil
     installEditing(w)
     w.source,w.sourceDoc=item,c.doc
     function w:previewColors(values)
@@ -1024,6 +1129,8 @@ function Props.open(ui,c,onClose,draft)
         local candidate,changed=readChanges(self,values,self.live and values or nil)
         if not candidate or (not changed and not self.draft) then self.preview=nil;return end
         if self.draft then candidate.id="draft";candidate.layerId=candidate.layerId or c.activeLayerId end
+        -- An empty draft has a visible grab point, never a valid saved body.
+        if self.draft and self.isText and not candidate.text:find("%S") then candidate.text="+" end
         self.preview=Model.validateItem(candidate) and {item=candidate,source=self.source,draft=self.draft} or nil
     end
     if batch then
@@ -1045,19 +1152,35 @@ function Props.open(ui,c,onClose,draft)
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
     local footerRows=batch and 2 or 1
     Controls.window(w,{popup=true,key="canvas.properties",session=ui,space="map",placement="free",
-        headerHeight=function() return rh end,footerHeight=function() return rh*(footerRows+1)+4 end,
-        getTitle=function() return w.ids and (tr("BatchTitle").." "..#w.ids) or tr("Title") end,
+        headerHeight=function() return rh end,footerHeight=function() return w.mini and 0 or rh*(footerRows+1)+4 end,
+        getTitle=function()
+            if w.ids then return tr("BatchTitle").." "..#w.ids end
+            if w.draft then return tr("InspectorDraft") end
+            local title=w.original.text and w.original.text:match("[^\r\n]+") or w.original.id
+            return tr("InspectorLive").."  /  "..title
+        end,
+        onLayout=function(_,l)
+            if not batch then
+                l.title.w=math.max(1,l.title.w-rh-6)
+                l.drag.w=math.max(1,l.drag.w-rh-6)
+            end
+        end,
         onClose=function()
             if ui._cmlCanvasProps==w then Props.key(ui,(Keyboard and Keyboard.KEY_ESCAPE) or 1,false) end
         end})
     ui:addChild(w)
     ui._cmlCanvasProps=w
     Layout.dragMapPanel(w,ui,function() return rh end,
-        function() return ui._cmlCanvasProps==w and not w.sliding and not (w.picker and w.picker.gesture) end)
-    local function viewportHeight() return math.floor((height-rh*(2+footerRows)-12)/rh)*rh end
-    local body=Controls.viewport(w,14,rh+4,width-28,viewportHeight())
+        function() return ui._cmlCanvasProps==w and not w.presetDialog and not w.sliding and not (w.picker and w.picker.gesture) end)
+    local function compact() return height<rh*6+12 end
+    local function tabsY() return compact() and rh or 2*rh end
+    local function bodyY() return (batch and rh or tabsY()+rh)+4 end
+    local function viewportHeight()
+        return math.max(rh,math.floor((height-bodyY()-rh*(1+footerRows)-8)/rh)*rh)
+    end
+    local body=Controls.viewport(w,14,bodyY(),width-28,viewportHeight())
     function body:onMouseWheel(d)
-        if not w.picker and not w.sliding and self.setYScroll and self.getYScroll then
+        if not w.picker and not w.presetDialog and not w.sliding and self.setYScroll and self.getYScroll then
             self:setYScroll((math.floor(self:getYScroll()/rh+.5)-d)*rh)
         end
         return true
@@ -1092,7 +1215,71 @@ function Props.open(ui,c,onClose,draft)
             if Controls.rowVisible(self,l.y,w.fh) then self:drawText(l.text,0,l.y,fg.r,fg.g,fg.b,1,UIFont.Small) end
         end
     end
+    local function chrome()
+        if batch then return end
+        local mini=button(w,w,"mini",w.mini and "Expand" or "Collapse",width-2*rh-16,2,rh,"flat",function()
+            if w.picker or w.presetDialog or w.sliding or w.mapDrag or ui._cmlCanvasProps~=w then return end
+            if w.live and not w:flushFields() then return end
+            w:setMini(not w.mini)
+        end)
+        mini:setTitle(w.mini and "+" or "-")
+        mini.tooltip=tr(w.mini and "Expand" or "Collapse")
+        mini:setVisible(not w.picker and not w.presetDialog)
+        local count=#w.tabs
+        local unit=math.floor((width-24)/(count+0.5))
+        for i,key in ipairs(w.tabs) do
+            local tab=key
+            local x=14+(i-1)*unit
+            local label=(count==2 and key=="Basic") and "Appearance" or key
+            local b=button(w,w,"tab"..key,"Tab"..label,x,tabsY()+2,i==count and width-14-x or unit-4,
+                "flat",function() w:switchTab(tab) end)
+            Controls.paint(b,w.tab==key and "selected" or "flat")
+            b:setVisible(not w.mini and not w.picker and not w.presetDialog)
+        end
+    end
+    function w:coverPreset(covered)
+        if covered then
+            self:releasePopup()
+            Layout.dismissButtonHints(self.buttons)
+            for _,box in pairs(self.boxes) do if box.isFocused and box:isFocused() then box:unfocus() end end
+        end
+        -- The dialog is a sibling on the map. Hide the inspector frame too,
+        -- so it cannot intercept a click on an apparently empty panel.
+        self:setVisible(not covered)
+        body:setVisible(not covered)
+        for _,key in ipairs({"Apply","Cancel","undo","redo","mini"}) do
+            if self.buttons[key] then self.buttons[key]:setVisible(not covered) end
+        end
+        for _,key in ipairs(self.tabs) do self.buttons["tab"..key]:setVisible(not covered) end
+    end
+    function w:setMini(state)
+        if batch then return end
+        self.mini=state
+        if state then
+            for _,box in pairs(self.boxes) do if box.isFocused and box:isFocused() then box:unfocus() end end
+        end
+        self:setHeight(state and 2*rh+2 or height)
+        Layout.placeMapPanel(self,ui,fh,self.x,self.y)
+        body:setVisible(not state)
+        for _,key in ipairs({"Apply","Cancel","undo","redo"}) do
+            local b=self.buttons[key]
+            if b then b:setVisible(not state) end
+        end
+        chrome()
+    end
+    function w:switchTab(key)
+        if self.tab==key or self.picker or self.presetDialog or self.sliding or self.mapDrag or ui._cmlCanvasProps~=self then return end
+        if self.live and not self:flushFields() then return end
+        self.scrolls[self.tab]=body.getYScroll and body:getYScroll() or 0
+        self.tab=key
+        Layout.dismissButtonHints(self.buttons)
+        self:reflow()
+        if body.setYScroll then body:setYScroll(self.scrolls[key] or 0) end
+        if key=="Effects" then self:refreshItalic() end
+        chrome()
+    end
     local function form()
+        chrome()
         buildForm(w)
         if w.live then
             local bw=math.floor((width-40)/3)
@@ -1107,10 +1294,11 @@ function Props.open(ui,c,onClose,draft)
         end
         local half=math.floor((width-34)/2)
         button(w,w,"Cancel","Cancel",14,height-rh-5,half,"flat",function() finish(w,false) end)
-        button(w,w,"Apply","Done",20+half,height-rh-5,half,"primary",function() submit(w,"Apply") end)
+        button(w,w,"Apply",w.draft and "CreateDraft" or "Done",20+half,height-rh-5,half,"primary",function() submit(w,"Apply") end)
     end
     local mapW,mapH,paused,theme=ui.width,ui.height,Layout.pauseVisible(),Theme.revision()
     local function resize()
+        Props.mapCancel(ui)
         if w.sliding then w.sliding:stop(false) end
         -- Keep each native text box, its caret, and the uncommitted draft.
         mapW,mapH,paused,theme=ui.width,ui.height,Layout.pauseVisible(),Theme.revision()
@@ -1125,7 +1313,7 @@ function Props.open(ui,c,onClose,draft)
         w.rh,w.fh,w.inner,w.split,w.nextY=rh,fh,width-46,math.floor((width-46)*.4),2
         w.labels={}
         local scroll=body.getYScroll and body:getYScroll() or 0
-        bounds(body,14,rh+4,width-28,viewportHeight())
+        bounds(body,14,bodyY(),width-28,viewportHeight())
         form()
         if body.setYScroll then
             for _,box in pairs(w.boxes) do
@@ -1136,17 +1324,33 @@ function Props.open(ui,c,onClose,draft)
             end
             body:setYScroll(math.floor(scroll/rh+.5)*rh)
         end
+        if w.mini then w:setMini(true) end
         if w.picker then w.picker:resize() end
+        if w.presetDialog then w.presetDialog:resize() end
     end
     local drawWindow=w.prerender
     function w:prerender()
         if mapW~=ui.width or mapH~=ui.height or paused~=Layout.pauseVisible()
             or theme~=Theme.revision() or fh~=Layout.getFontHeight(UIFont.Small) then resize() end
+        if self.pickerShown~=(self.picker~=nil) then self.pickerShown=self.picker~=nil;chrome() end
         drawWindow(self)
     end
     function w:render()
         self:checkDrag()
-        if self.picker then return end
+        if self.picker or self.presetDialog then return end
+        if not batch and (self.mini or not compact()) then
+            local obj=self.preview and self.preview.item or self.original
+            local pos=obj.points and obj.points[1] or obj
+            local a,b=pos.x or pos.cx or pos.x1,pos.y or pos.cy or pos.y1
+            local col=Theme.current().colors.fgSecondary
+            local caption=string.format("(%.2f, %.2f)  ",a,b)..tr(self.mapDrag and "Moving" or "MapDrag")
+            if self.lastCaption~=caption or self.captionWidth~=width then
+                self.shortCaption=Layout.truncateText(UIFont.Small,caption,width-28)
+                self.lastCaption,self.captionWidth=caption,width
+            end
+            self:drawText(self.shortCaption,14,rh+2,col.r,col.g,col.b,1,UIFont.Small)
+            if self.mini then return end
+        end
         if self.rowText and not self.sliding and self.rowText~=raw(self.boxes.text)
             and not Rows.refresh(self,raw(self.boxes.text),tr) then
             if not self.rowOpen then self:reflow()
@@ -1154,7 +1358,7 @@ function Props.open(ui,c,onClose,draft)
                 self.rowReload=true;self:reflow();self.rowReload=nil
             end
         end
-        if self.draft and self.boxes.text then
+        if self.draft and self.boxes.text and not self.mapDrag then
             local text=raw(self.boxes.text)
             if self.lastText~=text then self.lastText=text;self:previewColors({}) end
         end
@@ -1166,13 +1370,15 @@ function Props.open(ui,c,onClose,draft)
         local palette=Theme.current().colors
         local col=self.status and palette.danger or palette.fgSecondary
         self.fontHint=fontHint(self)
-        Layout.footer(self,self.status or self.fontHint or tr(self.ids and "BatchHint" or (self.live and "LiveHint" or "Hint")),14,height-rh*(1+footerRows),
+        if self.tab=="Effects" then self:refreshItalic() end
+        Layout.footer(self,self.status or (self.tab=="Effects" and self.italicHint) or self.fontHint or tr(self.ids and "BatchHint" or (self.live and "LiveHint" or "Hint")),14,height-rh*(1+footerRows),
             width-28,rh*footerRows-5,footerRows,col.r,col.g,col.b)
     end
-    function w:onMouseWheel(d) return self.picker~=nil or self.body:onMouseWheel(d) end
+    function w:onMouseWheel(d) return self.picker~=nil or self.presetDialog~=nil or self.body:onMouseWheel(d) end
     form()
     w.formReady=true
     if w.bringToTop then w:bringToTop() end
+    if w.draft and w.boxes.x then w:previewColors({}) end
     if w.boxes.text then w.boxes.text:focus() end
     return true,w
 end

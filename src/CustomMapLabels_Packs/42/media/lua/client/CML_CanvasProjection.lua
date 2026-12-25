@@ -3,6 +3,7 @@ local Project=require("CML_ProjectedFonts")
 local Scale=require("CML_CanvasScale")
 local Geometry=require("CML_CanvasGeometry")
 local P={}
+P.available=Project.available
 local function basis(ui,s,x,y)
     local a,b,c,d=1,0,0,1
     if s.matchPerspective then
@@ -63,7 +64,8 @@ end
 -- remeasuring each wrapped row only once at its actual projected font.
 local function text(ui,r,p,s,ratio)
     local t=r.text
-    local rows,widths,lefts,xs={},{},{},{}
+    local rows,widths,lefts,xs,advances={},{},{},{},{}
+    p.text,p.flat=true,not p.ground and p.angle==0
     local width,prev=0,nil
     local gap=math.max(0,t.style.columnGap or t.fontHeight)*t.style.scale
     local api,layer
@@ -76,42 +78,55 @@ local function text(ui,r,p,s,ratio)
         if line~="" then
             row.run=Project.prepare(ui,face,line)
             local scale=t.scales[i]
+            row.face,row.font,row.flatScale,row.ratio=face,t.style.font,scale*ratio,ratio
+            row.offset=(run and run.offsetY or 0)*ratio
+            row.height=t.fontHeight*(run and run.leading or scale)
+            local bold=run and row.height*ratio>=8 and math.min(run.bold,2/ratio) or 0
             if row.run then
-                row.width=row.run.width*scale
-                Project.place(row.run,scale*ratio,p.a,p.b,p.c,p.d)
+                Project.place(row.run,scale*ratio,p.a,p.b,p.c,p.d,s.italic and .20 or 0)
+                row.width=row.run.finish*scale
+            elseif p.flat then
+                -- Native rows and unavailable atlas pages retain their normal
+                -- horizontal renderer, metrics and fallback within a mixed guide.
+                row.width=t.widths[i]-(run and run.bold or 0)
             else
                 assert(ui.javaObject and ui.javaObject.DrawTextSdfRotated)
                 api=api or ui.mapAPI:getSymbolsAPIv2()
                 layer=layer or assert(api:getDefaultTextLayerID())
                 local h,w=api:getTextLayoutHeight(line,layer),api:getTextLayoutWidth(line,layer)
                 assert(h>0 and w>=0)
-                row.height=t.fontHeight*(run and run.leading or scale)
                 row.scale,row.width,row.layer=row.height*ratio/h,w*row.height/h,layer
                 row.inset=run and run.offsetY or 0
             end
+            row.advance=row.width+bold
         end
+        advances[i]=row.advance or 0
         local c=t.columns[i]
         if c~=prev then
             if prev then width=width+widths[prev]+gap end
             lefts[c],widths[c],prev=width,0,c
         end
-        widths[c]=math.max(widths[c],row.width)
+        widths[c]=math.max(widths[c],advances[i])
     end
     width=width+(widths[prev] or 0)
     local align=t.style.align=="center" and .5 or (t.style.align=="right" and 1 or 0)
     for i,row in ipairs(rows) do
         local c=t.columns[i]
-        xs[i]=lefts[c]+(widths[c]-row.width)*align
+        xs[i]=lefts[c]+(widths[c]-advances[i])*align
     end
     local l,top=-width*ratio*(s.anchorX or 0),-t.height*ratio*(s.anchorY or 0)
-    local view=setmetatable({width=width,xs=xs,bounds={}},{__index=t})
+    local view=setmetatable({width=width,widths=advances,xs=xs,bounds={}},{__index=t})
     view:setPosition(l,top,ratio)
     local pad=math.max(t.style.background and t.style.padding or 0,t.style.stroke)*ratio
-    r.shape=box(r,p,l-pad,top-pad,width*ratio+2*pad,t.height*ratio+2*pad)
+    local x1,y1,x2,y2=l-pad,top-pad,l+width*ratio+pad,top+t.height*ratio+pad
     local proxy={_cmlFontBatch=true}
     function proxy:drawRect(x,y,w,h,a,red,g,b)
         p[#p+1]={quad=box(r,p,x,y,w,h),ink={r=red,g=g,b=b,a=a}}
         p.cost=p.cost+1
+    end
+    function proxy:drawCanvasRule(...)
+        self:drawRect(...)
+        p[#p].rule=true
     end
     local function add(line,x,y,ink)
         if line=="" then return end
@@ -121,8 +136,12 @@ local function text(ui,r,p,s,ratio)
         p[#p+1]={row=row,x=u,y=v,ink=ink}
         if row.run then
             local run=row.run
-            r.x1,r.y1=math.min(r.x1,u+run.left),math.min(r.y1,v+run.top)
-            r.x2,r.y2=math.max(r.x2,u+run.right),math.max(r.y2,v+run.bottom)
+            r.x1,r.y1=math.min(r.x1 or math.huge,u+run.left),math.min(r.y1 or math.huge,v+run.top)
+            r.x2,r.y2=math.max(r.x2 or -math.huge,u+run.right),math.max(r.y2 or -math.huge,v+run.bottom)
+            if run.shear~=0 then
+                x1,y1=math.min(x1,x+run.start*run.scale),math.min(y1,y+run.topInk*run.scale)
+                x2,y2=math.max(x2,x+run.finish*run.scale),math.max(y2,y+run.bottomInk*run.scale)
+            end
         else box(r,p,x,y,row.width*ratio,row.height*ratio) end
         p.cost=p.cost+#line
     end
@@ -131,6 +150,7 @@ local function text(ui,r,p,s,ratio)
     -- CanvasText indexes xs once at the start of each row, before any passes.
     view.xs=setmetatable({},{__index=function(_,i) proxy.index=i;return xs[i] end})
     view:draw(proxy,t.style.minZoom)
+    r.shape=box(r,p,x1,y1,x2-x1,y2-y1)
 end
 local function prepare(ui,r,x,y,ratio)
     local s=r.item.style or {}
@@ -138,8 +158,8 @@ local function prepare(ui,r,x,y,ratio)
     r.x1,r.y1,r.x2,r.y2=nil,nil,nil,nil
     r.failure,r.shape,r.projection=nil,nil,p
     if r.text then text(ui,r,p,s,ratio) else icon(ui,r,p,s) end
-    if not (Project.available(ui) or ui.drawPolygon) then
-        for _,op in ipairs(p) do if op.quad then error("polygon") end end
+    if not (Project.available(ui) or ui.drawPolygon) and not r.text then
+        error("polygon")
     end
 end
 function P.prepare(ui,r,x,y,ratio)
@@ -148,15 +168,47 @@ function P.prepare(ui,r,x,y,ratio)
         r.x1,r.y1,r.x2,r.y2=x,y,x,y
     end
 end
+local function fallbackSdf(ui,p,row,x,y,c)
+    local api=ui.mapAPI:getSymbolsAPIv2()
+    local layer=assert(api:getDefaultTextLayerID())
+    local height=api:getTextLayoutHeight(row.line,layer)
+    assert(height>0)
+    local scale=row.height*row.ratio/height
+    ui.javaObject:DrawTextSdfRotated(layer,row.line,x-p.c*row.offset,y-p.d*row.offset,0,0,p.angle,scale,p.ground,false,c.r,c.g,c.b,c.a)
+end
+local function fallback(ui,p,row,x,y,c)
+    if not p.flat and ui.javaObject and ui.javaObject.DrawTextSdfRotated
+        and pcall(fallbackSdf,ui,p,row,x,y,c) then return end
+    if row.face then row.face:draw(ui,row.font,row.line,x,y,row.flatScale,c)
+    else ui:drawTextZoomed(row.line,x,y,row.flatScale,c.r,c.g,c.b,c.a,row.font) end
+end
 local function draw(ui,p,dx,dy)
     for _,op in ipairs(p) do
         local q,c,row=op.quad,op.ink,op.row
         if q then
             local target=Project.available(ui) and ui.javaObject or ui
             local polygon=target.DrawPolygon or target.drawPolygon
-            polygon(target,op.tex,q[1].x+dx,q[1].y+dy,q[2].x+dx,q[2].y+dy,q[3].x+dx,q[3].y+dy,q[4].x+dx,q[4].y+dy,c.r,c.g,c.b,c.a)
+            local painted=false
+            if p.flat and not op.tex and ui.drawRect then
+                ui:drawRect(q[1].x+dx,q[1].y+dy,q[2].x-q[1].x,q[4].y-q[1].y,c.a,c.r,c.g,c.b)
+                painted=true
+            elseif polygon then
+                painted=pcall(polygon,target,op.tex,q[1].x+dx,q[1].y+dy,q[2].x+dx,q[2].y+dy,q[3].x+dx,q[3].y+dy,q[4].x+dx,q[4].y+dy,c.r,c.g,c.b,c.a)
+                if not painted and target==ui.javaObject then ui._cmlBadPolygon=target end
+            end
+            if not painted and op.rule and ui.drawLine then
+                local a,b,d=q[1],q[2],q[4]
+                local w,h=Geometry.distance2(a.x,a.y,b.x,b.y),Geometry.distance2(a.x,a.y,d.x,d.y)
+                if h>w then b,d=d,b;w,h=h,w end
+                local ox,oy=dx+(d.x-a.x)/2,dy+(d.y-a.y)/2
+                ui:drawLine(nil,a.x+ox,a.y+oy,b.x+ox,b.y+oy,math.sqrt(h),c.a,c.r,c.g,c.b)
+            elseif not painted and not p.text then error("polygon") end
         elseif row.run then
-            assert(Project.draw(ui,row.run,op.x+dx,op.y+dy,c.r,c.g,c.b,c.a))
+            if not Project.draw(ui,row.run,op.x+dx,op.y+dy,c.r,c.g,c.b,c.a) then
+                fallback(ui,p,row,op.x+dx,op.y+dy,c)
+            end
+        elseif p.flat then
+            fallback(ui,p,row,op.x+dx,op.y+dy,c)
         else
             ui.javaObject:DrawTextSdfRotated(row.layer,row.line,op.x+dx,op.y+dy,0,0,p.angle,row.scale,p.ground,false,c.r,c.g,c.b,c.a)
         end

@@ -2,6 +2,7 @@
 local Util=require("CML_Packs_UIUtil")
 local Theme=require("CML_Theme")
 local Styles=require("CML_CanvasStyles")
+local Visibility=require("CML_MapVisibility")
 local translate=require("CML_GlyphFallback").translate
 local Inline={}
 local colors={"#F59E0B","#EF4444","#38BDF8","#34D399","#FFFFFF"}
@@ -69,6 +70,53 @@ local function swatches(bar,x,y,w,h)
             end
         end
     end
+end
+function Inline.paintColor(bar,b,key,title)
+    local original=b.render
+    b.tooltip=title
+    function b:render()
+        if original then original(self) end
+        if not self.drawRect then return end
+        local c=Styles.quick(bar.state,key)
+        local size=math.min(20,self.width-8,self.height-8)
+        local x,y=math.floor((self.width-size)/2),math.floor((self.height-size)/2)
+        local alpha=c.a or 1
+        if key=="shapeFillColor" and not Styles.quick(bar.state,"shapeFill") then alpha=alpha*.35 end
+        local border=Theme.current().colors.fgSecondary
+        self:drawRect(x,y,size,size,alpha,c.r,c.g,c.b)
+        if key=="shapeStrokeColor" then
+            local bg=Theme.current().colors.content2
+            self:drawRect(x+4,y+4,size-8,size-8,1,bg.r,bg.g,bg.b)
+        end
+        if self.drawRectBorder then self:drawRectBorder(x-1,y-1,size+2,size+2,.8,border.r,border.g,border.b) end
+    end
+end
+function Inline.openColor(bar,key,layout)
+    local map,s=bar.map,bar.state
+    if bar.popup or s.pen or s.drag or s.middlePan or s.controller.gesture then return end
+    local tool=s.tool
+    local panel
+    local function current()
+        return map._cmlCanvasToolbar==bar and bar.popup==panel and s.tool==tool and not s.modal
+            and not s.controller.gesture and not map._cmlCanvasProps and not map.cmlCanvasShareUI
+            and (not s.validateContext or s:validateContext())
+    end
+    local function apply(rgba)
+        if not current() then return false end
+        bar.popup=nil
+        if s:action(key,rgba)==false then
+            if map._cmlCanvasToolbar==bar then bar.popup=panel end
+            return false
+        end
+        if map._cmlCanvasToolbar==bar then layout(bar) end
+        return true
+    end
+    panel=require("CML_Palette").open(map,{
+        color=Styles.quick(s,key),title=translate("UI_CML_BoardBar_"..key),
+        onApply=apply,onInherit=function() return apply(nil) end,
+        onClose=function(p) if bar.popup==p then bar.popup=nil end end
+    })
+    if panel then panel.palette=true;bar.popup=panel end
 end
 function Inline.add(bar,kind,x,y,width,h)
     if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
@@ -145,6 +193,10 @@ function Inline.add(bar,kind,x,y,width,h)
         bounds(slider,x,y,span,h)
     end
     slider.trackLeft,slider.barX,slider.barY=left,bar.x,bar.y
+    local function available()
+        return bar.slider==slider and not bar.map.cmlCanvasShareUI and not Visibility.paused(bar.map)
+            and not Visibility.hidden(bar.map) and not Visibility.hidden(bar) and not Visibility.hidden(slider)
+    end
     local function move(mx)
         local u=math.max(0,math.min(1,(mx-left)/track))
         local n=1+127*u*u
@@ -152,26 +204,40 @@ function Inline.add(bar,kind,x,y,width,h)
     end
     function slider:stopDrag()
         if self.dragging and self.setCapture then self:setCapture(false) end
-        self.dragging=nil
+        self.dragging,self.parentDown,self.lastDragX=nil,nil,nil
         return true
     end
-    function slider:onMouseDown(mx)
-        if mx>=left-6 and bar.slider==self then
+    function slider:onMouseDown(mx,my)
+        self:stopDrag()
+        if mx>=left-6 and mx<=self.width and (not my or (my>=0 and my<=self.height)) and available() then
             if focused(entry) and valid() then Inline.commitInput(bar) end
-            if not move(mx) or bar.slider~=self then return true end
-            self.dragging=true
+            if not move(mx) or not available() then return true end
+            self.dragging,self.parentDown,self.lastDragX=true,true,mx
             if self.setCapture then self:setCapture(true) end
         end
         return true
     end
+    function slider:checkDrag()
+        self.parentDown=nil
+        if self.dragging and (not available() or focused(entry) or (isMouseButtonDown and not isMouseButtonDown(0))) then
+            self:stopDrag()
+        end
+        return self.dragging
+    end
     function slider:onMouseMove()
-        if self.dragging and not move(self:getMouseX()) then self:stopDrag() end
+        if not self:checkDrag() then return true end
+        -- B42 can deliver a child move and the map fallback at the same X.
+        local mx=self:getMouseX()
+        if mx~=self.lastDragX then
+            self.lastDragX=mx
+            if not move(mx) then self:stopDrag() end
+        elseif not valid() then self:stopDrag() end
         return true
     end
     slider.onMouseMoveOutside=slider.onMouseMove
     slider.onMouseUp,slider.onMouseUpOutside=slider.stopDrag,slider.stopDrag
     function slider:render()
-        if self.dragging and (not valid() or (isMouseButtonDown and not isMouseButtonDown(0))) then self:stopDrag() end
+        if self:checkDrag() and not valid() then self:stopDrag() end
         local c=Theme.current().colors
         local mid=math.floor(h/2)
         if left>8 then self:drawText(label,4,math.floor((h-bar.fontH)/2),c.fgPrimary.r,c.fgPrimary.g,c.fgPrimary.b,1,UIFont.Small) end

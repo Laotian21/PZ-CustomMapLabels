@@ -142,7 +142,7 @@ local function prepare(item,r)
         local adapter,issue
         -- Mixed faces resolve per authored row. A glyph absent on one row
         -- must not change the font or line breaks of the rest of a guide.
-        if not s.lineStyles then adapter,issue=Fonts.resolve(s,item.text) end
+        if not s.lineStyles and not s.italic then adapter,issue=Fonts.resolve(s,item.text) end
         r.fontIssue=issue
         -- CanvasText fits each face inside this native slot before wrapping.
         scale=scale*size/nativeHeight
@@ -152,6 +152,7 @@ local function prepare(item,r)
         if type(s.lineColors)=="table" then for k,v in pairs(s.lineColors) do colors[k]=rgba(v,ink) end end
         r.text=CanvasText.new{text=item.text,adapter=adapter,style={font=font,scale=scale,ink=ink,align=s.align,
             layout=s.layout,fontSize=size,titleSize=s.titleSize,
+            bold=s.bold,underline=s.underline,strike=s.strike,italic=s.italic,
             fontId=s.fontId,fontVersion=s.fontVersion,lineStyles=s.lineStyles,shadow=s.shadow,glow=s.glow,
             titleInk=s.titleInk and rgba(s.titleInk,ink),columnGap=s.columnGap,
             lineColors=colors,wrapWidth=s.wrapWidth,padding=s.padding,lineHeight=s.lineHeight or nativeHeight+2,
@@ -252,11 +253,12 @@ local function projectItem(ui,r)
         if not x then return false end
         local t,ratio=r.text,r.ratio
         local s=item.style or {}
-        if not t or s.matchPerspective or (s.rotation or 0)~=0 then
+        if not t or s.matchPerspective or (s.rotation or 0)~=0 or (s.italic and t.hasAtlas and Projection.available(ui)) then
             Projection.prepare(ui,r,x,y,ratio)
             if not t then return true end
             return Annotations.decorate(ui,r,Renderer.project,arrowWings)
         end
+        r.projection,r.shape,r.failure=nil,nil,nil
         local padding=math.max(t.style.background and t.style.padding or 0,t.style.stroke)
         if r.fontIssue and item.leader then x,y,ratio=fitFallback(ui,r,x,y,padding*ratio) end
         x,y=x-t.width*ratio*(s.anchorX or 0),y-t.height*ratio*(s.anchorY or 0)

@@ -10,6 +10,7 @@ local Annotations=require("CML_CanvasAnnotations")
 local Styles=require("CML_CanvasStyles")
 local Frame=require("CML_DialogFrame")
 local Inline=require("CML_CanvasToolbarControls")
+local Menu=require("CML_CanvasToolbarMenu")
 local Toolbar={}
 local popupIcons={add="plus",rename="edit",remove="trash",locate="search",dismiss="check",assign="layers",
     ConfirmWrite="edit",ConfirmNew="plus",copy="copy",Duplicate="copy",Edit="edit",Pick="select",Review="search"}
@@ -46,7 +47,8 @@ local function clear(p)
     for _,b in ipairs(p.buttons) do b._cmlDetached=true;p:removeChild(b) end
     p.buttons={}
 end
-local panels={noteBridge=true,layers=true,objects=true,arrange=true,more=true,tools=true,styles=true,tutorial=true}
+local panels={noteBridge=true,layers=true,objects=true,arrange=true,more=true,tools=true,styles=true,tutorial=true,
+    templates=true,shapePicker=true}
 local function switchable(p)
     if not p.kind or p.dragging or p.pending then return false end
     if p.entry then
@@ -63,7 +65,7 @@ end
 local function click(owner,b)
     local bar=owner.bar or owner
     if bar.map._cmlCanvasToolbar~=bar or bar.state.controller.gesture then return end
-    if owner~=bar and owner~=bar.popup then return end
+    if owner~=bar and owner~=bar.popup and not (bar.popup and bar.popup.flyout==owner) then return end
     if owner.dragging or b._cmlDetached or b.enable==false or b.enabled==false then return end
     if b.key=="discard" and b.confirmation~=bar.state.reload then return end
     if bar.state.validateContext and not bar.state:validateContext() then return end
@@ -73,7 +75,7 @@ local function click(owner,b)
     if form then
         -- Only a live single-item form can be dismissed this way. Keep new
         -- text, pending batch changes and the color picker in their own flow.
-        if owner~=bar or not form.live or form.picker or form.dragging then return end
+        if owner~=bar or not form.live or form.picker or form.presetDialog or form.dragging or form.mapDrag then return end
         if b.key=="undo" or b.key=="redo" then form:history(b.key)
         elseif b.key=="properties" and form:flushFields() then
             require("CML_CanvasProperties").close(bar.map)
@@ -82,11 +84,12 @@ local function click(owner,b)
     end
     if bar.state.modal then return end
     if owner==bar and bar.popup then
+        if bar.popup.dropdown then bar.popup:closePanel();return end
         if not switchable(bar.popup) then return end
         local same=bar.popup.kind==b.key
-        if not panels[b.key] and not bar.popup.dropdown then return end
+        if not panels[b.key] then return end
         bar.popup:closePanel()
-        if same or not panels[b.key] then return end
+        if same then return end
     end
     owner:dispatch(b.key,b.arg)
 end
@@ -141,6 +144,7 @@ local function dispose(map,p)
     p:setVisible(false);map:removeChild(p)
 end
 dismiss=function(bar)
+    if bar.popup and (bar.popup.palette or bar.popup.namedLibrary) then bar.popup:closePanel();return end
     if bar.popup then dispose(bar.map,bar.popup);bar.popup=nil end
 end
 local function wrap(i,n) return ((i-1)%n)+1 end
@@ -476,7 +480,7 @@ local function confirmBoardChange(bar,key)
     p:layout()
 end
 local glyphs={freehand="pencil",properties="edit",deleteSelected="trash",tutorial="help",region="marquee",
-    share="export",finish="check",lockItems="lock"}
+    share="export",finish="check",lockItems="lock",duplicateSelection="copy"}
 for _,key in ipairs({"styles","smartSnap","guides","measure","multi","objects","arrange","clearSelection",
     "cycle","group","ungroup","back","closePath","save","undo","redo","more","close","tools","whole","selectedOnly","layers"}) do glyphs[key]=key end
 for _,family in ipairs(families) do
@@ -487,6 +491,8 @@ local function command(key,title,arg,role)
 end
 local function captionWidth(d,h)
     d.glyphSize=nil
+    if d.ink and not d.menu then return h end
+    if d.key=="templates" or d.key=="shapePicker" then return Util.calcButtonWidth(d.title,h,32) end
     if d.icon then return h end
     local textWidth=Util.measureTextWidth(UIFont.Small,d.title)+(d.key=="layers" and layerMarkerSpace or 0)
     -- Reserve a known glyph even while its texture is queued.
@@ -514,7 +520,7 @@ local function commands(bar,selection)
     if active==families[1] then
         add("select",tr("pointSelect"),nil,s.tool=="select" and "selected" or "flat")
         add("marquee",nil,nil,s.tool=="marquee" and "selected" or "flat")
-        add("noteBridge");add("properties",tr("editShort"));add("objects");add("arrange")
+        add("noteBridge");add("properties",tr("editShort"));add("objects");overflow("arrange")
         if selection then
             local c=s.controller
             add("lockItems")
@@ -535,13 +541,43 @@ local function commands(bar,selection)
             add("selectedOnly",tr(s.selectedOnly and "selectedOnly" or "all"),nil,s.selectedOnly and "selected" or "flat")
             extra[#extra+1]=command("radius",tr("eraserRadius").." -",-1)
             extra[#extra+1]=command("radius",tr("eraserRadius").." +",1)
-        elseif s.tool=="freehand" then add("styles") end
-        if active and #active>1 then
+        elseif s.tool=="freehand" then
+            add("pencilColor");list[#list].ink=true
+            add("styles")
+        end
+        if active==families[2] then
+            local mode=(s.tool=="verticalShop" and "text")
+                or ((s.tool=="guideList" or s.tool=="bracketNote") and "note") or s.tool
+            for i=1,4 do
+                local k=active[i]
+                add(k,nil,nil,k==mode and "selected" or "flat")
+            end
+            local title=tr("templates")
+            for i=5,#active do if active[i]==s.tool then title=tr(s.tool) end end
+            if s.namedPreset and s.namedPresetName then title=s.namedPresetName end
+            add("templates",Util.truncateText(UIFont.Small,title,math.max(70,math.min(190,bar.map.width*.22))))
+            add("nextTextColor");list[#list].ink=true
+            add("nextTextSize",Styles.quick(s,"nextTextSize").." px")
+            if s.tool~="number" then add("newDraft") end
+        elseif active==families[4] then
+            local picker=command("shapePicker",tr(s.tool),nil,"selected")
+            table.insert(list,1,picker)
+            local fill=Styles.quick(s,"shapeFill")
+            add("shapeFill",tr("shapeFill").." "..tr(fill and "on" or "off"),nil,fill and "selected" or "flat")
+            for _,k in ipairs({"shapeFillColor","shapeStrokeColor"}) do add(k);list[#list].ink=true end
+            add("shapeWidth",tr("shapeWidth").." "..Styles.quick(s,"shapeWidth").." px")
+        elseif active and #active>1 then
             for _,key in ipairs(active) do add(key,nil,nil,key==s.tool and "selected" or "flat") end
         end
-        if s.tool=="freehand" or s.tool=="eraser" then overflow("properties")
+        if s.tool=="freehand" or s.tool=="eraser" or active==families[2] then overflow("properties")
         else add("properties",tr("editShort")) end
         overflow("arrange")
+        overflow("multi",nil,s.multi and "selected" or "flat")
+        overflow("cycle")
+        if s.controller:selectionCount()>0 then overflow("group");overflow("ungroup") end
+    end
+    if s.controller:selectionCount()>0 then
+        overflow("duplicateSelection",{controller=s.controller,selection=s.controller:selectionSet(),revision=s.controller.doc.revision})
     end
     return groups,list,extra
 end
@@ -550,7 +586,25 @@ local function drawButton(p,d,x,y,w,h)
     if d.icon and Util.measureTextWidth(UIFont.Small,title)>w-14 then
         title=Util.splitChars(title)[1] or ""
     end
-    local b=button(p,d.key,title,x,y,w,h,d.role,d.arg,d.key~="vertices")
+    local b=button(p,d.key,d.ink and not p.bar and "" or title,x,y,w,h,d.role,d.arg,d.key~="vertices")
+    if (d.key=="templates" or d.key=="shapePicker") and not p.bar then
+        local render=b.render
+        function b:render()
+            if render then render(self) end
+            if self.drawRect then
+                local fg=Controls.iconColor(self)
+                local x,y=self.width-9,math.floor(self.height/2)-1
+                for i=0,2 do self:drawRect(x+i,y+i,5-i*2,1,1,fg.r,fg.g,fg.b) end
+            end
+        end
+    end
+    if d.ink and not p.bar then
+        Inline.paintColor(p,b,d.key,title)
+    elseif d.key=="eraser" or d.key=="whole" then
+        Util.captionHint(b,"",title.." / "..tr("eraseKeys"))
+    elseif d.key=="shapePicker" or d.key=="rect" or d.key=="ellipse" then
+        Util.captionHint(b,"",title.." / "..tr("shapeShift"))
+    end
     if not p.bar and not Theme.isClassic() then b._cmlSelectedInset=2 end
     if d.key=="layers" then
         b._cmlPill=true;p.layerButton=b
@@ -600,108 +654,9 @@ local function drawButton(p,d,x,y,w,h)
         end
     end
 end
-local function showMenu(bar,key)
-    local p=panel(bar.map)
-    bar.popup=p;p.bar=bar
-    p.kind,p.dropdown=key,true
-    function p:closePanel() dismiss(self.bar) end
-    Util.dismissButtonHints(bar.buttons)
-    function p:layout()
-        clear(self)
-        local items=bar[key]
-        local anchor
-        for _,b in ipairs(bar.buttons) do if b.key==key then anchor=b end end
-        if not anchor or #items==0 then dismiss(bar);return end
-        local map,fh,h=bar.map,bar.fontH,bar.row
-        local _,bottom=Util.pauseBand(map,fh)
-        local start=math.max(bar.y+bar.height+4,bottom or 0)
-        local room=map.height-start-6
-        local step,heading=h+4,fh+6
-        local groups={}
-        if key=="tools" or key=="layers" then groups[1]={1,#items,key}
-        else
-            if bar.assistStart>1 then groups[1]={1,bar.assistStart-1,"editGroup"} end
-            groups[#groups+1]={bar.assistStart,bar.fileStart-1,"assistGroup"}
-            groups[#groups+1]={bar.fileStart,#items,"fileGroup"}
-        end
-        local widest=math.max(h,Util.calcButtonWidth(tr("done"),h,16))
-        for _,d in ipairs(items) do
-            d.icon=nil
-            widest=math.max(widest,captionWidth(d,h))
-        end
-        local cols=1
-        local function fullHeight()
-            local n=12+step
-            for _,g in ipairs(groups) do n=n+heading+math.ceil((g[2]-g[1]+1)/cols)*step end
-            return n
-        end
-        -- Never squeeze a long translated caption into a sliver just to
-        -- fit another row. Wheel/arrow paging stays inside this dropdown.
-        local maxCols=math.min(3,math.floor((map.width-24)/(widest+4)))
-        while fullHeight()>room and cols<maxCols do cols=cols+1 end
-        local paging=math.max(Util.calcButtonWidth(tr("menuPrev"),h,16),Util.calcButtonWidth(tr("menuNext"),h,16))
-        local center=Util.calcButtonWidth(tr("done").." 9/9",h,16)
-        local footer=fullHeight()>room and 2*paging+center+24 or 0
-        local width=math.min(map.width-12,math.max(252,cols*(widest+4)+12,footer))
-        local span=(width-12)/cols
-        local left=bar.x+anchor.x+anchor.width-width
-        local pages={{}}
-        local budget=math.max(heading+step,room-12-step)
-        local used,tallest=0,0
-        for _,g in ipairs(groups) do
-            local first=g[1]
-            while first<=g[2] do
-                if budget-used<heading+step then pages[#pages+1]={};used=0 end
-                local rows=math.floor((budget-used-heading)/step)
-                local last=math.min(g[2],first+rows*cols-1)
-                local page=pages[#pages]
-                page[#page+1]={first,last,g[3]}
-                used=used+heading+math.ceil((last-first+1)/cols)*step
-                tallest=math.max(tallest,used)
-                first=last+1
-            end
-        end
-        local totalH=12+tallest+step
-        self.page,self.pages=math.min(self.page or 1,#pages),#pages
-        bounds(self,math.max(6,math.min(map.width-width-6,left)),math.max(0,math.min(start,map.height-totalH)),width,totalH)
-        local y=6
-        self.sections={}
-        for _,g in ipairs(pages[self.page]) do
-            local first,last,label=g[1],g[2],g[3]
-            self.sections[#self.sections+1]={y=y,text=tr(label)}
-            y=y+heading
-            for i=first,last do
-                local col=(i-first)%cols
-                local x=math.floor(col*span)
-                drawButton(self,items[i],8+x,y+math.floor((i-first)/cols)*(h+4),math.floor((col+1)*span)-x-4,h)
-            end
-            y=y+math.ceil((last-first+1)/cols)*(h+4)
-        end
-        y=6+tallest
-        if self.pages==1 then button(self,"dismiss",tr("done"),8,y,width-16,h)
-        else
-            local side=math.min(paging,math.floor((width-24)*.33))
-            button(self,"menuPrev",tr("menuPrev"),8,y,side,h,"flat",nil,self.page>1)
-            button(self,"dismiss",tr("done").." "..self.page.."/"..self.pages,12+side,y,width-24-2*side,h)
-            button(self,"menuNext",tr("menuNext"),width-side-8,y,side,h,"flat",nil,self.page<self.pages)
-        end
-    end
-    function p:render()
-        for _,group in ipairs(self.sections) do line(self,group.text,group.y) end
-    end
-    function p:dispatch(action,arg)
-        if action=="menuNext" or action=="menuPrev" then return self:onMouseWheel(action=="menuNext" and 1 or -1) end
-        dismiss(bar)
-        if action~="dismiss" then bar:dispatch(action,arg) end
-    end
-    function p:onMouseWheel(d)
-        if self.bar.popup~=self or d==0 then return true end
-        local nextPage=math.max(1,math.min(self.pages,self.page+(d>0 and 1 or -1)))
-        if nextPage~=self.page then self.page=nextPage;self:layout() end
-        return true
-    end
-    p:layout()
-end
+local menuApi={panel=panel,button=button,drawButton=drawButton,captionWidth=captionWidth,
+    clear=clear,bounds=bounds,dispose=dispose,dismiss=dismiss}
+local function showMenu(bar,key) Menu.open(bar,key,menuApi) end
 local function now() return getTimestampMs and getTimestampMs() or 0 end
 local function layout(bar)
     local map,state=bar.map,bar.state
@@ -715,7 +670,7 @@ local function layout(bar)
     bar.row,bar.fontH,bar.mapW,bar.mapH,bar.theme=math.max(32,fontH+12),fontH,map.width,map.height,Theme.revision()
     bar.fontRevision=Util.fontRevision()
     bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
-    bar.drawSample,bar.multi=state.drawSample,state.multi
+    bar.drawSample,bar.multi,bar.namedPresetName=state.drawSample,state.multi,state.namedPresetName
     bar.conflict,bar.reload=state.conflict,state.reload
     bar.vertices=state.pen and #state.pen.points or 0
     bar.layerId,bar.docRevision=state.controller.activeLayerId,state.controller.doc.revision
@@ -805,7 +760,7 @@ local function layout(bar)
     end
     for _,d in ipairs(extra) do bar.more[#bar.more+1]=d end
     bar.assistStart=#bar.more+1
-    if state.tool~="freehand" or state.conflict then bar.more[#bar.more+1]=command("styles") end
+    bar.more[#bar.more+1]=command("styles")
     if not Theme.isClassic() then bar.more[#bar.more+1]=command("iconMode",tr("iconMode").."  "..tr(icons and "on" or "off")) end
     for _,key in ipairs({"smartSnap","guides","measure"}) do
         local title=tr(key).."  "..tr(state[key] and "on" or "off")
@@ -845,6 +800,41 @@ local function layout(bar)
 end
 local function dispatch(bar,key,arg)
     bar.state.notePick=nil
+    if key=="templates" or key=="shapePicker" then
+        local s=bar.state
+        local items={}
+        local family=key=="templates" and families[2] or families[4]
+        for i=key=="templates" and 5 or 1,#family do
+            local k=family[i]
+            local selected=k==s.tool and (key~="templates" or not s.namedPreset)
+            items[#items+1]=command(k,nil,nil,selected and "selected" or "flat")
+        end
+        if key=="templates" then
+            for _,v in ipairs(Styles.namedList and Styles.namedList() or {}) do
+                items[#items+1]=command("namedPreset",v.name,v.id,s.namedPreset==v.id and "selected" or "flat")
+            end
+            items[#items+1]=command("saveTemplate")
+            items[#items+1]=command("styles")
+        end
+        bar[key]=items
+        showMenu(bar,key)
+        return
+    end
+    if key=="saveTemplate" then
+        local ok,reason=Styles.saveTemplate(bar)
+        if not ok and reason then bar.state.statusKey=reason end
+        return
+    end
+    if key=="nextTextColor" or key=="pencilColor" or key=="shapeFillColor" or key=="shapeStrokeColor" then
+        Inline.openColor(bar,key,layout)
+        return
+    end
+    if key=="shapeWidth" or key=="nextTextSize" then
+        local values=key=="shapeWidth" and {1.5,2.5,4,6,8} or {14,16,18,22,28}
+        local current=Styles.quick(bar.state,key)
+        arg=values[1]
+        for _,v in ipairs(values) do if v>current then arg=v;break end end
+    end
     if key=="noteBridge" then
         if not bar.state:beforeLayers() then return end
         require("CML_NoteBridgeUI").open(bar);return
@@ -899,7 +889,8 @@ local function dispatch(bar,key,arg)
         showMenu(bar,key)
         return
     end
-    bar.state:action(key,arg)
+    local applied=bar.state:action(key,arg)
+    if key=="pencilColor" and applied then require("CML_Palette").remember(arg) end
     if bar.map._cmlCanvasToolbar==bar then layout(bar) end
 end
 -- Use the same focus, drag, dismissal and stale-button guards as layer tools.
@@ -939,6 +930,8 @@ function Toolbar.open(map,state)
         local p=self.popup
         if p and p.visible~=false and (not p.isVisible or p:isVisible()) then
             rects[3]={x=p.x-self.x,y=p.y-self.y,width=p.width,height=p.height}
+            local f=p.flyout
+            if f then rects[4]={x=f.x-self.x,y=f.y-self.y,width=f.width,height=f.height} end
         end
         return rects
     end
@@ -970,7 +963,7 @@ function Toolbar.open(map,state)
         if fontReady or self.paused~=Util.pauseVisible() or self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
             or self.selection~=selection or (selection and self.selectionRevision~=s.controller.doc.revision)
             or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly or self.multi~=s.multi
-            or self.drawSample~=s.drawSample or self.conflict~=s.conflict or self.reload~=s.reload
+            or self.drawSample~=s.drawSample or self.namedPresetName~=s.namedPresetName or self.conflict~=s.conflict or self.reload~=s.reload
             or self.vertices~=(s.pen and #s.pen.points or 0) or self.layerId~=s.controller.activeLayerId
             or self.docRevision~=s.controller.doc.revision or self.statusKey~=s.statusKey
             or self.saveAttempt~=s.saveAttempt or self.saveStatusKey~=s.saveStatusKey
@@ -989,6 +982,11 @@ function Toolbar.outsideDown(map,x,y)
     local p=bar and bar.popup
     if not p or not p.dropdown then return false end
     if x and y and x>=p.x and y>=p.y and x<p.x+p.width and y<p.y+p.height then return false end
+    local f=p.flyout
+    if x and y and f and x>=f.x and y>=f.y and x<f.x+f.width and y<f.y+f.height then return false end
+    -- A toolbar child may already have received this down. Suppress the
+    -- matching ISButton mouse-up so closing a menu cannot activate a tool.
+    for _,b in ipairs(bar.buttons) do b.pressed=false end
     dismiss(bar)
     return true
 end
@@ -1012,8 +1010,10 @@ function Toolbar.key(map,key,release)
         return true
     end
     if not bar.popup then return false end
+    if bar.popup.namedLibrary then return bar.popup:key(key,release) end
     if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         if not release then bar.consume=key end
+        if bar.popup.dropdown and bar.popup.back and bar.popup:back() then return true end
         dismiss(bar)
     end
     return true

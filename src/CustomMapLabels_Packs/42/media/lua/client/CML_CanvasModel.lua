@@ -52,7 +52,8 @@ function Model.formatFor(version)
 end
 function Model.itemVersion(item)
     local s=item.style
-    if item.kind=="icon" or (s and (s.anchorX~=nil or s.anchorY~=nil or s.matchPerspective~=nil)) then return 4 end
+    if item.kind=="icon" or (s and (s.anchorX~=nil or s.anchorY~=nil or s.matchPerspective~=nil
+        or s.bold~=nil or s.underline~=nil or s.strike~=nil or s.italic~=nil)) then return 4 end
     if s and (s.lineStyles or s.shadow or s.glow) then return 3 end
     if item.leaderRoute or (s and (s.layout or s.titleSize or s.titleInk or s.columnGap
         or s.bracket or s.fontId or s.fontVersion)) then return 2 end
@@ -102,6 +103,8 @@ local function validStyle(s,isText,isIcon)
         elseif (isText or isIcon) and (k=="anchorX" or k=="anchorY") then
             if not range(v,0,1) then return false end
         elseif (isText or isIcon) and k=="matchPerspective" then
+            if type(v)~="boolean" then return false end
+        elseif isText and (k=="bold" or k=="underline" or k=="strike" or k=="italic") then
             if type(v)~="boolean" then return false end
         elseif isText and k=="lineStyles" then
             if not lineStyles(v) then return false end

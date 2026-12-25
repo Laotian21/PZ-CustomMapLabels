@@ -95,12 +95,12 @@ local function frame(s)
     if ok then return f end
 end
 function G.active(s) return s.drag~=nil end
-function G.pending(s) return s.drag~=nil or s.pen~=nil end
+function G.pending(s) return s.drag~=nil or s.pen~=nil or s.deferred~=nil end
 -- Interrupt only the live input. Earlier clicks are already in world space.
 function G.interrupt(s)
     local had=G.pending(s)
     if s.drag and s.controller.gesture then s.controller:cancel();R.invalidate(s.ui) end
-    s.drag,s.cursor,s.vertex,s.textClick=nil,nil,nil,nil
+    s.drag,s.cursor,s.vertex,s.textClick,s.deferred=nil,nil,nil,nil,nil
     Assist.clear(s)
     if s.pen then s.pen.paused=true;s.pen.lastClick=nil end
     return had
@@ -120,6 +120,60 @@ local function allowEdit(s)
     if R.isOverview and R.isOverview(s.ui,s.controller.doc) then return abort(s,"dense overview") end
     return true
 end
+-- Navigation moves the camera, never the object under a stationary pointer.
+-- Keep the original controller transaction and discard only screen-space state.
+local function detach(s,d)
+    if not d.detached then
+        if d.tool=="freehand" then s.controller:breakFreehand();d.last=nil end
+        if d.tool=="eraser" then s.controller:breakEraser();d.reindex=true end
+    end
+    d.detached=true
+    d.priorClick,d.pick,d.lastClick,d.closing=nil,nil,nil,nil
+    d.editTarget,d.repeatEdit=nil,nil
+    s.textClick,s.pick,s.vertex=nil,nil,nil
+    if s.pen then s.pen.lastClick=nil;s.pen.hoverCursor=nil end
+    Assist.clear(s)
+end
+local function suspend(s,d)
+    detach(s,d)
+    d.suspended=true
+    if s.pen then s.pen.paused=true end
+    return false
+end
+function G.navigate(s,x,y)
+    local d=s.drag
+    if not d or not finite(x) or not finite(y) then return end
+    d.previous=pt(x,y)
+    if not d.moved then d.x,d.y=x,y end
+    s.cursor=d.previous
+    suspend(s,d)
+end
+local function rebase(s,d,f)
+    detach(s,d)
+    if s.drag then
+        local p=d.previous
+        local at=world(s,p.x,p.y)
+        if not at then return suspend(s,d) end
+        if d.tool=="select" then
+            d.base,d.priorX,d.priorY=at,d.dx or 0,d.dy or 0
+            if d.handle and d.handle.fontSize then
+                d.fontOrigin=d.fontSize or d.handle.fontSize
+                d.fontX,d.fontY=p.x,p.y
+                if not (d.gesture.original.style or {}).fixedSize and f[10] and d.frame[10] then
+                    local ratio=f[10]/d.frame[10]
+                    d.handle.w,d.handle.h=d.handle.w*ratio,d.handle.h*ratio
+                end
+            end
+        elseif d.tool=="marquee" then
+            local x,y=R.project(s.ui,d.a.x,d.a.y)
+            if not x then return suspend(s,d) end
+            d.boxX,d.boxY=x,y
+        end
+    end
+    d.frame,d.suspended=f,nil
+    if s.pen then s.pen.frame=f end
+    return true
+end
 function G.validate(s,keepPen)
     local d,c=s.drag or s.pen,s.controller
     if not d then return true end
@@ -133,14 +187,8 @@ function G.validate(s,keepPen)
         end
         return abort(s,"stale gesture")
     end
-    if not f then return abort(s,"projection unavailable") end
-    if not sameCamera(f,d.frame) then
-        -- Between clicks the pen stores world vertices. A live drag still depends on the old projection.
-        if s.drag or not d.points or #d.points==0 then return abort(s,"projection changed") end
-        d.frame=f
-        d.lastClick=nil
-        Assist.clear(s)
-    end
+    if not f then return suspend(s,d) end
+    if d.suspended or not sameCamera(f,d.frame) then return rebase(s,d,f) end
     return true
 end
 local function result(s,ok,err)
@@ -292,12 +340,14 @@ end
 local function updateSelection(s,d,p)
     local c,h=s.controller,d.handle
     if d.empty then return true end
-    local dx,dy=p.x-d.a.x,p.y-d.a.y
+    local base=d.base or d.a
+    local dx,dy=p.x-base.x+(d.priorX or 0),p.y-base.y+(d.priorY or 0)
     local anchor=h and h.p or d.origin
     if anchor and (s.snap or s.smartSnap or s.guides or s.measure) then
         local target=Assist.point(s,pt(anchor.x+dx,anchor.y+dy),anchor,"select",h and "vertex" or "move")
         dx,dy=target.x-anchor.x,target.y-anchor.y
     end
+    d.dx,d.dy=dx,dy
     if h and h.insert then d.newPoint=pt(h.p.x+dx,h.p.y+dy);return true end
     R.invalidate(s.ui)
     if not h then
@@ -309,8 +359,9 @@ local function updateSelection(s,d,p)
     if h.fontSize then
         -- Text stays screen-aligned even on an isometric map. Project the
         -- pointer delta onto the initial diagonal, independent of reflow.
-        local delta=(s.cursor.x-d.x)*h.w+(s.cursor.y-d.y)*h.h
-        local size=math.max(4,math.min(256,h.fontSize*(1+delta/math.max(1e-12,h.w*h.w+h.h*h.h))))
+        local delta=(s.cursor.x-(d.fontX or d.x))*h.w+(s.cursor.y-(d.fontY or d.y))*h.h
+        local size=math.max(4,math.min(256,(d.fontOrigin or h.fontSize)+h.fontSize*delta/math.max(1e-12,h.w*h.w+h.h*h.h)))
+        d.fontSize=size
         local ok=c:transformTo(size/h.fontSize)
         if ok then
             -- Preserve exact limits and the native font height used by unsized text.
@@ -327,6 +378,61 @@ end
 function G.eraserWhole(s)
     return s.whole==true or (isShiftKeyDown and isShiftKeyDown()) or false
 end
+local function eraserOptions(s,d)
+    return {ui=s.ui,radius=s.radius or 8,whole=G.eraserWhole(s),selectedOnly=s.selectedOnly,
+        layerId=s.controller.activeLayerId,zoom=d.frame[1],worldScale=d.frame[10],
+        project=function(wx,wy) return R.project(s.ui,wx,wy) end}
+end
+-- Only idle, editable single bodies can defer creation. Handles, groups,
+-- active paths and the eraser keep their own press semantics.
+local function editableHit(s,x,y,z)
+    local c=s.controller
+    local v=R.hitTest(s.ui,c.doc,x,y,4)
+    if v and not v.groupId and c:canEditItem(v) and Geo.isMapVisible(v,z) then return v end
+end
+local function inspect(s,v,z)
+    local c=s.controller
+    if not v or not s.editSelectedText or c.gesture or not c:canEditItem(v)
+        or not c:selectObjects({v.id},v.id,z) or c:selectionCount()~=1 or c:selected()~=v then return false end
+    s.vertex,s.pick,s.textClick,s.cursor=nil,nil,nil,nil
+    Assist.clear(s)
+    s:editSelectedText()
+    return true
+end
+local function clickCurrent(s,d)
+    local c=s.controller
+    return d.doc==c.doc and d.revision==c.doc.revision and d.tool==s.tool and d.layer==c.activeLayerId
+        and not c.gesture and d.lookup==c:selectionSet() and c:editable(d.layer)
+        and c:canEditItem(d.editTarget) and not s.modal and not s.pen
+end
+local function clickIntent(s,x,y,f)
+    local c,k=s.controller,s.tool
+    local ctrl=isCtrlKeyDown and isCtrlKeyDown()
+    if k=="eraser" and ctrl then
+        -- Consume Ctrl even on blank space or an unavailable target.
+        if not s.pen and not c.gesture then inspect(s,editableHit(s,x,y,f[1]),f[1]) end
+        return false
+    end
+    local now=timestamp()
+    local target
+    if now and s.editSelectedText and not s.pen and not s.multi and not shifted() and not ctrl
+        and k~="eraser" and k~="select" and not (isAltKeyDown and isAltKeyDown())
+        and #c.doc.items>0 then target=editableHit(s,x,y,f[1]) end
+    local first=s.deferred
+    if first then
+        if target and first.editTarget==target and clickCurrent(s,first) and now>=first.clickTime
+            and now-first.clickTime<=350 and Geo.distance2(x,y,first.x,first.y)<=25
+            and not first.navigated and sameCamera(f,first.frame) then
+            s.deferred=nil
+            return true,target,true
+        end
+        G.flushClick(s,true)
+        if not s.ui or s.modal or s.drag or c.gesture or s.controller~=c then return false end
+        -- A first path vertex or a newly created item owns the next press.
+        if s.pen or c.doc.revision~=first.revision then target=nil end
+    end
+    return true,target,false
+end
 function G.down(s,x,y,blocked)
     if s.drag then return false end
     if not inside(s,x,y,blocked) then
@@ -338,14 +444,17 @@ function G.down(s,x,y,blocked)
     local c,k=s.controller,s.tool
     local f,a=frame(s),world(s,x,y)
     if not f or not a then return abort(s,"projection unavailable") end
+    local start,target,repeatEdit=clickIntent(s,x,y,f)
+    if not start then return false end
     if k~="select" and k~="marquee" and not c:editable(c.activeLayerId) then return abort(s,"layer unavailable") end
     local raw=a
     a=snapCreation(s,raw,k)
     local d={tool=k,a=a,b=a,frame=f,doc=c.doc,revision=c.doc.revision,sides=s.sides or 6,raw=raw,shift=shifted(),
-        closing=s.assist and s.assist.closing}
+        closing=s.assist and s.assist.closing,editTarget=target,repeatEdit=repeatEdit}
     if k~="select" and k~="marquee" and k~="eraser" then
         local kind=Styles.creationKind(k)
         d.style=s.pen and s.pen.style or Styles.creation(s,k,G.creationStyle(kind,s.style or {width=2},f[10]))
+        if not s.pen then Styles.override(s,k,d.style) end
         if k=="freehand" then
             d.style.width=Styles.pencilWidth(s)
             if s.pencilColor then d.style.color=M.clone(s.pencilColor) end
@@ -363,8 +472,7 @@ function G.down(s,x,y,blocked)
         ok,err=c:beginFreehand({layerId=c.activeLayerId,minDistance=0,style=d.style})
         if ok then ok=c:addFreehandPoint(a.x,a.y);d.last=pt(x,y) end
     elseif k=="eraser" then
-        ok,err=c:beginEraser(x,y,{ui=s.ui,radius=s.radius or 8,whole=G.eraserWhole(s),selectedOnly=s.selectedOnly,layerId=c.activeLayerId,
-            zoom=f[1],worldScale=f[10],project=function(wx,wy) return R.project(s.ui,wx,wy) end})
+        ok,err=c:beginEraser(x,y,eraserOptions(s,d))
     end
     if not ok then return abort(s,err or "invalid gesture") end
     d.layer,d.gesture,d.selected,d.lookup=c.activeLayerId,c.gesture,c.selectedId,c:selectionSet()
@@ -375,8 +483,13 @@ local function sample(s,x,y,blocked,force)
     local previous=s.cursor
     s.cursor=valid and pt(x,y) or nil
     local d,c=s.drag,s.controller
-    if not G.validate(s) or (d and not allowEdit(s)) then return false end
+    if not G.validate(s) then
+        if d and d.suspended and valid then d.previous=pt(x,y) end
+        return false
+    end
+    if d and not allowEdit(s) then return false end
     if not valid then
+        if d then d.editTarget,d.repeatEdit=nil,nil end
         s.textClick=nil
         s.assist=nil
         if s.pen then s.pen.paused=true;s.pen.lastClick=nil end
@@ -393,6 +506,7 @@ local function sample(s,x,y,blocked,force)
     if k=="freehand" then prev=d.last elseif k=="eraser" then prev=c.gesture.last end
     local crossed=valid and prev and s.segmentBlocked and s:segmentBlocked(prev.x,prev.y,x,y)
     if not valid or crossed then
+        d.editTarget,d.repeatEdit=nil,nil
         if k=="freehand" then if d.last then c:breakFreehand();d.last=nil end
         elseif k=="eraser" then c:breakEraser()
         else
@@ -403,6 +517,7 @@ local function sample(s,x,y,blocked,force)
         end
         if not valid or not s.drag then return true end
     end
+    if d.detached and x==d.previous.x and y==d.previous.y then return true end
     d.previous=pt(x,y)
     -- Click jitter is measured in pixels, independent of zoom or perspective.
     -- Pencil and eraser keep their own sampling thresholds and final sample.
@@ -412,7 +527,17 @@ local function sample(s,x,y,blocked,force)
         return true
     end
     local p=world(s,x,y)
-    if not p then return abort(s,"projection unavailable") end
+    if not p then return suspend(s,d) end
+    if d.reindex then
+        -- Rebuild lazily after a genuine mouse move. Smooth zoom can span many frames.
+        local ok,why=c:reprojectEraser(eraserOptions(s,d))
+        if not ok then
+            if why=="projection unavailable" then return suspend(s,d) end
+            return abort(s,why or "stale gesture")
+        end
+        d.reindex=nil
+    end
+    d.detached=nil
     endpoint(s,d,p)
     if k=="freehand" then
         local dist=d.last and Geo.distance2(x,y,d.last.x,d.last.y)
@@ -473,17 +598,88 @@ local function textDraft(d)
     end
     return {kind=Styles.creationKind(d.tool),x=d.a.x,y=d.a.y,text="",layerId=d.layer,style=d.style}
 end
+local function createAt(s,d,x,y)
+    local k,c=d.tool,s.controller
+    if k=="text" or k=="note" or k=="guideList" or k=="bracketNote" or k=="verticalShop" then
+        s:openText(textDraft(d))
+    elseif k=="number" then
+        local note,err=Annotations.number(c.doc,d.a,d.layer,d.style)
+        if not note then return abort(s,err) end
+        result(s,c:create(note))
+    elseif k=="callout" then
+        local target=d.b
+        if not d.moved or (target.x==d.a.x and target.y==d.a.y) then
+            local u=s.ui
+            local ax,ay=R.project(u,d.a.x,d.a.y)
+            target=ax and world(s,ax+(ax+144<u.width and 60 or -92),ay+(ay>80 and -35 or 35))
+        end
+        if not target then return abort(s,"projection unavailable") end
+        s:openText(Annotations.callout(d.a,target,d.layer,d.style))
+    elseif k=="polyline" or k=="polygon" then
+        penClick(s,d,x,y)
+    elseif k=="freehand" then
+        if not c:beginFreehand({layerId=d.layer,minDistance=0,style=d.style}) or not c:addFreehandPoint(d.a.x,d.a.y) then
+            return abort(s,"point budget")
+        end
+        result(s,c:finishFreehand())
+    else
+        local v=shape(d,d.b)
+        if v then result(s,c:create(v)) end
+    end
+    return true
+end
+function G.newDraft(s)
+    local k,c=s.tool,s.controller
+    if (k~="text" and k~="note" and k~="callout" and k~="guideList" and k~="bracketNote" and k~="verticalShop")
+        or G.pending(s) or c.gesture or not c:editable(c.activeLayerId) or not allowEdit(s) then return false end
+    local u=s.ui
+    local x,y=u.width*.5,u.height*.5
+    local p,f=world(s,x,y),frame(s)
+    if not p or not f then return abort(s,"projection unavailable") end
+    local style=Styles.creation(s,k,G.creationStyle(Styles.creationKind(k),s.style or {width=2},f[10]))
+    return createAt(s,{tool=k,a=p,b=p,layer=c.activeLayerId,style=Styles.override(s,k,style)},x,y)
+end
+function G.flushClick(s,force)
+    local d=s.deferred
+    if not d then return false end
+    local now,f=timestamp(),frame(s)
+    if not sameCamera(f,d.frame) then d.navigated=true end
+    if not force and now and now>=d.clickTime and now-d.clickTime<=350 then return false end
+    s.deferred=nil
+    if not clickCurrent(s,d) or not allowEdit(s) or (s.validateContext and not s:validateContext()) then return false end
+    if not f then return s:fail("projection unavailable") end
+    -- Use the recorded world point and tool style, never replay a screen click.
+    d.editTarget,d.gesture,d.clickTime=nil,nil,nil
+    local ok=createAt(s,d,d.x,d.y)
+    if s.pen==d and d.navigated then d.lastClick=nil end
+    return ok
+end
 function G.up(s,x,y,blocked)
     if not s.drag then return false end
     sample(s,x,y,blocked,true)
     local d,c=s.drag,s.controller
     if not d then return true end
+    if d.suspended or (inside(s,x,y,blocked) and not world(s,x,y))
+        or (c.gesture and c.gesture.projectionInvalid) then return abort(s,"projection unavailable") end
     s.drag=nil
     local k=d.tool
     if k~="polygon" and k~="polyline" then Assist.clear(s) end
+    if d.editTarget and not d.moved and not blocked and not shifted() then
+        local now=timestamp()
+        if now and editableHit(s,x,y,d.frame[1])==d.editTarget then
+            if k=="freehand" and c.gesture then c:cancel();R.invalidate(s.ui) end
+            if d.repeatEdit then
+                inspect(s,d.editTarget,d.frame[1])
+            else
+                d.clickTime,d.gesture=now,nil
+                s.deferred=d
+            end
+            return true
+        end
+    end
     if k=="marquee" then
         if not d.moved then return true end
-        local ids=R.containedIds(s.ui,c.doc,d.x,d.y,x,y)
+        local ids=R.containedIds(s.ui,c.doc,d.boxX or d.x,d.boxY or d.y,x,y)
         if not ids then return abort(s,"projection unavailable") end
         if d.additive then
             local prior=c:selectionIds()
@@ -522,26 +718,7 @@ function G.up(s,x,y,blocked)
                 s.vertex={item=v,index=d.handle.index}
             end
         end
-    elseif k=="text" or k=="note" or k=="guideList" or k=="bracketNote" or k=="verticalShop" then
-        s:openText(textDraft(d))
-    elseif k=="number" then
-        local note,err=Annotations.number(c.doc,d.a,d.layer,d.style)
-        if not note then return abort(s,err) end
-        result(s,c:create(note))
-    elseif k=="callout" then
-        local target=d.b
-        if not d.moved or (target.x==d.a.x and target.y==d.a.y) then
-            local u=s.ui
-            target=world(s,d.x+(d.x+144<u.width and 60 or -92),d.y+(d.y>80 and -35 or 35))
-        end
-        if not target then return abort(s,"projection unavailable") end
-        s:openText(Annotations.callout(d.a,target,d.layer,d.style))
-    elseif k=="polyline" or k=="polygon" then
-        penClick(s,d,x,y)
-    else
-        local v=shape(d,d.b)
-        if v then result(s,c:create(v)) end
-    end
+    else return createAt(s,d,x,y) end
     return true
 end
 function G.cycle(s)
@@ -654,6 +831,7 @@ local function ring(u,p,r,whole)
     end
 end
 function G.draw(s)
+    if s.deferred then G.flushClick(s,false) end
     G.validate(s)
     local c,u,d=s.controller,s.ui,s.drag
     if not frame(s) then return 0 end
@@ -707,8 +885,9 @@ function G.draw(s)
         preview[1]={kind="arrow",points={d.b,d.a},style={color=d.style.ink or d.style.color,width=d.style.width or 2,
             referenceScale=d.style.referenceScale}}
     elseif d and d.tool=="marquee" and d.moved and s.cursor then
-        local x,y=math.min(d.x,s.cursor.x),math.min(d.y,s.cursor.y)
-        local w,h=math.abs(d.x-s.cursor.x),math.abs(d.y-s.cursor.y)
+        local ox,oy=d.boxX or d.x,d.boxY or d.y
+        local x,y=math.min(ox,s.cursor.x),math.min(oy,s.cursor.y)
+        local w,h=math.abs(ox-s.cursor.x),math.abs(oy-s.cursor.y)
         if u.drawRect then u:drawRect(x,y,w,h,.14,.2,.85,1) end
         if u.drawRectBorder then u:drawRectBorder(x,y,w,h,1,.2,.85,1) end
     elseif d and d.newPoint then

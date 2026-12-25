@@ -2,6 +2,7 @@ local Glyph=require("CML_GlyphFallback")
 -- Pure layout. Keep the source line number when a soft wrap splits one color run.
 local Text=require("CML_TextLayout")
 local Fonts=require("CML_CanvasFonts")
+local Project=require("CML_ProjectedFonts")
 local CanvasText={}
 CanvasText.__index=CanvasText
 local offsets={{-1,-1},{-1,1},{1,-1},{1,1},{-1,0},{1,0},{0,-1},{0,1}}
@@ -117,6 +118,31 @@ function CanvasText.hardLines(text)
     end
     return lines
 end
+-- A mixed guide can opt in if at least one visible row has a usable atlas.
+-- Resolving a face may queue its pages. Recheck after Fonts.revision changes.
+function CanvasText.canItalic(ui,style,text)
+    if not Project.available(ui) then return false,"projection" end
+    style=style or {}
+    local rows,reason={},"native"
+    for _,v in ipairs(style.lineStyles or {}) do if v.fontId then rows[v.line]=v end end
+    for i,raw in ipairs(CanvasText.hardLines(text)) do
+        local ref=rows[i] or style
+        if ref.fontId and ref.fontId~="native" then
+            for line in (markers(raw).."\n"):gmatch("([^\n]*)\n") do
+                if line~="" then
+                    local face,why=Fonts.resolve(ref,line)
+                    if face then
+                        local pages
+                        pages,why=face:projectPages()
+                        if pages then return true end
+                    end
+                    if why and reason~="loading" then reason=why end
+                end
+            end
+        end
+    end
+    return false,reason
+end
 local function cells(line,push)
     local chars=Text.splitChars(line)
     local i=1
@@ -147,11 +173,11 @@ local function parse(text,style,adapter,fontHeight,measureRows)
     end
     local lines,source,columns,widths,scales={},{},{},{},{}
     local overrides,runs,issue
-    if style.lineStyles then
+    if style.lineStyles or (style.italic and style.fontId) then
         overrides={}
-        for _,v in ipairs(style.lineStyles) do overrides[v.line]=v end
+        for _,v in ipairs(style.lineStyles or {}) do overrides[v.line]=v end
     end
-    if overrides or (adapter and style.fontSize) then
+    if overrides or style.bold or (adapter and style.fontSize) then
         runs={}
         fontHeight=fontHeight or heightOf(font,slotAdapter(style,adapter))
     end
@@ -194,7 +220,9 @@ local function parse(text,style,adapter,fontHeight,measureRows)
         end
         if runs then
             local pixels=fontHeight*lineScale
-            bold=v and v.bold and math.min(2,math.max(.45,pixels*.045)) or 0
+            local heavy=style.bold
+            if v and v.bold~=nil then heavy=v.bold end
+            bold=heavy and math.min(2,math.max(.45,pixels*.045)) or 0
             local run={hard=hard,face=face,leading=lineScale,ink=v and v.ink,bold=bold}
             runs[index]=run
             if face then
@@ -299,13 +327,13 @@ function CanvasText:_rebuild(fontHeight)
     end
     local revision=self.adapter and self.adapter.revision
     local environment=Fonts.environmentRevision()
-    local resource=s.lineStyles and Fonts.revision()
+    local resource=(s.lineStyles or s.italic) and Fonts.revision()
     if not self.lines or self.input~=self.text or self.font~=s.font or self.scale~=s.scale
         or self.wrapWidth~=s.wrapWidth or self.fontHeight~=fontHeight or self.manager~=manager
         or self.layout~=s.layout or self.titleSize~=s.titleSize or self.fontSize~=s.fontSize
         or self.lineStyles~=s.lineStyles or self.fontId~=s.fontId or self.fontVersion~=s.fontVersion
         or self.measuredAdapter~=self.adapter or self.revision~=revision or self.environment~=environment
-        or self.resource~=resource
+        or self.resource~=resource or self.bold~=s.bold or self.italic~=s.italic
         or (not manager and not self.adapter) then
         self.input,self.font,self.scale,self.wrapWidth=self.text,s.font,s.scale,s.wrapWidth
         self.fontHeight,self.manager=fontHeight,manager
@@ -315,7 +343,10 @@ function CanvasText:_rebuild(fontHeight)
         self.lineStyles,self.fontId,self.fontVersion=s.lineStyles,s.fontId,s.fontVersion
         self.lines,self.sourceLines,self.columns,self.widths,self.scales,self.runs,self.fontIssue=
             parse(self.text,s,self.adapter,fontHeight,true)
-        self.resource=s.lineStyles and Fonts.revision()
+        self.bold,self.italic=s.bold,s.italic
+        self.resource=(s.lineStyles or s.italic) and Fonts.revision()
+        self.hasAtlas=false
+        for _,run in ipairs(self.runs or {}) do if run.face then self.hasAtlas=true;break end end
     end
     prepareColors(self)
     local gap=math.max(0,number(s.columnGap,fontHeight))*s.scale
@@ -334,7 +365,7 @@ function CanvasText:_rebuild(fontHeight)
         ys[i]=y
         local run=self.runs and self.runs[self.sourceLines[i]]
         local step=run and run.leading or self.scales[i]
-        if s.layout or run then height=math.max(height,y+fontHeight*step) end
+        if s.layout or run or s.underline or s.strike then height=math.max(height,y+fontHeight*step) end
         y=y+s.lineHeight*step
         height=math.max(height,y)
     end
@@ -360,6 +391,20 @@ end
 function CanvasText:visibleAt(z)
     z=number(z,0)
     return self.style.visible~=false and z>=self.style.minZoom and z<=self.style.maxZoom
+end
+-- The rule follows the row's final advance and em slot, not the atlas top
+-- bearing. Vertical text gets a right-hand rule and a central strike.
+local function rules(ui,s,x,y,w,h,c)
+    local draw=ui.drawCanvasRule or ui.drawRect
+    if not draw or w<=0 or h<=0 or c.a<=0 then return end
+    local size=math.min(w,h,math.max(.7,h*.055))
+    if s.layout=="vertical" then
+        if s.underline then draw(ui,x+w-size,y,size,h,c.a,c.r,c.g,c.b) end
+        if s.strike then draw(ui,x+(w-size)*.5,y,size,h,c.a,c.r,c.g,c.b) end
+    else
+        if s.underline then draw(ui,x,y+h-size,w,size,c.a,c.r,c.g,c.b) end
+        if s.strike then draw(ui,x,y+(h-size)*.54,w,size,c.a,c.r,c.g,c.b) end
+    end
 end
 local function paint(ui,face,font,text,x,y,scale,ink)
     if face and face.draw then face:draw(ui,font,text,x,y,scale,ink)
@@ -432,8 +477,16 @@ function CanvasText:draw(ui,z)
             paint(ui,face,s.font,line,left,top,scale,ink)
             drawn=drawn+1
         elseif plain then
+            if run and run.bold>0 and self.fontHeight*run.leading*ratio>=8 and line~="" then
+                plain(ui,line,left+math.min(2,run.bold*ratio),top,ink.r,ink.g,ink.b,ink.a,s.font)
+                drawn=drawn+1
+            end
             plain(ui,line,left,top,ink.r,ink.g,ink.b,ink.a,s.font)
             drawn=drawn+1
+        end
+        if (s.underline or s.strike) and line~="" then
+            rules(ui,s,left,self.y+self.ys[i]*ratio,self.widths[i]*ratio,
+                self.fontHeight*(run and run.leading or self.scales[i])*ratio,ink)
         end
     end
     return drawn

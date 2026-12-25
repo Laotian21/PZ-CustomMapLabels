@@ -1,5 +1,6 @@
 -- Dragging previews a color. A release commits one edit on an existing object.
 local Style=require("CML_Style")
+local Palette=require("CML_Palette")
 local History=require("CML_CanvasHistory")
 local Drag=require("CML_StyleControls")
 local Theme=require("CML_Theme")
@@ -17,6 +18,7 @@ function Picker.close(w)
     w.picker=nil
     w:releasePopup()
     w.preview=p.before
+    if p.hexBox then p.hexBox:unfocus() end
     p.gesture=nil
     if p.setCapture then p:setCapture(false) end
     Layout.dismissButtonHints(p.buttons)
@@ -69,6 +71,15 @@ local function open(w,key,title,raw,parse,tr)
     p.value=raw(box)
     Drag.init(p)
     loadColor(p)
+    local entry=ISTextEntryBox:new("",0,0,140,w.rh-6)
+    entry:initialise();entry:instantiate();p:addChild(entry)
+    p.hexBox=entry
+    local function syncHex()
+        p.display=Style.hex(p.rgb)..p.suffix
+        entry:setText(p.display)
+        p.badHex=nil
+    end
+    syncHex()
     w:releasePopup()
     Layout.dismissButtonHints(w.buttons)
     for _,field in pairs(w.boxes) do field:unfocus() end
@@ -85,13 +96,18 @@ local function open(w,key,title,raw,parse,tr)
         if self.lastToken==token then return false end
         self.lastToken,p.value=token,token
         p.dirty=true
+        syncHex()
         return true
     end
     function p.model:commit() end
     function p:flush()
+        if not self:readHex() then return false end
+        self:beginChange()
+        return true
+    end
+    function p:beginChange()
         self.start={value=self.value,dirty=self.dirty,preview=w.preview,hue=self.hue,sat=self.sat,bright=self.bright,
             rgb=self.rgb,alpha=self.alpha,suffix=self.suffix}
-        return true
     end
     function p:cancelDrag()
         local start=self.start
@@ -101,6 +117,7 @@ local function open(w,key,title,raw,parse,tr)
         self.value,self.dirty,w.preview=start.value,start.dirty,start.preview
         self.hue,self.sat,self.bright,self.rgb,self.alpha,self.suffix=start.hue,start.sat,start.bright,start.rgb,start.alpha,start.suffix
         self.model.lastToken=nil
+        syncHex()
     end
     local function values(value)
         return {[key]=value,whole=whole or nil,clearRowInk=(key=="rowInk" and value=="") or nil}
@@ -112,14 +129,46 @@ local function open(w,key,title,raw,parse,tr)
             w:previewColors(edits)
         elseif w.live then
             if not w:commitField(key,edits) then self:cancelDrag();return end
+            Palette.remember(self.rgb)
             self.start,self.dirty,self.before=nil,nil,nil
             for _,action in ipairs({"undo","redo"}) do
                 History.enable(self.buttons[action],History.available(w.controller,action))
             end
         end
     end
+    function p:readHex()
+        entry:unfocus()
+        local text=raw(entry)
+        if text==self.display then self.badHex=nil;return true end
+        local c=Palette.parse(text)
+        if not c then self.badHex=true;return false end
+        self:beginChange()
+        if c.a then
+            self.alpha=c.a
+            self.suffix=string.format("%02X",math.floor(c.a*255+.5))
+            c.a=nil
+        end
+        self.hue,self.sat,self.bright=Style.hsb(c)
+        if self.model:stage(c) then self:changed(true) else syncHex() end
+        return true
+    end
+    entry.onCommandEntered=function() if w.picker==p then p:readHex() end end
+    entry.onOtherKey=function(_,code)
+        if code==((Keyboard and Keyboard.KEY_ESCAPE) or 1) and w.picker==p then Picker.close(w) end
+    end
     function p:onMouseDown(x,y)
         if not self.gesture and y>=0 and y<self.rh then return w:onMouseDown(x,y) end
+        if not self.gesture then
+            for _,z in ipairs(self.swatches or {}) do
+                if x>=z.x and y>=z.y and x<z.x+z.w and y<z.y+z.h then
+                    if not self:flush() then return true end
+                    local c=Style.parseRGB(z.key)
+                    self.hue,self.sat,self.bright=Style.hsb(c)
+                    if self.model:stage(c) then self:changed(true) end
+                    return true
+                end
+            end
+        end
         return Drag.down(self,x,y)
     end
     function p:onMouseMove()
@@ -149,6 +198,7 @@ local function open(w,key,title,raw,parse,tr)
             if w.live then w:commitField(key,edits);return end
             if (whole or edits.clearRowInk) and not w:applyDraftInk(edits) then return end
             box:setText(value)
+            if value~="" then Palette.remember(p.rgb) end
             w.confirm,w.status=nil,nil
             local limited=w.rowInkLimited
             w:previewColors(edits)
@@ -170,17 +220,33 @@ local function open(w,key,title,raw,parse,tr)
         end
     else control(p,"Cancel",tr("Cancel"),14,bottom,bw,function() accept(nil) end) end
     if clear then control(p,"Clear",tr("Clear"),14+(columns-2)*(bw+6),bottom,bw,function() accept("") end) end
+    local function inheritCaption()
+        if (key=="rowInk" or key=="titleInk") and p.buttons.Clear then
+            local name=require("CML_GlyphFallback").translate("UI_CML_Palette_Inherit")
+            local shown=Layout.truncateText(UIFont.Small,name,bw-10)
+            p.buttons.Clear:setTitle(shown)
+            Layout.captionHint(p.buttons.Clear,shown,name)
+        end
+    end
+    inheritCaption()
     control(p,"Apply",tr(w.live and "Done" or "KeepColor"),14+width-bw,bottom,bw,function()
+        if not p:readHex() then return end
         accept(p.dirty and p.value or nil)
     end)
+    local function placeHex()
+        local size=math.min(width*.63,Layout.measureTextWidth(UIFont.Small,"#FFFFFFFF")+26)
+        entry:setX(14+width-size);entry:setY(3);entry:setWidth(size);entry:setHeight(rh-6)
+    end
+    placeHex()
     function p:resize()
         -- A captured slider uses old local coordinates. End only that drag.
         if self.gesture then self:cancelDrag() end
         Layout.dismissButtonHints(self.buttons)
-        self.zones={}
+        self.zones,self.swatches={},{}
         self:setWidth(w.width);self:setHeight(w.height)
         rh,width=w.rh,w.width-28
         self.rh=rh
+        placeHex()
         bottom=w.height-rh-5
         bw=math.floor((width+6)/columns)-6
         local function place(name,x,y,size)
@@ -194,6 +260,7 @@ local function open(w,key,title,raw,parse,tr)
         if w.live then place("undo",14,bottom,bw);place("redo",20+bw,bottom,bw)
         else place("Cancel",14,bottom,bw) end
         if clear then place("Clear",14+(columns-2)*(bw+6),bottom,bw) end
+        inheritCaption()
         place("Apply",14+width-bw,bottom,bw)
     end
     function p:render()
@@ -203,19 +270,24 @@ local function open(w,key,title,raw,parse,tr)
         local function caption(text,x,y,limit)
             self:drawText(Layout.truncateText(UIFont.Small,text,limit),x,y+math.floor((rh-w.fh)/2),fg.r,fg.g,fg.b,1,UIFont.Small)
         end
-        local preview=Style.hex(self.rgb)..self.suffix
-        local right=14+width
-        local left=math.max(14,right-Layout.measureTextWidth(UIFont.Small,preview)-rh-6)
+        local left=entry.x-rh
         caption(title,14,0,math.max(0,left-20))
         self:drawRect(left,6,rh-8,rh-12,1,self.rgb.r,self.rgb.g,self.rgb.b)
         self:drawRectBorder(left,6,rh-8,rh-12,1,fg.r,fg.g,fg.b)
-        caption(preview,left+rh,0,right-left-rh)
-        Drag.palette(self,14,rh+7,width,bottom-3*rh-14)
+        if self.badHex then self:drawRectBorder(entry.x-1,2,entry.width+2,rh-4,1,1,.2,.2) end
+        local space=bottom-3*rh-14
+        local chip=math.min(rh,math.max(12,math.floor((space-26)/2)))
+        Drag.palette(self,14,rh+7,width,math.max(2,space-2*chip))
         Drag.slider(self,14,bottom-2*rh,width,rh,"hue",self.hue)
         local label=tr("Opacity").." "..math.floor(self.alpha*100+.5).."%"
         local offset=math.min(math.floor(width*.52),Layout.measureTextWidth(UIFont.Small,label)+12)
         caption(label,14,bottom-rh,offset-6)
         Drag.slider(self,14+offset,bottom-rh,width-offset,rh,"a",self.alpha)
+        local sliders=self.zones
+        self.zones={}
+        Palette.row(self,14,bottom-2*rh-2*chip,width,chip,"common",self.rgb,chip<w.fh+4)
+        Palette.row(self,14,bottom-2*rh-chip,width,chip,"recent",self.rgb,chip<w.fh+4)
+        self.swatches,self.zones=self.zones,sliders
     end
 end
 

@@ -1,6 +1,7 @@
 local uiText=require("CML_GlyphFallback").translate
 local Visibility = require("CML_MapVisibility")
 local Style=require("CML_Style")
+local Palette=require("CML_Palette")
 local Controls=require("CML_StyleControls")
 local Tools=require("CML_PackTools")
 local Desk=require("CML_PackDesk")
@@ -161,9 +162,10 @@ local function build()
             if box.field and box:getText()~=box.initial then
                 local k,text=box.field,box:getText()
                 if k=="rgb" then
-                    local rgb=Style.parseRGB(text)
+                    local rgb=Palette.parse(text)
                     if not rgb then self.status=tr("BadRGB"); return false end
                     patch.r,patch.g,patch.b=rgb.r,rgb.g,rgb.b
+                    if rgb.a then patch.a=rgb.a end
                 else
                     local v=tonumber(text)
                     if not v then self.status=tr("Invalid"); return false end
@@ -258,6 +260,7 @@ local function build()
             local p=m.changes[idx]
             if p and (p.r or p.g or p.b) then
                 local color=m:sample(idx,{Color=true})
+                Palette.remember(color)
                 if not remember(self,"recent",color) then self.manager.styleColorError=true end
                 break
             end
@@ -305,7 +308,7 @@ local function build()
         elseif action=="Current" then self:apply({[k]=self.map.mapAPI:getZoomF()})
         elseif action=="Star" then
             if not remember(self,"stars") then self.status=tr("PaletteError") end
-        elseif action=="Swatch" then self:apply(Style.parseRGB(k))
+        elseif action=="Swatch" or action=="Palette" then self:apply(Style.parseRGB(k))
         elseif action=="Sample" then self.tab,self.sampling="List",true; self:bind()
         elseif action=="Toggle" then self.mask[k]=not self.mask[k]
         elseif action=="Default" or action=="Paste" then
@@ -385,16 +388,17 @@ local function build()
 
     function Panel:paintColor(x,y,w,h,s)
         Controls.palette(self,x,y,w,2*h-5)
-        Controls.slider(self,x,y+2*h,w,h,"hue",self.hue)
+        Controls.slider(self,x,y+2*h,w*.46,h,"hue",self.hue)
         local alpha=math.floor(s.a*100+0.5).."%"
-        self:label(x,y+3*h,105,tr("Alpha").." "..alpha)
-        Controls.slider(self,x+110,y+3*h,w-110,h,"a",s.a)
+        self:label(x+w*.47,y+2*h,w*.22,alpha)
+        Controls.slider(self,x+w*.69,y+2*h,w*.31,h,"a",s.a)
+        Palette.row(self,x,y+3*h,w,h,"common",s)
         self:button(x+self.boxW+5,y+4*h,w-2*self.boxW-10,tr("Enter"),"Apply")
-        for i,key in ipairs({"stars","recent"}) do
-            local cy=y+(4+i)*h
-            if i==1 then self:button(x,cy,110,tr("Star"),"Star")
-            else self:label(x,cy,110,tr("Recent")) end
-            for n,hex in ipairs(self.colors[key]) do
+        Palette.row(self,x,y+6*h,w,h,"recent",s)
+        do
+            local cy=y+5*h
+            self:button(x,cy,110,tr("Star"),"Star")
+            for n,hex in ipairs(self.colors.stars) do
                 local col=Style.parseRGB(hex)
                 local wid=(w-116)/8
                 local left=x+116+(n-1)*wid
@@ -564,6 +568,7 @@ function Editor.open(manager,row)
     w.mask={Color=true}
     w.fitted={}
     w.colors=palette() or {stars={},recent={}}
+    Palette.seed(w.colors.recent)
     if w.backgroundColor then w.backgroundColor.a=0.96 end
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
     w:initialise()

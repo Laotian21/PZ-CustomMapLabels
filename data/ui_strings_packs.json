@@ -2708,8 +2708,12 @@
     "cn": "已达点数上限，请分笔绘制。"
   },
   "UI_CML_Canvas_Cancelled": {
-    "en": "Map view changed. Gesture cancelled.",
-    "cn": "地图视角已改变，本次操作已取消。"
+    "en": "The object or edit context changed. Check your selection.",
+    "cn": "对象或编辑状态已改变，请重新确认选择。"
+  },
+  "UI_CML_Canvas_ProjectionUnavailable": {
+    "en": "Map coordinates unavailable. The last action was not applied.",
+    "cn": "无法取得地图坐标，最后一次操作未应用。"
   },
   "UI_CML_Canvas_Invalid": {
     "en": "Cannot apply this edit. Check the shape and selection.",
@@ -3412,12 +3416,12 @@
     "en": "Edit color, line width and fill"
   },
   "UI_CML_CanvasTutorial_PropertiesA": {
-    "cn": "切到「选择」，双击对象打开属性。拖动滑块预览，松手确定。也可在右侧输入数值，按回车或点到别处生效。双击矩形可打开填充、调整透明度。",
-    "en": "Switch to Select and double-click an item. Drag a slider to preview and release to apply, or type a value on the right and press Enter or click away. For rectangles, try turning on fill and adjusting opacity."
+    "en": "Double-click a mark with any idle tool to inspect it. On an active path, double-click finishes the path. With Eraser, use Ctrl+click to inspect.",
+    "cn": "工具空闲时双击对象即可打开检查器。折线和多边形已有落点时，双击仍为收笔。使用橡皮时请按住 Ctrl 再左键单击对象。"
   },
   "UI_CML_CanvasTutorial_PropertiesB": {
-    "cn": "每次修改都可单独撤销。点面板或顶栏的「撤销」和「重做」即可逐步回退或恢复。按 Esc 取消尚未完成的输入，已生效的修改会保留。",
-    "en": "Use Undo and Redo in the panel or on the toolbar to step through individual changes. Esc cancels unfinished input. Applied changes stay in place."
+    "en": "Drag a mark beside the inspector. Each move takes one Undo. Move a new draft before pressing Create to add it to the board. Esc cancels unfinished input.",
+    "cn": "在窗外拖动已有对象，松手后记为一步撤销。新建草稿可以先挪位，点击创建后才写入画板。按 Esc 取消未完成的输入。"
   },
   "UI_CML_CanvasTutorial_Ink": {
     "cn": "调笔宽，擦掉一段笔迹",
@@ -3428,8 +3432,8 @@
     "en": "Drag the slider or enter a value from 1 to 128. Press Enter or click away to apply. Pencil width accepts two decimal places. Eraser radius takes whole numbers. One Undo restores the entire eraser drag."
   },
   "UI_CML_CanvasTutorial_InkB": {
-    "cn": "局部擦除可切开手绘、直线和折线。箭头、文字、便签和封闭图形会整件擦除，封闭图形要擦到轮廓。按住 Shift 临时整笔擦除，松开恢复。",
-    "en": "Partial erasing splits pencil strokes, lines and polylines. Arrows, text, notes and closed shapes erase as a whole. Touch the outline of a closed shape. Hold Shift to erase whole strokes and release to switch back."
+    "en": "Left-click erases immediately. Pencil strokes, lines and paths can be split. Hold Shift to erase whole strokes. Arrows, text, notes and shapes erase as a unit. Hit the outline of a closed shape. Ctrl+click inspects safely.",
+    "cn": "左键立即擦除。手绘、直线和折线可局部擦除，Shift 临时整笔擦除。箭头、文字、便签和封闭图形整件擦除，封闭图形要擦到轮廓。Ctrl+左键只检查，不擦除。"
   },
   "UI_CML_CanvasTutorial_Text": {
     "cn": "给路线编号，添加引线便签",
@@ -4934,5 +4938,233 @@
   "UI_CML_ExportReview_Count": {
     "cn": "条目 %1/%2",
     "en": "Item %1/%2"
+  },
+  "UI_CML_CanvasProps_InspectorLive": {
+    "en": "Inspector · Live edit",
+    "cn": "对象检查器 · 实时编辑"
+  },
+  "UI_CML_CanvasProps_InspectorDraft": {
+    "en": "New text draft",
+    "cn": "新建文字草稿"
+  },
+  "UI_CML_CanvasProps_TabBasic": {
+    "en": "Basic",
+    "cn": "高频"
+  },
+  "UI_CML_CanvasProps_TabAppearance": {
+    "en": "Appearance",
+    "cn": "外观样式"
+  },
+  "UI_CML_CanvasProps_TabLayout": {
+    "en": "Layout",
+    "cn": "排版"
+  },
+  "UI_CML_CanvasProps_TabEffects": {
+    "en": "Effects",
+    "cn": "特效"
+  },
+  "UI_CML_CanvasProps_TabPosition": {
+    "en": "Position & range",
+    "cn": "位置与范围"
+  },
+  "UI_CML_CanvasProps_Expand": {
+    "en": "Expand inspector",
+    "cn": "展开检查器"
+  },
+  "UI_CML_CanvasProps_Collapse": {
+    "en": "Collapse inspector",
+    "cn": "收起检查器"
+  },
+  "UI_CML_CanvasProps_Moving": {
+    "en": "Moving · Esc to cancel",
+    "cn": "正在挪位，Esc 取消"
+  },
+  "UI_CML_CanvasProps_MapDrag": {
+    "en": "Drag the object on the map",
+    "cn": "可在地图上拖动对象"
+  },
+  "UI_CML_BoardBar_templates": {
+    "en": "Templates",
+    "cn": "模板"
+  },
+  "UI_CML_BoardBar_shapePicker": {
+    "en": "Choose shape",
+    "cn": "选择形状"
+  },
+  "UI_CML_BoardBar_shapeFill": {
+    "en": "Fill",
+    "cn": "填充"
+  },
+  "UI_CML_BoardBar_shapeFillColor": {
+    "en": "Next fill color",
+    "cn": "下一笔填充色"
+  },
+  "UI_CML_BoardBar_shapeStrokeColor": {
+    "en": "Next outline color",
+    "cn": "下一笔描边色"
+  },
+  "UI_CML_BoardBar_shapeWidth": {
+    "en": "Width",
+    "cn": "线宽"
+  },
+  "UI_CML_BoardBar_shapeShift": {
+    "en": "Hold Shift to draw a square or circle with Rectangle or Ellipse",
+    "cn": "按住 Shift 将矩形、椭圆约束为正方形、圆形"
+  },
+  "UI_CML_BoardBar_pencilColor": {
+    "en": "Next pencil color",
+    "cn": "下一笔铅笔色"
+  },
+  "UI_CML_BoardBar_nextTextColor": {
+    "en": "Next text color",
+    "cn": "下一笔文字色"
+  },
+  "UI_CML_BoardBar_nextTextSize": {
+    "en": "Next text size",
+    "cn": "下一笔字号"
+  },
+  "UI_CML_BoardBar_newDraft": {
+    "en": "+ New draft",
+    "cn": "+ 新建草稿"
+  },
+  "UI_CML_BoardBar_menuReturn": {
+    "en": "Back to More",
+    "cn": "返回更多"
+  },
+  "UI_CML_CanvasProps_CreateDraft": {
+    "en": "Create",
+    "cn": "创建写入"
+  },
+  "UI_CML_BoardBar_duplicateSelection": {
+    "en": "Duplicate selection",
+    "cn": "复制所选对象"
+  },
+  "UI_CML_BoardBar_eraseKeys": {
+    "en": "Erase with left click · Shift for whole · Ctrl+click to inspect",
+    "cn": "左键擦除 · Shift 整件 · Ctrl+左键检查"
+  },
+  "UI_CML_CanvasProps_Bold": {
+    "en": "Bold",
+    "cn": "粗体"
+  },
+  "UI_CML_CanvasProps_Underline": {
+    "en": "Underline",
+    "cn": "下划线"
+  },
+  "UI_CML_CanvasProps_Strike": {
+    "en": "Strikethrough",
+    "cn": "删除线"
+  },
+  "UI_CML_CanvasProps_Italic": {
+    "en": "Italic (experimental)",
+    "cn": "斜体（实验）"
+  },
+  "UI_CML_CanvasProps_ItalicNative": {
+    "en": "The game font cannot use italics. Choose a bundled font.",
+    "cn": "原版字体不支持斜体，请选择内置字体。"
+  },
+  "UI_CML_CanvasProps_ItalicGlyph": {
+    "en": "Missing glyphs. Text using the fallback game font cannot be italicized.",
+    "cn": "内置字体缺字，回退到原版的文字不显示斜体。"
+  },
+  "UI_CML_CanvasProps_ItalicLoading": {
+    "en": "Italics are unavailable while the font loads.",
+    "cn": "内置字体正在加载，斜体暂不可用。"
+  },
+  "UI_CML_CanvasProps_ItalicMissing": {
+    "en": "The bundled font is unavailable. The fallback game font cannot use italics.",
+    "cn": "内置字体不可用，原版回退字体不支持斜体。"
+  },
+  "UI_CML_CanvasProps_ItalicProjection": {
+    "en": "Italics are unavailable in this rendering mode.",
+    "cn": "当前绘制方式不支持斜体。"
+  },
+  "UI_CML_CanvasProps_NamedPresets": {
+    "en": "Named presets · Apply or save style",
+    "cn": "命名预设 · 套用或另存样式"
+  },
+  "UI_CML_ExportReview_FieldUnderline": {
+    "en": "Underline",
+    "cn": "下划线"
+  },
+  "UI_CML_ExportReview_FieldStrike": {
+    "en": "Strikethrough",
+    "cn": "删除线"
+  },
+  "UI_CML_ExportReview_FieldItalic": {
+    "en": "Italic (experimental)",
+    "cn": "斜体（实验）"
+  },
+  "UI_CML_Mix_RequiresDecor": {
+    "en": "Text decorations use canvas V4 and need P3.23c or later to open.",
+    "cn": "文字装饰使用画板 V4，接收端需要 P3.23c 或更新版本。"
+  },
+  "UI_CML_BoardBar_saveTemplate": {
+    "en": "+ Save current text style",
+    "cn": "+ 另存当前文字样式"
+  },
+  "UI_CML_CanvasStyles_Named": {
+    "en": "Named presets",
+    "cn": "命名预设"
+  },
+  "UI_CML_CanvasStyles_Prev": {
+    "en": "Previous",
+    "cn": "上一项"
+  },
+  "UI_CML_CanvasStyles_Next": {
+    "en": "Next",
+    "cn": "下一项"
+  },
+  "UI_CML_CanvasStyles_Rename": {
+    "en": "Rename",
+    "cn": "重命名"
+  },
+  "UI_CML_CanvasStyles_Delete": {
+    "en": "Delete",
+    "cn": "删除"
+  },
+  "UI_CML_CanvasStyles_DeleteNow": {
+    "en": "Confirm deletion",
+    "cn": "确认删除"
+  },
+  "UI_CML_CanvasStyles_ConfirmDelete": {
+    "en": "Delete this preset?",
+    "cn": "确认删除预设？"
+  },
+  "UI_CML_CanvasStyles_ConfirmReplace": {
+    "en": "Replace the existing preset?",
+    "cn": "已有同名预设，确认覆盖？"
+  },
+  "UI_CML_CanvasStyles_Deleted": {
+    "en": "Local preset deleted",
+    "cn": "已删除本机预设"
+  },
+  "UI_CML_CanvasStyles_ApplyHere": {
+    "en": "Apply to current text",
+    "cn": "套用到当前文字"
+  },
+  "UI_CML_CanvasStyles_NameHint": {
+    "en": "Name the current style to save it across local games.",
+    "cn": "输入名称保存当前样式。预设在本机跨存档共用。"
+  },
+  "UI_CML_CanvasStyles_SampleFirst": {
+    "en": "Sample a style or select one object first.",
+    "cn": "请先用吸管取样，或选择一个对象。"
+  },
+  "UI_CML_CanvasStyles_InvalidName": {
+    "en": "Enter a name with 1 to 40 characters",
+    "cn": "请输入 1 至 40 个字符的名称"
+  },
+  "UI_CML_CanvasStyles_Duplicate": {
+    "en": "This name is taken. Choose a different name.",
+    "cn": "已有同名预设，请换一个名称"
+  },
+  "UI_CML_CanvasStyles_Full": {
+    "en": "All 24 slots are full. Delete or replace a preset.",
+    "cn": "已满 24 条，请先删除或覆盖已有预设"
+  },
+  "UI_CML_CanvasStyles_Stale": {
+    "en": "The library changed. Close and reopen it.",
+    "cn": "预设库已变化，请关闭后重新打开"
   }
 }

@@ -715,7 +715,7 @@ function Controller:finishFreehand()
     if not valid then return false,err end
     return true,self:selected(),tx
 end
--- Index the current editable layer once per gesture, in screen pixels. Large
+-- Index the current editable layer once per view, in screen pixels. Large
 -- strokes use a separate list rather than filling arbitrarily many grid cells.
 local function buckets(x1,y1,x2,y2,fn)
     local a,b,c,d=math.floor(x1/128),math.floor(y1/128),math.floor(x2/128),math.floor(y2/128)
@@ -800,29 +800,57 @@ local function sweep(self,g,a,b)
     if not buckets(x1,y1,x2,y2,function(k) inspect(g.grid[k]) end) then inspect(g.entries) end
     inspect(g.large)
 end
-function Controller:beginEraser(x,y,opts)
-    opts=opts or {};local radius=tonumber(opts.radius) or 0
-    local layer=opts.layerId or self.activeLayerId
-    if self.gesture or layer~=self.activeLayerId or not self:editable(layer) or not (radius>=0 and radius<=512) then return false,"invalid eraser" end
-    local g={kind="eraser",layerId=layer,whole=opts.whole==true,project=opts.project,radius=radius,worldScale=opts.worldScale,
-        minDistance=math.max(0,opts.minDistance or 1.5),before=snapshot(self),candidates=0,
-        grid={},large={},entries={},fragments={},count=0}
-    g.totalItems,g.totalPoints=#self.doc.items,g.before.cost
+local function buildEraserIndex(g,before,layer,selectedOnly,opts)
     local ui,blocked=eraserUI(opts),{}
-    for _,v in ipairs(self.doc.items) do
+    for _,v in ipairs(before.items) do
         if v.groupId and (v.locked or (v.layerId or "default")~=layer or not Geometry.isMapVisible(v,opts.zoom)
-            or (opts.selectedOnly and not self:isSelected(v.id))) then blocked[v.groupId]=true end
+            or (selectedOnly and not before.lookup[v.id])) then blocked[v.groupId]=true end
     end
     g.blocked=blocked
-    for i,v in ipairs(self.doc.items) do
+    for i,v in ipairs(before.items) do
         if not blocked[v.groupId] and not v.locked and (v.layerId or "default")==layer and Geometry.isMapVisible(v,opts.zoom)
-            and (not opts.selectedOnly or self:isSelected(v.id)) then
+            and (not selectedOnly or before.lookup[v.id]) then
             local r=Renderer.eraseRecord(ui,v,g.worldScale)
             if not r then return false,"projection unavailable" end
             if painted(r) then indexRecord(g,v,i,r)
             elseif v.groupId then blocked[v.groupId]=true end
         end
     end
+    return true
+end
+-- Publish a complete screen index together. Fragments and history stay in
+-- world coordinates, keyed by the immutable source order from mouse-down.
+local function refreshEraser(g,opts,radius)
+    local index={grid={},large={},entries={},radius=radius,worldScale=opts.worldScale}
+    local ok,built=pcall(buildEraserIndex,index,g.before,g.layerId,g.selectedOnly,opts)
+    if not ok or not built then return false,"projection unavailable" end
+    g.grid,g.large,g.entries,g.blocked=index.grid,index.large,index.entries,index.blocked
+    g.project,g.radius,g.worldScale=opts.project,radius,opts.worldScale
+    if opts.whole~=nil then g.whole=opts.whole==true end
+    g.projectionInvalid=nil
+    return true
+end
+function Controller:reprojectEraser(opts)
+    local g=self.gesture
+    if not g or g.kind~="eraser" then return false,"invalid eraser" end
+    g.last=nil;g.projectionInvalid=true
+    opts=opts or {}
+    local radius=tonumber(opts.radius or g.radius)
+    if g.overflow or g.before.revision~=self.doc.revision or g.layerId~=self.activeLayerId
+        or (opts.layerId and opts.layerId~=g.layerId) or not self:editable(g.layerId)
+        or not radius or not (radius>=0 and radius<=512) then return false,"invalid eraser" end
+    return refreshEraser(g,opts,radius)
+end
+function Controller:beginEraser(x,y,opts)
+    opts=opts or {};local radius=tonumber(opts.radius) or 0
+    local layer=opts.layerId or self.activeLayerId
+    if self.gesture or layer~=self.activeLayerId or not self:editable(layer) or not (radius>=0 and radius<=512) then return false,"invalid eraser" end
+    local g={kind="eraser",layerId=layer,whole=false,
+        minDistance=math.max(0,opts.minDistance or 1.5),before=snapshot(self),candidates=0,
+        selectedOnly=opts.selectedOnly==true,fragments={},count=0}
+    g.totalItems,g.totalPoints=#self.doc.items,g.before.cost
+    local ok,err=refreshEraser(g,opts,radius)
+    if not ok then return false,err end
     self.gesture=g
     if not self:addEraserPoint(x,y,true) then self.gesture=nil;return false,"invalid eraser" end
     return true
@@ -831,7 +859,7 @@ function Controller:breakEraser()
     local g=self.gesture;if g and g.kind=="eraser" then g.last=nil end
 end
 function Controller:addEraserPoint(x,y,force,whole)
-    local g=self.gesture;if not g or g.kind~="eraser" or g.overflow then return false end
+    local g=self.gesture;if not g or g.kind~="eraser" or g.overflow or g.projectionInvalid then return false end
     if type(x)~="number" or type(y)~="number" or not (math.abs(x)<math.huge and math.abs(y)<math.huge) then
         g.overflow=true;return false
     end
@@ -854,6 +882,7 @@ function Controller:erasePreview()
 end
 function Controller:finishEraser(x,y)
     local g=self.gesture;if not g or g.kind~="eraser" then return false end
+    if g.projectionInvalid then return false,"projection unavailable" end
     if x and y then self:addEraserPoint(x,y,true) end
     if g.overflow or g.before.revision~=self.doc.revision or not self:editable(g.layerId) then
         self:cancel();return false,"invalid gesture"

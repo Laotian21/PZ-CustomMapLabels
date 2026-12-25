@@ -49,6 +49,8 @@ for _,dims in ipairs({{800,600,34},{800,600,28},{1280,720,18}}) do
     bar:render()
     bar:dispatch("more")
     local dropdown=assert(bar.popup)
+    dropdown:dispatch("fileGroup")
+    dropdown=dropdown.flyout or dropdown
     local item
     for i=1,dropdown.pages do
         for _,b in ipairs(dropdown.buttons) do if b.key=="tutorial" then item=b end end

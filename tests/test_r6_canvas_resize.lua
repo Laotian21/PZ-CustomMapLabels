@@ -168,7 +168,7 @@ assert(w.picker and not w.body.visible)
 resize(800,600,34)
 w.picker.buttons.Apply:click()
 assert(w.rowIndex==2 and w.preview and w.preview.item.style.lineStyles[1].fontSize==47.5)
-w.buttons.foldTextStyle:click();w.buttons.shadow:click()
+w.buttons.tabEffects:click();w.buttons.shadow:click()
 w.buttons.pick_shadowColor:click();assert(w.picker and not w.picker.buttons.Clear)
 resize(800,600,28);w.picker.buttons.Apply:click()
 local strength=w.boxes.shadowStrength.slider

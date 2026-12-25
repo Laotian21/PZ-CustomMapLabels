@@ -113,6 +113,42 @@ local function detached()
     assert(not R.isEditing(ui) and not ui._cmlCanvasToolbar and not ui._cmlCanvasProps)
     for _ in pairs(ui.children) do error("orphan canvas panel") end
 end
+-- Real runtime ownership: a pinned inspector receives moves, never eraser strokes.
+do
+    local old=world
+    world="inspect-move"
+    local state,edit=open()
+    assert(state:action("shapeWidth",2.5) and state:action("shapeFillColor",{r=.4,g=.7,b=.9,a=.44}))
+    assert(state:action("rect"));down(170,365);up(265,427)
+    assert(edit:selected().style.width==2.5 and edit:selected().style.fill.a==.44)
+    assert(state:action("eraser"))
+    function isCtrlKeyDown() return true end
+    click(170,394);isCtrlKeyDown=nil
+    local inspect=assert(ui._cmlCanvasProps)
+    assert(inspect.live and not edit.gesture and #edit.doc.items==1 and #edit.undo==1)
+    inspect:setMini(true)
+    down(170,394);assert(ui.capture and inspect.mapDrag and not state.drag)
+    R.move(ui,185,414);R.render(ui)
+    assert(ui.capture and inspect.preview.item.x1==185 and edit:selected().x1==170)
+    up(185,414)
+    assert(not ui.capture and not inspect.mapDrag and edit:selected().x1==185 and #edit.undo==2)
+    down(185,414);R.move(ui,190,420);held=false;R.render(ui)
+    assert(not ui.capture and not inspect.mapDrag and not inspect.preview and #edit.undo==2 and edit:selected().x1==185)
+    down(185,414);R.move(ui,205,427);esc();held=false
+    assert(not ui.capture and not inspect.mapDrag and ui._cmlCanvasProps==inspect and edit:selected().x1==185)
+    inspect:setMini(false);assert(inspect:history("undo") and edit:selected().x1==170)
+    esc();assert(not ui._cmlCanvasProps and state.tool=="eraser")
+    local ticket={controller=edit,selection=edit:selectionSet(),revision=edit.doc.revision}
+    assert(state:action("duplicateSelection",ticket) and #edit.doc.items==2 and edit:selected().x1==175)
+    assert(not state:action("duplicateSelection",ticket) and #edit.doc.items==2)
+    assert(state:action("undo") and #edit.doc.items==1)
+    assert(state:action("text") and state:action("nextTextSize",27) and state:action("newDraft"))
+    inspect=assert(ui._cmlCanvasProps)
+    assert(inspect.draft and tonumber(inspect.boxes.fontSize:getText())==27)
+    esc();assert(not ui._cmlCanvasProps and #edit.doc.items==1)
+    assert(R.close(ui));R.reset();detached()
+    ui=map();world=old;writes=0
+end
 local s,c=open()
 assert(#c.doc.items==0 and writes==0)
 local bar=ui._cmlCanvasToolbar
@@ -144,7 +180,7 @@ assert(#c.doc.items==2 and #c.undo==1 and s.dirty,"one undo for two runs")
 assert(#c.doc.items[1].points==1 and #c.doc.items[2].points==1,"no toolbar bridge")
 s:action("undo");assert(#c.doc.items==0)
 s:action("redo");assert(#c.doc.items==2)
-down(300,300);assert(ui.capture and R.wheel(ui) and R.move(ui,400,300));held=false;R.render(ui)
+down(300,300);assert(ui.capture and not R.wheel(ui) and R.move(ui,400,300));held=false;R.render(ui)
 assert(not c.gesture and not s.drag and not ui.capture and #c.doc.items==2,"lost mouse-up")
 down(300,300);bar:setVisible(false);R.render(ui)
 assert(not ui.capture and not c.gesture and not s.drag and #c.doc.items==2,"hidden toolbar cancels capture")
@@ -177,7 +213,10 @@ s:action("line");down(300,300);up(500,300)
 assert(#c.doc.items==3 and c.doc.items[3].kind=="line")
 s:action("text");click(400,450)
 local props=assert(ui._cmlCanvasProps)
-assert(props.draft and props.boxes.text.focused and R.wheel(ui) and not s:action("undo"))
+assert(props.draft and props.boxes.text.focused and not s:action("undo"))
+ui.mx,ui.my=props.x+10,props.y+10;assert(R.wheel(ui),"inspector consumes the wheel")
+ui.mx,ui.my=400,450;assert(not R.wheel(ui),"map navigation available beside inspector")
+ui.mx,ui.my=nil,nil
 click(310,390);assert(not c.gesture and not s.drag and ui._cmlCanvasProps==props)
 props.boxes.text:setText("Alpha")
 assert(not ui:clickClose() and ui.nativeClicks==0 and ui._cmlCanvasProps==props,"native close lost pending text")
@@ -421,8 +460,9 @@ do
     local function popupBounds()
         toolbar:dispatch("more")
         local p=assert(toolbar.popup)
-        local x1,x2,y=p.x-30,p.x+p.width+30,p.y+20
-        assert(x1>0 and x2<ui.width and y<ui.height)
+        -- The flyout is anchored to More and can overlap the second row.
+        local x1,x2,y=p.x-30,p.x+p.width+30,math.max(p.y+20,toolbar.y+toolbar.height+8)
+        assert(x1>0 and x2<ui.width and y<ui.height and y<p.y+p.height)
         assert(not s:segmentBlocked(x1,y,x1,y) and not s:segmentBlocked(x2,y,x2,y))
         assert(s:segmentBlocked(x1,y,x2,y))
         esc();return x1,x2,y
@@ -599,7 +639,7 @@ assert(not s.middlePan and s.middleHeld,"new map session inherited a held middle
 middle=false;R.render(ui);ui.mx,ui.my=nil,nil
 assert(s:action("polyline"))
 down(300,400);middle=true;R.render(ui)
-assert(R.wheel(ui) and not s.middlePan)
+assert(R.wheel(ui) and s.middlePan and s.drag,"navigation may share a live world gesture")
 middle=false;R.render(ui);up(300,400)
 assert(not R.wheel(ui) and not R.canUserClose(ui))
 ui._cmlCanvasToolbar:setVisible(false);middle=true;R.render(ui)

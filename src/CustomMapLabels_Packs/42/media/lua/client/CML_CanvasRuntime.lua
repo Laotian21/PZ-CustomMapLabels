@@ -11,6 +11,7 @@ local Regions=require("CML_CanvasRegions")
 local Toolbar=require("CML_CanvasToolbar")
 local Props=require("CML_CanvasProperties")
 local History=require("CML_CanvasHistory")
+local Styles=require("CML_CanvasStyles")
 local ShareUI=require("CML_CanvasShareUI")
 local Pan=require("CML_MapPan")
 local Visibility=require("CML_MapVisibility")
@@ -20,13 +21,19 @@ local maps=setmetatable({},{__mode="k"})
 local recovery={}
 local unavailable="UI_CML_Canvas_Unavailable"
 local errors={ ["too few units"]="FewUnits", ["hidden selection"]="HiddenSelection", ["no overlap"]="NoOverlap",["hidden group member"]="HiddenGroup",["incomplete group"]="IncompleteGroup", ["dense overview"]="Overview", ["unfinished"]="Unfinished",["layer unavailable"]="Layer",["point budget"]="Limit",["stale gesture"]="Cancelled",
-    ["projection changed"]="Cancelled",["projection unavailable"]="Cancelled",["number limit"]="NumberLimit",
+    ["projection unavailable"]="ProjectionUnavailable",["number limit"]="NumberLimit",
     ["short path"]="PathShort",["invalid path"]="PathInvalid" }
 local function dialog(u)
     return Props.isOpen(u) or ShareUI.isOpen(u)
 end
 local function modal(u)
     return dialog(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup~=nil) or false
+end
+-- A single-object inspector owns its controls, but the rest of the map
+-- still accepts navigation and a narrowly scoped move of the inspected mark.
+local function mapBusy(u)
+    if ShareUI.isOpen(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup) then return true end
+    return Props.isOpen(u) and (not Props.mapBlocked or Props.mapBlocked(u) or Props.mapActive(u)) or false
 end
 local function draggedSlider(u)
     local bar=u._cmlCanvasToolbar
@@ -52,6 +59,7 @@ local function cancel(s)
     return Gestures.cancel(s)
 end
 local function interrupt(s)
+    if Props.mapActive and Props.mapActive(s.ui) then Props.mapCancel(s.ui) end
     capture(s,false);Pan.reset(s)
     return Gestures.interrupt(s)
 end
@@ -67,7 +75,7 @@ local function crosses(w,x,y,a,b,inset)
     l,h=axis(y,b,w.y,w.height-(inset or 0),l,h)
     return l and l<=h
 end
-local panels={"buttonPanel","symbolsUI","keyUI","_cmlPacksBtn","optionsUI","stashMapUI"}
+local panels={"buttonPanel","symbolsUI","keyUI","_cmlPacksBtn","optionsUI","stashMapUI","_cmlCanvasProps"}
 function State:segmentBlocked(x,y,a,b)
     local bar=self.ui._cmlCanvasToolbar
     if bar and not Visibility.hidden(bar) then
@@ -198,6 +206,7 @@ function State:openText(draft)
     self.middlePan=nil
     local ok,err=Props.open(self.ui,self.controller,function(changed)
         self.modal=false
+        capture(self,false)
         if changed then self:changed() end
     end,draft)
     self.modal=ok
@@ -248,6 +257,10 @@ function State:action(key,arg)
     if key~="discard" then self:cancelReload() end
     if key=="changed" then self:changed();return true end
     if u._cmlCanvasRuntime~=self or modal(u) or Gestures.active(self) or paused(u) then return false end
+    if self.deferred then
+        Gestures.flushClick(self,true)
+        if modal(u) or u._cmlCanvasRuntime~=self then return false end
+    end
     if key=="closePath" then
         if self.tool~="polyline" and self.tool~="polygon" then return false end
         return Gestures.finish(self,true)
@@ -280,6 +293,9 @@ function State:action(key,arg)
     cancel(self);self.statusKey=nil
     if key~="cycle" then self.pick=nil end
     if tools[key] then
+        if self.namedPreset and (key=="guideList" or key=="bracketNote" or key=="verticalShop") then
+            self.namedPreset,self.namedPresetName,self.drawSample=nil,nil,nil
+        end
         self.tool=key
         if key~="marquee" then self.multi=false end
     elseif key=="multi" then self.tool="select";self.multi=not self.multi
@@ -297,6 +313,13 @@ function State:action(key,arg)
         end
         if not c:deleteSelected() then return self:fail("layer unavailable") end
         self:changed();return true
+    elseif key=="duplicateSelection" then
+        if not arg or arg.controller~=c or arg.revision~=c.doc.revision or arg.selection~=c:selectionSet()
+            or self.middlePan or c.gesture or not self:validateContext() then return false end
+        local ok,why=c:batchDuplicate(5,5)
+        if not ok then return self:fail(why) end
+        self.tool,self.multi,self.vertex="select",false,nil
+        self:changed()
     elseif key=="clearSelection" then c:clearSelection();self.multi=false;self.tool="select"
     elseif key=="cycle" then return Gestures.cycle(self)
     elseif key=="arrange" then return self:arrangeSelection(arg)
@@ -312,6 +335,14 @@ function State:action(key,arg)
         if key=="lockItems" then self.statusKey="UI_CML_Canvas_ItemLocked" end
         return true
     elseif key=="properties" then return self:openText()
+    elseif key=="newDraft" then return Gestures.newDraft(self)
+    elseif key=="namedPreset" then
+        return Styles.useNamed and Styles.useNamed(self,arg) or false
+    elseif key=="shapeFill" then self.shapeFill=not Styles.quick(self,key)
+    elseif key=="shapeWidth" or key=="nextTextSize" then
+        local lo,hi=key=="shapeWidth" and .1 or 4,key=="shapeWidth" and 128 or 256
+        if type(arg)~="number" or not (arg>=lo and arg<=hi) then return false end
+        self[key]=arg
     elseif key=="save" then return self:save()
     elseif key=="undo" or key=="redo" then
         if not self:validateContext() then return false end
@@ -334,14 +365,15 @@ function State:action(key,arg)
         if type(arg)~="number" or not (arg>=1 and arg<=128) then return false end
         if key=="pencilWidth" then self.pencilWidth=math.floor(arg*100+.5)/100
         else self.radius=math.floor(arg+.5) end
-    elseif key=="pencilColor" then
+    elseif key=="pencilColor" or key=="shapeFillColor" or key=="shapeStrokeColor" or key=="nextTextColor" then
+        if arg==nil then self[key]=nil;return true end
         if type(arg)~="table" then return false end
         local color={r=arg.r,g=arg.g,b=arg.b,a=arg.a or 1}
         for _,channel in ipairs({"r","g","b","a"}) do
             local v=color[channel]
             if type(v)~="number" or not (v>=0 and v<=1) then return false end
         end
-        self.pencilColor=color
+        self[key]=color
     elseif key=="sides" then
         if type(arg)~="number" or not (math.abs(arg)<math.huge) or arg~=math.floor(arg) then return false end
         self.sides=math.max(3,math.min(128,self.sides+arg))
@@ -473,6 +505,7 @@ local DialogFrame=require("CML_DialogFrame")
 function Runtime.close(u,force)
     if not u then return false end
     local s=u._cmlCanvasRuntime
+    if Props.mapActive and Props.mapActive(u) then Props.mapCancel(u) end
     ShareUI.close(u);Props.close(u)
     if not s then
         restoreClose(u);Toolbar.close(u);u._cmlCanvasReadFailed=nil
@@ -510,15 +543,27 @@ local function gestureInput(s)
 end
 function Runtime.down(u,x,y,outside)
     local s=input(u);if not s then return false end
+    -- B42 reports the child's consumed down to its parent as an outside
+    -- down, synchronously. Only acknowledge that callback once per press.
+    local slider=draggedSlider(u)
+    if outside and slider and slider.parentDown and not modal(u) then
+        slider:checkDrag()
+        return true
+    end
     -- A new press can precede the render check for a missed release.
     stopSlider(u)
-    if Gestures.active(s) then interrupt(s) end
+    if Gestures.active(s) or (Props.mapActive and Props.mapActive(u)) then interrupt(s) end
     local bar=u._cmlCanvasToolbar
     if bar and bar.commitInput and (outside or not x or not y or not Toolbar.contains(u,x,y)) then bar:commitInput() end
     if Toolbar.outsideDown and Toolbar.outsideDown(u,x,y) then return true end
     if s.reload and (outside or not x or not y or not Toolbar.contains(u,x,y)) then s:cancelReload() end
-    if modal(u) or s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then return true end
+    if s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then return true end
     if not Store.isCurrent(s.session) then Runtime.close(u,true);return true end
+    if Props.isOpen(u) then
+        if not outside and not mapBusy(u) and not blocked(s,x,y) and Props.mapDown(u,x,y,false) then capture(s,true) end
+        return true
+    end
+    if modal(u) then return true end
     if s.notePick and not outside and not blocked(s,x,y) then
         require("CML_NoteBridgeUI").pick(u._cmlCanvasToolbar,x,y)
         return true
@@ -530,8 +575,14 @@ function Runtime.move(u,x,y,outside)
     local s=input(u);if not s then return false end
     local slider=draggedSlider(u)
     if slider then slider:onMouseMove();return true end
+    if Props.mapActive and Props.mapActive(u) then
+        Props.mapMove(u,x,y,outside or blocked(s,x,y))
+        if not Props.mapActive(u) then capture(s,false) end
+        return true
+    end
     if gestureInput(s) then
-        if not s.middlePan then Gestures.move(s,x,y,outside or blocked(s,x,y)) end
+        if s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then Gestures.navigate(s,x,y)
+        else Gestures.move(s,x,y,outside or blocked(s,x,y)) end
     elseif Gestures.active(s) then interrupt(s) end
     if not Gestures.active(s) then capture(s,false) end
     return true
@@ -540,14 +591,20 @@ function Runtime.up(u,x,y,outside)
     local s=input(u);if not s then return false end
     if draggedSlider(u) then stopSlider(u);return true end
     capture(s,false)
-    if gestureInput(s) then Gestures.up(s,x,y,outside or blocked(s,x,y))
+    if Props.mapActive and Props.mapActive(u) then
+        Props.mapUp(u,x,y,outside or blocked(s,x,y))
+        return true
+    end
+    if gestureInput(s) then
+        if s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then Gestures.navigate(s,x,y) end
+        Gestures.up(s,x,y,outside or blocked(s,x,y))
     elseif Gestures.active(s) then interrupt(s) end
     return true
 end
 function Runtime.wheel(u)
     local s=input(u)
     if s then s:cancelReload() end
-    return s~=nil and (draggedSlider(u)~=nil or modal(u) or Gestures.active(s) or s.middlePan~=nil or
+    return s~=nil and (draggedSlider(u)~=nil or mapBusy(u) or s.middlePan~=nil or
         (u.getMouseX and u.getMouseY and blocked(s,u:getMouseX(),u:getMouseY())) or false)
 end
 function Runtime.right(u,x,y,down)
@@ -578,6 +635,12 @@ function Runtime.key(u,key,release)
     if s.notePick and not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         s.notePick,s.statusKey=nil,nil;return true
     end
+    if Props.mapActive and Props.mapActive(u) then
+        if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
+            Props.mapCancel(u);capture(s,false)
+        end
+        return true
+    end
     if ShareUI.key(u,key,release) or Props.key(u,key,release) or Toolbar.key(u,key,release) then return true end
     local history=History.shortcut(key,release)
     if history then
@@ -604,11 +667,19 @@ function Runtime.render(u)
     if paused(u) then stopSlider(u);s:cancelReload();interrupt(s);return false end
     local released=isMouseButtonDown and not isMouseButtonDown(0)
     if released or modal(u) then stopSlider(u) end
+    if Props.mapActive and Props.mapActive(u) and (released or Props.mapBlocked(u)) then
+        Props.mapCancel(u);capture(s,false)
+    end
     if Gestures.active(s) and (released or not gestureInput(s)) then interrupt(s) end
-    Pan.update(u,s,draggedSlider(u)~=nil or modal(u) or Gestures.active(s),blocked)
+    if s.deferred and modal(u) then s.deferred=nil end
+    local wasPanning=s.middlePan
+    Pan.update(u,s,draggedSlider(u)~=nil or mapBusy(u),blocked)
+    if (wasPanning or s.middlePan) and Gestures.active(s) then
+        Gestures.navigate(s,u:getMouseX(),u:getMouseY())
+    end
     if s.middlePan then s:cancelReload() end
     Gestures.draw(s)
-    if not Gestures.active(s) then capture(s,false) end
+    if not Gestures.active(s) and not (Props.mapActive and Props.mapActive(u)) then capture(s,false) end
     return true
 end
 return Runtime

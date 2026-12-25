@@ -92,16 +92,39 @@ end
 local function press(p,k,arg)
     local b=assert(find(p,k,arg),"missing "..k);b.onclick(p,b)
 end
+local function visit(menu,fn)
+    local p=bar.popup
+    local function browse(owner)
+        for page=1,owner.pages do
+            if page>1 then press(owner,"menuNext") end
+            check(owner)
+            assert(owner.page==page)
+            if fn(owner) then return true end
+        end
+    end
+    if menu=="more" then
+        for _,k in ipairs({"editGroup","assistGroup","fileGroup"}) do
+            press(p,k)
+            if browse(p.flyout or p) then return true end
+            assert(Toolbar.key(map,1,false) and Toolbar.key(map,1,true) and bar.popup==p)
+        end
+    else
+        if browse(p) then return true end
+    end
+    assert(Toolbar.key(map,1,false) and Toolbar.key(map,1,true) and not bar.popup)
+end
 local function reach(k,arg)
     if find(bar,k,arg) then press(bar,k,arg);return end
-    for _,menu in ipairs({"more","tools"}) do
-        if find(bar,menu) then
-            press(bar,menu);check(bar.popup)
-            for page=1,bar.popup.pages do
-                if page>1 then press(bar.popup,"menuNext");check(bar.popup) end
-                if find(bar.popup,k,arg) then press(bar.popup,k,arg);return end
-            end
-            press(bar.popup,"dismiss")
+    for _,menu in ipairs({"more","tools","shapePicker","templates"}) do
+        local direct=find(bar,menu)
+        local overflow=false
+        for _,d in ipairs(bar.more) do if d.key==menu then overflow=true end end
+        if direct or overflow then
+            if direct then press(bar,menu) else reach(menu) end
+            check(bar.popup)
+            if visit(menu,function(p)
+                if find(p,k,arg) then press(p,k,arg);return true end
+            end) then return end
         end
     end
     error("inaccessible "..k)
@@ -136,15 +159,12 @@ local function available()
     local seen={}
     check(bar)
     for _,b in ipairs(bar.buttons) do seen[b.key]=true end
-    for _,key in ipairs({"more","tools"}) do
+    for _,key in ipairs({"more","tools","shapePicker","templates"}) do
         if seen[key] then
-            press(bar,key);check(bar.popup)
-            for page=1,bar.popup.pages do
-                if page>1 then bar.popup:onMouseWheel(1);check(bar.popup) end
-                assert(bar.popup.page==page)
-                for _,b in ipairs(bar.popup.buttons) do seen[b.key]=true end
-            end
-            assert(Toolbar.key(map,1,false) and Toolbar.key(map,1,true) and not bar.popup)
+            reach(key);check(bar.popup)
+            visit(key,function(owner)
+                for _,b in ipairs(owner.buttons) do seen[b.key]=true end
+            end)
         end
     end
     return seen
@@ -190,7 +210,7 @@ reach("clearSelection");assert(c:selectionCount()==0)
 reach("select");reach("multi");assert(not state.multi)
 do
     map.width=1920;bar:render();checkRows()
-    local expected={select=true,marquee=true,noteBridge=true,properties=true,objects=true,arrange=true}
+    local expected={select=true,marquee=true,noteBridge=true,properties=true,objects=true}
     for _,b in ipairs(bar.buttons) do
         if b.y>=bar.secondaryRect.y then
             assert(expected[b.key],"unexpected selection command "..b.key)

@@ -3,13 +3,15 @@ local Model=require("CML_CanvasModel")
 local Style=require("CML_Style")
 local Json=require("CML_Json")
 local Theme=require("CML_Theme")
+local Presets=require("CML_CanvasPresets")
 -- Room for 256 rows with full precision RGBA channels and font references.
 local Styles={MAX_CHARS=128*1024}
 local text={text=true,note=true}
 local closed={rect=true,polygon=true,circle=true,ellipse=true,square=true,triangle=true,regular=true}
 local paths={freehand=true,arrow=true,line=true,polyline=true}
 local function fields(kind)
-    if text[kind] then return "ink fontSize scale align stroke halo background backgroundBorder padding lineHeight wrapWidth fixedSize layout titleSize titleInk columnGap bracket fontId fontVersion lineStyles shadow glow" end
+    if text[kind] then return "ink fontSize scale align stroke halo background backgroundBorder padding lineHeight wrapWidth fixedSize layout titleSize titleInk columnGap bracket fontId fontVersion lineStyles shadow glow bold underline strike italic" end
+    if kind=="icon" then return "ink scale fixedSize" end
     local list="color width dash dashPhase"
     if closed[kind] then return list.." fill fillAlpha" end
     if kind=="arrow" or kind=="line" or kind=="polyline" then return list.." arrow" end
@@ -25,31 +27,40 @@ local function valid(v)
     for k in pairs(v.style) do if not allow[k] then return false end end
     local probe={id="sample",style=v.style}
     if text[v.kind] then probe.kind,probe.x,probe.y,probe.text="text",0,0,"x"
+    elseif v.kind=="icon" then probe.kind,probe.x,probe.y,probe.symbolId="icon",0,0,"sample"
     else probe.kind,probe.cx,probe.cy,probe.r="circle",0,0,1 end
-    local color=v.style[text[v.kind] and "ink" or "color"]
+    local color=v.style[(text[v.kind] or v.kind=="icon") and "ink" or "color"]
     return type(color)=="table" and color.a~=nil and Model.validateItem(probe)
+end
+Styles.validSample=valid
+function Styles.fromStyle(kind,style)
+    if not fields(kind) then return nil end
+    local s,out=style or {},{}
+    for k in fields(kind):gmatch("%S+") do out[k]=Model.clone(s[k]) end
+    local useInk=text[kind] or kind=="icon"
+    local ink=(useInk and s.ink) or s.color or (not useInk and s.stroke)
+    ink=type(ink)=="string" and Style.parseRGB(ink) or Model.clone(ink or {r=s.r or 1,g=s.g or 1,b=s.b or 1})
+    if type(ink)~="table" then return nil end
+    ink.a=ink.a or (type(s.color)=="table" and s.color.a) or s.a or s.alpha or 1
+    out[useInk and "ink" or "color"]=ink
+    if kind=="note" and not out.background then out.background={r=.1,g=.1,b=.1,a=.8} end
+    local sample={kind=kind,style=out}
+    if valid(sample) then return sample end
 end
 function Styles.sample(c)
     if c.gesture or c:selectionCount()~=1 then return nil end
     local v=c:selected()
-    if not v or not Model.validateItem(v) then return nil end
-    local s,out=v.style or {},{}
-    for k in fields(v.kind):gmatch("%S+") do out[k]=Model.clone(s[k]) end
-    local ink=(text[v.kind] and s.ink) or s.color or (not text[v.kind] and s.stroke)
-    ink=type(ink)=="string" and Style.parseRGB(ink) or Model.clone(ink or {r=s.r or 1,g=s.g or 1,b=s.b or 1})
-    ink.a=ink.a or (type(s.color)=="table" and s.color.a) or s.a or s.alpha or 1
-    out[text[v.kind] and "ink" or "color"]=ink
-    if v.kind=="note" and not out.background then out.background={r=.1,g=.1,b=.1,a=.8} end
-    return {kind=v.kind,style=out}
+    if v and Model.validateItem(v) then return Styles.fromStyle(v.kind,v.style) end
 end
 local function merge(v,kind,base)
     local out=Model.clone(base or {})
     local source=" "..fields(v.kind).." "
+    if (kind=="icon")~=(v.kind=="icon") then source="" end
     for key in fields(kind):gmatch("%S+") do
         if source:find(" "..key.." ",1,true) then out[key]=Model.clone(v.style[key]) end
     end
     out.r,out.g,out.b,out.a,out.alpha,out.color=nil,nil,nil,nil,nil,nil
-    if text[kind] then
+    if text[kind] or kind=="icon" then
         out.ink=Model.clone(v.style.ink or v.style.color)
         if kind=="note" and v.kind=="text" and not out.background then out.background={r=0,g=0,b=0,a=0} end
     else
@@ -65,6 +76,12 @@ local function setLayout(style,tool)
     style.bracket=tool=="bracketNote" and "both" or nil
     if style.layout~="list" then style.titleSize,style.titleInk=nil,nil end
     if style.layout~="columns" and style.layout~="vertical" then style.columnGap=nil end
+end
+function Styles.mergePreset(sample,kind,base,numbered)
+    if not valid(sample) or not fields(kind) then return nil end
+    local out=merge(sample,kind,base)
+    if numbered then setLayout(out,"number") end
+    return out
 end
 function Styles.creation(s,tool,defaultStyle)
     local kind=Styles.creationKind(tool)
@@ -85,6 +102,99 @@ end
 -- A manual size overrides a picked stroke until the next preset is chosen.
 function Styles.pencilWidth(s)
     return s.pencilWidth or (s.drawSample and s.drawSample.style.width) or (s.style and s.style.width) or 2
+end
+-- The quick bar and new items must agree even after sampling a style.
+local function swatch(v,a,fallback)
+    local c=type(v)=="string" and Style.parseRGB(v) or v
+    c=Model.clone(c or fallback or {r=1,g=1,b=1})
+    c.a=c.a or a or 1
+    return c
+end
+function Styles.quick(s,key)
+    if s[key]~=nil then return Model.clone(s[key]) end
+    local theme=Theme.getCanvasPalette and Theme.getCanvasPalette() or {}
+    local sample=s.drawSample and s.drawSample.style
+    local base=s.style or {}
+    local kind=Styles.creationKind(s.tool)
+    local shape=sample and closed[s.drawSample.kind]
+    if key=="shapeFill" then
+        if s.shapeFillColor then return s.shapeFillColor.a~=0 end
+        if shape then return sample.fill~=nil and not (type(sample.fill)=="table" and sample.fill.a==0) end
+        return (base.fill or theme.fill)~=nil
+    end
+    if key=="shapeWidth" then return (sample and sample.width) or base.width or 2 end
+    if key=="nextTextSize" then
+        return (sample and sample.fontSize) or base.fontSize or math.max(4,math.min(256,require("CML_TextLayout").getFontHeight(UIFont and UIFont.Small)))
+    end
+    if key=="shapeFillColor" then
+        local style=shape and sample or base
+        return swatch(style.fill,style.fillAlpha,theme.fill or {r=.96,g=.62,b=.04,a=.38})
+    end
+    local ink=sample and (sample.ink or sample.color)
+    if key=="nextTextColor" then
+        return swatch(ink or base.ink or base.color,base.a or base.alpha,kind=="note" and theme.noteInk or theme.ink)
+    end
+    if key=="shapeStrokeColor" or key=="pencilColor" then
+        return swatch(ink or base.color or (type(base.stroke)~="number" and base.stroke),base.a or base.alpha,theme.stroke)
+    end
+end
+function Styles.clearQuick(s)
+    s.namedPreset,s.namedPresetName,s.nextTextSize,s.nextTextColor=nil,nil,nil,nil
+    s.shapeWidth,s.shapeFill,s.shapeFillColor,s.shapeStrokeColor=nil,nil,nil,nil
+    s.pencilColor,s.pencilWidth=nil,nil
+end
+function Styles.namedList()
+    local t=Presets.load()
+    local names={}
+    if t then
+        for _,v in ipairs(t.items) do
+            if text[v.sample.kind] then names[#names+1]={id=v.id,name=v.name} end
+        end
+    end
+    return names
+end
+function Styles.useNamed(s,id)
+    local v=Presets.find(Presets.load(),id)
+    if not v or s.pen or s.drag or (s.controller and s.controller.gesture) then return false end
+    if text[v.sample.kind] and layouts[s.tool] then s.tool=v.sample.kind end
+    Styles.clearQuick(s)
+    s.namedPreset,s.namedPresetName=v.id,text[v.sample.kind] and v.name or nil
+    s.drawSample=Model.clone(v.sample)
+    return true
+end
+function Styles.saveFromInspector(w,kind,style,focus)
+    if not text[kind] or not w or w.presetDialog or w.picker or w.mapDrag or w.map._cmlCanvasProps~=w then return false end
+    local sample=Styles.fromStyle(kind,style)
+    if not sample then return false,"UI_CML_CanvasStyles_Unavailable" end
+    return require("CML_CanvasPresetUI").open(w,sample,true,focus)
+end
+function Styles.currentText(s)
+    local kind=Styles.creationKind(s.tool)
+    if not text[kind] then return nil end
+    local style=Styles.creation(s,s.tool,s.style)
+    style.fontSize=Styles.quick(s,"nextTextSize")
+    style.ink=Styles.quick(s,"nextTextColor")
+    return Styles.fromStyle(kind,style)
+end
+function Styles.saveTemplate(bar)
+    local sample=Styles.currentText(bar.state)
+    if not sample or bar.popup then return false,"UI_CML_CanvasStyles_Unavailable" end
+    return require("CML_CanvasPresetUI").open(bar,sample,false,true)
+end
+function Styles.override(s,tool,out)
+    local kind=Styles.creationKind(tool)
+    if text[kind] then
+        if s.nextTextSize then out.fontSize=s.nextTextSize end
+        if s.nextTextColor then out.ink=Model.clone(s.nextTextColor) end
+    elseif closed[kind] then
+        if s.shapeWidth then out.width=s.shapeWidth end
+        if s.shapeStrokeColor then out.color=Model.clone(s.shapeStrokeColor) end
+        if s.shapeFill==false then out.fill,out.fillAlpha=nil,nil
+        elseif s.shapeFillColor or (s.shapeFill==true and not out.fill) then
+            out.fill,out.fillAlpha=Styles.quick(s,"shapeFillColor"),nil
+        end
+    end
+    return out
 end
 local function same(a,b)
     if a==b then return true end
@@ -225,6 +335,10 @@ local function action(p,b)
     local pending=p.pending
     p.pending,p.message=nil,nil
     if key=="Done" then close(p);return
+    elseif key=="Named" then
+        local source=s.styleSample or Styles.sample(s.controller) or Styles.currentText(s) or s.drawSample
+        require("CML_CanvasPresetUI").open(p,source,false)
+        return
     elseif key=="Sample" then
         local sample=Styles.sample(s.controller)
         if sample then s.styleSample=sample;p.message=tr("Sampled") else p.message=tr("Unavailable") end
@@ -234,10 +348,11 @@ local function action(p,b)
         p.message=tr("Unavailable")
     elseif key=="Draw" and s.styleSample then
         s.drawSample=Model.clone(s.styleSample)
-        s.pencilColor=nil
-        if s.drawSample.style.width then s.pencilWidth=nil end
+        local width=s.pencilWidth
+        Styles.clearQuick(s)
+        if not s.drawSample.style.width then s.pencilWidth=width end
         close(p);return
-    elseif key=="Reset" then s.drawSample=nil;s.pencilWidth=nil;s.pencilColor=nil
+    elseif key=="Reset" then s.drawSample=nil;Styles.clearQuick(s)
     else
         local i=tonumber(key:sub(-1))
         if key=="Confirm" then i=pending end
@@ -281,7 +396,9 @@ local function layout(p)
         button("Load"..i,width-16-2*w,y,w,"Load");button("Save"..i,width-12-w,y,w,"Save")
     end
     local bottom=top+step*5+fh+6
-    button("Confirm",12,bottom,half,nil,"primary");button("Done",16+half,bottom,half)
+    local third=math.floor((width-32)/3)
+    button("Named",12,bottom,third,nil,"selected")
+    button("Confirm",16+third,bottom,third,nil,"primary");button("Done",20+2*third,bottom,third)
     refresh(p)
 end
 local function render(p)

@@ -650,7 +650,15 @@ local function previewExport(w,reflow)
         end
         local version=math.max(r.source.groups and 3 or 1,Model.wireVersion(out))
         if mixed and (w.exportMode=="standard" or w.exportMode=="simplify") then version=1 end
-        if version==4 then line(w,mix("RequiresV4"),true)
+        if version==4 then
+            local decorated=false
+            for _,item in ipairs(out.items) do
+                local s=item.style
+                if s and (s.bold~=nil or s.underline~=nil or s.strike~=nil or s.italic~=nil) then
+                    decorated=true;break
+                end
+            end
+            line(w,mix(decorated and "RequiresDecor" or "RequiresV4"),true)
         elseif version==3 then line(w,tr("RequiresV3"),true)
         elseif version==2 then line(w,tr("RequiresV2"),true) end
         previewGroups(w,r.groups)

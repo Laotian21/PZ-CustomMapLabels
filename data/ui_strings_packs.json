@@ -9814,5 +9814,85 @@
   "UI_CML_IconCatalog_PageInfo": {
     "en": "Page %1/%2",
     "cn": "第 %1/%2 页"
+  },
+  "UI_CML_CanvasShareUI_ExportFile": {
+    "en": "Export to Local File",
+    "cn": "导出到本地文件"
+  },
+  "UI_CML_CanvasShareUI_ExportedFile": {
+    "en": "Exported: %1",
+    "cn": "已导出：%1"
+  },
+  "UI_CML_CanvasShareUI_ExportFileError": {
+    "en": "Failed to export local file.",
+    "cn": "导出本地文件失败。"
+  },
+  "UI_CML_CanvasShareUI_CopyFolder": {
+    "en": "Copy Export Folder",
+    "cn": "复制导出目录"
+  },
+  "UI_CML_CanvasShareUI_FolderCopied": {
+    "en": "Copied path: %1",
+    "cn": "已复制路径：%1"
+  },
+  "UI_CML_CanvasShareUI_SourceClipboard": {
+    "en": "Clipboard",
+    "cn": "剪贴板"
+  },
+  "UI_CML_CanvasShareUI_SourceFile": {
+    "en": "Local Files",
+    "cn": "本地文件"
+  },
+  "UI_CML_CanvasShareUI_SourceSave": {
+    "en": "Other Saves",
+    "cn": "其他存档"
+  },
+  "UI_CML_CanvasShareUI_RefreshList": {
+    "en": "Refresh List",
+    "cn": "刷新列表"
+  },
+  "UI_CML_CanvasShareUI_NoFiles": {
+    "en": "No canvas exports found in canvas_exports. Drop shared canvas .json files there and click Refresh.",
+    "cn": "canvas_exports 目录下暂无画板导出文件。可将他人分享的画板 .json 放入该目录后点击刷新。"
+  },
+  "UI_CML_CanvasShareUI_NoOtherSaves": {
+    "en": "No other local saves with canvas marks were found.",
+    "cn": "暂未找到其他包含画板标记的本地存档。"
+  },
+  "UI_CML_CanvasShareUI_NotCanvasFile": {
+    "en": "Not a canvas export (ignored)",
+    "cn": "非画板文件（已忽略）"
+  },
+  "UI_CML_CanvasShareUI_SelectImportItem": {
+    "en": "Select a local file or another save above to preview.",
+    "cn": "请先在上方选择一个本地文件或其他存档以预览导入。"
+  },
+  "UI_CML_CanvasShareUI_DeleteFile": {
+    "en": "Delete Selected Export",
+    "cn": "删除所选备份文件"
+  },
+  "UI_CML_CanvasShareUI_ConfirmDeleteFile": {
+    "en": "Confirm delete %1?",
+    "cn": "确认永久删除 %1？"
+  },
+  "UI_CML_CanvasShareUI_DeletedFile": {
+    "en": "Deleted: %1",
+    "cn": "已删除：%1"
+  },
+  "UI_CML_CanvasShareUI_SaveSingle": {
+    "en": "SP",
+    "cn": "单机"
+  },
+  "UI_CML_CanvasShareUI_SaveMulti": {
+    "en": "MP",
+    "cn": "联机"
+  },
+  "UI_CML_CanvasShareUI_ItemLayerCounts": {
+    "en": "%1 items / %2 layers",
+    "cn": "%1 项 / %2 图层"
+  },
+  "UI_CML_CanvasShareUI_StorageUnavailable": {
+    "en": "Local ModStorage is currently unavailable.",
+    "cn": "当前无法访问本地 ModStorage 目录。"
   }
 }

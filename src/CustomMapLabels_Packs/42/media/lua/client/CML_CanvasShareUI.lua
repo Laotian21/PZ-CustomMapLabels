@@ -1,6 +1,7 @@
 local uiText=require("CML_GlyphFallback").translate
 -- Modal share preview. Only the footer action can apply the displayed snapshot.
 local Share=require("CML_CanvasShare")
+local CanvasFiles=require("CML_CanvasFiles")
 local Mixed=require("CML_MixedExport")
 local Review=require("CML_ExportReview")
 local GuideImport=require("CML_GuideImport")
@@ -18,7 +19,7 @@ local Geometry=require("CML_CanvasGeometry")
 local Renderer=require("CML_CanvasRenderer")
 local UI={}
 local function tr(key) return uiText("UI_CML_CanvasShareUI_"..key) end
-local refresh,stale
+local refresh,stale,stillVisible
 local function unfocus(w,closing)
     local p=w.focus
     if not p then return end
@@ -129,6 +130,50 @@ local function read(w,initial)
         and not (initial and w.opts.personal and w.decoded)
     w.mode="copy"
 end
+local function loadCanvasOnlyRaw(w,raw)
+    w.input,w.readError=GuideImport.preview(raw)
+    local d=w.input and w.input.decoded
+    if d and d.packJson~=nil then d=nil end
+    w.decoded,w.detailPage,w.detailFilter=d,1,nil
+    w.importCache,w.installed,w.managed=nil,nil,false
+    w.mode="copy"
+end
+local function clearImportSelection(w)
+    w.input,w.readError,w.decoded,w.detailPage,w.detailFilter=nil,nil,nil,1,nil
+    w.importCache,w.installed,w.managed=nil,nil,false
+    w.mode="copy"
+end
+local function refreshFileList(w)
+    w.confirmDeleteFile=nil
+    local list,err=CanvasFiles.listExports()
+    w.fileList,w.fileListErr=list,err
+    if not list then w.selectedFile=nil;clearImportSelection(w);return end
+    if w.selectedFile then
+        local stillValid=false
+        for _,entry in ipairs(list) do
+            if entry.filename==w.selectedFile and entry.valid then stillValid=true;break end
+        end
+        if not stillValid then w.selectedFile=nil;clearImportSelection(w) end
+    end
+end
+local function refreshSaveList(w)
+    local list,err=CanvasFiles.listOtherSaves()
+    w.saveList,w.saveListErr=list,err
+    if not list then w.selectedSave=nil;clearImportSelection(w);return end
+    if w.selectedSave then
+        local stillThere=false
+        for _,entry in ipairs(list) do
+            if entry.base==w.selectedSave then stillThere=true;break end
+        end
+        if not stillThere then w.selectedSave=nil;clearImportSelection(w) end
+    end
+end
+local function copyExportFolder(w)
+    local folder=CanvasFiles.exportFolderHint()
+    local ok,res=pcall(function() return Clipboard.setClipboard(folder) end)
+    w.error=not ok or res==false
+    w.status=w.error and tr("ClipboardError") or uiText("UI_CML_CanvasShareUI_FolderCopied",folder)
+end
 local function focus(w,item)
     local ui,api=w.map,w.map.mapAPI
     local x,y,a,b=Geometry.bounds(item)
@@ -218,7 +263,7 @@ local function edges(w,items)
 end
 local function switchMode(w,importing)
     w.importing=importing
-    if importing then read(w) end
+    if importing then w.importSource="clipboard";read(w) end
     local b=w.buttons.Apply
     b.tooltip=tr(importing and "Apply" or "ExportCopy")
     b:setTitle(Layout.truncateText(UIFont.Small,b.tooltip,b.width-14))
@@ -315,7 +360,123 @@ local function previewImport(w)
         line(w,tr("ImportScope"),true)
         if not w.opts.import then row(w,"ReturnExport",tr("ReturnExport"),false,function() switchMode(w,false) end) end
     else line(w,tr("Full")) end
-    row(w,"Read",tr("Read"),false,function() read(w) refresh(w,true) end)
+    w.importSource=w.importSource or "clipboard"
+    local srcKeys={"clipboard","file","save"}
+    local srcLabels={clipboard="SourceClipboard",file="SourceFile",save="SourceSave"}
+    local tabW=math.floor((w.inner-8)/3)
+    for i,src in ipairs(srcKeys) do
+        local chosen=src
+        local tx=(i-1)*(tabW+4)
+        local tw=i==3 and (w.inner-tx) or tabW
+        button(w,w.body,"importSrc:"..chosen,tr(srcLabels[chosen]),tx,w.cursorY,tw,
+            w.importSource==chosen and "selected" or "flat",function()
+                if w.importSource==chosen then return end
+                w.importSource=chosen
+                w.confirmDeleteFile=nil
+                if chosen=="clipboard" then read(w)
+                elseif chosen=="file" then
+                    refreshFileList(w)
+                    if w.selectedFile then
+                        local raw=CanvasFiles.readExport(w.selectedFile)
+                        if raw then loadCanvasOnlyRaw(w,raw) else w.selectedFile=nil;clearImportSelection(w) end
+                    else clearImportSelection(w) end
+                else
+                    refreshSaveList(w)
+                    if w.selectedSave then
+                        local raw=CanvasFiles.readOtherSave(w.selectedSave)
+                        if raw then loadCanvasOnlyRaw(w,raw) else w.selectedSave=nil;clearImportSelection(w) end
+                    else clearImportSelection(w) end
+                end
+                refresh(w,true)
+            end)
+    end
+    w.cursorY=w.cursorY+w.rh
+    if w.importSource=="clipboard" then
+        row(w,"Read",tr("Read"),false,function() read(w) refresh(w,true) end)
+    elseif w.importSource=="file" then
+        if not w.fileList and not w.fileListErr then refreshFileList(w) end
+        local half=math.floor((w.inner-4)/2)
+        button(w,w.body,"RefreshFiles",tr("RefreshList"),0,w.cursorY,half,"flat",function()
+            refreshFileList(w);refresh(w,true)
+        end)
+        button(w,w.body,"CopyFolder",tr("CopyFolder"),half+4,w.cursorY,w.inner-half-4,"flat",function()
+            copyExportFolder(w)
+        end)
+        w.cursorY=w.cursorY+w.rh
+        if w.fileListErr then
+            w.error=true;w.status=tr("StorageUnavailable");line(w,w.status,true);return
+        end
+        local list=w.fileList or {}
+        if #list==0 then
+            w.status=tr("NoFiles");line(w,w.status);return
+        end
+        local first,last=pagination(w,"filePage",#list,5)
+        for i=first,last do
+            local entry=list[i]
+            if entry.valid then
+                local counts=uiText("UI_CML_CanvasShareUI_ItemLayerCounts",entry.itemCount,entry.layerCount)
+                local displayName=entry.filename:gsub("%.[Jj][Ss][Oo][Nn]$","")
+                local active=w.selectedFile==entry.filename
+                row(w,"file:"..entry.filename,displayName.." ("..counts..")",active,function()
+                    w.selectedFile=entry.filename;w.confirmDeleteFile=nil
+                    local raw=CanvasFiles.readExport(entry.filename)
+                    if raw then loadCanvasOnlyRaw(w,raw) else clearImportSelection(w) end
+                    refresh(w)
+                end)
+            else
+                line(w,entry.filename.." / "..tr("NotCanvasFile"),true)
+            end
+        end
+        if w.selectedFile then
+            local target=w.selectedFile
+            local confirming=w.confirmDeleteFile==target
+            local delTitle=confirming and uiText("UI_CML_CanvasShareUI_ConfirmDeleteFile",target) or tr("DeleteFile")
+            button(w,w.body,"DeleteExportFile",delTitle,0,w.cursorY,w.inner,confirming and "danger" or "flat",function()
+                if not confirming then w.confirmDeleteFile=target;refresh(w);return end
+                local ok=CanvasFiles.deleteExport(target)
+                w.confirmDeleteFile=nil
+                if ok then
+                    w.selectedFile=nil;clearImportSelection(w);refreshFileList(w)
+                    refresh(w,true)
+                    w.status=uiText("UI_CML_CanvasShareUI_DeletedFile",target)
+                else
+                    w.error=true;w.status=tr("ExportFileError")
+                end
+            end)
+            w.cursorY=w.cursorY+w.rh
+        end
+        if not w.selectedFile or not w.decoded then
+            w.status=tr("SelectImportItem");line(w,w.status);return
+        end
+    else
+        if not w.saveList and not w.saveListErr then refreshSaveList(w) end
+        row(w,"RefreshSaves",tr("RefreshList"),false,function()
+            refreshSaveList(w);refresh(w,true)
+        end)
+        if w.saveListErr then
+            w.error=true;w.status=tr("StorageUnavailable");line(w,w.status,true);return
+        end
+        local list=w.saveList or {}
+        if #list==0 then
+            w.status=tr("NoOtherSaves");line(w,w.status);return
+        end
+        local first,last=pagination(w,"savePage",#list,5)
+        for i=first,last do
+            local entry=list[i]
+            local tag=tr(entry.isMultiplayer and "SaveMulti" or "SaveSingle")
+            local counts=uiText("UI_CML_CanvasShareUI_ItemLayerCounts",entry.itemCount,entry.layerCount)
+            local active=w.selectedSave==entry.base
+            row(w,"save:"..entry.base,"["..tag.."] "..entry.title.."  ("..counts..")",active,function()
+                w.selectedSave=entry.base
+                local raw=CanvasFiles.readOtherSave(entry.base)
+                if raw then loadCanvasOnlyRaw(w,raw) else clearImportSelection(w) end
+                refresh(w)
+            end)
+        end
+        if not w.selectedSave or not w.decoded then
+            w.status=tr("SelectImportItem");line(w,w.status);return
+        end
+    end
     local input,d=w.input,w.decoded
     local p=input and input.preview
     if not input then w.error=true w.status=tr("Invalid") return end
@@ -709,6 +870,28 @@ local function previewExport(w,reflow)
     else line(w,tr("Full")) end
     if not choices and out then areaFilters(w,r) end
     if not choices and out and not w.full then row(w,"ImportSelection",tr("ImportSelection"),false,function() switchMode(w,true) end) end
+    local pureBoardExport=not choices and out and w.report and (not mixed or w.exportMode=="board") and not w.previewPackJson
+    if pureBoardExport then
+        local half=math.floor((w.inner-4)/2)
+        button(w,w.body,"ExportFile",tr("ExportFile"),0,w.cursorY,half,"flat",function()
+            if stale(w) or not stillVisible(w) then refresh(w,true,true);return end
+            if #w.output.items==0 then w.error=true;w.status=tr("Empty");return end
+            local text=Share.encode(w.output,w.report.source,nil)
+            if not text then w.error=true;w.status=tr("EncodeError");return end
+            local ok,fname=CanvasFiles.saveExport(text)
+            if ok then
+                w.lastExportFile=fname;refresh(w);w.error=false
+                w.status=uiText("UI_CML_CanvasShareUI_ExportedFile",fname)
+            else
+                w.error=true;w.status=tr("ExportFileError")
+            end
+        end)
+        button(w,w.body,"CopyFolder",tr("CopyFolder"),half+4,w.cursorY,w.inner-half-4,"flat",function()
+            copyExportFolder(w)
+        end)
+        w.cursorY=w.cursorY+w.rh
+        if w.lastExportFile then line(w,uiText("UI_CML_CanvasShareUI_ExportedFile",w.lastExportFile)) end
+    end
     if mixed and ready then
         if w.exportMode=="board" then
             w.frozenMix,w.previewPackJson=nil,nil
@@ -915,7 +1098,7 @@ refresh=function(w,resetScroll,invalidated,reflow)
     if w.changed then w.status=tr("Changed") w.error=true w.changed=nil end
 end
 -- Even an unversioned visibility change must not publish an old preview.
-local function stillVisible(w)
+stillVisible=function(w)
     local layers,live,styles={},{},{}
     if not w.doc.layers then layers.default=true end
     for _,l in ipairs(w.doc.layers or {}) do

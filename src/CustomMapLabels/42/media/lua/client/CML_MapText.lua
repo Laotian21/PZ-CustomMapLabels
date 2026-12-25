@@ -15,6 +15,10 @@ local function option(a,key)
     return ok and v==true
 end
 local function tool(u) return u and u.symbolsUI and u.symbolsUI.currentTool end
+local function textFonts()
+    local labels=Theme.getMapFont()
+    return labels,Theme.getNotesFont and Theme.getNotesFont() or labels,Theme.getPackFont and Theme.getPackFont() or labels
+end
 local function classify(s,private)
     if s:isShared()~=false or s:isUserDefined()~=private then return false end
     if not private then return true end
@@ -102,19 +106,25 @@ function M.begin(u,api,enabled,capture,dirty)
     if not u or not u.mapAPI then return end
     local modern=enabled and Theme.modernMode()
     local editing=tool(u)~=nil
+    local font,notesFont,packFont=textFonts()
     local st={ui=u,api=api,hidden={},items={},bySymbol={},capture=capture,editing=editing,
         symbols=option(u.mapAPI,"Symbols"),places=option(u.mapAPI,"PlaceNames"),dirty=dirty,
-        notes={onRotationFailure=dirty},font=Theme.getMapFont(),fontRev=Fonts.poll()}
+        notes={onRotationFailure=dirty},font=font,notesFont=notesFont,packFont=packFont,fontRev=Fonts.poll(),
+        fontEnvironment=Fonts.environmentRevision()}
     current=st
     if provider and provider.start then
         local ok,allowed=pcall(provider.start,u,st)
         st.linked=ok and allowed==true
         st.blocked=not ok or st.blocked
     end
-    st.manage=modern and (Theme.modernText("native") or Theme.modernText("pack") or st.linked)
+    local style=Theme.getBigLabelStyle()
+    local typography=modern and style.id~="vanilla_print"
+    st.modernNotes=typography and Theme.modernText("native")
+    st.modernPack=typography and Theme.modernText("pack")
+    st.manage=modern and (st.modernNotes or st.modernPack or st.linked)
     st.active=st.manage and not editing and st.symbols
-    st.private=st.active and not st.blocked and (Theme.modernText("native") or st.linked)
-    st.ctx={ui=u,api=u.mapAPI,symbols=api,layers={},forceModern=true,note=true,mapFont=st.font}
+    st.private=st.active and not st.blocked and (st.modernNotes or st.linked)
+    st.ctx={ui=u,api=u.mapAPI,symbols=api,layers={},forceModern=true,note=true,style=style}
     return st
 end
 local function register(st,kind,s,key,title,overlay,raw)
@@ -133,7 +143,7 @@ function M.add(st,kind,s,key,title,overlay,raw)
 end
 local function styleNote(st,src)
     local s=src.sym
-    if not Theme.modernText(src.kind) or not s:isText() or s:isVisible()~=true then return end
+    if not s:isText() or s:isVisible()~=true then return end
     local p=st.capture(s)
     if not p or not (p.scale>0) then return end
     local cc=s:hasCustomColor()
@@ -142,6 +152,7 @@ local function styleNote(st,src)
     p.groundOverride=p.matchPerspective
     if p.minZoom<0 then p.minZoom=0 end
     if p.maxZoom<0 then p.maxZoom=24 end
+    st.ctx.mapFont=src.kind=="native" and st.notesFont or st.packFont
     local rec=Renderer.prepare(p,src.title,nil,st.ctx)
     if not rec or not rec.scaleGroup or not hide(st,src) then return end
     src.overlay,src.forced=rec,true
@@ -168,7 +179,7 @@ function M.finish(st,overlays,complete)
                 end
             end
         end
-        if not chosen and usable and src.kind~="label" and Theme.modernText(src.kind)
+        if not chosen and usable and ((src.kind=="native" and st.modernNotes) or (src.kind=="pack" and st.modernPack))
             and not (src.raw and src.raw.kind=="texture") then pcall(styleNote,st,src) end
     end
     if any(removed) then
@@ -192,7 +203,15 @@ end
 function M.check(u)
     local st=M.get(u)
     if not st then return false end
-    if st.font~="native" and st.fontRev~=Fonts.poll() then return true end
+    -- Theme font changes must re-enter the sync path even when both faces
+    -- are already loaded.  The old guard only watched async atlas revisions,
+    -- so switching from one committed map font to another left the existing
+    -- records bound to the previous adapter until some unrelated refresh.
+    local font,notesFont,packFont=textFonts()
+    if st.fontEnvironment~=Fonts.environmentRevision() then return true end
+    if st.font~=font or st.notesFont~=notesFont or st.packFont~=packFont then return true end
+    if (font~="native" or (st.modernNotes and notesFont~="native") or (st.modernPack and packFont~="native"))
+        and st.fontRev~=Fonts.poll() then return true end
     if st.manage then
         if st.editing~=(tool(u)~=nil) or st.symbols~=option(u.mapAPI,"Symbols") or st.places~=option(u.mapAPI,"PlaceNames") then return true end
     end

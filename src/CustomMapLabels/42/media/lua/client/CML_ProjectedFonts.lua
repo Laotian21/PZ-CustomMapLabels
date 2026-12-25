@@ -2,10 +2,17 @@
 -- is used for every halo offset, hit bounds and subsequent camera pans.
 local Fonts=require("CML_CanvasFonts")
 local Project={}
+local function metricRevision(adapter)
+    local pages=adapter and adapter.pages
+    return tostring(adapter and adapter.revision or 0)..":"..tostring(pages and pages.revision or 0)
+end
 local function prepare(ui,adapter,text)
     local pages,why=adapter:projectPages()
     if not pages then return nil,why end
-    local run={adapter=adapter,text=text,height=adapter:height(),ink={}}
+    local height=adapter:height()
+    local top=adapter.data.inkTop or 0
+    local run={adapter=adapter,text=text,height=height,inkTop=top,
+        inkHeight=height,baseline=top+height,metricRevision=metricRevision(adapter),ink={}}
     local advance,i,cp=0,1,nil
     while i<=#text do
         cp,i=Fonts.nextCode(text,i)
@@ -15,11 +22,12 @@ local function prepare(ui,adapter,text)
             if not g.tile then
                 g.tile=assert(pages.textures[g.page]:split(g.x,g.y,g.w,g.h))
             end
-            run[#run+1]={tile=g.tile,x=advance+g.dx,y=g.dy-adapter.data.inkTop,w=g.w,h=g.h}
+            run[#run+1]={tile=g.tile,x=advance+g.dx,y=g.dy-top,w=g.w,h=g.h}
         end
         advance=advance+g.advance
     end
     run.width=advance
+    run.advance=advance
     return run
 end
 function Project.available(ui)
@@ -30,6 +38,14 @@ function Project.prepare(ui,adapter,text)
     local ok,run,why=pcall(prepare,ui,adapter,text)
     if ok then return run,why end
     return nil,"missing"
+end
+-- Shared final metrics for projected map text. Callers use the same ink box
+-- for centering and hit bounds that the atlas quads use for painting.
+function Project.metrics(run,scale)
+    if not run then return end
+    scale=scale or 1
+    local s=math.max(0,scale)
+    return run.width*s,run.inkHeight*s,run.inkTop*s,(run.inkHeight-run.inkTop)*s
 end
 function Project.place(run,scale,ux,uy,vx,vy)
     if run.scale==scale and run.ux==ux and run.uy==uy and run.vx==vx and run.vy==vy then

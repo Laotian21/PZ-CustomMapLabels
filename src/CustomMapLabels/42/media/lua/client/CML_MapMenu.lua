@@ -102,8 +102,8 @@ local function open(ui)
     if blocked(ui) then return end
     if not ISPanel then require("ISUI/ISPanel") end
     if not ISTickBox then require("ISUI/ISTickBox") end
-    local tm=getTextManager and getTextManager()
-    local fh=tm and tm:getFontHeight(UIFont.Small) or 18
+    local fontRevision=Text.fontRevision()
+    local fh=Text.getFontHeight(UIFont.Small)
     local step=math.max(Theme.density().controlHeight,fh+12)
     local data=Menu.entries(ui)
     local quick={{id="LargeLabels",flag="_cmlHideLargeLabels"}}
@@ -129,6 +129,8 @@ local function open(ui)
     w.borderColor={r=0.6,g=0.6,b=0.6,a=0.75}
     w.rows,w.controls,w.tab,w.page=data,{},1,1
     w:initialise()
+    Text.attachFont(w)
+    w.fontRevision=fontRevision
     function w:prerender()
         Assets.drawPanel(self,0,0,self.width,self.height,{shadow=true,border=true})
         local c=Theme.current().colors.fgPrimary
@@ -136,7 +138,8 @@ local function open(ui)
             self.tickRevision=Theme.revision()
             for _,ctl in pairs(self.controls) do if ctl.choicesColor then ctl.choicesColor=Theme.copy(c) end end
         end
-        for i,q in ipairs(quick) do self:drawText(tr(q.id),14,8+(i-1)*step+4,c.r,c.g,c.b,1,UIFont.Small) end
+        local labelY=8+(step-4-fh)/2
+        for i,q in ipairs(quick) do self:drawText(tr(q.id),14,labelY+(i-1)*step,c.r,c.g,c.b,1,UIFont.Small) end
     end
     if w.setWantMouseEvents then w:setWantMouseEvents(true) end
     function w:onMouseDown() return true end
@@ -235,6 +238,7 @@ local function open(ui)
         if row.read then
             ctl=ISTickBox:new(10,y,width-20,step-6,"",w,activate)
             ctl:initialise()
+            Text.attachFont(ctl)
             ctl.choicesColor=Theme.copy(Theme.current().colors.fgPrimary)
             ctl:addOption(row.text)
             w:addChild(ctl)
@@ -335,7 +339,13 @@ function Menu.sync(ui)
     end
     local w=ui._cmlMenu
     if not w or Visibility.hidden(w) then return end
-    if locked or y<w.height+2 or (ui.optionsUI and ui.optionsUI:isVisible()) then Menu.close(ui)
+    if locked or (ui.optionsUI and ui.optionsUI:isVisible()) then Menu.close(ui)
+    elseif w.fontRevision~=revision then
+        -- Rebuild the measured rows when a pending face becomes available.
+        Menu.close(ui)
+        open(ui)
+        if ui._cmlMenu then ui._cmlMenu:showTab(w.tab,w.page) end
+    elseif y<w.height+2 then Menu.close(ui)
     else position(ui,w) end
 end
 

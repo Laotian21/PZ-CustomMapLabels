@@ -26,6 +26,7 @@ AngelCodeFont={new=function(path)
 end}
 local M=require("CML_CanvasModel")
 local R=require("CML_CanvasRenderer")
+local Fonts=require("CML_CanvasFonts")
 local J=require("CML_Json")
 local api={dx=0,dy=0}
 function api:getZoomF() return 13 end
@@ -52,8 +53,13 @@ waiting.reed=false
 local loaded=draw(d)
 assert(loaded~=r and loaded.text.adapter.id=="reed" and not loaded.fontIssue)
 assert(custom[1].line=="ABCD" and ui._cmlCanvasCache.batch[1][1]==5)
-near(loaded.text.width,64)
-assert(R.hitTest(ui,d,121,75)==d.items[1] and not R.hitTest(ui,d,137,75))
+local face=loaded.text.adapter
+local scale,offset=Fonts.fit(face,16,"Small","canvas","ABCD")
+near(loaded.text.width,face:measure("Small","ABCD")*scale)
+near(custom[1].scale,scale)
+near(custom[1].y,70+offset-face:metrics("Small").inkTop*scale)
+local edge=60+loaded.text.width
+assert(R.hitTest(ui,d,edge-1,75)==d.items[1] and not R.hitTest(ui,d,edge+12,75))
 -- No display list in the direct path.
 local n=#custom
 assert(R.draw(ui,d,{noCache=true})==1 and #custom==n+1 and custom[n+1].id=="reed")
@@ -71,7 +77,7 @@ local oldHeight=loaded.text.fontHeight
 assert(M.update(d,d.items[1].id,{style=draft.style}))
 local changed=draw(d)
 assert(changed.text.fontHeight==oldHeight and changed.text.width<loaded.text.width)
-assert(not R.hitTest(ui,d,121,75) and loads.rice==1)
+assert(not R.hitTest(ui,d,edge-1,75) and loads.rice==1)
 local bad=label("reed",20,60,"ABC"..assert(J.decode('"\\u9f98"')).." END")
 local unknown=label("slate",65,125)
 unknown.style.fontVersion=2

@@ -10,6 +10,22 @@ Controls.paint=ThemeControls.paint
 Controls.newToggle=ThemeControls.newToggle
 Controls.newChip=ThemeControls.newChip
 
+-- Leave room for a wheel step so the complete SV field can be reached
+-- even when scrolling skips past its exact top edge.
+function Controls.paletteHeight(row,viewport)
+    local ideal=math.max(96,row*2)
+    local room=math.max(2,viewport.height-10)
+    -- On a short page reduce the wheel step before shrinking the field.
+    local step=math.min(viewport.scrollStep or 0,math.max(1,room-96))
+    return math.min(ideal,math.max(2,room-step)),step
+end
+
+local function visible(w,y,h,padding)
+    if not w.pickerViewport then return true end
+    local pad=padding or 0
+    return ThemeControls.rowVisible(w.pickerViewport,w.y+y-pad,h+2*pad)
+end
+
 function Controls.init(w)
     if not ISColorPickerHSB and ISPanelJoypad then pcall(require,"ISUI/ISColorPickerHSB") end
     if getTexture then
@@ -26,7 +42,7 @@ end
 function Controls.down(w,x,y)
     if w.gesture then return true end
     for _,z in ipairs(w.zones) do
-        if x>=z.x and y>=z.y and x<z.x+z.w and y<z.y+z.h then
+        if x>=z.x and y>=z.y and x<z.x+z.w and y<z.y+z.h and visible(w,z.y,z.h,z.key=="sv" and 5 or 0) then
             if z.action=="slide" then
                 if not w:flush() then return true end
                 w.gesture=z
@@ -77,6 +93,7 @@ function Controls.release(w)
 end
 
 function Controls.slider(w,x,y,width,h,key,value)
+    if not visible(w,y,h) then return end
     if key=="hue" then
         for i=0,35 do
             local c=Style.rgb(i/36,1,1)
@@ -91,6 +108,7 @@ function Controls.slider(w,x,y,width,h,key,value)
 end
 
 function Controls.palette(w,x,y,width,h)
+    if not visible(w,y,h,5) then return end
     local c=Style.rgb(w.hue,1,1)
     if w.hueTexture and w.satTexture then
         w:drawTextureScaled(w.hueTexture,x,y,width,h,1,c.r,c.g,c.b)

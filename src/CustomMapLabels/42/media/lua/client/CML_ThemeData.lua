@@ -81,9 +81,14 @@ Data.presets.classic_vanilla=preset("classic_vanilla","classic",{panel=0,card=0,
 Data.bigLabelStyles={
     modern_halo={id="modern_halo",haloColor=color("#F5F3EC",0.92),haloThicknessPx=5,
         haloThicknessPreset="standard",haloThicknessScale={none=0,thin=.075,standard=.105,bold=.145},
-        splitModAndVanilla=true,showBilingualSubtitle=false,
+        splitModAndVanilla=true,showBilingualSubtitle=false,mapShadow=false,
         matchPerspective=true,matchPerspectiveCategories=Data.perspectiveCategories},
-    vanilla_print={id="vanilla_print",haloColor=color("#000000",0),haloThicknessPx=0,showBilingualSubtitle=false},
+    modern_clean={id="modern_clean",haloColor=color("#000000",0),haloThicknessPx=0,
+        haloThicknessPreset="none",haloThicknessScale={none=0},
+        splitModAndVanilla=true,showBilingualSubtitle=false,mapShadow=false,
+        matchPerspective=true,matchPerspectiveCategories=Data.perspectiveCategories},
+    vanilla_print={id="vanilla_print",haloColor=color("#000000",0),haloThicknessPx=0,
+        showBilingualSubtitle=false,mapShadow=false},
 }
 -- Persist only RGB strings. Opacity belongs to the rendering style.
 Data.defaultProfiles={
@@ -91,6 +96,10 @@ Data.defaultProfiles={
     mod={followMapColor=false,textColor="#164E63",haloColor="#FDF4D7"},
 }
 Data.bigLabelStyles.modern_halo.sourceProfiles=Data.defaultProfiles
+Data.bigLabelStyles.modern_clean.sourceProfiles=Data.defaultProfiles
+function Data.validLabelStyle(id)
+    return type(id)=="string" and (id=="follow" or Data.bigLabelStyles[id]~=nil)
+end
 function Data.validThickness(v)
     return type(v)=="string" and Data.bigLabelStyles.modern_halo.haloThicknessScale[v]~=nil
 end
@@ -112,5 +121,15 @@ Data.fontIds={"native","ink","rice","reed","slate"}
 local fontSet={}
 for _,id in ipairs(Data.fontIds) do fontSet[id]=true end
 function Data.validFont(id) return type(id)=="string" and fontSet[id]==true end
+Data.fontSources={"uiFont","mapFont","notesFont","packFont","canvasFont"}
+local fontSources={}
+for _,key in ipairs(Data.fontSources) do fontSources[key]=true end
+function Data.isFontSource(key) return fontSources[key]==true end
+function Data.validFontSource(id) return id=="follow" or Data.validFont(id) end
+function Data.hasUnifiedFonts(prefs)
+    if prefs.unifiedFont~=nil or prefs.notesFont~=nil or prefs.packFont~=nil then return true end
+    for _,key in ipairs(Data.fontSources) do if prefs[key]=="follow" then return true end end
+    return false
+end
 Data.fontProfiles={vanilla={id="vanilla"},noto_sans={id="noto_sans"},wenkai={id="wenkai"},signage={id="signage"}}
 return Data

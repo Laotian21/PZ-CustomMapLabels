@@ -5,6 +5,7 @@ local Fonts=require("CML_UIFonts")
 local Store=require("CML_ThemeStore")
 local Registry=require("CML_ThemeRegistry")
 local revision,assetRevision,registryRevision=0,0,Registry.revision()
+local committedRevision=0
 local preview,resolved,committedStyle,committedPalette
 local function syncRegistry()
     local generation=Registry.revision()
@@ -12,16 +13,14 @@ local function syncRegistry()
     registryRevision=generation
     resolved,committedStyle,committedPalette=nil,nil,nil
     assetRevision,revision=assetRevision+1,revision+1
+    committedRevision=committedRevision+1
 end
 local function onProvidersChanged()
     syncRegistry()
     local cml=rawget(_G,"CustomMapLabels")
     if cml and cml.refreshThemeChoices then cml.refreshThemeChoices() end
 end
-local prefs={uiFont="native",canvasFont="native",mapFont="native",modernNotes=false,modernPackText=false,haloCategories=Data.categories,custom=false,uiMode=Data.defaultUiMode,modernTheme=Data.defaultModernTheme,density="standard",
-    splitModAndVanilla=true,haloThicknessPreset="standard",sourceProfiles=Data.defaultProfiles,
-    matchPerspective=true,matchPerspectiveCategories=Data.perspectiveCategories,
-    bigLabelStyle="follow",showBilingualSubtitle=false,onboarded=false}
+local prefs=Store.defaults()
 local function copy(v,seen)
     if type(v)~="table" then return v end
     seen=seen or {}
@@ -44,9 +43,11 @@ local function normalize(p)
         elseif k=="matchPerspective" and type(v)=="boolean" then out[k]=v
         elseif k=="matchPerspectiveCategories" and Data.validPerspectiveCategories(v) then out[k]=copy(v)
         elseif k=="custom" and (v==false or Store.validateTheme(v)) then out.custom=copy(v)
-        elseif (k=="uiFont" or k=="canvasFont" or k=="mapFont") and Data.validFont(v) then out[k]=v
+        elseif k=="unifiedFont" and Data.validFont(v) then out[k]=v
+        elseif Data.isFontSource(k) and Data.validFontSource(v) then out[k]=v
+        elseif k=="mapShadow" and type(v)=="boolean" then out[k]=v
         elseif k=="density" and Data.densities[v] then out.density=v
-        elseif k=="bigLabelStyle" and (v=="follow" or Data.bigLabelStyles[v]) then out.bigLabelStyle=v
+        elseif k=="bigLabelStyle" and Data.validLabelStyle(v) then out.bigLabelStyle=v
         elseif k=="showBilingualSubtitle" and type(v)=="boolean" then out.showBilingualSubtitle=v
         elseif (k=="modernNotes" or k=="modernPackText") and type(v)=="boolean" then out[k]=v
         elseif k=="onboarded" and type(v)=="boolean" then out.onboarded=v
@@ -99,24 +100,47 @@ Theme.density=function() return Data.densities[(preview or prefs).density] or Da
 Theme.revision=function() syncRegistry();return revision end
 Theme.assetRevision=function() syncRegistry();return assetRevision end
 Theme.isClassic=function() return (preview or prefs).uiMode=="classic" end
+function Theme.resolveFont(cfg,key)
+    if type(cfg)~="table" or cfg.uiMode=="classic" then return "native" end
+    local face=cfg[key]
+    if key=="unifiedFont" then return Data.validFont(face) and face or "native" end
+    if not Data.isFontSource(key) then return "native" end
+    if Data.validFont(face) then return face end
+    if face==nil and (key=="notesFont" or key=="packFont") and not Data.hasUnifiedFonts(cfg) then
+        return Data.validFont(cfg.mapFont) and cfg.mapFont or "native"
+    end
+    return Data.validFont(cfg.unifiedFont) and cfg.unifiedFont or "native"
+end
 function Theme.getUIFont()
-    local visual=preview or prefs
-    return visual.uiMode=="classic" and "native" or visual.uiFont
+    return Theme.resolveFont(preview or prefs,"uiFont")
 end
 function Theme.getCanvasFont()
-    return prefs.uiMode=="classic" and "native" or prefs.canvasFont
+    return Theme.resolveFont(prefs,"canvasFont")
+end
+local iconMode
+function Theme.getCanvasIconMode()
+    if iconMode==nil then iconMode=Store.canvasIcons() end
+    return iconMode
+end
+function Theme.setCanvasIconMode(value)
+    if type(value)~="boolean" then return false end
+    iconMode=value
+    return Store.canvasIcons(value)
 end
 -- Live map ownership always uses committed settings. A studio preview does
 -- not take symbols away from a running vanilla edit or alter the save.
 function Theme.getMapFont()
-    return prefs.uiMode=="classic" and "native" or prefs.mapFont
+    return Theme.resolveFont(prefs,"mapFont")
 end
+function Theme.getNotesFont() return Theme.resolveFont(prefs,"notesFont") end
+function Theme.getPackFont() return Theme.resolveFont(prefs,"packFont") end
 function Theme.modernText(kind)
     return prefs.uiMode=="modern" and ((kind=="native" and prefs.modernNotes)
         or (kind=="pack" and prefs.modernPackText) or (kind=="label" and prefs.bigLabelStyle~="vanilla_print")) or false
 end
 function Theme.modernMode() return prefs.uiMode=="modern" end
 Fonts.bind(Theme.getUIFont,Theme.density)
+require("CML_CanvasFonts").bindTheme(function() return committedRevision end,Theme.getCanvasFont)
 Theme.getPreferences=function() return copy(prefs) end
 Theme.setPreferences=function(partial)
     local next,err=normalize(partial)
@@ -129,6 +153,7 @@ Theme.setPreferences=function(partial)
         assetRevision=assetRevision+1
     end
     prefs,resolved,committedStyle,committedPalette=next,nil,nil,nil
+    committedRevision=committedRevision+1
     revision=revision+1
     return true
 end
@@ -194,9 +219,12 @@ function Theme.resolveBigLabelStyle(cfg)
     if cfg.uiMode=="classic" or cfg.bigLabelStyle=="vanilla_print" then
         return Data.bigLabelStyles.vanilla_print
     end
-    local style=copy(Data.bigLabelStyles.modern_halo)
+    local style=copy(Data.bigLabelStyles[cfg.bigLabelStyle] or Data.bigLabelStyles.modern_halo)
     style.splitModAndVanilla=cfg.splitModAndVanilla~=false
-    style.haloThicknessPreset=cfg.haloThicknessPreset or style.haloThicknessPreset
+    if style.id=="modern_halo" and Data.validThickness(cfg.haloThicknessPreset) then
+        style.haloThicknessPreset=cfg.haloThicknessPreset
+    end
+    style.mapShadow=cfg.mapShadow==true
     style.sourceProfiles=copy(cfg.sourceProfiles or Data.defaultProfiles)
     -- The stored choice survives language changes. Only Chinese runtimes use it.
     style.showBilingualSubtitle=cfg.showBilingualSubtitle==true

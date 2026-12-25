@@ -1,7 +1,6 @@
 -- Screen-space decoration transforms, shared by drawing and picking.
 local Project=require("CML_ProjectedFonts")
 local Scale=require("CML_CanvasScale")
-local Layout=require("CML_TextLayout")
 local Geometry=require("CML_CanvasGeometry")
 local P={}
 local function basis(ui,s,x,y)
@@ -86,8 +85,9 @@ local function text(ui,r,p,s,ratio)
                 layer=layer or assert(api:getDefaultTextLayerID())
                 local h,w=api:getTextLayoutHeight(line,layer),api:getTextLayoutWidth(line,layer)
                 assert(h>0 and w>=0)
-                row.height=(face and face:height(t.style.font) or Layout.getFontHeight(t.style.font))*scale
+                row.height=t.fontHeight*(run and run.leading or scale)
                 row.scale,row.width,row.layer=row.height*ratio/h,w*row.height/h,layer
+                row.inset=run and run.offsetY or 0
             end
         end
         local c=t.columns[i]
@@ -116,6 +116,7 @@ local function text(ui,r,p,s,ratio)
     local function add(line,x,y,ink)
         if line=="" then return end
         local row=rows[proxy.index]
+        if row.inset then y=y-row.inset*ratio end
         local u,v=point(p,x,y)
         p[#p+1]={row=row,x=u,y=v,ink=ink}
         if row.run then

@@ -9,6 +9,7 @@ local History=require("CML_CanvasHistory")
 local Annotations=require("CML_CanvasAnnotations")
 local Styles=require("CML_CanvasStyles")
 local Frame=require("CML_DialogFrame")
+local Inline=require("CML_CanvasToolbarControls")
 local Toolbar={}
 local popupIcons={add="plus",rename="edit",remove="trash",locate="search",dismiss="check",assign="layers",
     ConfirmWrite="edit",ConfirmNew="plus",copy="copy",Duplicate="copy",Edit="edit",Pick="select",Review="search"}
@@ -67,7 +68,7 @@ local function click(owner,b)
     if b.key=="discard" and b.confirmation~=bar.state.reload then return end
     if bar.state.validateContext and not bar.state:validateContext() then return end
     if owner==bar and bar.slider and bar.slider.dragging then return end
-    if owner==bar and bar.sizeEntry and bar.sizeEntry:isFocused() then bar.sizeEntry:onCommandEntered() end
+    if owner==bar then bar:commitInput() end
     local form=bar.map._cmlCanvasProps
     if form then
         -- Only a live single-item form can be dismissed this way. Keep new
@@ -89,8 +90,11 @@ local function click(owner,b)
     end
     owner:dispatch(b.key,b.arg)
 end
+-- Reserve the dirty indicator even on a clean board so saving cannot
+-- move the surrounding buttons or push the last letter under the dot.
+local layerMarkerSpace=12
 local function button(p,key,title,x,y,w,h,role,arg,enabled)
-    local shown=Util.truncateText(UIFont.Small,title,w-14)
+    local shown=Util.truncateText(UIFont.Small,title,w-14-(key=="layers" and layerMarkerSpace or 0))
     local b=ISButton:new(x,y,w,h,shown,p,click)
     b.key,b.arg=key,arg
     b:initialise();p:addChild(b)
@@ -436,22 +440,29 @@ local function confirmDelete(bar,t)
     end
     p:layout()
 end
-local function confirmRestore(bar)
+local function confirmBoardChange(bar,key)
     local s=bar.state
-    if not s.canRestore or not s:canRestore() or not s:beforeLayers() then return end
-    local ticket={session=s.session,controller=s.controller,revision=s.controller.doc.revision,generation=s.session.generation}
+    local reset=key=="resetFonts"
+    if reset and s.conflict then return end
+    if not reset and (not s.canRestore or not s:canRestore()) then return end
+    if not s:beforeLayers() then return end
+    local ticket={session=s.session,controller=s.controller,doc=s.controller.doc,revision=s.controller.doc.revision,
+        generation=s.session.generation}
+    local confirm=reset and "confirmFonts" or "confirmRestore"
+    if reset then ticket.count=s.controller:fontResetCount() end
     local p=panel(bar.map)
     bar.popup=p;p.bar=bar
-    movable(p,"restoreV1")
+    movable(p,key)
     function p:layout()
         clear(self)
         local w=math.min(600,bar.map.width-24)
-        self.lines=Util.wrapTextLines(UIFont.Small,tr("restoreWarning"),w-28,8)
+        local text=reset and uiText("UI_CML_BoardBar_resetFontsWarning",tostring(ticket.count)) or tr("restoreWarning")
+        self.lines=Util.wrapTextLines(UIFont.Small,text,w-28,8)
         local y=Frame.titleHeight(self)+(bar.fontH+4)*#self.lines+16
         popupBounds(self,w,y+bar.row+10)
         local half=math.floor((w-20)/2)
         button(self,"dismiss",uiText("UI_CML_CanvasProps_Cancel"),8,y,half,bar.row)
-        button(self,"confirmRestore",tr("confirmRestore"),12+half,y,half,bar.row,"danger")
+        button(self,confirm,tr(confirm),12+half,y,half,bar.row,reset and "primary" or "danger",nil,ticket.count~=0)
     end
     function p:render()
         self:drawGrip()
@@ -460,14 +471,14 @@ local function confirmRestore(bar)
     function p:dispatch(key)
         if bar.popup~=self then return end
         dismiss(bar)
-        if key=="confirmRestore" then s:action("restoreV1",ticket) end
+        if key==confirm then s:action(reset and "resetFonts" or "restoreV1",ticket) end
     end
     p:layout()
 end
 local glyphs={freehand="pencil",properties="edit",deleteSelected="trash",tutorial="help",region="marquee",
     share="export",finish="check",lockItems="lock"}
 for _,key in ipairs({"styles","smartSnap","guides","measure","multi","objects","arrange","clearSelection",
-    "cycle","group","ungroup","back","closePath","save","tools","whole","selectedOnly","layers"}) do glyphs[key]=key end
+    "cycle","group","ungroup","back","closePath","save","undo","redo","more","close","tools","whole","selectedOnly","layers"}) do glyphs[key]=key end
 for _,family in ipairs(families) do
     for _,key in ipairs(family) do glyphs[key]=glyphs[key] or key end
 end
@@ -475,12 +486,15 @@ local function command(key,title,arg,role)
     return {key=key,title=title or tr(key),arg=arg,role=role or "flat",glyph=glyphs[key]}
 end
 local function captionWidth(d,h)
-    local plain=Util.calcButtonWidth(d.title,h,16)
-    if d.glyph and not Theme.isClassic() and Assets.iconReady(d.glyph,h>=46 and 32 or (h>=32 and 24 or 16)) then
-        d.glyphSize=h>=46 and 32 or (h>=32 and 24 or 16)
-        return plain+d.glyphSize+5
+    d.glyphSize=nil
+    if d.icon then return h end
+    local textWidth=Util.measureTextWidth(UIFont.Small,d.title)+(d.key=="layers" and layerMarkerSpace or 0)
+    -- Reserve a known glyph even while its texture is queued.
+    if d.glyph and not Theme.isClassic() and getTexture then
+        d.glyphSize=16
+        return math.max(h,textWidth+44)
     end
-    return plain
+    return math.max(h,textWidth+20)
 end
 local function commands(bar,selection)
     local s=bar.state
@@ -495,50 +509,73 @@ local function commands(bar,selection)
     local function add(key,title,arg,role)
         list[#list+1]=command(key,title,arg,role)
     end
+    local extra={}
+    local function overflow(key,arg,role) extra[#extra+1]=command(key,nil,arg,role) end
     if active==families[1] then
+        add("select",tr("pointSelect"),nil,s.tool=="select" and "selected" or "flat")
+        add("marquee",nil,nil,s.tool=="marquee" and "selected" or "flat")
+        add("noteBridge");add("properties",tr("editShort"));add("objects");add("arrange")
         if selection then
             local c=s.controller
-            add("deleteSelected",tr("deleteShort"),{controller=c,selection=selection,revision=c.doc.revision,
-                tool=s.tool,count=c:selectionCount()},"danger")
+            add("lockItems")
+            add("deleteSelected",tr("deleteShort").." ("..c:selectionCount()..")",
+                {controller=c,selection=selection,revision=c.doc.revision,tool=s.tool,count=c:selectionCount()},"danger")
+            overflow("clearSelection");overflow("group");overflow("ungroup")
         end
-        add("properties",tr("editShort"))
-        add("multi",nil,nil,s.multi and "selected" or "flat")
-        add(s.tool=="select" and "marquee" or "select")
-        add("noteBridge",tr("noteBridge"));add("objects");add("arrange");add("clearSelection");add("cycle")
-        add("group");add("ungroup");add("lockItems")
-        if s.tool=="select" then add("back") end
+        overflow("multi",nil,s.multi and "selected" or "flat");overflow("cycle")
+        if s.tool=="select" then overflow("back") end
     else
         if s.tool=="polyline" or s.tool=="polygon" then
+            add("vertices",tr("vertices").." "..bar.vertices)
             add("finish",nil,nil,"primary")
             if s.tool=="polyline" then add("closePath") end
             add("back")
         elseif s.tool=="eraser" then
             add("whole",tr(s.whole and "whole" or "partial"),nil,s.whole and "selected" or "flat")
             add("selectedOnly",tr(s.selectedOnly and "selectedOnly" or "all"),nil,s.selectedOnly and "selected" or "flat")
-            add("radius","-",-1);add("radius","+",1)
-        elseif s.tool=="regular" then
-            add("sides",tr("sides").." -",-1);add("sides",tr("sides").." +",1)
-        end
+            extra[#extra+1]=command("radius",tr("eraserRadius").." -",-1)
+            extra[#extra+1]=command("radius",tr("eraserRadius").." +",1)
+        elseif s.tool=="freehand" then add("styles") end
         if active and #active>1 then
             for _,key in ipairs(active) do add(key,nil,nil,key==s.tool and "selected" or "flat") end
         end
-        add("properties",tr("editShort"));add("arrange")
+        if s.tool=="freehand" or s.tool=="eraser" then overflow("properties")
+        else add("properties",tr("editShort")) end
+        overflow("arrange")
     end
-    return groups,list
+    return groups,list,extra
 end
 local function drawButton(p,d,x,y,w,h)
-    local b=button(p,d.key,d.title,x,y,w,h,d.role,d.arg)
+    local title=d.title
+    if d.icon and Util.measureTextWidth(UIFont.Small,title)>w-14 then
+        title=Util.splitChars(title)[1] or ""
+    end
+    local b=button(p,d.key,title,x,y,w,h,d.role,d.arg,d.key~="vertices")
+    if not p.bar and not Theme.isClassic() then b._cmlSelectedInset=2 end
+    if d.key=="layers" then
+        b._cmlPill=true;p.layerButton=b
+        local prepare=b.prerender
+        function b:prerender()
+            prepare(self)
+            if p.state.dirty and self.drawRect then
+                local x,y=self.width-13,math.floor(self.height/2)-3
+                self:drawRect(x+1,y,4,6,1,1,.64,.12)
+                self:drawRect(x,y+1,6,4,1,1,.64,.12)
+            end
+        end
+    end
+    if d.key=="save" then p.saveButton=b end
     local history=d.key=="undo" or d.key=="redo"
     if history then
-        p.history[d.key]=b
-        History.enable(b,History.available(p.state.controller,d.key))
+        if not p.bar then p.history[d.key]=b end
+        History.enable(b,History.available((p.bar or p).state.controller,d.key))
         Util.captionHint(b,"",uiText("UI_CML_CanvasProps_"..d.key.."Hint"))
     end
     if d.icon and b.render and not Theme.isClassic() then
         local renderText=b.render
         if not history then Util.captionHint(b,"",d.title) end
         function b:render()
-            local size=h>=32 and 24 or 16
+            local size=16
             if not Assets.drawIcon(self,d.glyph or d.key,math.floor((w-size)/2),math.floor((h-size)/2),size,Controls.iconColor(self)) then
                 renderText(self)
             end
@@ -546,8 +583,9 @@ local function drawButton(p,d,x,y,w,h)
     elseif d.glyphSize and b.render and not Theme.isClassic() then
         local size=d.glyphSize
         local textWidth=Util.measureTextWidth(UIFont.Small,d.title)
-        local start=math.floor((w-textWidth-size-5)/2)
-        if start<5 then return end
+        local contentWidth=w-(d.key=="layers" and layerMarkerSpace or 0)
+        local start=math.floor((contentWidth-textWidth-size-8)/2)
+        if start<10 then return end
         local renderText=b.render
         local yText=math.floor((h-Util.getFontHeight(UIFont.Small))/2)
         -- The engine centres the title even when an image is set. Centre
@@ -555,7 +593,9 @@ local function drawButton(p,d,x,y,w,h)
         function b:render()
             local c=Controls.iconColor(self)
             if Assets.drawIcon(self,d.glyph,start,math.floor((h-size)/2),size,c) then
-                self:drawText(d.title,start+size+5,yText,c.r,c.g,c.b,c.a or 1,UIFont.Small)
+                self._cmlCaptionX=start+size+8
+                self:drawText(d.title,self._cmlCaptionX,yText,c.r,c.g,c.b,c.a or 1,UIFont.Small)
+                self._cmlCaptionX=nil
             else renderText(self) end
         end
     end
@@ -574,18 +614,21 @@ local function showMenu(bar,key)
         if not anchor or #items==0 then dismiss(bar);return end
         local map,fh,h=bar.map,bar.fontH,bar.row
         local _,bottom=Util.pauseBand(map,fh)
-        local start=math.max(bar.y+anchor.y+anchor.height+4,bottom or 0)
+        local start=math.max(bar.y+bar.height+4,bottom or 0)
         local room=map.height-start-6
         local step,heading=h+4,fh+6
         local groups={}
-        if key=="tools" then groups[1]={1,#items,"tools"}
+        if key=="tools" or key=="layers" then groups[1]={1,#items,key}
         else
             if bar.assistStart>1 then groups[1]={1,bar.assistStart-1,"editGroup"} end
             groups[#groups+1]={bar.assistStart,bar.fileStart-1,"assistGroup"}
             groups[#groups+1]={bar.fileStart,#items,"fileGroup"}
         end
         local widest=math.max(h,Util.calcButtonWidth(tr("done"),h,16))
-        for _,d in ipairs(items) do widest=math.max(widest,captionWidth(d,h)) end
+        for _,d in ipairs(items) do
+            d.icon=nil
+            widest=math.max(widest,captionWidth(d,h))
+        end
         local cols=1
         local function fullHeight()
             local n=12+step
@@ -659,237 +702,144 @@ local function showMenu(bar,key)
     end
     p:layout()
 end
-local function releaseSize(bar)
-    if not bar.slider then return end
-    local slider,entry=bar.slider,bar.sizeEntry
-    bar.slider,bar.sizeEntry=nil,nil
-    slider:stopDrag()
-    entry:unfocus()
-    bar:removeChild(slider);bar:removeChild(entry)
-end
-local function sizeControl(bar,y,width,h)
-    if not ISTextEntryBox then require("ISUI/ISTextEntryBox") end
-    local s=bar.state
-    local pencil=s.tool=="freehand"
-    local regular=s.tool=="regular"
-    local minimum=regular and 3 or 1
-    local key=regular and "sides" or (pencil and "pencilWidth" or "eraserRadius")
-    local function value()
-        if regular then return s.sides or 6 end
-        if pencil then return Styles.pencilWidth(s) end
-        return s.radius or 8
-    end
-    local function shown() return tostring(math.floor(value()*100+.5)/100) end
-    local inputW=math.max(60,Util.measureNativeWidth(UIFont.Small,pencil and "128.00" or "128")+22)
-    local slider,entry=bar.slider,bar.sizeEntry
-    if slider then
-        -- Map resize, pause bands and new history states must not discard
-        -- an active edit or replace the Java text box while it has focus.
-        slider:stopDrag()
-        bounds(slider,8,y,width-inputW-6,h)
-        bounds(entry,8+width-inputW,y,inputW,h)
-        if not entry:isFocused() then entry:setText(shown()) end
-    else
-        slider=ISPanel:new(8,y,width-inputW-6,h)
-        slider:initialise();bar:addChild(slider);bar.slider=slider
-        Util.attachFont(slider)
-        slider.background,slider.border=false,false
-        entry=ISTextEntryBox:new(shown(),8+width-inputW,y,inputW,h)
-        entry:initialise();entry:instantiate();bar:addChild(entry);bar.sizeEntry=entry
-        -- Let validation reject the complete value. A three-character
-        -- limit can silently turn a pasted "1000" into a valid "100".
-        if entry.setMaxTextLength then entry:setMaxTextLength(32) end
-    end
-    local caption=tr(key)
-    local left=math.min(math.floor(slider.width*.50),Util.measureTextWidth(UIFont.Small,caption)+18)
-    local span=slider.width-left-10
-    local function valid()
-        return bar.map._cmlCanvasToolbar==bar and bar.slider==slider and s.tool==bar.tool and
-            not bar.popup and not s.modal and not s.controller.gesture and not bar.map._cmlCanvasProps
-            and (not s.validateContext or s:validateContext())
-    end
-    local function apply(n)
-        if not valid() then return end
-        if n and n>=minimum and n<=128 and (pencil or n==math.floor(n)) and n~=value() then
-            s:action(key,regular and n-value() or n)
-        end
-        entry:setText(shown())
-    end
-    function entry:onLostFocus()
-        local text=self.getInternalText and self:getInternalText() or self:getText()
-        apply(text and text:match(pencil and "^%d+%.?%d?%d?$" or "^%d+$") and tonumber(text))
-    end
-    function entry:onCommandEntered() self:onLostFocus();self:unfocus() end
-    function entry:onOtherKey(k)
-        if k==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then self:setText(shown());self:unfocus() end
-    end
-    local function move(x) apply(minimum+math.floor((128-minimum)*math.max(0,math.min(1,(x-left)/span))+.5)) end
-    function slider:stopDrag()
-        if self.dragging and self.setCapture then self:setCapture(false) end
-        self.dragging=nil
-        return true
-    end
-    function slider:onMouseDown(x)
-        if x>=left-6 and valid() then
-            entry:unfocus();self.dragging=true
-            if self.setCapture then self:setCapture(true) end
-            move(x)
-        end
-        return true
-    end
-    function slider:onMouseMove()
-        if self.dragging then move(self:getMouseX()) end
-        return true
-    end
-    slider.onMouseMoveOutside=slider.onMouseMove
-    slider.onMouseUp,slider.onMouseUpOutside=slider.stopDrag,slider.stopDrag
-    function slider:render()
-        if self.dragging and (not valid() or (isMouseButtonDown and not isMouseButtonDown(0))) then self:stopDrag() end
-        local c=Theme.current().colors
-        local mid=math.floor(h/2)
-        line(self,caption,math.floor((h-bar.fontH)/2),left-16)
-        local offset=math.floor(span*math.max(0,value()-minimum)/(128-minimum))
-        local track,fill=c.fgSecondary,c.accent
-        self:drawRect(left,mid-2,span,4,.55,track.r,track.g,track.b)
-        self:drawRect(left,mid-2,offset,4,1,fill.r,fill.g,fill.b)
-        self:drawRect(left+offset-5,mid-9,10,18,1,fill.r,fill.g,fill.b)
-    end
-end
+local function now() return getTimestampMs and getTimestampMs() or 0 end
 local function layout(bar)
-    if bar.tool~=bar.state.tool then releaseSize(bar) end
-    clear(bar)
     local map,state=bar.map,bar.state
+    if bar.tool~=state.tool then Inline.release(bar) end
+    clear(bar)
     local fontH=Util.getFontHeight(UIFont.Small)
-    local h=math.max(32,fontH+12,Theme.density().controlHeight)
-    local w=math.min(1200,map.width-16)
-    local inner,step=w-16,h+4
-    bar.row,bar.fontH,bar.mapW,bar.mapH,bar.theme=h,fontH,map.width,map.height,Theme.revision()
+    local h=math.max(28,fontH+8,Theme.density().controlHeight-2)
+    local pad,gap=3,4
+    local rowH=h+2*pad
+    local inner=map.width-16-2*pad
+    bar.row,bar.fontH,bar.mapW,bar.mapH,bar.theme=math.max(32,fontH+12),fontH,map.width,map.height,Theme.revision()
     bar.fontRevision=Util.fontRevision()
     bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
-    bar.drawSample=state.drawSample
-    bar.multi=state.multi
+    bar.drawSample,bar.multi=state.drawSample,state.multi
     bar.conflict,bar.reload=state.conflict,state.reload
-    local top,bottom,half=Util.pauseBand(map,fontH)
+    bar.vertices=state.pen and #state.pen.points or 0
+    bar.layerId,bar.docRevision=state.controller.activeLayerId,state.controller.doc.revision
+    local saved="UI_CML_Canvas_Saved"
+    local saveStatus=state.saveStatusKey
+    if state.saveAttempt~=bar.saveAttempt or saveStatus~=bar.saveStatusKey
+        or (state.statusKey==saved and state.statusKey~=bar.statusKey) then
+        bar.savedUntil=(saveStatus==saved or state.statusKey==saved) and now()+1800 or nil
+    end
+    bar.statusKey,bar.saveAttempt,bar.saveStatusKey=state.statusKey,state.saveAttempt,saveStatus
+    if bar.savedUntil and now()>=bar.savedUntil then bar.savedUntil=nil end
+    local status=state.statusKey
+    if saveStatus and saveStatus~=saved then status=saveStatus end
+    if not status and bar.savedUntil then status=saved end
+    if status==saved and not bar.savedUntil then status=nil end
+    if state.conflict then status="UI_CML_Canvas_Conflict" end
+    if not status and state.session and state.session.previousBoard and state.session.generation==0 and not state.dirty then
+        status="UI_CML_Canvas_PreviousBoard"
+    end
+    local top,bottom=Util.pauseBand(map,fontH)
     bar.paused=top~=nil
     local barY=8
-    if top and barY+8+h>top then barY=bottom end
-    local function overlaps(y,height)
-        return top and barY+y<bottom and barY+y+height>top
-    end
+    if top and barY+2*rowH+6>top then barY=bottom end
     local selection=selected(state)
     bar.selection,bar.selectionRevision=selection,selection and state.controller.doc.revision
-    local groups,context=commands(bar,selection)
-    local function measure(row)
-        local total=-4
-        for _,d in ipairs(row) do
-            -- Classic and unavailable icons must get real text widths. A
-            -- square sized for an icon would show five identical ellipses.
-            -- Keep the icon request alive when the texture is still queued.
-            -- Drawing it later must not move controls under the pointer.
-            local compact=d.icon and Assets.iconReady(d.glyph or d.key,h>=32 and 24 or 16)
-            d.w=compact and h or captionWidth(d,h)
-            total=total+d.w+4
-        end
-        return total
+    local groups,context,extra=commands(bar,selection)
+    local icons=not Theme.isClassic() and Theme.getCanvasIconMode()
+    local function measure(d)
+        -- Keep the compact hit box fixed even while the icon loads.
+        d.icon=icons and d.glyph and d.key~="layers" and d.key~="deleteSelected" and d.key~="tools"
+            and not (status and d.key=="save") or nil
+        d.w=captionWidth(d,h)
+        return d.w
     end
-    bar.tools,bar.more={},{}
+    local function total(row)
+        local width=-gap
+        for _,d in ipairs(row) do width=width+measure(d)+gap end
+        return math.max(0,width)
+    end
+    bar.tools,bar.more,bar.history={},{},{}
+    local layer=Layers.find(state.controller.doc,bar.layerId)
+    local layerTitle=layer and layerName(layer) or tr("layers")
+    local layerCmd=command("layers",Util.truncateText(UIFont.Small,layerTitle,math.max(60,math.min(180,inner*.2))),nil,"selected")
+    local save=command("save",status and uiText(status) or tr("save"),nil,status and status~=saved and "danger" or "primary")
+    if status then save.glyph=nil end
+    local undo,redo,more,close=command("undo"),command("redo"),command("more"),command("close")
     local main={}
-    local actions={command("undo"),command("redo"),command("layers")}
-    for _,d in ipairs(actions) do d.icon=true end
-    local function assemble()
-        main={}
-        if #bar.tools>0 then main[1]=command("tools")
-        else for _,d in ipairs(groups) do main[#main+1]=d end end
-        for _,d in ipairs(actions) do main[#main+1]=d end
-        main[#main+1]=command("more")
-        main[#main+1]=command("save",nil,nil,"primary")
-        main[#main+1]=command("close")
-        for _,d in ipairs(main) do
-            if d.key=="more" or d.key=="close" then d.icon=true end
-        end
-        return measure(main)
-    end
-    local total=assemble()
-    if total>inner then
-        for _,d in ipairs(groups) do d.icon=true end
-        total=assemble()
-    end
-    if total>inner then
-        for _,d in ipairs(groups) do d.icon=nil end
+    for _,d in ipairs(groups) do main[#main+1]=d end
+    for _,d in ipairs({layerCmd,undo,redo,more,save,close}) do main[#main+1]=d end
+    local primary=total(main)
+    if map.width<=800 or primary>inner then
         bar.tools=groups
-        total=assemble()
-        if total>inner then
-            bar.more={actions[3]};actions={actions[1],actions[2]}
-            total=assemble()
+        local tools=command("tools",tr(state.tool))
+        main={tools,layerCmd,undo,redo,more,save,close}
+        primary=total(main)
+        if primary>inner then
+            bar.more={undo,redo}
+            main={tools,layerCmd,more,save,close}
+            primary=total(main)
         end
     end
-    bar.history={}
-    for _,d in ipairs(bar.more) do d.icon=nil end
-    local x=0
-    for i,d in ipairs(main) do
-        local size=d.w
-        if total>inner then size=math.floor((inner+4)/#main)-4
-        elseif i==#main-#actions-2 then x=x+inner-total end
-        drawButton(bar,d,8+x,8,size,h)
-        x=x+size+4
+    if primary>inner then
+        -- Cap long captions first, preserving short translated buttons.
+        local cap=math.floor((inner+gap)/#main)-gap
+        primary=-gap
+        for _,d in ipairs(main) do d.w=math.min(d.w,cap);primary=primary+d.w+gap end
     end
-    local y=8+step
-    local gap=overlaps(y,h)
-    local span=gap and math.floor(inner/2)-half or inner
-    if span<h then y=bottom-barY;span=inner;gap=false end
-    x=0
-    if state.tool=="freehand" or state.tool=="eraser" or state.tool=="regular" then
-        if span<220 then y=bottom-barY;span=inner;gap=false end
-        local width=math.min(span,math.max(260,math.min(380,math.floor(inner*.42))))
-        sizeControl(bar,y,width,h)
-        x=width+4
-    end
-    -- Reserve the far edge for Delete. Keep it away from both editing
-    -- controls and the first button in the overflow menu.
-    local limit=inner
-    local compact=measure(context)+x+12>inner
-    for _,d in ipairs(context) do
-        if compact and d.glyph and Assets.iconReady(d.glyph,h>=32 and 24 or 16) then d.icon=true end
-        local size=math.min(span,d.icon and h or d.w)
-        if d.key=="deleteSelected" then
-            drawButton(bar,d,8+inner-size,y,size,h)
-            limit=inner-size-12
-        else
-            if gap and x+size>span and x<inner-span then x=inner-span end
-            if x+size<=limit then
-                drawButton(bar,d,8+x,y,size,h)
-                x=x+size+4
+    local kind=state.tool=="freehand" and "pencil" or state.tool=="eraser" and "eraser" or state.tool=="regular" and "polygon"
+    local inlineW=kind and Inline.width(bar,kind,false) or 0
+    local need=total(context)
+    if kind and inlineW+gap+need>inner then inlineW=Inline.width(bar,kind,true) end
+    inlineW=math.min(inner,inlineW)
+    local visible,secondary={},inlineW
+    local delete=context[#context]
+    local reserve=delete and delete.key=="deleteSelected" and math.min(inner,delete.w)+12 or 0
+    if state.conflict then
+        secondary=inner
+    else
+        for _,d in ipairs(context) do
+            local danger=d.key=="deleteSelected"
+            local spacing=secondary==0 and 0 or (danger and 12 or gap)
+            d.w=math.min(inner,d.w)
+            if secondary+spacing+d.w<=inner-(danger and 0 or reserve) then
+                d.offset=secondary+spacing;secondary=d.offset+d.w;visible[#visible+1]=d
             else d.icon=nil;bar.more[#bar.more+1]=d end
         end
     end
+    for _,d in ipairs(extra) do bar.more[#bar.more+1]=d end
     bar.assistStart=#bar.more+1
-    bar.more[#bar.more+1]=command("styles")
+    if state.tool~="freehand" or state.conflict then bar.more[#bar.more+1]=command("styles") end
+    if not Theme.isClassic() then bar.more[#bar.more+1]=command("iconMode",tr("iconMode").."  "..tr(icons and "on" or "off")) end
     for _,key in ipairs({"smartSnap","guides","measure"}) do
         local title=tr(key).."  "..tr(state[key] and "on" or "off")
         bar.more[#bar.more+1]=command(key,title,nil,state[key] and "selected" or "flat")
     end
     bar.fileStart=#bar.more+1
     for _,key in ipairs({"region","share","import","tutorial"}) do bar.more[#bar.more+1]=command(key) end
+    if not state.conflict then bar.more[#bar.more+1]=command("resetFonts") end
     if state.canRestore and state:canRestore() then bar.more[#bar.more+1]=command("restoreV1") end
-    bar.statusY=y+step
-    bar.statusWidth=nil
-    if overlaps(bar.statusY,fontH+(state.conflict and step or 0)) then
-        -- Short status text fits alongside the paused message. Only reserve
-        -- a full extra row for critical actions and very narrow maps.
-        local room=math.floor(inner*.5)-half-6
-        if not state.conflict and room>=fontH*9 then bar.statusWidth=room
-        else bar.statusY=bottom-barY end
+    local w=math.max(primary,secondary)+2*pad
+    bounds(bar,math.floor((map.width-w)/2),barY,w,2*rowH+6)
+    local function rect(width,y)
+        width=width+2*pad
+        return {x=math.floor((map.width-width)/2)-bar.x,y=y,width=width,height=rowH}
     end
-    if state.conflict then bar.statusY=bar.statusY+step end
-    bounds(bar,math.floor((map.width-w)/2),barY,w,bar.statusY+fontH+8)
+    bar.primaryRect,bar.secondaryRect=rect(primary,0),rect(secondary,rowH+6)
+    local x=bar.primaryRect.x+pad
+    for _,d in ipairs(main) do
+        drawButton(bar,d,x,pad,d.w,h);x=x+d.w+gap
+    end
+    Util.captionHint(bar.layerButton,"",tr("layers").." / "..layerTitle)
+    if status then Util.captionHint(bar.saveButton,"",tr("save").." / "..uiText(status)) end
+    local y=bar.secondaryRect.y+pad
+    x=bar.secondaryRect.x+pad
     if state.conflict then
-        local half=math.floor((inner-4)/2)
-        local y=bar.statusY-step
-        -- Move the destructive action away from the first click.
+        Inline.release(bar)
+        local half=math.floor((inner-gap)/2)
         local key=state.reload and "discard" or "reload"
-        local action=button(bar,key,tr(key),state.reload and 8 or 12+half,y,half,h,state.reload and "danger" or "primary")
+        local action=button(bar,key,tr(key),state.reload and x or x+half+gap,y,half,h,state.reload and "danger" or "primary")
         action.confirmation=state.reload
-        button(bar,"share",tr("share"),state.reload and 12+half or 8,y,half,h)
+        button(bar,"share",tr("share"),state.reload and x+half+gap or x,y,half,h)
+    else
+        if kind then Inline.add(bar,kind,x,y,inlineW,h) end
+        for _,d in ipairs(visible) do drawButton(bar,d,x+d.offset,y,d.w,h) end
     end
     if bar.popup then bar.popup:layout() end
 end
@@ -899,7 +849,7 @@ local function dispatch(bar,key,arg)
         if not bar.state:beforeLayers() then return end
         require("CML_NoteBridgeUI").open(bar);return
     end
-    if key=="restoreV1" then confirmRestore(bar);return end
+    if key=="restoreV1" or key=="resetFonts" then confirmBoardChange(bar,key);return end
     if key=="tutorial" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         require("CML_CanvasTutorial").open(bar);return
@@ -923,9 +873,25 @@ local function dispatch(bar,key,arg)
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         require("CML_CanvasObjects").open(bar);return
     end
-    if key=="layers" then
+    if key=="iconMode" then
+        Theme.setCanvasIconMode(not Theme.getCanvasIconMode());layout(bar);return
+    end
+    if key=="quickColor" then key="pencilColor" end
+    if key=="layers" or key=="manageLayers" or key=="activeLayer" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
-        showLayers(bar);return
+        if key=="manageLayers" then showLayers(bar)
+        elseif key=="activeLayer" then
+            bar.state.controller:setActiveLayer(arg);layout(bar)
+        else
+            local c=bar.state.controller
+            bar.layers={command("manageLayers")}
+            for _,layer in ipairs(c.doc.layers) do
+                bar.layers[#bar.layers+1]=command("activeLayer",layerName(layer),layer.id,
+                    c.activeLayerId==layer.id and "selected" or "flat")
+            end
+            showMenu(bar,key)
+        end
+        return
     end
     if key=="more" or key=="tools" then
         if bar.state.cancelReload then bar.state:cancelReload() end
@@ -965,7 +931,36 @@ function Toolbar.open(map,state)
     map._cmlCanvasToolbar=bar
     bar.map,bar.state,bar.memory,bar.dispatch=map,state,{},dispatch
     bar.avoidRect=avoidRect
-    bar.makeMovable=movable
+    bar.makeMovable,bar.addButton=movable,button
+    bar.commitInput,bar.cancelInput=Inline.commitInput,Inline.cancelInput
+    function bar:hitRects()
+        if not self:avoidRect() then return {} end
+        local rects={self.primaryRect,self.secondaryRect}
+        local p=self.popup
+        if p and p.visible~=false and (not p.isVisible or p:isVisible()) then
+            rects[3]={x=p.x-self.x,y=p.y-self.y,width=p.width,height=p.height}
+        end
+        return rects
+    end
+    local function hit(self,x,y)
+        return Toolbar.contains(map,self.x+x,self.y+y)
+    end
+    bar.onMouseDown,bar.onMouseUp,bar.onRightMouseDown,bar.onRightMouseUp=hit,hit,hit,hit
+    function bar:onMouseWheel()
+        return self.getMouseX and hit(self,self:getMouseX(),self:getMouseY()) or false
+    end
+    bar.background,bar.border=false,false
+    function bar:prerender()
+        local c=Theme.current().colors
+        for _,r in ipairs({self.primaryRect,self.secondaryRect}) do
+            if Theme.isClassic() then self:drawRect(r.x,r.y,r.width,r.height,.94,.06,.06,.06)
+            else
+                local patch="media/ui/cml/widgets/pill_track_b42_9patch.png"
+                Assets.drawNinePatch(self,patch,r.x,r.y,r.width,r.height,c.content3)
+                Assets.drawNinePatch(self,patch,r.x+1,r.y+1,r.width-2,r.height-2,c.content2)
+            end
+        end
+    end
     layout(bar)
     function bar:render()
         local s=self.state
@@ -975,28 +970,19 @@ function Toolbar.open(map,state)
         if fontReady or self.paused~=Util.pauseVisible() or self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
             or self.selection~=selection or (selection and self.selectionRevision~=s.controller.doc.revision)
             or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly or self.multi~=s.multi
-            or self.drawSample~=s.drawSample or self.conflict~=s.conflict or self.reload~=s.reload then layout(self) end
+            or self.drawSample~=s.drawSample or self.conflict~=s.conflict or self.reload~=s.reload
+            or self.vertices~=(s.pen and #s.pen.points or 0) or self.layerId~=s.controller.activeLayerId
+            or self.docRevision~=s.controller.doc.revision or self.statusKey~=s.statusKey
+            or self.saveAttempt~=s.saveAttempt or self.saveStatusKey~=s.saveStatusKey
+            or (self.savedUntil and now()>=self.savedUntil) then layout(self) end
         for key,b in pairs(self.history) do History.enable(b,History.available(s.controller,key)) end
-        local layer=Layers.find(s.controller.doc,s.controller.activeLayerId)
-        local status=(s.dirty and "* " or "")..tr(s.tool or "select")
-        local count=s.controller:selectionCount()
-        if count>1 or s.multi or s.tool=="marquee" then status=status.."  "..tr("selectedCount").." "..count end
-        if s.tool=="eraser" then status=status.."  "..tostring(s.radius or 8).." "..tr("pixels") end
-        if s.tool=="regular" then status=status.."  "..tr("sides").." "..tostring(s.sides) end
-        if s.statusKey and s.statusKey~="" then status=status.."  "..getText(s.statusKey) end
-        if layer then status=status.."  /  "..layerName(layer) end
-        if s.session and s.session.previousBoard and s.session.generation==0 and not s.dirty and not s.statusKey then
-            status=uiText("UI_CML_Canvas_PreviousBoard")
-        end
-        if s.conflict then status=uiText(s.statusKey or "UI_CML_Canvas_Conflict") end
-        line(self,status,self.statusY,self.statusWidth)
     end
     return bar
 end
 function Toolbar.close(map)
     local bar=map._cmlCanvasToolbar
     if not bar then return end
-    releaseSize(bar);dismiss(bar);dispose(map,bar);map._cmlCanvasToolbar=nil
+    Inline.release(bar);dismiss(bar);dispose(map,bar);map._cmlCanvasToolbar=nil
 end
 function Toolbar.outsideDown(map,x,y)
     local bar=map._cmlCanvasToolbar
@@ -1009,8 +995,12 @@ end
 function Toolbar.contains(map,x,y)
     local bar=map._cmlCanvasToolbar
     if not bar then return false end
-    if bar.popup then return true end
-    return x>=bar.x and y>=bar.y and x<bar.x+bar.width and y<bar.y+bar.height
+    if bar.slider and bar.slider.dragging then return true end
+    x,y=x-bar.x,y-bar.y
+    for _,r in ipairs(bar:hitRects()) do
+        if x>=r.x and y>=r.y and x<r.x+r.width and y<r.y+r.height then return true end
+    end
+    return false
 end
 function Toolbar.key(map,key,release)
     local bar=map._cmlCanvasToolbar
@@ -1018,7 +1008,7 @@ function Toolbar.key(map,key,release)
     if release and bar.consume==key then bar.consume=nil;return true end
     local e=bar.sizeEntry
     if e and e.isFocused and e:isFocused() then
-        if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then bar.consume=key;e:onOtherKey(key) end
+        if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then bar.consume=key;bar:cancelInput() end
         return true
     end
     if not bar.popup then return false end

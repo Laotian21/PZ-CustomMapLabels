@@ -125,13 +125,18 @@ do
     theme.preview({canvasFont="slate"})
     for _,tool in ipairs({"text","note","guideList","verticalShop","bracketNote","number","callout"}) do
         local created=S.creation({},tool,input)
-        assert(created.fontId=="ink" and created.fontVersion==1 and not input.fontId)
+        assert(created.fontId=="@follow" and created.fontVersion==1 and not input.fontId)
     end
     assert(not S.creation({drawSample={kind="text",style={}}},"note",{}).fontId)
     assert(S.creation({}, "text", {fontId="slate",fontVersion=1}).fontId=="slate")
     assert(not S.creation({},"line",{}).fontId and M.encode(d)==before)
+    local board=M.new("follow")
+    assert(M.add(board,{kind="text",x=0,y=1,text="A",style=S.creation({},"text",input)}))
+    assert(M.decode(M.encode(board)).items[1].style.fontId=="ink")
     theme.preview(nil)
     theme.setPreset("classic_vanilla")
-    assert(not S.creation({},"text",input).fontId and M.encode(d)==before)
+    assert(S.creation({},"text",input).fontId=="@follow" and M.encode(d)==before)
+    assert(not M.decode(M.encode(board)).items[1].style.fontId)
+    assert(board.items[1].style.fontId=="@follow")
 end
-print("New text snapshots the saved default without rewriting samples or existing items")
+print("New text follows the saved default without rewriting samples or existing items")

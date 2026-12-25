@@ -1,6 +1,7 @@
 -- Camera-dependent metrics for the large-label overlay. Do not keep symbol
 -- handles here: the map may replace its annotations between two frames.
 local Project=require("CML_ProjectedFonts")
+local Fonts=require("CML_CanvasFonts")
 local Layout={}
 local minHeight,maxHeight=16,64
 local function positive(n)
@@ -114,9 +115,9 @@ local function height(c,rec)
     return math.min(maxHeight,math.max(minHeight,h))
 end
 
-function Layout.place(c,rec)
+function Layout.place(c,rec,initialHeight)
     if not rec.scaleGroup then return end
-    local h=height(c,rec)
+    local h=initialHeight or height(c,rec)
     local ground=c.ground and rec.matchPerspective and (rec.adapter~=nil or c.mapFont)
     local mapFont=not rec.adapter and c.mapFont and (rec.fills.sdf or rec.angle~=0)
     local ux,uy,vx,vy=1,0,0,1
@@ -135,9 +136,18 @@ function Layout.place(c,rec)
     for _,row in ipairs(rec.rows) do
         row.height=row.sub and math.min(22,h*.6) or h
         row.skip=row.sub and row.height<10
-        row.scale=row.height/row.fh
         row.mapScale=row.height/row.mapHeight
-        row.width=not row.run and (ground or mapFont) and row.mapWidth*row.mapScale or row.fw*row.scale
+        if row.run then
+            if row.fittedSlot~=row.height then
+                local context=rec.fills.sdf and "sdf" or "map"
+                row.scale,row.offsetY=Fonts.fit(rec.adapter,row.height,rec.fills.font or row.font,context,row.text)
+                row.width,row.inkHeight=Project.metrics(row.run,row.scale)
+                row.fittedSlot=row.height
+            end
+        else
+            row.scale=row.height/row.fh
+            row.width=(ground or mapFont) and row.mapWidth*row.mapScale or row.fw*row.scale
+        end
         row.radius=row.sub and radius*.55 or radius
         row.y=titleH
         if not row.sub then
@@ -152,7 +162,10 @@ function Layout.place(c,rec)
     local left,right,up,down=math.huge,-math.huge,math.huge,-math.huge
     for _,row in ipairs(rec.rows) do
         row.x,row.y=center-row.width*.5,top+row.y
-        row.dx,row.dy=ux*row.x+vx*row.y,uy*row.x+vy*row.y
+        -- Keep anchors and subtitle jumps in line slots. The ink inset
+        -- follows the local vertical axis through rotation and projection.
+        local inkY=row.y+(row.offsetY or 0)
+        row.dx,row.dy=ux*row.x+vx*inkY,uy*row.x+vy*inkY
         if row.sub then
             local delta=top-row.height-1-row.y
             row.upX,row.upY=vx*delta,vy*delta

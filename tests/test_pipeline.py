@@ -23,6 +23,22 @@ import check_release  # noqa: E402
 
 
 class PipelineTests(unittest.TestCase):
+    def test_canvas_toolbar_translations(self) -> None:
+        toolbar = build.PACKS_MOD_42_ROOT / "media/lua/client/CML_CanvasToolbar.lua"
+        source = toolbar.read_text(encoding="ascii")
+        # The toolbar constructs its translation keys at runtime. Lua UI
+        # doubles echo key names and cannot detect an untranslated caption.
+        captions = set(re.findall(r'\btr\("(\w+)"', source))
+        captions.update(re.findall(r'\b(?:command|add|overflow)\("(\w+)"\)', source))
+        captions.update({"pointSelect", "manageLayers", "vertices", "iconMode"})
+        labels = validate.load_json("ui_strings_packs.json")
+        for caption in sorted(captions):
+            key = "UI_CML_BoardBar_" + caption
+            with self.subTest(key=key):
+                for language in ("cn", "en"):
+                    self.assertTrue(labels[key][language].strip())
+                    self.assertNotEqual(labels[key][language], key)
+
     def test_b42_ui_rejects_bare_percent(self) -> None:
         load = validate.load_json
 

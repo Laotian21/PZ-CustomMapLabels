@@ -76,8 +76,11 @@ local function open()
     local ok
     ok,p=UI.open(bar)
     assert(ok and p==bar.popup and not UI.open(bar))
-    assert(Toolbar.contains(map,0,0) and Toolbar.key(map,71,false))
     p:render()
+    local r=bar.primaryRect
+    assert(Toolbar.contains(map,bar.x+r.x+r.width/2,bar.y+r.y+2))
+    assert(Toolbar.contains(map,p.x+2,p.y+2) and Toolbar.key(map,71,false))
+    assert(not Toolbar.contains(map,0,0),"transparent corner must remain usable")
     assert(p.x>=0 and p.y>=0 and p.x+p.width<=map.width and p.y+p.height<=map.height)
     for _,b in pairs(p.buttons) do
         assert(b.x>=0 and b.y>=0 and b.x+b.width<=p.width and b.y+b.height<=p.height)
@@ -99,15 +102,16 @@ local names={UI_CML_CanvasObjects_All="Select all matches",UI_CML_CanvasObjects_
     UI_CML_BoardBar_done="Done",UI_CML_CanvasObjects_Select="Select objects"}
 getText=function(k) return names[k] or oldText(k) end
 fh=34;bar:render();open()
-assert(p.pageSize>=2 and p.buttons.done.y==p.buttons.lock.y,table.concat({p.pageSize,p.top,p.row,p.height,p.toolbarBottom,p.buttons.done.y,p.buttons.lock.y},","))
+assert(p.pageSize>=1 and p.pages>1 and p.buttons.done.y==p.buttons.lock.y)
 assert(p.buttons.all.width>p.buttons.prev.width and not p.buttons.all.tooltip)
 for _,b in pairs(p.buttons) do assert(not b.tooltip,"clipped control "..b.key) end
-assert(p.statusY>=p.top+p.pageSize*p.row and p.y>=134)
+assert(p.statusY>=p.top+p.pageSize*p.row and p.y>=p.toolbarBottom)
+click(1);assert(p.count==1)
+p:onMouseWheel(1);assert(p.page==2 and p.count==1)
 p.buttons.done:press()
-getText=oldText;fh=28;bar:render()
+isGamePaused=oldPause;getText=oldText;fh=28;bar:render()
 open()
-assert(p.y>=129 and p.pageSize>=2 and p.entry.y+p.entry.height<=p.top)
-isGamePaused=oldPause
+assert(p.y>=p.toolbarBottom and p.pageSize>=2 and p.entry.y+p.entry.height<=p.top)
 assert(p.pages>1 and not p.buttons.unlock.enable)
 click(1);assert(not p.buttons.locate.enable and not p.buttons.unlock.enable)
 p.buttons.unlock:press();assert(s.changes==0)

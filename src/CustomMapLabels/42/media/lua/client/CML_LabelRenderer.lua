@@ -15,6 +15,8 @@ local groups={['text-town']='Town',['text-place']='POI',['text-building']='Build
 local offsets={{-.707,-.707},{-.707,.707},{.707,-.707},{.707,.707},{-1,0},{1,0},{0,-1},{0,1}}
 local subInk={r=.15,g=.13,b=.11}
 local modern=ThemeData.bigLabelStyles.modern_halo
+local shadowAlpha=.32
+local function haloStyle(style) return not style or style.id==nil or style.id=="modern_halo" end
 -- Each sync gets a fresh context. Decode at most two palettes, never per frame.
 local function sourceStyle(style,source)
     local id=style.splitModAndVanilla~=false and source=="mod" and "mod" or "vanilla"
@@ -22,7 +24,7 @@ local function sourceStyle(style,source)
     local scales=modern.haloThicknessScale
     return {follow=profile.followMapColor,text=ThemeData.color(profile.textColor),
         halo=ThemeData.color(profile.haloColor,id=="mod" and .94 or .92),
-        thickness=scales[style.haloThicknessPreset] or scales.standard}
+        thickness=haloStyle(style) and (scales[style.haloThicknessPreset] or scales.standard) or 0}
 end
 function Renderer.resolveStyle(style,source,ink,explicitInk,cache)
     local id=source=="mod" and "mod" or "vanilla"
@@ -42,7 +44,7 @@ function Renderer.available(ui,force)
     return api and not ui._cmlOverlayFailed and type(ui.prerender)=="function"
         and type(ui.drawTextZoomed)=="function" and type(api.worldToUIX)=="function"
         and type(api.worldToUIY)=="function" and type(api.getZoomF)=="function"
-        and UIFont and UIFont.Medium and (force or Theme.getBigLabelStyle().id=="modern_halo")
+        and UIFont and UIFont.Medium and (force or Theme.getBigLabelStyle().id~="vanilla_print")
 end
 
 -- Read each native layer once per sync, including skin replacements and the
@@ -60,9 +62,12 @@ local function stops(ctx,id)
             b=layer:getFillBlue(i)/255,a=layer:getFillAlpha(i)/255}
     end
     if #list==0 then return end
-    if layer.getFont and UIFont.SdfBold then
+    if layer.getFont then
         local ok,font=pcall(layer.getFont,layer)
-        if ok then list.sdf=(font==UIFont.SdfBold or (UIFont.SdfBoldItalic and font==UIFont.SdfBoldItalic)) end
+        if ok and font then
+            list.font=font
+            list.sdf=(font==UIFont.SdfBold or font==UIFont.SdfBoldItalic)
+        end
     end
     ctx.layers[id]=list
     return list
@@ -96,9 +101,14 @@ local function line(value,sub,h,radius,run)
         w,fh=Text.measureNativeWidth(font,value),Text.getFontHeight(font)
     end
     if w<=0 then return end
+    -- Bundled rows are fitted together after the native slots are known.
+    if run then
+        local row=makeRow(value,font,nil,radius,sub)
+        row.run,row.bold,row.fw,row.fh=run,false,w,fh
+        return row
+    end
     local scale=sub and math.min(1,h*.66/fh) or h/fh
     local row=makeRow(value,font,scale,radius,sub)
-    if run then row.run,row.bold=run,false end
     row.fw,row.fh=w,fh
     row.width,row.height=w*scale,fh*scale
     return row
@@ -112,6 +122,8 @@ local function applyAppearance(record,props,angle,style,tracks)
     record.inherit=props.inherit and follows
     record.r,record.g,record.b,record.a=ink.r or 0,ink.g or 0,ink.b or 0,ink.a or 1
     record.halo,record.haloScale,record.explicitInk,record.source=halo,thickness,props.explicitInk,props.source
+    record.haloStyle=haloStyle(style)
+    record.shadow=record.haloStyle and style.mapShadow==true
     record.x,record.y=props.x,props.y
     record.minZoom,record.maxZoom=props.minZoom or 0,props.maxZoom or 24
     record.angle=angle
@@ -172,22 +184,29 @@ function Renderer.prepare(props,title,subtitle,ctx)
     for i,v in ipairs(parts) do
         local row=line(v,i>mainCount,h,radius,runs and runs[i])
         if row then
-            row.y=height
-            height=height+row.height+1
-            width=math.max(width,row.width)
+            row.syntheticBold=row.bold
+            row.bold=row.bold and record.haloStyle
+            if not adapter then
+                row.y=height
+                height=height+row.height+1
+                width=math.max(width,row.width)
+            end
             rows[#rows+1]=row
         elseif i<=mainCount then return end
     end
-    height=height-1
-    local left,top=-width*(props.anchorX or .5),-height*(props.anchorY or .5)
-    for _,row in ipairs(rows) do row.x=left+(width-row.width)/2;row.y=row.y+top end
-    record.left,record.right,record.top,record.bottom=left-6,left+width+6,top-6,top+height+6
+    if not adapter then
+        height=height-1
+        local left,top=-width*(props.anchorX or .5),-height*(props.anchorY or .5)
+        for _,row in ipairs(rows) do row.x=left+(width-row.width)/2;row.y=row.y+top end
+        record.left,record.right,record.top,record.bottom=left-6,left+width+6,top-6,top+height+6
+    end
     record.adapter=adapter
     record.fontIssue=issue
     record.fontId=adapter and adapter.id or "native"
     record.props={fontId=record.fontId}
     if not adapter and angle~=0 and not Layout.canRotate(ctx.ui) then return end
     Layout.init(record,props,group,ctx)
+    if adapter then Layout.place({ground=false,mapFont=false},record,h) end
     if not adapter and ctx.ui and record.matchPerspective and
         (ctx.api.getWorldScale or props.groundOverride or ctx.ui._cmlNoGround or ctx.forceModern) and
         (not record.scaleGroup or not Layout.canRotate(ctx.ui)) then return end
@@ -203,6 +222,7 @@ function Renderer.updatePreview(ui,record,props)
         (not record.adapter and angle~=0 and not Layout.canRotate(ui)) then return false end
     record.previewTracks=record.previewTracks or {}
     applyAppearance(record,props,angle,Theme.getBigLabelStyle(),record.previewTracks)
+    for _,row in ipairs(record.rows) do row.bold=row.syntheticBold and record.haloStyle end
     record.anchorX,record.anchorY=props.anchorX or .5,props.anchorY or .5
     record.labelScale,record.scaleGroup,record.h=props.scale or 1,{},nil
     return true
@@ -210,6 +230,15 @@ end
 -- B42 DrawTextSdfRotated takes a screen-space anchor and projects the glyphs.
 -- Offsetting that anchor in pixels keeps the outline equally thick on every
 -- side even while the ground plane rotates and compresses vertically.
+local function shadowOffset(enabled,directions,radius)
+    if enabled and directions~=4 then return math.max(1,math.min(4,radius+.5)) end
+end
+local function extents(rec,row,directions)
+    local pad=row.radius
+    if directions==4 then pad=pad*math.abs(offsets[1][1]) end
+    local tail=math.max(pad,shadowOffset(rec.shadow,directions,row.radius) or 0)
+    return pad,math.max(tail,row.bold and 1 or 0),tail
+end
 local function drawMapFont(ui,rec,row,n,above)
     local java=ui.javaObject
     local x,y=rec.sx+row.dx,rec.sy+row.dy
@@ -217,14 +246,19 @@ local function drawMapFont(ui,rec,row,n,above)
     local r,g,b,a=rec.red,rec.green,rec.blue,rec.alpha
     if row.sub then r,g,b=subInk.r,subInk.g,subInk.b end
     local edge=ThemeData.labelEdge(r,g,b,rec.halo)
+    local shadow=shadowOffset(rec.shadow,n,row.radius)
     if row.radius==0 then n=0 end
     if row.run then
+        if shadow then assert(Project.draw(ui,row.run,x+shadow,y+shadow,0,0,0,shadowAlpha*a)) end
         for j=1,n do
             local d=offsets[j]
             assert(Project.draw(ui,row.run,x+d[1]*row.radius,y+d[2]*row.radius,edge.r,edge.g,edge.b,edge.a*a))
         end
         assert(Project.draw(ui,row.run,x,y,r,g,b,a))
-        return n+1
+        return n+1+(shadow and 1 or 0)
+    end
+    if shadow then
+        java:DrawTextSdfRotated(rec.layer,row.text,x+shadow,y+shadow,0,0,rec.angle,row.mapScale,rec.ground,rec.applyZoom,0,0,0,shadowAlpha*a)
     end
     for j=1,n do
         local d=offsets[j]
@@ -232,15 +266,17 @@ local function drawMapFont(ui,rec,row,n,above)
             0,0,rec.angle,row.mapScale,rec.ground,rec.applyZoom,edge.r,edge.g,edge.b,edge.a*a)
     end
     java:DrawTextSdfRotated(rec.layer,row.text,x,y,0,0,rec.angle,row.mapScale,rec.ground,rec.applyZoom,r,g,b,a)
-    return n+1
+    return n+1+(shadow and 1 or 0)
 end
-local function draw(ui,row,x,y,r,g,b,alpha,n,haloColor)
+local function draw(ui,row,x,y,r,g,b,alpha,n,haloColor,hasShadow)
     local left,top=math.floor(x+row.x+.5),math.floor(y+row.y+.5)
     if row.sub then r,g,b=subInk.r,subInk.g,subInk.b end
     local halo=haloColor
+    local shadow=shadowOffset(hasShadow,n,row.radius)
     -- Retain light custom ink; reverse its contour instead of replacing the ink.
     if row.radius==0 then n=0
     else halo=ThemeData.labelEdge(r,g,b,halo) end
+    if shadow then ui:drawTextZoomed(row.text,left+shadow,top+shadow,row.scale,0,0,0,shadowAlpha*alpha,row.font) end
     for j=1,n do
         local d=offsets[j]
         ui:drawTextZoomed(row.text,left+d[1]*row.radius,top+d[2]*row.radius,row.scale,
@@ -248,12 +284,78 @@ local function draw(ui,row,x,y,r,g,b,alpha,n,haloColor)
     end
     if row.bold then ui:drawTextZoomed(row.text,left+1,top,row.scale,r,g,b,alpha,row.font) end
     ui:drawTextZoomed(row.text,left,top,row.scale,r,g,b,alpha,row.font)
-    return n+(row.bold and 2 or 1)
+    return n+(row.bold and 2 or 1)+(shadow and 1 or 0)
 end
--- Workshop samples use the same strokes as a settled map, without a map API.
-function Renderer.drawSample(ui,text,font,left,top,scale,ink,halo,radius,sub)
-    local row=makeRow(text,font,scale,math.min(modern.haloThicknessPx,radius),sub)
-    return draw(ui,row,left,top,ink.r,ink.g,ink.b,ink.a or 1,8,halo)
+local function sampleRun(ui,text,font,scale,fontId)
+    if not fontId or fontId=="native" then return end
+    Fonts.poll()
+    local cache=ui._cmlLabelSampleRuns
+    local revision=Fonts.revision()
+    if not cache or cache.widget~=ui.javaObject or cache.revision~=revision then
+        cache={widget=ui.javaObject,revision=revision,size=0,runs={}}
+        ui._cmlLabelSampleRuns=cache
+    end
+    local key=fontId.."\000"..tostring(font).."\000"..text
+    local run=cache.runs[key]
+    if not run then
+        local adapter,why=Fonts.resolve({fontId=fontId,fontVersion=1},text)
+        if not adapter then return nil,nil,nil,
+            (why=="glyph" or why=="missing") and "missing" or why=="loading" and "loading" or "unavailable" end
+        local ok,width=pcall(adapter.measure,adapter,font,text)
+        if not ok or type(width)~="number" or not (width>=0 and width<1e8) then return nil,nil,nil,"unavailable" end
+        run={adapter=adapter,width=width}
+        if cache.size>=16 then cache.runs,cache.size={},0 end
+        cache.runs[key]=run;cache.size=cache.size+1
+        cache.revision=Fonts.revision()
+    end
+    if run.adapter.id=="ink" and not ui.drawSubTexture then return nil,nil,nil,"unavailable" end
+    local context=(font==UIFont.SdfBold or font==UIFont.SdfBoldItalic) and "sdf" or "map"
+    local fit,dy=Fonts.fit(run.adapter,Text.getFontHeight(font)*scale,font,context,text)
+    return run,fit,dy
+end
+function Renderer.measureSample(ui,text,font,scale,fontId)
+    local run,fit,_,issue=sampleRun(ui,text,font,scale,fontId)
+    if run then
+        return run.width*fit,run.adapter:height(font)*fit
+    end
+    return Text.measureNativeWidth(font,Glyph.display(text,font))*scale,Text.getFontHeight(font)*scale,issue
+end
+-- Studio panels only need the horizontal face, never the map's projection pages.
+local function drawFlatSample(ui,adapter,row,x,y,scale,ink,halo,n,hasShadow)
+    local r,g,b,a=ink.r,ink.g,ink.b,ink.a or 1
+    if row.sub then r,g,b=subInk.r,subInk.g,subInk.b end
+    local shadow=shadowOffset(hasShadow,n,row.radius)
+    if shadow then adapter:drawFlat(ui,row.text,x+shadow,y+shadow,scale,{r=0,g=0,b=0,a=shadowAlpha*a}) end
+    if row.radius==0 then n=0 end
+    if n>0 then
+        local edge=ThemeData.labelEdge(r,g,b,halo)
+        local color={r=edge.r,g=edge.g,b=edge.b,a=edge.a*a}
+        for i=1,n do
+            local d=offsets[i]
+            adapter:drawFlat(ui,row.text,x+d[1]*row.radius,y+d[2]*row.radius,scale,color)
+        end
+    end
+    adapter:drawFlat(ui,row.text,x,y,scale,{r=r,g=g,b=b,a=a})
+    return n+1+(shadow and 1 or 0)
+end
+function Renderer.drawSample(ui,text,font,left,top,scale,ink,halo,radius,sub,options)
+    local style=options and options.style
+    local outlined=haloStyle(style)
+    local shadow=style and outlined and style.mapShadow==true
+    local n=options and options.moving and 4 or 8
+    local row=makeRow(text,font,scale,outlined and math.min(modern.haloThicknessPx,radius or 0) or 0,sub)
+    row.bold=row.bold and outlined
+    local run,fit,dy,issue
+    if not style or style.id~="vanilla_print" then
+        run,fit,dy,issue=sampleRun(ui,text,font,scale,options and options.fontId)
+    end
+    if run then
+        local ok,count=pcall(drawFlatSample,ui,run.adapter,row,left,top+dy,fit,ink,halo,n,shadow)
+        if ok then return count end
+        issue="unavailable"
+    end
+    row.text=Glyph.display(text,font)
+    return draw(ui,row,left,top,ink.r,ink.g,ink.b,ink.a or 1,n,halo,shadow),issue
 end
 -- B42 projects the ground plane affinely, including during isometric rotation.
 -- Check the opposite corner and determinant before using that approximation.
@@ -310,13 +412,13 @@ local function layoutSubtitles(c)
         if rec.town then
             for _,row in ipairs(rec.rows) do
                 local x,y=math.floor(rec.sx+(row.x1 or row.x)-fx+.5),math.floor(rec.sy+(row.y1 or row.y)-fy+.5)
-                local pad=row.radius
+                local pad,rightPad,bottomPad=extents(rec,row,c.directions)
                 local l=math.max(0,math.floor(x-pad))
                 local w=row.x2 and row.x2-row.x1 or row.width
                 local h=row.y2 and row.y2-row.y1 or row.height
-                local r=math.min(c.width,math.ceil(x+w+pad+(row.bold and 1 or 0)))-1
+                local r=math.min(c.width,math.ceil(x+w+rightPad))-1
                 local t=math.max(0,math.floor(y-pad))
-                local b=math.min(c.height,math.ceil(y+h+pad))-1
+                local b=math.min(c.height,math.ceil(y+h+bottomPad))-1
                 if not row.skip and l<=r and t<=b then
                     local events=row.sub and queries or starts
                     local column=row.sub and r or l
@@ -327,8 +429,8 @@ local function layoutSubtitles(c)
                     -- the same bounded sweep; never move a town's anchor.
                     if row.sub and row.upY then
                         local ax,ay=x+row.upX,y+row.upY
-                        local al,ar=math.floor(ax-pad),math.ceil(ax+w+pad)-1
-                        local at,ab=math.floor(ay-pad),math.ceil(ay+h+pad)-1
+                        local al,ar=math.floor(ax-pad),math.ceil(ax+w+rightPad)-1
+                        local at,ab=math.floor(ay-pad),math.ceil(ay+h+bottomPad)-1
                         if al>=0 and ar<c.width and at>=0 and ab<c.height then
                             if not starts[ar] and not queries[ar] then columns[#columns+1]=ar end
                             available[rec]=true
@@ -383,8 +485,16 @@ local function project(ui,api,records,z,c)
     local p,q=api:worldToUIX(0,16384),api:worldToUIY(0,16384)
     local moved=c.x~=x or c.y~=y or c.u~=u or c.v~=v or c.p~=p or c.q~=q or c.zoom~=z
     c.projections=3
-    if not moved and c.records==records and c.width==ui.width and c.height==ui.height then return end
-    if moved and c.x and getTimestampMs then c.untilMs=getTimestampMs()+150 end
+    local now=getTimestampMs and getTimestampMs()
+    if moved and c.x and now then c.untilMs=now+150 end
+    local directions=c.untilMs and now and now<c.untilMs and 4 or 8
+    local changed=c.directions~=directions
+    c.directions=directions
+    if not moved and c.records==records and c.width==ui.width and c.height==ui.height then
+        -- Restoring the shadow can change collisions without a new projection.
+        if changed then layoutSubtitles(c) end
+        return
+    end
     c.x,c.y,c.u,c.v,c.p,c.q,c.zoom=x,y,u,v,p,q,z
     c.records,c.width,c.height=records,ui.width,ui.height
     local dx,dy=api:worldToUIX(16384,16384),api:worldToUIY(16384,16384)
@@ -430,9 +540,9 @@ function Renderer.bounds(rec,frame)
         if not row.skip and not hidden then
             local above=row.sub and frame and frame.aboveSubs and frame.aboveSubs[rec]
             local x,y=rec.sx+(above and row.upX or 0),rec.sy+(above and row.upY or 0)
-            local pad=row.radius
+            local pad,rightPad,bottomPad=extents(rec,row,frame and frame.directions)
             l,t=math.min(l,x+(row.x1 or row.x)-pad),math.min(t,y+(row.y1 or row.y)-pad)
-            r,b=math.max(r,x+(row.x2 or row.x+row.width)+pad+(row.bold and 1 or 0)),math.max(b,y+(row.y2 or row.y+row.height)+pad)
+            r,b=math.max(r,x+(row.x2 or row.x+row.width)+rightPad),math.max(b,y+(row.y2 or row.y+row.height)+bottomPad)
         end
     end
     if l<=r then return l,t,r,b end
@@ -447,12 +557,12 @@ function Renderer.render(ui,records,preview,force)
     local c=ui[frameKey] or {visible={}}
     ui[frameKey]=c
     project(ui,api,records,api:getZoomF(),c)
-    local n=c.untilMs and getTimestampMs and getTimestampMs()<c.untilMs and 4 or 8
+    local n=c.directions
     -- An already built overlay can survive a transient translator reset.
     local hideEnglish=records.englishOnly and not Locale.allowsEnglishSubtitle()
     local canRestore=records.onRotationFailure~=nil or records.restoreRequested
     c.hideEnglish=hideEnglish
-    c.directions,c.calls,c.rows=n,0,0
+    c.calls,c.rows=0,0
     for _,rec in ipairs(c.visible) do
         for _,row in ipairs(rec.rows) do
             if not row.skip and not (row.sub and (hideEnglish or (c.hiddenSubs and c.hiddenSubs[rec]))) then
@@ -485,7 +595,7 @@ function Renderer.render(ui,records,preview,force)
                     end
                     calls=0
                 end
-                c.calls=c.calls+(calls or draw(ui,row,rec.sx,rec.sy+(above and row.upY or 0),rec.red,rec.green,rec.blue,rec.alpha,n,rec.halo))
+                c.calls=c.calls+(calls or draw(ui,row,rec.sx,rec.sy+(above and row.upY or 0),rec.red,rec.green,rec.blue,rec.alpha,n,rec.halo,rec.shadow))
                 if calls~=0 then c.rows=c.rows+1 end
             end
         end

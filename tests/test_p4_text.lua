@@ -92,4 +92,14 @@ getTextManager=function() return {MeasureStringX=function() return 0 end} end
 eq(F.translate(key),orig,"no usable fallback")
 getTextManager=function() return {MeasureStringX=function() return 12 end} end
 eq(F.translate(key),orig,"replacement fonts win")
+local language="CN"
+Translator={getLanguage=function() return {name=function() return language end} end}
+local reused={getFontHeight=function() return 19 end}
+function reused:MeasureStringX(_,s)
+    return language=="CN" and (s==orig:sub(1,#orig/2) or s==orig:sub(1+#orig/2)) and 0 or 12
+end
+getTextManager=function() return reused end
+eq(F.translate(key),alt,"Chinese font without the original glyph")
+language="EN"
+eq(F.translate(key),orig,"same text manager invalidates cached glyph substitution on language change")
 print("P4 TEXT PASS")

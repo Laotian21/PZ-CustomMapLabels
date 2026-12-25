@@ -120,12 +120,17 @@ local function allowEdit(s)
     if R.isOverview and R.isOverview(s.ui,s.controller.doc) then return abort(s,"dense overview") end
     return true
 end
-function G.validate(s)
+function G.validate(s,keepPen)
     local d,c=s.drag or s.pen,s.controller
     if not d then return true end
     local f=frame(s)
     if d.doc~=c.doc or d.revision~=c.doc.revision or d.tool~=s.tool or d.layer~=c.activeLayerId
         or (not d.empty and not c:editable(d.layer)) or d.gesture~=c.gesture or d.selected~=c.selectedId or d.lookup~=c:selectionSet() then
+        if not s.drag and (keepPen or d.keepDraft) then
+            d.keepDraft=true
+            G.interrupt(s)
+            return s:fail("stale gesture")
+        end
         return abort(s,"stale gesture")
     end
     if not f then return abort(s,"projection unavailable") end
@@ -341,7 +346,10 @@ function G.down(s,x,y,blocked)
     if k~="select" and k~="marquee" and k~="eraser" then
         local kind=Styles.creationKind(k)
         d.style=s.pen and s.pen.style or Styles.creation(s,k,G.creationStyle(kind,s.style or {width=2},f[10]))
-        if k=="freehand" then d.style.width=Styles.pencilWidth(s) end
+        if k=="freehand" then
+            d.style.width=Styles.pencilWidth(s)
+            if s.pencilColor then d.style.color=M.clone(s.pencilColor) end
+        end
     end
     d.x,d.y,d.previous,d.priorClick=x,y,pt(x,y),s.textClick
     s.textClick=nil
@@ -563,8 +571,8 @@ function G.rightDown(s,x,y,blocked)
     s.pen.lastClick=nil
     return G.finish(s)
 end
-function G.finish(s,closePath)
-    if s.drag or not s.pen or not G.validate(s) or not allowEdit(s) then return false end
+function G.finish(s,closePath,switching)
+    if s.drag or not s.pen or not G.validate(s,switching) or not allowEdit(s) then return false end
     local d=s.pen
     local kind=closePath==true and "polygon" or d.tool
     local ps=d.points
@@ -576,8 +584,17 @@ function G.finish(s,closePath)
             for i=1,#d.points-1 do ps[i]=d.points[i] end
         end
     end
+    local style=d.style
+    if switching then
+        if #ps<2 then return G.cancel(s) end
+        if kind=="polygon" and #ps==2 then
+            kind="line"
+            style=M.clone(style or {})
+            style.fill,style.fillAlpha=nil,nil
+        end
+    end
     if #ps<(kind=="polygon" and 3 or 2) then return s:fail("short path") end
-    local called,ok,err=pcall(s.controller.create,s.controller,{kind=kind,points=ps,layerId=d.layer,style=d.style})
+    local called,ok,err=pcall(s.controller.create,s.controller,{kind=kind,points=ps,layerId=d.layer,style=style})
     if not called then return s:fail("invalid path") end
     if ok then s.pen=nil;Assist.clear(s) end
     if not ok and err~="point budget" and err~="layer unavailable" then err="invalid path" end

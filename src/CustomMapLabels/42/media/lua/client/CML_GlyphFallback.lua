@@ -2,6 +2,7 @@
 -- for display after proving the active font lacks the original and can
 -- draw the alternative. Never change translations, map data or input text.
 local Glyph={}
+local Fonts=require("CML_CanvasFonts")
 -- BMP codepoint pairs for CML translations, map names and common note terms.
 local alternatives={
     [20020]=33256,[20026]=28858,[20048]=27138,[20052]=21932,[20065]=37129,[20070]=26360,
@@ -53,6 +54,7 @@ end
 local lookup={}
 for cp,target in pairs(alternatives) do lookup[character(cp)]=character(target) end
 local fonts={}
+local lastEnvironment
 local function resolve(tm,font,original,fallback)
     local width=tm:MeasureStringX(font,original)
     if width==0 and tm:MeasureStringX(font,fallback)>0 then return fallback end
@@ -62,6 +64,8 @@ function Glyph.display(text,font,uiKey)
     if not font or type(text)~="string" or not text:find("[^ -~]") or not getTextManager then return text end
     local tm=getTextManager()
     if not tm or not tm.MeasureStringX then return text end
+    local environment=Fonts.environmentRevision()
+    if lastEnvironment~=environment then fonts={};lastEnvironment=environment end
     local cache=fonts[font]
     if not cache or cache.tm~=tm then
         cache={tm=tm,chars={},strings={}}

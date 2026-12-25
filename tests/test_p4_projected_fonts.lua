@@ -76,7 +76,13 @@ for _,id in ipairs({"reed","rice","slate","ink"}) do
     assert(rec.ground and #quads==18 and sdf==0)
     local row=rec.rows[1]
     local run=row.run
-    near(run.width,64);near(row.dx,0);near(row.dy,0)
+    local scale,inset=Fonts.fit(rec.adapter,30,row.font,"map",text)
+    near(run.width,64);near(row.dx,rec.vx*inset);near(row.dy,rec.vy*inset)
+    near(row.scale,scale);near(row.width,64*scale);near(row.inkHeight,run.height*scale)
+    near(run.baseline,rec.adapter:metrics().baseline)
+    assert(run.advance==run.width and run.inkHeight==run.height and run.metricRevision)
+    local mw,mh,mt,mb=Project.metrics(run,2)
+    near(mw,run.width*2);near(mh,run.height*2);near(mt,run.inkTop*2);near(mb,(run.height-run.inkTop)*2)
     local q=quads[17]
     assert(q.tile.page=="0" and quads[18].tile.page=="1")
     near(q[9],.1);near(q[12],.8)

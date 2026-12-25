@@ -22,8 +22,20 @@ local unavailable="UI_CML_Canvas_Unavailable"
 local errors={ ["too few units"]="FewUnits", ["hidden selection"]="HiddenSelection", ["no overlap"]="NoOverlap",["hidden group member"]="HiddenGroup",["incomplete group"]="IncompleteGroup", ["dense overview"]="Overview", ["unfinished"]="Unfinished",["layer unavailable"]="Layer",["point budget"]="Limit",["stale gesture"]="Cancelled",
     ["projection changed"]="Cancelled",["projection unavailable"]="Cancelled",["number limit"]="NumberLimit",
     ["short path"]="PathShort",["invalid path"]="PathInvalid" }
+local function dialog(u)
+    return Props.isOpen(u) or ShareUI.isOpen(u)
+end
 local function modal(u)
-    return Props.isOpen(u) or ShareUI.isOpen(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup~=nil) or false
+    return dialog(u) or (u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup~=nil) or false
+end
+local function draggedSlider(u)
+    local bar=u._cmlCanvasToolbar
+    local slider=bar and bar.slider
+    if slider and slider.dragging then return slider end
+end
+local function stopSlider(u)
+    local slider=draggedSlider(u)
+    if slider then slider:stopDrag() end
 end
 function Runtime.isEditing(u) return u~=nil and (u._cmlCanvasToolbar~=nil or modal(u)) end
 local function paused(u)
@@ -48,15 +60,24 @@ local function axis(a,b,x,w,t0,t1)
     local l,h=(x-a)/(b-a),(x+w-a)/(b-a)
     return math.max(t0,math.min(l,h)),math.min(t1,math.max(l,h))
 end
-local function crosses(w,x,y,a,b)
+local function crosses(w,x,y,a,b,inset)
     if not w or not w.x or not w.y or not w.width or not w.height or w.width<=0 or w.height<=0 or Visibility.hidden(w) then return false end
-    local l,h=axis(x,a,w.x,w.width,0,1)
+    local l,h=axis(x,a,w.x,w.width-(inset or 0),0,1)
     if not l or l>h then return false end
-    l,h=axis(y,b,w.y,w.height,l,h)
+    l,h=axis(y,b,w.y,w.height-(inset or 0),l,h)
     return l and l<=h
 end
-local panels={"_cmlCanvasToolbar","buttonPanel","symbolsUI","keyUI","_cmlPacksBtn","optionsUI","stashMapUI"}
+local panels={"buttonPanel","symbolsUI","keyUI","_cmlPacksBtn","optionsUI","stashMapUI"}
 function State:segmentBlocked(x,y,a,b)
+    local bar=self.ui._cmlCanvasToolbar
+    if bar and not Visibility.hidden(bar) then
+        if bar.hitRects then
+            for _,rect in ipairs(bar:hitRects()) do
+                -- Match the half-open right and bottom edges of Toolbar.contains.
+                if crosses(rect,x-bar.x,y-bar.y,a-bar.x,b-bar.y,1e-7) then return true end
+            end
+        elseif crosses(bar,x,y,a,b) then return true end
+    end
     for _,key in ipairs(panels) do if crosses(self.ui[key],x,y,a,b) then return true end end
     return false
 end
@@ -88,6 +109,11 @@ function State:save()
     if why=="canvas changed on disk" then self.conflict,self.statusKey=true,conflict end
     if ok and self.dirty then self.dirty,self.conflict=false,nil
     elseif ok and self.conflict then self.statusKey=conflict end
+    -- Keep the result independent from the transient status used by later
+    -- commands.  The toolbar uses the attempt counter to notice repeated
+    -- saves that produce the same feedback key.
+    self.saveAttempt=(self.saveAttempt or 0)+1
+    self.saveStatusKey=self.statusKey
     return ok,self.statusKey
 end
 local function boundController(session)
@@ -143,6 +169,7 @@ function State:reloadDisk(confirm)
     Store.releaseCurrent(self.session)
     self.session,self.controller,self.tool,self.multi=fresh,c,"select",false
     self.dirty,self.conflict,self.statusKey=false,nil,nil
+    self.saveStatusKey=nil
     Renderer.invalidate(self.ui)
     return true
 end
@@ -232,9 +259,20 @@ function State:action(key,arg)
         require("CML_CanvasAssist").clear(self)
         return true
     end
-    if self.pen then return self:fail("unfinished") end
+    if self.pen then
+        if not tools[key] or key==self.tool then return self:fail("unfinished") end
+        if self.middlePan or c.gesture or not self:validateContext() then return self:fail("unfinished") end
+        if not Gestures.finish(self,false,true) then return false,self.statusKey end
+    end
     if key=="deleteSelected" and (self.middlePan or c.gesture) then return false end
     if key=="close" then return Runtime.close(u) end
+    if key=="resetFonts" then
+        if not arg or arg.controller~=c or arg.doc~=c.doc or arg.session~=self.session or self.conflict
+            or arg.revision~=c.doc.revision or not arg.count or arg.count<1 or not arrangementReady(self) then return false end
+        local ok,n=c:resetTextFontsToFollow(arg.count)
+        if not ok then return self:fail(n) end
+        self:changed();return true,n
+    end
     if key=="restoreV1" then return restoreBoard(self,arg) end
     if key=="reload" or key=="discard" then
         cancel(self);return self:reloadDisk(key=="discard")
@@ -294,8 +332,19 @@ function State:action(key,arg)
     elseif key=="radius" then self.radius=math.max(1,math.min(128,self.radius+arg))
     elseif key=="pencilWidth" or key=="eraserRadius" then
         if type(arg)~="number" or not (arg>=1 and arg<=128) then return false end
-        if key=="pencilWidth" then self.pencilWidth=arg else self.radius=arg end
-    elseif key=="sides" then self.sides=math.max(3,math.min(128,self.sides+arg))
+        if key=="pencilWidth" then self.pencilWidth=math.floor(arg*100+.5)/100
+        else self.radius=math.floor(arg+.5) end
+    elseif key=="pencilColor" then
+        if type(arg)~="table" then return false end
+        local color={r=arg.r,g=arg.g,b=arg.b,a=arg.a or 1}
+        for _,channel in ipairs({"r","g","b","a"}) do
+            local v=color[channel]
+            if type(v)~="number" or not (v>=0 and v<=1) then return false end
+        end
+        self.pencilColor=color
+    elseif key=="sides" then
+        if type(arg)~="number" or not (math.abs(arg)<math.huge) or arg~=math.floor(arg) then return false end
+        self.sides=math.max(3,math.min(128,self.sides+arg))
     elseif key=="locate" then
         for _,v in ipairs(c.doc.items) do
             if v.id==arg and c:layerVisible(v.layerId) then
@@ -349,7 +398,8 @@ local function ensure(u,retry)
     local c=boundController(session)
     if not c then u._cmlCanvasReadFailed=true;return nil,unavailable end
     s=setmetatable({ui=u,session=session,controller=c,tool="select",radius=8,sides=6,grid=false,snap=false,gridStep=10,
-        smartSnap=true,guides=true,measure=true,whole=false,selectedOnly=false,dirty=false},State)
+        smartSnap=true,guides=true,measure=true,whole=false,selectedOnly=false,dirty=false,
+        saveAttempt=0},State)
     u._cmlCanvasReadFailed=nil;u._cmlCanvasRuntime=s
     return s
 end
@@ -447,13 +497,24 @@ local function input(u)
     local s=u._cmlCanvasRuntime
     if not s then return nil end
     if not Store.isViewing(s.session) then Runtime.close(u,true);return nil end
-    if paused(u) then interrupt(s);return nil end
+    if paused(u) then stopSlider(u);interrupt(s);return nil end
     return s
+end
+local function gestureInput(s)
+    if dialog(s.ui) then return false end
+    local bar=s.ui._cmlCanvasToolbar
+    if not bar or not bar.popup then return true end
+    -- Captured strokes treat a floating popup as an obstacle on the map.
+    local d=s.drag
+    return d and (d.tool=="freehand" or d.tool=="eraser")
 end
 function Runtime.down(u,x,y,outside)
     local s=input(u);if not s then return false end
     -- A new press can precede the render check for a missed release.
+    stopSlider(u)
     if Gestures.active(s) then interrupt(s) end
+    local bar=u._cmlCanvasToolbar
+    if bar and bar.commitInput and (outside or not x or not y or not Toolbar.contains(u,x,y)) then bar:commitInput() end
     if Toolbar.outsideDown and Toolbar.outsideDown(u,x,y) then return true end
     if s.reload and (outside or not x or not y or not Toolbar.contains(u,x,y)) then s:cancelReload() end
     if modal(u) or s.middlePan or (isMouseButtonDown and isMouseButtonDown(2)) then return true end
@@ -467,20 +528,26 @@ function Runtime.down(u,x,y,outside)
 end
 function Runtime.move(u,x,y,outside)
     local s=input(u);if not s then return false end
-    if not modal(u) and not s.middlePan then Gestures.move(s,x,y,outside or blocked(s,x,y)) end
+    local slider=draggedSlider(u)
+    if slider then slider:onMouseMove();return true end
+    if gestureInput(s) then
+        if not s.middlePan then Gestures.move(s,x,y,outside or blocked(s,x,y)) end
+    elseif Gestures.active(s) then interrupt(s) end
     if not Gestures.active(s) then capture(s,false) end
     return true
 end
 function Runtime.up(u,x,y,outside)
     local s=input(u);if not s then return false end
+    if draggedSlider(u) then stopSlider(u);return true end
     capture(s,false)
-    if not modal(u) then Gestures.up(s,x,y,outside or blocked(s,x,y)) end
+    if gestureInput(s) then Gestures.up(s,x,y,outside or blocked(s,x,y))
+    elseif Gestures.active(s) then interrupt(s) end
     return true
 end
 function Runtime.wheel(u)
     local s=input(u)
     if s then s:cancelReload() end
-    return s~=nil and (modal(u) or Gestures.active(s) or s.middlePan~=nil or
+    return s~=nil and (draggedSlider(u)~=nil or modal(u) or Gestures.active(s) or s.middlePan~=nil or
         (u.getMouseX and u.getMouseY and blocked(s,u:getMouseX(),u:getMouseY())) or false)
 end
 function Runtime.right(u,x,y,down)
@@ -495,6 +562,18 @@ end
 function Runtime.consumesKey(u,key) return input(u)~=nil end
 function Runtime.key(u,key,release)
     local s=input(u);if not s then return false end
+    local bar=u._cmlCanvasToolbar
+    if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1)
+        and bar and bar.cancelInput and bar:cancelInput() then
+        bar.consume=key
+        return true
+    end
+    if draggedSlider(u) then
+        if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
+            stopSlider(u);bar.consume=key
+        end
+        return true
+    end
     if not release and s:cancelReload() then return true end
     if s.notePick and not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         s.notePick,s.statusKey=nil,nil;return true
@@ -522,9 +601,11 @@ function Runtime.render(u)
         if #s.controller.doc.items>0 then Renderer.draw(u,s.controller.doc,{onFailure=u._cmlSourceFailure}) end
         return true
     end
-    if paused(u) then s:cancelReload();interrupt(s);return false end
-    if Gestures.active(s) and isMouseButtonDown and not isMouseButtonDown(0) then interrupt(s) end
-    Pan.update(u,s,modal(u) or Gestures.active(s),blocked)
+    if paused(u) then stopSlider(u);s:cancelReload();interrupt(s);return false end
+    local released=isMouseButtonDown and not isMouseButtonDown(0)
+    if released or modal(u) then stopSlider(u) end
+    if Gestures.active(s) and (released or not gestureInput(s)) then interrupt(s) end
+    Pan.update(u,s,draggedSlider(u)~=nil or modal(u) or Gestures.active(s),blocked)
     if s.middlePan then s:cancelReload() end
     Gestures.draw(s)
     if not Gestures.active(s) then capture(s,false) end

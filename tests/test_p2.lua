@@ -2209,6 +2209,8 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     assertTrue(g.bilingual)
     g.subtitleButton.onclick(g,g.subtitleButton)
     g.labelButton.onclick(g,g.labelButton)
+    assertTrue(g.subtitleButton.visible,"the second modern print style retains subtitle support")
+    g.labelButton.onclick(g,g.labelButton)
     assertFalse(g.subtitleButton.visible)
     g.themeButton:pick(g.themeButton.selected%4+1)
     assertTrue(Theme.current().id~=base.modernTheme)
@@ -2217,6 +2219,15 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     g.studioBtn.onclick(g)
     local w=ui._cmlThemeGuide
     assertTrue(w.wide and w.guide==g and w.samples.mod[2])
+    assertEq(#w.pages,4)
+    assertEq(#w.tabs,4)
+    for i,key in ipairs({"Surface","Fonts","Labels","Share"}) do
+        assertEq(w.tabs[i].tooltip,"UI_CML_Studio_"..key)
+        w.tabs[i].onclick(w,w.tabs[i])
+        assertEq(w.tab,i)
+        for j,page in ipairs(w.pages) do assertEq(page.visible,j==i) end
+    end
+    w:switch(1)
     assertTrue(w.densityBtn._cmlSetting and w.uiFontBtn._cmlSetting and w.canvasFontBtn._cmlSetting)
     assertTrue(w.exampleActions[1]~=w.applyBtn.title and w.exampleActions[2]~=w.applyBtn.title)
     w:prerender();w:render();w.picker:prerender();w.pages[1]:prerender()
@@ -2249,7 +2260,42 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     Guide.handleEscape(ui)
     assertTrue(not w.picker.gesture and ui._cmlThemeGuide==w)
     w:switch(2)
-    if w.draft.bigLabelStyle=="vanilla_print" then w.styleBtn.onclick(w) end
+    do
+        local function openSource(source)
+            local opener=w.fontOpeners[source]
+            opener.onclick(w,opener)
+            assertEq(w.fontSource,source)
+            return w.fontButtons[source]
+        end
+        local unified=w.draft.unifiedFont
+        local rows=openSource("mapFont")
+        assertEq(rows[1]._cmlFontId,"follow")
+        local choice=rows[2]
+        assertTrue(choice._cmlFontId~="follow" and choice._cmlFontId~=w.draft.mapFont)
+        choice.onclick(w,choice)
+        assertEq(w.draft.mapFont,choice._cmlFontId)
+        assertEq(w.draft.unifiedFont,unified)
+        assertFalse(w.fontSource,"selecting a font closes the list")
+        for _,row in ipairs(openSource("unifiedFont")) do assertTrue(row._cmlFontId~="follow") end
+        w.fontOpeners.unifiedFont:onMouseUpOutside(-1,0)
+        w:prerender()
+        assertFalse(w.fontSource,"outside click closes the font choice list")
+        openSource("notesFont")
+        Guide.handleEscape(ui)
+        assertTrue(not w.fontSource and ui._cmlThemeGuide==w,"Escape closes only the font choice list")
+        w.draft.modernNotes,w.draft.modernPackText=true,true
+        w.draft.notesFont,w.draft.packFont="native","native"
+        w.styleButtons.vanilla_print.onclick(w)
+        for _,source in ipairs({"mapFont","notesFont","packFont"}) do
+            assertTrue(w.fontOpeners[source].tooltip:find("UI_CML_Studio_FontInactive",1,true),source.." inactive in print")
+            assertEq(w.draft[source],source=="mapFont" and choice._cmlFontId or "native")
+        end
+        assertTrue(w.draft.modernNotes and w.draft.modernPackText)
+        w.styleButtons.modern_halo.onclick(w)
+        for _,source in ipairs({"mapFont","notesFont","packFont"}) do
+            assertFalse(w.fontOpeners[source].tooltip:find("UI_CML_Studio_FontInactive",1,true))
+        end
+    end
     assertTrue(w.dirty and w.previewStyle.id=="modern_halo" and w.toggles.showBilingualSubtitle)
     local original=Theme.getBigLabelStyle()
     local calls=0
@@ -2284,7 +2330,7 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     b=w.toggles.Forest.control
     b.onclick(w,b)
     assertTrue(w.draft.haloCategories.Forest and not Theme.getPreferences().haloCategories.Forest)
-    w:switch(3)
+    w:switch(4)
     w:saveSlot()
     assertEq(w.noticeKey,"Saved")
     w:copyCode()
@@ -2349,11 +2395,15 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     g.studioBtn.onclick(g)
     w=ui._cmlThemeGuide
     assertTrue(not w.wide and w.width<=800 and w.height<=600)
-    local look=w.pages[1]
+    w:switch(2)
+    local look=w.pages[2]
     look:prerender()
     assertTrue(w.canvasFontBtn._cmlClipped,"offscreen settings must not be clickable")
-    look:setYScroll(math.min(0,look.height-look.total));look:prerender()
-    assertTrue(not w.canvasFontBtn._cmlClipped,"last setting is fully reachable")
+    for i=1,math.ceil(look.total/look.scrollStep) do
+        look:onMouseWheel(1);look:prerender()
+        if not w.canvasFontBtn._cmlClipped then break end
+    end
+    assertTrue(not w.canvasFontBtn._cmlClipped,"canvas font is fully reachable by scrolling")
     for i,p in ipairs(w.pages) do
         w:switch(i);p:prerender();w:prerender();w:render()
         assertTrue(p.y+p.height<=w.footer and (p.total<=p.height or p.vscroll))
@@ -2391,7 +2441,7 @@ runTest("P3.15c live preview, bounded viewports, slots, confirmation, ESC and sh
     Translator={getLanguage=function() return {name=function() return "EN" end} end}
     local ref={id="r3.restore",version=1}
     clipboardVal=Store.encodeTheme({basePreset="obsidian",community=ref})
-    w:switch(3);w:importCode();w:render()
+    w:switch(4);w:importCode();w:render()
     assertTrue(not w.wide and not w.previewTitle and w.unavailableText and not w.noticeKey)
     assertTrue(w._footer.text:find("UI_CML_Theme_Missing",1,true)==1)
     assertTrue(w._footer.text:find("r3.restore",1,true) and w._footer.text:find("|1",1,true))

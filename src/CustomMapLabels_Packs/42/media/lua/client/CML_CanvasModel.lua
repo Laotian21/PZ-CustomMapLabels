@@ -118,7 +118,8 @@ local function validStyle(s,isText,isIcon)
         elseif isText and k=="bracket" then
             if v~="left" and v~="right" and v~="both" then return false end
         elseif isText and (k=="fontId" or k=="fontVersion") then
-            if not fontPair(s) then return false end
+            -- The local marker cannot collide with a portable font identifier.
+            if not fontPair(s) and not (s.fontId=="@follow" and s.fontVersion==1) then return false end
         elseif k=="stroke" then
             if isText then if not range(v,0,12) then return false end
             elseif not color(v) then return false end
@@ -284,18 +285,47 @@ function Model.remove(doc,id)
     end
     return false,"canvas item not found"
 end
-function Model.validateWire(doc)
-    local ok,err=Model.validate(doc);if not ok then return false,err end
+function Model.validateWire(doc,checkSize)
+    local validate=checkSize and Model.checkEdit or Model.validate
+    local ok,err=validate(doc);if not ok then return false,err end
+    for _,item in ipairs(doc.items) do
+        if item.style and item.style.fontId=="@follow" then return false,"local follow font marker" end
+    end
     if doc.version~=Model.wireVersion(doc) then return false,"canvas version mismatch" end
     return true
 end
-function Model.serializationDocument(doc)
+local function shallow(t)
+    local result={}
+    for k,v in pairs(t) do result[k]=v end
+    return result
+end
+-- Share unchanged immutable items. Only the local store keeps the follow IDs.
+function Model.freezeFonts(doc)
     local ok,err=Model.validate(doc);if not ok then return nil,err end
-    local dto=doc
-    local version=Model.wireVersion(doc)
-    if #doc.items==0 or version~=doc.version then
-        dto={};for k,v in pairs(doc) do dto[k]=v end
-        if #doc.items==0 then dto.items=Json.array({}) end
+    local out,face=doc,nil
+    for i,item in ipairs(doc.items) do
+        if item.style and item.style.fontId=="@follow" then
+            if out==doc then
+                out=shallow(doc)
+                out.items=Json.array(shallow(doc.items))
+                face=require("CML_CanvasFonts").followFont()
+            end
+            local copy=shallow(item)
+            copy.style=shallow(item.style)
+            if face=="native" then copy.style.fontId,copy.style.fontVersion=nil,nil
+            else copy.style.fontId,copy.style.fontVersion=face,1 end
+            out.items[i]=copy
+        end
+    end
+    return out
+end
+function Model.serializationDocument(doc)
+    local source,err=Model.freezeFonts(doc);if not source then return nil,err end
+    local dto=source
+    local version=Model.wireVersion(source)
+    if #source.items==0 or version~=source.version then
+        dto={};for k,v in pairs(source) do dto[k]=v end
+        if #source.items==0 then dto.items=Json.array({}) end
         dto.version=version
         dto.format=Model.formatFor(version)
     end
@@ -390,8 +420,7 @@ function Model.decode(raw)
     if type(raw)~="string" then return nil,"canvas data must be text" end
     local doc,err=Json.decode(raw,{maxDepth=12,maxLength=Model.MAX_CHARS})
     if not doc then return nil,err end
-    local valid,e=Model.checkEdit(doc);if not valid then return nil,e end
-    if doc.version~=Model.wireVersion(doc) then return nil,"canvas version mismatch" end
+    local valid,e=Model.validateWire(doc,true);if not valid then return nil,e end
     return doc
 end
 return Model

@@ -10,6 +10,10 @@ end
 function ISPanel:addChild(child) self.children[child]=true end
 function ISPanel:removeChild(child) self.children[child]=nil end
 function ISPanel:setVisible(b) self.visible=b end
+function ISPanel:setX(v) self.x=v end
+function ISPanel:setY(v) self.y=v end
+function ISPanel:setWidth(v) self.width=v end
+function ISPanel:setHeight(v) self.height=v end
 function ISPanel:setCapture(b) self.captured=b end
 function ISPanel:setScrollHeight(h) self.total=h end
 function ISPanel:getMouseX() return self.mx end
@@ -88,18 +92,18 @@ assert(c:selected().style.ink.a==a and w:history("undo") and c:selected().style.
 rev=c.doc.revision
 red(pick("color"))
 assert(w.boxes.color.value=="#FF00005B" and c.doc.revision==rev+2)
-p=pick("lineColors")
-p.buttons.Next:click()
-assert(p.index==2)
-red(p)
-assert(w.boxes.lineColors.value=="#FF0000 #FF0000")
+assert(not w.boxes.lineColors and not w.buttons.pick_lineColors)
+w.buttons.rowStyle2:click()
+assert(w.rowIndex==2 and w.boxes.rowInk.visible)
+red(pick("rowInk"))
+assert(w.boxes.rowInk.value=="#FF0000")
 pick("halo").buttons.Clear:click()
 p=pick("background")
 drag(p,3,.5,0)
 red(p)
 w.buttons.Apply:click()
 local s=c:selected().style
-assert(s.ink.a==a and s.ink.r==1 and s.halo.a==0 and s.lineColors[2].r==1 and s.background.a==128/255)
+assert(s.ink.a==a and s.ink.r==1 and s.halo.a==0 and not s.lineColors and s.lineStyles[1].line==2 and s.lineStyles[1].ink.r==1 and s.background.a==128/255)
 form()
 red(pick("halo"))
 w.buttons.Apply:click()
@@ -138,8 +142,7 @@ p:onMouseDown(16,w.rh+9)
 assert(p.captured)
 Props.close(ui)
 assert(not p.captured and not p.visible and not Props.isOpen(ui))
--- Real picker + form + renderer. Deliberately put two custom line colors
--- over a different base ink, as found in older player notes.
+-- Real picker + form + renderer. Title and row overrides mask legacy colors.
 local Renderer=require("CML_CanvasRenderer")
 ui.mapAPI={worldToUIX=function(_,x,y) return x end,worldToUIY=function(_,x,y) return y end,getZoomF=function() return 8 end}
 function ui:setStencilRect() end
@@ -156,18 +159,20 @@ local function drawn()
 end
 c=assert(Controller.new(Model.new("liveInk")))
 assert(c:create({kind="note",text="A\nB",x=120,y=100,style={
-    ink={r=.1,g=.3,b=.4,a=a},lineColors={"#0000FF","#00FF00"}}}))
+    ink={r=0,g=1,b=1,a=a},layout="list",titleInk="#0000FF",lineColors={"#FFFF00","#FF00FF"},
+    lineStyles={{line=2,ink="#00FF00",fontSize=23,bold=false}}}}))
 local old=c:selected()
 rev=c.doc.revision
 local top,second=drawn()
-assert(top.b==1 and second.g==1)
+assert(top.b==1 and top.g==0 and second.g==1 and second.b==0)
 form()
 p=pick("color")
-assert(p.rgb.b==1 and p.rgb.r==0,"open on the actual first-line color")
+assert(p.rgb.b==1 and p.rgb.g==1 and p.rgb.r==0,"open on the paragraph ink")
 local zone=p.zones[2]
 assert(p:onMouseDown(zone.x,zone.y))
 top,second=drawn()
 assert(top.r==1 and second.r==1 and top.a==a and c:selected()==old and c.doc.revision==rev)
+assert(old.style.titleInk=="#0000FF" and old.style.lineStyles[1].ink=="#00FF00")
 p.mx,p.my=zone.x,zone.y
 p:onMouseUpOutside()
 top,second=drawn()
@@ -175,18 +180,21 @@ assert(top.r==1 and second.r==1 and not w.preview and c.doc.revision==rev+1)
 assert(p.buttons.undo.enable and p.buttons.redo.enable==false)
 p.buttons.undo:click()
 top,second=drawn()
-assert(not w.preview and top.b==1 and second.g==1 and old.style.lineColors[2]=="#00FF00")
+assert(not w.preview and top.b==1 and second.g==1 and old.style.lineColors[2]=="#FF00FF" and old.style.lineStyles[1].ink=="#00FF00")
 w.picker.buttons.redo:click()
 Keyboard={KEY_Z=44,KEY_Y=21,KEY_ESCAPE=1}
 function isCtrlKeyDown() return true end
-assert(Props.key(ui,44,false) and w.picker and c:selected().style.lineColors[2]=="#00FF00")
+assert(Props.key(ui,44,false) and w.picker and c:selected().style.lineColors[2]=="#FF00FF" and c:selected().style.lineStyles[1].ink=="#00FF00")
 assert(Props.key(ui,44,true) and Props.key(ui,21,false) and w.picker and not c:selected().style.lineColors)
 isCtrlKeyDown=nil
 w.picker.buttons.Apply:click()
-assert(w.boxes.lineColors.value=="" and c:selected()~=old and c:selected().style.ink.a==a)
+s=c:selected().style
+assert(c:selected()~=old and s.ink.a==a and not s.lineColors and not s.titleInk)
+assert(#s.lineStyles==1 and s.lineStyles[1].line==2 and not s.lineStyles[1].ink)
+assert(s.lineStyles[1].fontSize==23 and s.lineStyles[1].bold==false)
 rev=c.doc.revision
-p=pick("lineColors")
-p.buttons.Next:click()
+w.buttons.rowStyle2:click()
+p=pick("rowInk")
 drag(p,2,.5,0)
 top,second=drawn()
 assert(top.r==1 and second.g==1 and second.b==1)
@@ -204,7 +212,7 @@ p=pick("color")
 zone=p.zones[2]
 assert(p:onMouseDown(zone.x,zone.y) and w.preview)
 assert(Props.key(ui,1,false) and w.picker==p and not p.gesture and not w.preview and not p.captured)
-assert(c.doc.revision==rev and c:selected().style.lineColors[2]=="#00FF00")
+assert(c.doc.revision==rev and c:selected().style.lineColors[2]=="#FF00FF" and c:selected().style.lineStyles[1].ink=="#00FF00")
 drag(p,2,0,0)
 p.buttons.Apply:click()
 w.buttons.Apply:click()
@@ -213,4 +221,22 @@ top,second=drawn()
 assert(top.r==1 and second.r==1 and c:undoOnce())
 top,second=drawn()
 assert(top.b==1 and second.g==1 and c:selected().style.ink.a==a)
+-- Clear a mixed row even though its hex field is already empty.
+local function clearFirst(text)
+    assert(c:create({kind="text",text=text,x=120,y=100,style={ink="#112233",
+        lineColors={"#FF0000","#00FF00","#0000FF"},lineStyles={{line=1,fontSize=17,bold=false}}}}))
+    form()
+    w.buttons.rowStyle1:click()
+    pick("rowInk").buttons.Clear:click()
+    local style=c:selected().style
+    assert(style.lineStyles[1].fontSize==17 and style.lineStyles[1].bold==false and not style.lineStyles[1].ink)
+    return style
+end
+s=clearFirst("A<br>B\nC")
+assert(not s.lineColors and s.lineStyles[2].line==2 and s.lineStyles[2].ink=="#0000FF")
+w.buttons.Apply:click()
+s=clearFirst("A\nB<br>C")
+assert(s.lineColors[1]=="#112233" and s.lineColors[2]=="#00FF00" and s.lineColors[3]=="#0000FF")
+assert(w.status=="UI_CML_CanvasProps_RowInkLimited",tostring(w.status))
+w.buttons.Apply:click()
 print("R6 CANVAS COLOR PASS")

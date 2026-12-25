@@ -16,6 +16,16 @@ local Studio={}
 local Choices=require("CML_ThemeChoices")
 local Presets=require("CML_ThemePicker")
 local Registry=require("CML_ThemeRegistry")
+local SURFACE,FONTS,LABELS,SHARE=1,2,3,4
+local fontTitles={unifiedFont="UnifiedFont",uiFont="UIFont",mapFont="MapFont",
+    notesFont="NotesFont",packFont="PackFont",canvasFont="CanvasFont"}
+local styleIds={"vanilla_print","modern_clean","modern_halo"}
+local function activeSource(d,key)
+    if d.bigLabelStyle=="vanilla_print" and (key=="mapFont" or key=="notesFont" or key=="packFont") then return false end
+    if key=="notesFont" then return d.modernNotes end
+    if key=="packFont" then return d.modernPackText end
+    return true
+end
 local function tr(k,v)
     if k=="Discard" then return uiText("UI_CML_Draft_DiscardConfirm") end
     if v~=nil then return uiText("UI_CML_Studio_"..k,v) end
@@ -39,9 +49,9 @@ local function complete(d,prefs)
     d.frameBorderColor=d.frameBorderColor or p.frameBorderColor
     if d.useBgTexture==nil then d.useBgTexture=p.useBgTexture end
     if d.useNinePatch==nil then d.useNinePatch=p.useNinePatch end
-    d.uiFont=d.uiFont or prefs.uiFont or "native"
-    d.canvasFont=d.canvasFont or prefs.canvasFont or "native"
-    d.mapFont=d.mapFont or prefs.mapFont or "native"
+    d.unifiedFont=d.unifiedFont or prefs.unifiedFont or "native"
+    for _,key in ipairs(Theme.data.fontSources) do d[key]=d[key] or prefs[key] or "follow" end
+    if d.mapShadow==nil then d.mapShadow=prefs.mapShadow==true end
     if d.modernNotes==nil then d.modernNotes=prefs.modernNotes or false end
     if d.modernPackText==nil then d.modernPackText=prefs.modernPackText or false end
     d.density=d.density or prefs.density
@@ -56,7 +66,8 @@ local function complete(d,prefs)
     return d
 end
 local function preference(d)
-    return {uiMode="modern",uiFont=d.uiFont,canvasFont=d.canvasFont,mapFont=d.mapFont,modernNotes=d.modernNotes,modernPackText=d.modernPackText,modernTheme=d.basePreset,density=d.density,haloCategories=d.haloCategories,
+    return {uiMode="modern",unifiedFont=d.unifiedFont,uiFont=d.uiFont,canvasFont=d.canvasFont,mapFont=d.mapFont,
+        notesFont=d.notesFont,packFont=d.packFont,mapShadow=d.mapShadow,modernNotes=d.modernNotes,modernPackText=d.modernPackText,modernTheme=d.basePreset,density=d.density,haloCategories=d.haloCategories,
         splitModAndVanilla=d.splitModAndVanilla,haloThicknessPreset=d.haloThicknessPreset,sourceProfiles=d.sourceProfiles,
         matchPerspective=d.matchPerspective,matchPerspectiveCategories=d.matchPerspectiveCategories,
         bigLabelStyle=d.bigLabelStyle,showBilingualSubtitle=d.showBilingualSubtitle,custom=d,onboarded=true}
@@ -82,23 +93,34 @@ local function release(w)
     if w.labelPicker then Picker.release(w.labelPicker) end
 end
 local function newPage(w)
-    local body=Controls.viewport(w,16,w.top,w.contentWidth,w.footer-w.top-w.fh-10)
+    local body=Controls.viewport(w,16,w.top,w.contentWidth,w.footer-w.top-w.fh*w.noticeRows-10)
     body.cursor,body.lines,body.rows=4,{},{}
     body.scrollStep=w.bh+6
     body.inner=body.width-22
-    function body:paintContent()
-        local c=Theme.current().colors
-        for _,r in ipairs(self.lines) do
-            if Controls.rowVisible(self,r.y,w.fh) then label(self,r.text,4,r.y,c[r.color]) end
-        end
-        -- The scrollbar can stop between rows. Clip the hit target as well
-        -- as the label, while leaving the tall colour picker scrollable.
+    function body:syncRows()
+        -- A wrapped caption and its toggle are one interaction target.
         for _,b in ipairs(self.rows) do
-            local clipped=not Controls.rowVisible(self,b.y,b.height)
+            local clipped=not Controls.rowVisible(self,b.y,b.rowHeight or b.height)
             if b._cmlClipped~=clipped then
                 b._cmlClipped=clipped
                 b:setVisible(not clipped)
             end
+        end
+    end
+    local scroll=body.setYScroll
+    if scroll then
+        function body:setYScroll(offset)
+            -- Scrollbar drags bypass onMouseWheel and its capture release.
+            if self.beforeScroll and self.getYScroll and offset~=self:getYScroll() then self:beforeScroll() end
+            scroll(self,offset)
+            self:syncRows()
+        end
+    end
+    function body:paintContent()
+        self:syncRows()
+        local c=Theme.current().colors
+        for _,r in ipairs(self.lines) do
+            if Controls.rowVisible(self,r.top or r.y,r.height or w.fh) then label(self,r.text,4,r.y,c[r.color]) end
         end
     end
     function body:note(s,width,color)
@@ -120,7 +142,7 @@ local function newPage(w)
         return b
     end
     function body:toggle(title,field,group,source,bucket,targetField)
-        local y=self.cursor
+        local y,first=self.cursor,#self.lines+1
         self:note(title,self.inner-80,"fgPrimary")
         local b=Controls.newToggle(self.inner-60,y,58,w.bh,false,w,function(owner,ctl,value)
             local target=source and owner.draft.sourceProfiles[source] or bucket and owner.draft[bucket] or group and owner.draft.haloCategories or owner.draft
@@ -131,12 +153,22 @@ local function newPage(w)
         self.rows[#self.rows+1]=b
         w.toggles[field]={control=b,group=group,source=source,bucket=bucket,targetField=targetField}
         self.cursor=math.max(self.cursor,y+w.bh+6)
+        local rowHeight=self.cursor-y-6
+        if rowHeight<=self.height-self.scrollStep then
+            b.rowHeight=rowHeight
+            for i=first,#self.lines do self.lines[i].top,self.lines[i].height=y,rowHeight end
+        end
     end
     return body
 end
 local function colorPicker(w,body,source,field)
     local bh=w.bh
-    local picker=ISPanel:new(0,body.cursor,body.inner,source and bh*4+10 or bh*5+18)
+    local paletteH,scrollStep=Picker.paletteHeight(bh,body)
+    body.scrollStep=scrollStep
+    local hueY=bh+paletteH+6
+    local alphaY=hueY+bh+3
+    local picker=ISPanel:new(0,body.cursor,body.inner,source and hueY+bh+4 or alphaY+bh+9)
+    picker.pickerViewport=body
     picker:initialise()
     Fonts.attach(picker)
     body:addChild(picker)
@@ -178,14 +210,12 @@ local function colorPicker(w,body,source,field)
             label(self,title,4,1,c.fgPrimary)
             self:drawRect(self.width-54,2,50,bh-8,1,ink.r,ink.g,ink.b)
         end
-        Picker.palette(self,6,bh,self.width-12,bh*2)
-        if Controls.rowVisible(body,self.y+bh*3+6,bh) then
-            Picker.slider(self,6,bh*3+6,self.width-12,bh,"hue",self.hue)
-        end
+        Picker.palette(self,6,bh,self.width-12,paletteH)
+        Picker.slider(self,6,hueY,self.width-12,bh,"hue",self.hue)
         if source then return end
-        if Controls.rowVisible(body,self.y+bh*4+9,bh) then
-            label(self,w.opacityText,4,bh*4+12,c.fgPrimary)
-            Picker.slider(self,x,bh*4+9,self.width-x-6,bh,"a",w.displayOpacity)
+        if Controls.rowVisible(body,self.y+alphaY,bh) then
+            label(self,w.opacityText,4,alphaY+3,c.fgPrimary)
+            Picker.slider(self,x,alphaY,self.width-x-6,bh,"a",w.displayOpacity)
         end
     end
     function picker:onMouseDown(x,y) return Picker.down(self,x,y) end
@@ -199,70 +229,176 @@ local function colorPicker(w,body,source,field)
     body.beforeScroll=function() Picker.release(picker) end
     if source then w.labelPicker=picker else w.picker=picker end
 end
-local function labelPage(w)
-    local prior=w.pages[2]
+local function replacePage(w,index)
+    local prior=w.pages[index]
     local scroll=prior and prior.getYScroll and prior:getYScroll() or 0
     if prior then
         prior:setVisible(false)
         if w.removeChild then w:removeChild(prior) end
     end
-    local labels=newPage(w)
-    labels:setVisible(w.tab==2)
-    w.pages[2]=labels
-    w.labelPicker=nil
-    w.colorButtons,w.thicknessButtons={},{}
-    w.toggles.vanillaFollow,w.toggles.modFollow,w.toggles.splitModAndVanilla=nil,nil,nil
-    w.mapFontBtn=labels:action("",function(owner)
-        owner.draft.mapFont=advance(Theme.data.fontIds,owner.draft.mapFont)
-        owner:refresh(false)
-    end)
-    labels:toggle(tr("ModernNotes"),"modernNotes")
-    labels:toggle(tr("ModernPackText"),"modernPackText")
-    labels:note(tr("MapFontHelp"))
-    w.styleBtn=labels:action("",function(owner)
-        release(owner)
-        owner.draft.bigLabelStyle=owner.draft.bigLabelStyle=="vanilla_print" and "modern_halo" or "vanilla_print"
-        owner:refresh(false)
-    end)
+    local body=newPage(w)
+    body:setVisible(w.tab==index)
+    w.pages[index]=body
+    return body,scroll
+end
+local function finishPage(body,scroll)
+    body:contentHeight(body.cursor+8)
+    if body.setYScroll then body:setYScroll(math.min(0,math.max(scroll,body.height-body.cursor-8))) end
+end
+local function labelPage(w)
+    local body,scroll=replacePage(w,LABELS)
     w.toggles.showBilingualSubtitle,w.toggles.matchPerspective=nil,nil
-    for _,meta in ipairs(Options.CATEGORY_ORDER) do w.toggles["perspective_"..meta.key]=nil end
+    w.toggles.vanillaFollow,w.toggles.modFollow,w.toggles.splitModAndVanilla=nil,nil,nil
+    for _,meta in ipairs(Options.CATEGORY_ORDER) do
+        w.toggles["perspective_"..meta.key],w.toggles[meta.key]=nil,nil
+    end
+    body:action(tr("EditMapStyle"),function(owner)
+        owner:switch(FONTS)
+        local target=owner.pages[FONTS]
+        if target.setYScroll then target:setYScroll(math.max(-target.styleY,target.height-target.cursor-8)) end
+    end)
     local d=w.draft
     if d.bigLabelStyle~="vanilla_print" then
-        if allowsEnglishSubtitle() then labels:toggle(uiText("UI_CML_BilingualSubtitle_Text"),"showBilingualSubtitle") end
-        labels:toggle(uiText("UI_CML_Studio_Perspective"),"matchPerspective")
-        labels:note(uiText("UI_CML_Studio_PerspectiveHelp"),nil,"fgMuted")
+        body:note(tr("CategoryHelp"))
+        for _,meta in ipairs(Options.CATEGORY_ORDER) do body:toggle(uiText(meta.uiKey),meta.key,true) end
+        if allowsEnglishSubtitle() then body:toggle(uiText("UI_CML_BilingualSubtitle_Text"),"showBilingualSubtitle") end
+        body:toggle(tr("Perspective"),"matchPerspective")
+        body:note(tr("PerspectiveHelp"),nil,"fgMuted")
         if d.matchPerspective then
             for _,meta in ipairs(Options.CATEGORY_ORDER) do
-                labels:toggle(uiText(meta.uiKey),"perspective_"..meta.key,false,nil,"matchPerspectiveCategories",meta.key)
+                body:toggle(uiText(meta.uiKey),"perspective_"..meta.key,false,nil,"matchPerspectiveCategories",meta.key)
             end
         end
-        labels:toggle(tr("Split"),"splitModAndVanilla")
-        labels:note(tr("Thickness"),nil,"fgPrimary")
-        local ids={"none","thin","standard","bold"}
-        local cols=w.wide and 4 or 1
-        for _,id in ipairs(ids) do
-            local need=Text.calcButtonWidth(tr(id))
-            if need>(labels.inner-18)/4 then cols=math.min(cols,2) end
-            if need>(labels.inner-6)/2 then cols=1 end
+        body:toggle(tr("Split"),"splitModAndVanilla")
+        body:toggle((d.splitModAndVanilla and tr("Vanilla") or tr("Labels")).."  /  "..tr("FollowColor"),"vanillaFollow",false,"vanilla")
+        if d.splitModAndVanilla then body:toggle(tr("Mod").."  /  "..tr("FollowColor"),"modFollow",false,"mod") end
+        body:note(tr("Rotation"),nil,"fgMuted")
+    else
+        body:note(tr("MapUnmanaged"))
+    end
+    finishPage(body,scroll)
+end
+local function fontPage(w)
+    local body,scroll=replacePage(w,FONTS)
+    local d=w.draft
+    w.fontButtons,w.fontOpeners,w.styleButtons={},{},{}
+    w.toggles.modernNotes,w.toggles.modernPackText,w.toggles.mapShadow=nil,nil,nil
+    w.labelPicker=nil
+    w.colorButtons,w.thicknessButtons={},{}
+    local keys={"unifiedFont"}
+    for _,key in ipairs(Theme.data.fontSources) do keys[#keys+1]=key end
+    local sample=tr("FontSample")
+    for _,key in ipairs(keys) do
+        local source=key
+        local captionId=d[source]
+        local name=Presets.fontLabel(captionId)
+        if captionId=="follow" then name=tr("FontFollowing",Presets.fontLabel(d.unifiedFont)) end
+        if not activeSource(d,source) then name=tr("FontInactive",name) end
+        local opener=body:setting(function(owner)
+            local isOpen=owner.fontSource==source
+            if not isOpen and not owner.fontWarmup then
+                owner.fontWarmup=true
+                Presets.startFontWarmup(owner)
+            end
+            owner.fontSource=not isOpen and source or nil
+            owner.fontClosePending=nil
+            owner.activeColor=nil
+            owner:refresh(false)
+        end)
+        caption(opener,tr(fontTitles[source],name))
+        w.fontOpeners[source]=opener
+        if source==w.fontSource then
+            local choices={}
+            w.fontButtons[source]=choices
+            body.fontGroupStart=opener.y
+            for _,id in ipairs(Presets.fontRows(source~="unifiedFont")) do
+                local fontId=id
+                local row=body:action("",function(owner)
+                    owner.draft[source]=fontId
+                    owner.fontSource=nil
+                    owner:refresh(false)
+                end,id==captionId and "selected" or "flat")
+                choices[#choices+1]=row
+                row._cmlFontId=id
+                local render=row.prerender
+                function row:prerender()
+                    render(self)
+                    local color=Theme.current().colors.fgPrimary
+                    local resolved=fontId=="follow" and d.unifiedFont or fontId
+                    local title=Presets.fontLabel(fontId)
+                    local left=10
+                    local nameWidth=math.floor(self.width*.43)
+                    local y=math.floor((self.height-w.fh)/2)+2
+                    label(self,Text.truncateText(UIFont.Small,title,nameWidth-left-7),left,y,color)
+                    local fit=self.width-nameWidth-12
+                    local drawn,reason=Presets.drawFontSample(self,resolved,sample,nameWidth,y,color,UIFont.Small,fit)
+                    if not drawn then
+                        local msg=tr("FontState_"..(reason or "unavailable"))
+                        label(self,Text.truncateText(UIFont.Small,msg,fit),nameWidth,y,Theme.current().colors.fgSecondary)
+                    end
+                end
+                row:setTooltip(Presets.fontLabel(id))
+            end
+            body.fontGroupEnd=body.cursor-6
+            -- B42 reports clicks outside this instance even when another child receives them.
+            function opener:onMouseUpOutside(x,y)
+                local py=y+self.y
+                if x<0 or x>=self.width or py<body.fontGroupStart or py>=body.fontGroupEnd
+                    or not Controls.rowVisible(body,py,1) then
+                    w.fontClosePending=source
+                end
+            end
         end
-        local bw=math.floor((labels.inner+6)/cols)-6
-        for i,id in ipairs(ids) do
-            local choice=id
-            w.thicknessButtons[id]=button(labels,w,((i-1)%cols)*(bw+6),labels.cursor,bw,tr(id),function(owner)
-                owner.draft.haloThicknessPreset=choice
-                owner:refresh(false)
-            end)
-            if i%cols==0 then labels.cursor=labels.cursor+w.bh+6 end
+    end
+    w.uiFontBtn,w.mapFontBtn,w.canvasFontBtn=w.fontOpeners.uiFont,w.fontOpeners.mapFont,w.fontOpeners.canvasFont
+    body:toggle(tr("ModernNotes"),"modernNotes")
+    body:toggle(tr("ModernPackText"),"modernPackText")
+    body:note(tr("FontHelp"))
+    body.styleY=body.cursor
+    body:note(tr("MapStyle"),nil,"fgPrimary")
+    for _,id in ipairs(styleIds) do
+        local chosen=id
+        w.styleButtons[id]=body:action(uiText("UI_CML_BigLabel_"..id),function(owner)
+            release(owner)
+            owner.fontSource=nil
+            owner.draft.bigLabelStyle=chosen
+            owner:refresh(false)
+        end,id==w.previewStyle.id and "selected" or "flat")
+    end
+    if d.bigLabelStyle=="vanilla_print" then
+        body:note(tr("MapUnmanaged"))
+    else
+        local outlined=w.previewStyle.id=="modern_halo"
+        if outlined then
+            body:toggle(tr("MapShadow"),"mapShadow")
+            body:note(tr("Thickness"),nil,"fgPrimary")
+            local ids={"none","thin","standard","bold"}
+            local cols=w.wide and 4 or 1
+            for _,id in ipairs(ids) do
+                local need=Text.calcButtonWidth(tr(id))
+                if need>(body.inner-18)/4 then cols=math.min(cols,2) end
+                if need>(body.inner-6)/2 then cols=1 end
+            end
+            local bw=math.floor((body.inner+6)/cols)-6
+            for i,id in ipairs(ids) do
+                local choice=id
+                w.thicknessButtons[id]=button(body,w,((i-1)%cols)*(bw+6),body.cursor,bw,tr(id),function(owner)
+                    owner.draft.haloThicknessPreset=choice
+                    owner:refresh(false)
+                end)
+                body.rows[#body.rows+1]=w.thicknessButtons[id]
+                if i%cols==0 then body.cursor=body.cursor+w.bh+6 end
+            end
         end
         local function track(source,title)
-            labels:toggle(title.."  /  "..tr("FollowColor"),source.."Follow",false,source)
-            local pair=w.wide and math.max(Text.calcButtonWidth(tr("TextColor")),Text.calcButtonWidth(tr("HaloColor")))+32<=(labels.inner-6)/2
-            local width=pair and math.floor((labels.inner-6)/2) or labels.inner
-            for i,kind in ipairs({"Text","Halo"}) do
+            body:note(title,nil,"fgPrimary")
+            local pair=outlined and w.wide and math.max(Text.calcButtonWidth(tr("TextColor")),Text.calcButtonWidth(tr("HaloColor")))+32<=(body.inner-6)/2
+            local width=pair and math.floor((body.inner-6)/2) or body.inner
+            for i,kind in ipairs(outlined and {"Text","Halo"} or {"Text"}) do
                 local key=source..kind
                 local field=kind=="Text" and "textColor" or "haloColor"
                 local name=tr(kind.."Color")
-                local btn=button(labels,w,pair and (i-1)*(width+6) or 0,labels.cursor,width,name,function(owner)
+                local btn=button(body,w,pair and (i-1)*(width+6) or 0,body.cursor,width,name,function(owner)
                     release(owner)
                     if owner.activeColor==key then owner.activeColor=nil else owner.activeColor=key end
                     owner:refresh(false)
@@ -276,32 +412,22 @@ local function labelPage(w)
                     self:drawRectBorder(7,7,16,self.height-14,.6,.5,.5,.5)
                 end
                 w.colorButtons[key]=btn
-                if not pair or i==2 then labels.cursor=labels.cursor+w.bh+6 end
+                body.rows[#body.rows+1]=btn
+                if not pair or i==2 then body.cursor=body.cursor+w.bh+6 end
             end
-            if w.activeColor==source.."Text" or w.activeColor==source.."Halo" then
-                colorPicker(w,labels,source,w.colorButtons[w.activeColor].field)
+            if w.colorButtons[w.activeColor] and (w.activeColor==source.."Text" or w.activeColor==source.."Halo") then
+                colorPicker(w,body,source,w.colorButtons[w.activeColor].field)
                 w.labelPicker:reset()
             end
         end
         track("vanilla",d.splitModAndVanilla and tr("Vanilla") or tr("Labels"))
         if d.splitModAndVanilla then track("mod",tr("Mod")) end
     end
-    if d.bigLabelStyle~="vanilla_print" then
-        labels:note(tr("CategoryHelp"))
-        for _,meta in ipairs(Options.CATEGORY_ORDER) do labels:toggle(uiText(meta.uiKey),meta.key,true) end
-        labels:note(tr("Rotation"),nil,"fgMuted")
-    else
-        for _,meta in ipairs(Options.CATEGORY_ORDER) do w.toggles[meta.key]=nil end
-    end
-    labels:contentHeight(labels.cursor+8)
-    if labels.setYScroll then
-        if w.labelPicker then scroll=-w.labelPicker.y end
-        labels:setYScroll(math.min(0,math.max(scroll,labels.height-labels.cursor-8)))
-    end
+    finishPage(body,w.labelPicker and -w.labelPicker.y or scroll)
 end
 local function pages(w)
     local surface,share=newPage(w),newPage(w)
-    w.pages={[1]=surface,[3]=share}
+    w.pages={[SURFACE]=surface,[SHARE]=share}
     w.themeButton=Presets.new(surface,0,surface.cursor,surface.inner,w.bh,w,function(owner,choice)
         local d=owner.draft
         local old=Choices.current(d.basePreset,d.community,owner.choices)
@@ -320,6 +446,7 @@ local function pages(w)
         owner:refresh(true)
     end)
     w.choices=w.themeButton._cmlRows
+    surface.rows[#surface.rows+1]=w.themeButton
     surface.cursor=surface.cursor+w.bh+8
     colorPicker(w,surface)
     surface.beforeScroll=function() release(w) end
@@ -329,26 +456,6 @@ local function pages(w)
         owner.draft.density=advance({"compact","standard","comfortable"},owner.draft.density)
         owner:refresh(false)
     end)
-    local function fontButton(key)
-        return surface:setting(function(owner)
-            owner.draft[key]=advance(Theme.data.fontIds,owner.draft[key])
-            owner:refresh(false)
-        end)
-    end
-    w.uiFontBtn=fontButton("uiFont")
-    w.canvasFontBtn=fontButton("canvasFont")
-    local sampleY=surface.cursor+2
-    local paintSurface=surface.paintContent
-    local sample=tr("FontSample")
-    function surface:paintContent()
-        paintSurface(self)
-        local color=Theme.current().colors.fgPrimary
-        if Controls.rowVisible(self,sampleY,w.fh) then
-            Fonts.sample(self,w.draft.canvasFont,sample,4,sampleY,color,UIFont.Small)
-        end
-    end
-    surface.cursor=sampleY+w.fh+6
-    surface:note(tr("FontHelp"))
     share.cursor=share.cursor+w.fh+10
     local paint=share.paintContent
     function share:paintContent()
@@ -413,8 +520,8 @@ local function build()
         self.noticeKey,self.bad=key,bad
         self.discardSnapshot=nil
         self.pending=nil
-        if bad and key~="Overwrite" and key~="ChangedSlot" and key~="ReplaceDraft" and self.tab==3 and self.pages[3].setYScroll then
-            self.pages[3]:setYScroll(0)
+        if bad and key~="Overwrite" and key~="ChangedSlot" and key~="ReplaceDraft" and self.tab==SHARE and self.pages[SHARE].setYScroll then
+            self.pages[SHARE]:setYScroll(0)
         end
         caption(self.saveBtn,tr("Save"))
         Controls.paint(self.saveBtn,"flat")
@@ -426,7 +533,8 @@ local function build()
     function Panel:refresh(reset)
         local d=self.draft
         self:notice(nil)
-        if reset or d.bigLabelStyle=="vanilla_print" or (not d.splitModAndVanilla and self.activeColor and self.activeColor:sub(1,3)=="mod") then
+        if reset then self.fontSource,self.fontClosePending=nil,nil end
+        if reset or (d.bigLabelStyle=="modern_clean" and self.activeColor and self.activeColor:sub(-4)=="Halo") or d.bigLabelStyle=="vanilla_print" or (not d.splitModAndVanilla and self.activeColor and self.activeColor:sub(1,3)=="mod") then
             self.activeColor=nil
         end
         local pref=preference(d)
@@ -436,6 +544,7 @@ local function build()
         self.dirty=self.wasClassic or Store.encodeTheme(d)~=self.applied
         Controls.paint(self.applyBtn,self.dirty and "primary" or "flat")
         self.previewStyle=Theme.resolveBigLabelStyle(pref)
+        self.sampleFont=Theme.resolveFont(pref,"mapFont")
         self.sampleColors={}
         for _,id in ipairs({"vanilla","mod"}) do
             local ink,halo,ratio=Renderer.resolveStyle(self.previewStyle,id,self.nativeInk,false)
@@ -449,10 +558,18 @@ local function build()
             self.previewPreset=key
             self.previewTitle=Text.truncateText(UIFont.Small,Choices.label(choice),self.width-self.contentWidth-100)
         end
-        local layout=tostring(d.bigLabelStyle)..tostring(d.splitModAndVanilla)..tostring(d.matchPerspective)..tostring(self.activeColor)
-        if self.labelLayout~=layout then
-            self.labelLayout=layout
+        local labelLayout=table.concat({tostring(d.bigLabelStyle),tostring(d.splitModAndVanilla),tostring(d.matchPerspective)},"|")
+        if self.labelLayout~=labelLayout then
+            self.labelLayout=labelLayout
             labelPage(self)
+        end
+        local fontLayout={labelLayout,tostring(self.activeColor),tostring(self.fontSource),d.unifiedFont,
+            tostring(d.modernNotes),tostring(d.modernPackText)}
+        for _,source in ipairs(Theme.data.fontSources) do fontLayout[#fontLayout+1]=d[source] end
+        fontLayout=table.concat(fontLayout,"|")
+        if self.fontLayout~=fontLayout then
+            self.fontLayout=fontLayout
+            fontPage(self)
         end
         for key,b in pairs(self.colorButtons) do
             local hex=d.sourceProfiles[b.source][b.field]
@@ -478,15 +595,18 @@ local function build()
         local color=tr("Accent",self.displayAccent)
         self.accentText=Text.truncateText(UIFont.Small,color,self.picker.width-66)
         self.opacityText=Text.truncateText(UIFont.Small,tr("Opacity",tostring(math.floor(self.displayOpacity*100+.5)).."%"),self.opacityX-10)
-        caption(self.mapFontBtn,tr("MapFont",tr("Font_"..d.mapFont)))
-        caption(self.uiFontBtn,tr("UIFont",tr("Font_"..d.uiFont)))
-        caption(self.canvasFontBtn,tr("CanvasFont",tr("Font_"..d.canvasFont)))
         caption(self.densityBtn,tr("Density",uiText("UI_CML_Density_"..d.density)))
-        caption(self.styleBtn,uiText("UI_CML_ThemeGuide_LabelChoice",uiText("UI_CML_BigLabel_"..self.previewStyle.id)))
         caption(self.slotBtn,tr("Slot",tostring(self.slot)))
+    end
+    function Panel:closeFontList()
+        if not self.fontSource then return false end
+        self.fontSource,self.fontClosePending=nil,nil
+        self:refresh(false)
+        return true
     end
     function Panel:switch(index)
         release(self)
+        if index~=FONTS then self:closeFontList() end
         self.tab=index
         self:notice(nil)
         for i,body in ipairs(self.pages) do
@@ -566,7 +686,7 @@ local function build()
         self.mapUI._cmlThemeGuide=nil
     end
     function Panel:escapeStudio(closeAll)
-        if endDrag(self,true) or Presets.close(self.themeButton) then return end
+        if endDrag(self,true) or self:closeFontList() or Presets.close(self.themeButton) then return end
         if self.pending then self:notice(nil);return end
         if self.picker.gesture or (self.labelPicker and self.labelPicker.gesture) then release(self);return end
         -- A draft that cannot be serialized must still be dismissible.
@@ -639,7 +759,7 @@ local function build()
         local resize=x>=self.width-26 and y>=self.height-26
         if not resize and (y>=self.headerH or x>=self.closeBtn.x) then return true end
         if self.picker.gesture or self.labelPicker and self.labelPicker.gesture then return true end
-        if Presets.close(self.themeButton) then return true end
+        if self:closeFontList() or Presets.close(self.themeButton) then return true end
         self.windowDrag={resize=resize,left=self.x,top=self.y,x=x,y=y,width=self.width,height=self.height}
         if self.setCapture then self:setCapture(true) end
         return true
@@ -664,32 +784,37 @@ local function build()
     function Panel:onRightMouseUp() return true end
     function Panel:sampleLabel(x,y,width,height,source)
         local style=self.previewStyle
-        local modern=style.id=="modern_halo" and self.draft.haloCategories.Town
+        local modern=style.id~="vanilla_print" and self.draft.haloCategories.Town
         local track=self.sampleColors[source]
         local ink,halo,ratio=track.ink,track.halo,track.ratio
+        local fontId=modern and self.sampleFont or "native"
+        local paintStyle=modern and style or Theme.data.bigLabelStyles.vanilla_print
         if not modern then ink,ratio=self.nativeInk,0 end
         local sub=modern and style.showBilingualSubtitle and self.wide and self.samples[source][2] and allowsEnglishSubtitle()
         local mainH=math.max(6,math.min(self.wide and 28 or 20,(height-8)/(sub and 1.75 or 1)))
         local function draw(text,top,h,isSub)
             local font=isSub and UIFont.Small or UIFont.Medium
-            local measured=self.sampleWidths[text]
-            if not measured then
-                measured=Text.measureNativeWidth(font,text)
-                self.sampleWidths[text]=measured
-            end
+            local measured,_,issue=Renderer.measureSample(self,text,font,1,fontId)
             local scale=math.min(h/Text.getFontHeight(font),(width-12)/math.max(1,measured))
             local left=x+(width-measured*scale)/2
+            local _,drawIssue
             if self.drawTextZoomed then
-                Renderer.drawSample(self,text,font,left,top,scale,ink,halo,mainH*ratio,isSub)
+                _,drawIssue=Renderer.drawSample(self,text,font,left,top,scale,ink,halo,mainH*ratio,isSub,
+                    {style=paintStyle,fontId=issue and "native" or fontId})
             else
                 label(self,Text.truncateText(UIFont.Small,text,width-12),x+6,top,ink)
+                if fontId~="native" then drawIssue="unavailable" end
             end
+            local reason=issue or drawIssue
+            if reason and not self.sampleWarning then self.sampleWarning=tr("FontFallback",tr("FontState_"..reason)) end
         end
+        if not modern and not self.sampleWarning then self.sampleWarning=tr("SampleUnmanaged") end
         local top=y+(height-mainH*(sub and 1.7 or 1))/2
         draw(self.samples[source][1],top,mainH,false)
         if sub then draw(self.samples[source][2],top+mainH+1,mainH*.66,true) end
     end
     function Panel:previewCard()
+        self.sampleWarning=nil
         local c=Theme.current().colors
         local wide=self.wide
         local x=wide and self.contentWidth+26 or 16
@@ -737,6 +862,8 @@ local function build()
         self.warningY=y+h+5
     end
     function Panel:prerender()
+        if self.fontClosePending==self.fontSource and self.fontSource then self:closeFontList() end
+        if self.tab==FONTS and self.fontSource then Presets.tickFontWarmup(self) end
         local revision=Fonts.revision()
         if self.fontRevision~=revision and not self.windowDrag and not self.picker.gesture
             and not (self.labelPicker and self.labelPicker.gesture) then
@@ -783,14 +910,16 @@ local function build()
                 return
             end
         end
-        local msg=self.noticeKey and tr(self.noticeKey) or self.warningText
+        local warnings=self.warningText or ""
+        if self.sampleWarning then warnings=warnings=="" and self.sampleWarning or warnings.."  "..self.sampleWarning end
+        local msg=self.noticeKey and tr(self.noticeKey) or warnings
         if msg=="" then return end
         local color=self.bad and c.danger or self.noticeKey and c.fgPrimary or c.warning
         local card=self.wide and not self.noticeKey
         local x=card and self.contentWidth+26 or 16
-        local y=card and self.warningY or self.footer-self.fh-6
+        local rows=card and 2 or self.noticeRows
+        local y=card and self.warningY or self.footer-self.fh*rows-6
         local width=self.width-x-16
-        local rows=card and 2 or 1
         self:drawRect(x,y,width,self.fh*rows+4,.14,color.r,color.g,color.b)
         Text.footer(self,msg,x+6,y+2,width-12,self.fh*rows,rows,color.r,color.g,color.b)
     end
@@ -807,7 +936,7 @@ layout=function(w)
     w.contentWidth=wide and math.floor((width-42)*.58) or width-32
     w.opacityWidth=Text.measureTextWidth(UIFont.Small,tr("Opacity","100%"))+20
     w.tabs,w.toggles={},{}
-    w.labelLayout,w.previewPreset,w.previewTitle,w.labelPicker=nil,nil,nil,nil
+    w.labelLayout,w.fontLayout,w.previewPreset,w.previewTitle,w.labelPicker=nil,nil,nil,nil,nil
     local closeW=math.min(math.floor(width*.2),math.max(bh,Text.calcButtonWidth(tr("Close"))))
     w.closeBtn=button(w,w,width-16-closeW,(w.headerH-bh)/2,closeW,tr("Close"),function(owner)
         owner:escapeStudio(true)
@@ -817,19 +946,24 @@ layout=function(w)
     w.heading=Text.truncateText(UIFont.Medium,tr("Title"),w.closeBtn.x-w.badgeW-34)
     w.amber=Theme.data.color("#FBBF24")
     w.nativeInk=Theme.data.color("#000000")
-    local tabs={"Surface","Labels","Share"}
-    local bw=math.floor((width-64)/3)
+    local tabs={"Surface","Fonts","Labels","Share"}
+    local bw=math.floor((width-32-8*(#tabs-1))/#tabs)
     local stacked=false
     for _,key in ipairs(tabs) do if Text.calcButtonWidth(tr(key))>bw then stacked=true end end
     local step=math.max(36,bh+4)
-    w.previewY=w.headerH+(stacked and 3 or 1)*step+6
+    local available=w.footer-w.headerH-6-(wide and 0 or 62)-10
+    local minBody=96+bh+16
+    if available-#tabs*step-w.fh<minBody then stacked=false end
+    w.previewY=w.headerH+(stacked and #tabs or 1)*step+6
     w.top=w.previewY+(wide and 0 or 62)
+    w.noticeRows=w.footer-w.top-10-2*w.fh>=minBody and 2 or 1
     for i,id in ipairs(tabs) do
         local idx=i
         local x=stacked and 16 or 16+(i-1)*(bw+8)
         local y=w.headerH+(stacked and (i-1)*step or 0)
         w.tabs[i]=button(w,w,x,y,stacked and width-32 or bw,tr(id),function(owner) owner:switch(idx) end)
     end
+    bw=math.floor((width-64)/3)
     local y=w.footer+(height-w.footer-bh)/2
     w.resetBtn=button(w,w,16,y,bw,tr("Reset"),function(owner)
         release(owner)
@@ -845,7 +979,6 @@ layout=function(w)
     w.sourceNames={tr("Vanilla"),tr("Mod")}
     w.exampleActions={tr("ExamplePrimary"),tr("ExampleSecondary")}
     w.sampleButtonWidth=math.max(Text.calcButtonWidth(w.exampleActions[1]),Text.calcButtonWidth(w.exampleActions[2]))
-    w.sampleWidths={}
     w.samples={vanilla={tr("SampleTown")},mod={tr("SampleMod")}}
     if allowsEnglishSubtitle() then
         w.samples.vanilla[2],w.samples.mod[2]=tr("SampleSub"),tr("SampleModSub")
@@ -872,7 +1005,7 @@ function Studio.open(guide)
     w.mh=mh
     local function draft(custom,id)
         local d=complete(Theme.copy(custom or {basePreset=id}),prefs)
-        for _,key in ipairs({"uiFont","canvasFont","mapFont","modernNotes","modernPackText","haloCategories","density","bigLabelStyle","showBilingualSubtitle","matchPerspective","matchPerspectiveCategories","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
+        for _,key in ipairs({"unifiedFont","uiFont","canvasFont","mapFont","notesFont","packFont","mapShadow","modernNotes","modernPackText","haloCategories","density","bigLabelStyle","showBilingualSubtitle","matchPerspective","matchPerspectiveCategories","splitModAndVanilla","haloThicknessPreset","sourceProfiles"}) do
             d[key]=Theme.copy(prefs[key])
         end
         return d

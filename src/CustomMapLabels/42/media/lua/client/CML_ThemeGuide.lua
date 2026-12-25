@@ -261,7 +261,8 @@ function Guide.open(ui,first)
         end
         panel.labelButton=button(18,settingsY+bh+6,inner,labelText(),function(w,b)
             if w.selected~="modern" then return end
-            w.labelStyle=w.labelStyle=="vanilla_print" and "modern_halo" or "vanilla_print"
+            local nextStyle={vanilla_print="modern_halo",modern_halo="modern_clean",modern_clean="vanilla_print"}
+            w.labelStyle=nextStyle[w.labelStyle] or "vanilla_print"
             caption(b,labelText())
             w:choose(w.selected)
         end)

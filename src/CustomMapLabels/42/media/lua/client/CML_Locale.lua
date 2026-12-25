@@ -14,6 +14,7 @@ local function languageCode()
     return ""
 end
 
+Locale.languageCode=languageCode
 function Locale.isChinese()
     local code = languageCode()
     return code == "CN" or code == "CH" or code == "ZH"

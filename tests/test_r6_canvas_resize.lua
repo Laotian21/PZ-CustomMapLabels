@@ -106,27 +106,28 @@ assert(text:onMouseWheel(1) and text:getYScroll()==-40 and w.body:getYScroll()==
 assert(text:onMouseWheel(1) and w.body:getYScroll()==-2*step)
 assert(text:onMouseWheel(-1) and text:getYScroll()==0 and w.body:getYScroll()==-2*step)
 assert(text:onMouseWheel(-1) and w.body:getYScroll()==-step)
-w.buttons.pick_lineColors:click()
+w.buttons.rowStyle2:click()
+w.buttons.pick_rowInk:click()
 local p=w.picker
 assert(not p.buttons.Apply.tooltip)
-p:render();p.buttons.Next:click()
+p:render()
 local left=w.x
 assert(p:onMouseDown(p.width*.5,5) and w.dragging and w.captured and not p.gesture)
 w:onMouseMove(-15,0);p:onMouseUpOutside()
-assert(not w.dragging and not w.captured and w.x<left and p.index==2)
+assert(not w.dragging and not w.captured and w.x<left and w.rowIndex==2)
 local z=p.zones[1]
 assert(p:onMouseDown(z.x+z.w-1,z.y) and p.captured)
-local color=p.values[2]
+local color=p.rgb
 local beforeResize=c.doc.revision
 resize(360,390,28)
 assert(p.buttons.Apply.title=="Done" or p.buttons.Apply.tooltip=="Done")
 assert(w.buttons.sizeMode.tooltip==getText("UI_CML_CanvasProps_screenSize"))
-assert(w.picker==p and not p.captured and not p.gesture and p.index==2 and p.values[2]~=color)
+assert(w.picker==p and not p.captured and not p.gesture and w.rowIndex==2 and p.rgb~=color and not w.preview)
 assert(c.doc.revision==beforeResize,"resizing must cancel the in-flight color drag")
 local scroll=w.body:getYScroll()
 assert(w.boxes.color:onMouseWheel(1) and w.body:getYScroll()==scroll)
 assert(Props.key(ui,1,false) and Props.key(ui,1,true) and not w.picker and w.body.visible)
-assert(w.boxes.lineColors.value=="" and w.boxes.text==text)
+assert(w.boxes.rowInk.value=="" and not w.boxes.lineColors and w.boxes.text==text)
 isGamePaused=function() return true end
 resize(800,600,34)
 assert(w.y>100 and w.choices.sizeMode=="screenSize")

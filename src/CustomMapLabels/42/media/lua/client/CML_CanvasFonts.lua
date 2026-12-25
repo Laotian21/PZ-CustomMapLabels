@@ -1,5 +1,6 @@
 -- CML-only resources. Neither shared styles nor external packs supply paths.
 local Fonts={}
+local Locale=require("CML_Locale")
 local Adapter={}
 Adapter.__index=Adapter
 local builtin={reed=true,rice=true,slate=true,ink=true}
@@ -62,7 +63,26 @@ local function glyph(self,cp)
     end
 end
 
-function Adapter:height(font) return self.data.inkHeight end
+-- The atlas and AngelCode faces expose one immutable authored metric contract.
+-- Consumers use this for layout while draw() keeps the ink-top adjustment.
+-- Keeping the values together prevents a font-ready transition from mixing
+-- glyph height from the atlas with a native line height.
+function Adapter:metrics(font)
+    if not self._metrics then
+        self._metrics={
+            height=self.data.inkHeight,
+            lineHeight=self.data.lineHeight,
+            inkTop=self.data.inkTop,
+            baseline=self.data.inkTop+self.data.inkHeight,
+            revision=self.revision
+        }
+    else
+        self._metrics.revision=self.revision
+    end
+    return self._metrics
+end
+function Adapter:height(font) return self:metrics(font).height end
+function Adapter:lineHeight(font) return self:metrics(font).lineHeight end
 function Adapter:display(font,text) return text end
 function Adapter:measure(font,text)
     if text=="" then return 0 end
@@ -157,6 +177,76 @@ function Fonts.poll()
     for _,self in pairs(pending) do check(self) end
     return revision
 end
+function Fonts.revision() return revision end
+
+-- The native line box includes ascenders and leading. These are median
+-- (top,height) pairs from B42's Small/Medium/Large BMFonts at 1x through
+-- 4x, sampled at alpha 96. SDF caps use the alpha 128 contour.
+local native={
+    -- line   CN ideographs, CN Latin, EN Latin
+    [19]={4,12,5,10,5,9}, [26]={6,17,8,13,7,12},
+    [29]={6,19,8,15,8,14}, [33]={7,22,9,18,9,16},
+    [38]={8,25,11,20,10,18}, [40]={9,25.5,12,20,10,20},
+    [45]={10,29,13,23,12,22}, [50]={11,32,14,26,13,24}
+}
+local inkSamples={reed={7,28,9,23},rice={6,28,9,23},
+    slate={6,28,8,24},ink={5,29,9,23}}
+local function ideographs(text)
+    local i,cp=1,nil
+    while i<=#text do
+        cp,i=nextCode(text,i)
+        if (cp>=0x2E80 and cp<=0x9FFF) or (cp>=0xAC00 and cp<=0xD7AF)
+            or (cp>=0xF900 and cp<=0xFAFF) or (cp>=0xFF01 and cp<=0xFF60) then return true end
+    end
+    return false
+end
+local function nativeHeight(font)
+    local tm=getTextManager and getTextManager() or TextManager and TextManager.instance
+    local h=font and tm and tm.getFontHeight and tm:getFontHeight(font)
+    if type(h)=="number" and h>0 then return h end
+end
+local environment,themeVersion,lastCheck=0,nil,nil
+local lastTheme,lastLanguage,lastSmall,lastMedium,lastLarge
+local canvasDefault
+function Fonts.bindTheme(getVersion,getCanvasFont) themeVersion,canvasDefault=getVersion,getCanvasFont end
+function Fonts.environmentRevision()
+    local version=themeVersion and themeVersion()
+    local now=getTimestampMs and getTimestampMs()
+    if version==lastTheme and now and lastCheck and now>=lastCheck and now-lastCheck<100 then return environment end
+    lastCheck=now
+    local lang=Locale.languageCode()
+    local s=nativeHeight(UIFont and UIFont.Small)
+    local m=nativeHeight(UIFont and UIFont.Medium)
+    local l=nativeHeight(UIFont and UIFont.Large)
+    if version~=lastTheme or lang~=lastLanguage or s~=lastSmall or m~=lastMedium or l~=lastLarge then
+        lastTheme,lastLanguage,lastSmall,lastMedium,lastLarge=version,lang,s,m,l
+        environment=environment+1
+    end
+    -- A throttled check returns no height. Only reuse a fresh measurement.
+    return environment,s
+end
+-- Return the actual draw scale and the offset from the native line origin.
+-- Adapter.draw and ProjectedFonts already subtract the atlas inkTop.
+function Fonts.fit(face,slot,font,context,text)
+    local sample=face and face.data and inkSamples[face.id]
+    if not sample then
+        local h=face and face.height and face:height(font) or nativeHeight(font)
+        return slot/(h or slot),0
+    end
+    local cjk=ideographs(text or "")
+    local top,height,ref
+    if context=="sdf" and not cjk then
+        top,height,ref=12,23,45
+    else
+        ref=context=="ui" and slot or nativeHeight(font)
+        if not native[ref] then ref=native[slot] and slot or 33 end
+        local pair=cjk and 1 or (Locale.isChinese() and 3 or 5)
+        top,height=native[ref][pair],native[ref][pair+1]
+    end
+    local index=cjk and 1 or 3
+    local scale=slot/ref*height/sample[index+1]
+    return scale,slot/ref*top-(sample[index]-face.data.inkTop)*scale
+end
 
 local function metadata(id)
     if catalog==nil then
@@ -166,13 +256,16 @@ local function metadata(id)
     local d=catalog and catalog[id]
     if type(d)~="table" or d.version~=1 or d.id~=id or d.pages~=2 or type(d.ranges)~="string"
         or #d.ranges%8~=0 or #d.ranges==0 or type(d.inkHeight)~="number" or d.inkHeight<=0
-        or type(d.inkTop)~="number" or type(d.count)~="number" then return nil end
+        or type(d.inkTop)~="number" or type(d.lineHeight)~="number" or d.lineHeight<=0
+        or type(d.count)~="number" then return nil end
     if id=="ink" and (type(d.metrics)~="string" or #d.metrics~=21*d.count) then return nil end
     return d
 end
 function Fonts.resolve(style,text)
     local id=style and style.fontId
     if id==nil then return nil,nil end
+    if id=="@follow" and style.fontVersion==1 then id=Fonts.followFont() end
+    if id=="native" then return nil,nil end
     if not builtin[id] or style.fontVersion~=1 then return nil,"missing" end
     local self=requested[id]
     if not self then
@@ -196,6 +289,11 @@ function Fonts.resolve(style,text)
     end
     if self.issue then return nil,self.issue end
     return self,nil
+end
+
+function Fonts.followFont()
+    local face=canvasDefault and canvasDefault()
+    return builtin[face] and face or "native"
 end
 -- BMFont pages are opened only for projection. Keep their failure state
 -- separate so a missing split API cannot disable horizontal panel fonts.

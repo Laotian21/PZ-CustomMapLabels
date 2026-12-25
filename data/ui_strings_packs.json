@@ -1995,6 +1995,22 @@
     "cn": "选择",
     "en": "Select"
   },
+  "UI_CML_BoardBar_pointSelect": {
+    "cn": "点选",
+    "en": "Pick"
+  },
+  "UI_CML_BoardBar_vertices": {
+    "cn": "顶点数",
+    "en": "Vertices"
+  },
+  "UI_CML_BoardBar_manageLayers": {
+    "cn": "管理图层",
+    "en": "Manage layers"
+  },
+  "UI_CML_BoardBar_iconMode": {
+    "cn": "极简图标",
+    "en": "Icons only"
+  },
   "UI_CML_BoardBar_text": {
     "cn": "文字",
     "en": "Text"
@@ -2202,10 +2218,6 @@
   "UI_CML_CanvasProps_Color": {
     "en": "Color #RRGGBB",
     "cn": "颜色 #RRGGBB"
-  },
-  "UI_CML_CanvasProps_LineColors": {
-    "en": "Line colors in order, separated by spaces",
-    "cn": "逐行颜色，按行序用空格分隔"
   },
   "UI_CML_CanvasProps_FontSize": {
     "en": "Font size (px)",
@@ -2895,6 +2907,10 @@
     "cn": "目标图层缺失、已锁定或隐藏",
     "en": "Target layer missing, locked or hidden"
   },
+  "UI_CML_CanvasShareUI_ReasonFontChanged": {
+    "cn": "同版本字体不同，已保留本地排版。可复制导入新排版。",
+    "en": "Same revision, different font. Kept local layout. Import a copy for the new layout."
+  },
   "UI_CML_CanvasShareUI_ReasonUnknown": {
     "cn": "无法确认原因",
     "en": "Reason unavailable"
@@ -3079,6 +3095,10 @@
     "cn": "工具",
     "en": "Tools"
   },
+  "UI_CML_BoardBar_quickColor": {
+    "cn": "快选颜色",
+    "en": "Quick color"
+  },
   "UI_CML_BoardBar_lines": {
     "cn": "线条",
     "en": "Lines"
@@ -3122,18 +3142,6 @@
   "UI_CML_CanvasProps_WholeText": {
     "cn": "整段统一色",
     "en": "Recolor all lines"
-  },
-  "UI_CML_CanvasProps_FollowAll": {
-    "cn": "全部跟随",
-    "en": "Reset all lines"
-  },
-  "UI_CML_CanvasProps_LineOverride": {
-    "en": "Custom color",
-    "cn": "独立颜色"
-  },
-  "UI_CML_CanvasProps_LineInherited": {
-    "en": "Uses text color",
-    "cn": "跟随整段颜色"
   },
   "UI_CML_CanvasProps_KeepColor": {
     "cn": "保留颜色",
@@ -3511,6 +3519,18 @@
     "cn": "包含新版画板标注。接收方需更新 CML 才能打开这份分享。",
     "en": "This share uses new canvas features. Recipients need an updated version of CML."
   },
+  "UI_CML_BoardBar_resetFonts": {
+    "cn": "已有文字跟随画板字体",
+    "en": "Use board font for existing text"
+  },
+  "UI_CML_BoardBar_confirmFonts": {
+    "cn": "确认跟随",
+    "en": "Use board font"
+  },
+  "UI_CML_BoardBar_resetFontsWarning": {
+    "cn": "将 %1 个文字或便签设为跟随画板字体。保留单行指定字体，跳过锁定对象以及隐藏或锁定的图层。可一次撤销。",
+    "en": "Set %1 text and note objects to follow the board font? Row fonts are preserved. Locked objects and hidden or locked layers are skipped. Undo once to restore all changes."
+  },
   "UI_CML_BoardBar_restoreV1": {
     "cn": "恢复升级前的画板",
     "en": "Restore pre-upgrade board"
@@ -3659,6 +3679,10 @@
     "cn": "收起字体",
     "en": "Hide fonts"
   },
+  "UI_CML_CanvasProps_FontFollow": {
+    "cn": "跟随画板",
+    "en": "Follow board"
+  },
   "UI_CML_CanvasProps_FontDefault": {
     "cn": "游戏原版",
     "en": "Game default"
@@ -3778,6 +3802,10 @@
   "UI_CML_CanvasProps_RowCursor": {
     "cn": "光标所在行",
     "en": "At cursor"
+  },
+  "UI_CML_CanvasProps_RowInkLimited": {
+    "cn": "旧版混色需连续色表，本行已填入当前整段颜色。",
+    "en": "Legacy mixed colors need a continuous list. This line uses the current paragraph color."
   },
   "UI_CML_CanvasProps_RowLimit": {
     "cn": "最多自定义 256 行，请先清除部分行样式。",

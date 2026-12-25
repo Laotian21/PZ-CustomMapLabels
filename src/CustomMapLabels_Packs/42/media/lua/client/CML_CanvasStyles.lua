@@ -72,13 +72,11 @@ function Styles.creation(s,tool,defaultStyle)
     if s.drawSample and fields(kind) then out=merge(s.drawSample,kind,defaultStyle) end
     if text[kind] then
         if out==defaultStyle then out=Model.clone(defaultStyle or {}) end
-        if layouts[tool] or tool=="number" or s.drawSample then out.lineColors=nil end
+        out.lineColors=nil
         out.fontSize=out.fontSize or (defaultStyle and defaultStyle.fontSize)
         -- A text sample with no fontId explicitly asks for the game font.
-        -- Snapshot only the committed default for newly authored text.
         if not out.fontId and not (s.drawSample and text[s.drawSample.kind]) then
-            local face=Theme.getCanvasFont()
-            if face~="native" then out.fontId,out.fontVersion=face,1 end
+            out.fontId,out.fontVersion="@follow",1
         end
         if layouts[tool] or tool=="number" then setLayout(out,tool) end
     end
@@ -236,9 +234,10 @@ local function action(p,b)
         p.message=tr("Unavailable")
     elseif key=="Draw" and s.styleSample then
         s.drawSample=Model.clone(s.styleSample)
+        s.pencilColor=nil
         if s.drawSample.style.width then s.pencilWidth=nil end
         close(p);return
-    elseif key=="Reset" then s.drawSample=nil;s.pencilWidth=nil
+    elseif key=="Reset" then s.drawSample=nil;s.pencilWidth=nil;s.pencilColor=nil
     else
         local i=tonumber(key:sub(-1))
         if key=="Confirm" then i=pending end

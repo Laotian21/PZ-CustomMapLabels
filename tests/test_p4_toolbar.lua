@@ -61,6 +61,7 @@ function state:action(k,arg)
     if k=="changed" then self.changes=self.changes+1
     elseif k=="pencilWidth" then self.pencilWidth=arg
     elseif k=="eraserRadius" then self.radius=arg
+    elseif k=="pencilColor" then self.pencilColor=arg
     elseif k=="freehand" then self.tool=k
     elseif k=="radius" then self.radius=self.radius+arg
     elseif k=="whole" then self.whole=not self.whole
@@ -105,7 +106,32 @@ local function reach(k,arg)
     end
     error("inaccessible "..k)
 end
-assert(not Toolbar.key(map,1,false) and Toolbar.contains(map,bar.x,bar.y) and not Toolbar.contains(map,0,0))
+local function checkRows()
+    local a,b=assert(bar.primaryRect),assert(bar.secondaryRect)
+    assert(b.y-a.y-a.height==6,"wrong gap")
+    local avoid=assert(bar:avoidRect())
+    for _,r in ipairs({a,b}) do
+        local x,y=bar.x+r.x,bar.y+r.y
+        assert(math.abs(2*x+r.width-map.width)<=2,"row not centered")
+        assert(avoid.x<=x and avoid.y<=y and avoid.x+avoid.w>=x+r.width and avoid.y+avoid.h>=y+r.height)
+        assert(Toolbar.contains(map,x+math.floor(r.width/2),y+2))
+        assert(Toolbar.contains(map,x,y) and Toolbar.contains(map,x+r.width-1,y+r.height-1))
+        assert(not Toolbar.contains(map,x+r.width,y+2) and not Toolbar.contains(map,x-1,y+2))
+        if r.x>=2 then assert(not Toolbar.contains(map,x-2,y+2),"transparent margin intercepted map") end
+    end
+    assert(not Toolbar.contains(map,map.width/2,bar.y+b.y-3),"gap intercepted map")
+    assert(#bar:hitRects()==2)
+end
+local function manageLayers()
+    reach("layers")
+    local menu=assert(bar.popup)
+    check(menu)
+    assert(#bar:hitRects()==3 and Toolbar.contains(map,menu.x+2,menu.y+2))
+    press(menu,"manageLayers")
+    assert(bar.popup and bar.popup.entry)
+end
+assert(not Toolbar.key(map,1,false) and not Toolbar.contains(map,0,0))
+checkRows()
 local function available()
     local seen={}
     check(bar)
@@ -124,6 +150,7 @@ local function available()
     return seen
 end
 local seen=available()
+assert(find(bar,"tools"),"compact toolbar lost the tool menu")
 assert(not seen.page and not seen.closePath and not seen.finish)
 for _,k in ipairs({"select","text","line","rect","freehand","eraser","undo","redo","properties","back","region","close","save","share","import","multi","marquee","clearSelection","arrange"}) do assert(seen[k],k) end
 assert(seen.styles and seen.smartSnap and seen.measure and seen.guides)
@@ -161,6 +188,19 @@ reach("multi");assert(state.multi);reach("marquee");assert(state.tool=="marquee"
 check(bar);reach("properties");assert(state.last=="properties")
 reach("clearSelection");assert(c:selectionCount()==0)
 reach("select");reach("multi");assert(not state.multi)
+do
+    map.width=1920;bar:render();checkRows()
+    local expected={select=true,marquee=true,noteBridge=true,properties=true,objects=true,arrange=true}
+    for _,b in ipairs(bar.buttons) do
+        if b.y>=bar.secondaryRect.y then
+            assert(expected[b.key],"unexpected selection command "..b.key)
+            expected[b.key]=nil
+        end
+    end
+    for key in pairs(expected) do error("missing selection command "..key) end
+    assert(bar.primaryRect.width<map.width-16)
+    map.width=360;bar:render()
+end
 state.conflict=true;bar:render();check(bar)
 local reload=assert(find(bar,"reload"));assert(find(bar,"share"))
 state.reload={};bar:render();check(bar)
@@ -175,9 +215,9 @@ reach("sides",-1);assert(state.sides==6)
 reach("eraser");reach("whole");reach("selectedOnly");reach("radius",1)
 assert(state.tool=="eraser" and state.whole and state.selectedOnly and state.radius==5)
 reach("radius",-1);assert(state.radius==4)
-reach("layers")
+manageLayers()
 local p=bar.popup;check(p)
-assert(Toolbar.contains(map,0,0) and Toolbar.key(map,211,false))
+assert(Toolbar.contains(map,p.x+1,p.y+1) and Toolbar.key(map,211,false))
 local previous=state.last;press(bar,"close");assert(state.last==previous)
 p.entry:setText("   ");press(p,"add");assert(p.message and #doc.layers==1)
 p.entry:setText("Notes");press(p,"add");assert(#doc.layers==2 and doc.layers[2].name=="Notes")
@@ -189,7 +229,12 @@ local oldId=doc.layers[2].id
 press(p,"remove");assert(#doc.layers==1 and c.activeLayerId=="default")
 press(p,"object",1);press(p,"locate");assert(not bar.popup and state.last=="locate" and state.arg==doc.items[2].id)
 assert(c:addLayer("target","Target"));assert(c:setActiveLayer("default"));assert(c:setSelection({doc.items[1].id}))
-reach("layers");p=bar.popup;press(p,"browse",1);press(p,"assign")
+reach("layers");press(bar.popup,"activeLayer","target")
+assert(not bar.popup and c.activeLayerId=="target" and doc.items[1].layerId=="default")
+reach("layers");press(bar.popup,"activeLayer","default")
+assert(not bar.popup and c.activeLayerId=="default")
+assert(c:setSelection({doc.items[1].id}))
+manageLayers();p=bar.popup;press(p,"browse",1);press(p,"assign")
 assert(doc.items[1].layerId=="target" and not find(p,"remove"))
 press(p,"browse",-1);press(p,"use");assert(c.activeLayerId=="default" and state.changes==10)
 assert(Toolbar.key(map,1,false) and not bar.popup and p.entry.blurred)
@@ -203,28 +248,28 @@ press(arrange,"arrange","left");assert(state.lastMode=="left" and doc.items[2].x
 assert(c:undoOnce() and doc.items[2].x==2)
 press(arrange,"arrange","right");assert(arrange.message and doc.items[1].x==1,"stale dialog must refresh")
 press(arrange,"dismiss");assert(not bar.popup)
-reach("layers");p=bar.popup
+manageLayers();p=bar.popup
 if p.layerId~="target" then press(p,"browse",1) end
 press(p,"assign");assert(doc.items[1].layerId=="target" and doc.items[2].layerId=="target")
 assert(not find(p,"assign") and state.changes==11)
 press(p,"dismiss");assert(c:undoOnce() and doc.items[2].layerId=="default")
 local source=doc.items[1].id
 assert(c:setItemsLocked({source},true) and c:setSelection({source}))
-reach("layers");p=bar.popup;press(p,"browse",-1)
+manageLayers();p=bar.popup;press(p,"browse",-1)
 assert(p.layerId=="default" and not find(p,"assign"),"a locked item cannot move to an editable layer")
 press(p,"dismiss")
 assert(c:setItemsLocked({source},false) and c:updateLayer("target",{locked=true}) and c:setSelection({source}))
-reach("layers");p=bar.popup;press(p,"browse",-1)
+manageLayers();p=bar.popup;press(p,"browse",-1)
 assert(p.layerId=="default" and not find(p,"assign"),"read-only source layer prevents assigning a located item")
 press(p,"dismiss")
 assert(c:updateLayer("target",{locked=false}))
 map.width=1440;map.height=900;height=16;assert(Theme.setPreset("classic_vanilla"));bar:render();check(bar)
 assert(bar.mapW==1440 and bar.fontH==16)
-for _,key in ipairs({"undo","redo","layers","more","close"}) do
+for _,key in ipairs({"undo","redo","more","close"}) do
     local b=bar.history[key] or find(bar,key)
     assert(b and b.title==key,"classic text fallback "..key)
 end
-reach("layers");check(bar.popup);p=bar.popup
+manageLayers();check(bar.popup);p=bar.popup
 p.entry:setText("Travel");press(p,"add");assert(c.activeLayerId~=oldId)
 map.onKeyRelease=function() end
 p.entry:onOtherKey(1);assert(not map._cmlCanvasEsc and not bar.consume and not bar.popup)
@@ -260,7 +305,7 @@ for _,dims in ipairs({{800,600,34},{1280,800,28},{1920,1080,26}}) do
         assert(y+b.height<=top or y>=bottom or x+b.width<=map.width/2-half or x>=map.width/2+half,"pause overlap "..b.key)
     end
     assert(all.select and all.arrange and all.share and all.eraser)
-    reach("layers");assert(bar.popup.y>=bottom);press(bar.popup,"dismiss")
+    manageLayers();assert(bar.popup.y>=bottom);press(bar.popup,"dismiss")
     reach("arrange");assert(bar.popup.y>=bottom);press(bar.popup,"dismiss")
 end
 UIManager.isShowPausedMessage=function() return false end
@@ -273,7 +318,7 @@ assert(menu.dropdown and menu.y>=bar.y+bar.row)
 assert(not Toolbar.outsideDown(map,menu.x+4,menu.y+4) and bar.popup==menu)
 assert(Toolbar.outsideDown(map,0,0) and not bar.popup and not Toolbar.outsideDown(map,0,0))
 press(bar,"layers");press(bar,"layers");assert(not bar.popup)
-press(bar,"layers");p=bar.popup;p.entry:setText("Unsaved")
+manageLayers();p=bar.popup;p.entry:setText("Unsaved")
 press(bar,"more");assert(bar.popup==p);press(p,"dismiss")
 for _,tool in ipairs({"freehand","eraser"}) do
     reach(tool);check(bar)
@@ -285,8 +330,10 @@ for _,tool in ipairs({"freehand","eraser"}) do
     entry:onCommandEntered();assert(state.arg==73 and not entry.focused)
     entry:setText("129");entry:onLostFocus();assert(entry:getText()=="73")
     slider:onMouseDown(slider.width);assert(state.arg==128)
+    assert(Toolbar.contains(map,0,0),"dragging slider must capture transparent map space")
     slider.getMouseX=function() return -20 end
     slider:onMouseMoveOutside();assert(state.arg==1);slider:onMouseUpOutside();assert(not slider.dragging)
+    assert(not Toolbar.contains(map,0,0),"released slider must restore map access")
     assert(state.last==(tool=="freehand" and "pencilWidth" or "eraserRadius"))
     if tool=="freehand" then
         state.drawSample={kind="line",style={width=4.5}};state.pencilWidth=nil;bar:render()
@@ -304,7 +351,7 @@ local oldButton,oldTexture,oldTime=ISButton.new,getTexture,getTimestampMs
 local now,ready,texts,draws=1000,false,0,0
 function getTimestampMs() return now end
 function getTexture(path)
-    if path=="media/ui/cml/icons/24/undo.png" then
+    if path=="media/ui/cml/icons/16/undo.png" then
         return {isReady=function() return ready end}
     end
 end
@@ -336,7 +383,7 @@ function ISButton:new(...)
     function b:drawTextureScaled(texture) icons[self.key]=texture.path end
     return b
 end
-map.width,map.height,height=800,600,28
+map.width,map.height,height=1920,1080,28
 state.tool="select"
 assert(c:setSelection({doc.items[1].id}))
 bar=Toolbar.open(map,state)
@@ -346,11 +393,13 @@ for _,b in ipairs(bar.buttons) do
     b:render()
     if b.key=="deleteSelected" then delete=b end
 end
-assert(delete and delete.x+delete.width==bar.width-8)
+checkRows()
+assert(delete and delete._cmlRole=="danger" and delete.x+delete.width<=bar.secondaryRect.x+bar.secondaryRect.width)
+assert(delete.title:find("(1)",1,true))
 for _,b in ipairs(bar.buttons) do
     if b.y==delete.y and b~=delete then assert(b.x+b.width<=delete.x-12) end
 end
-for key,name in pairs({deleteSelected="trash",properties="edit",multi="multi",objects="objects",group="group",lockItems="lock"}) do
+for key,name in pairs({deleteSelected="trash",properties="edit",objects="objects",lockItems="lock"}) do
     assert(icons[key] and icons[key]:find("/"..name..".png",1,true),key)
 end
 state.tool="regular";bar:render();check(bar)
@@ -358,6 +407,92 @@ bar.sizeEntry:setText("37");bar.sizeEntry:onCommandEntered();assert(state.sides=
 bar.sizeEntry:setText("2");bar.sizeEntry:onLostFocus();assert(state.sides==37 and bar.sizeEntry:getText()=="37")
 state.tool="freehand";bar:render()
 bar.sizeEntry:setText("4.75");bar.sizeEntry:onLostFocus();assert(state.pencilWidth==4.75)
+local colors={}
+for _,b in ipairs(bar.buttons) do
+    if b.key=="quickColor" then colors[#colors+1]=b end
+end
+assert(#colors==5 and find(bar,"styles"))
+for i,b in ipairs(colors) do
+    assert(Toolbar.contains(map,bar.x+b.x+b.width/2,bar.y+b.y+b.height/2))
+    for j=1,i-1 do
+        local q=colors[j]
+        assert(q.arg.r~=b.arg.r or q.arg.g~=b.arg.g or q.arg.b~=b.arg.b)
+    end
+end
+colors[3].onclick(bar,colors[3]);assert(state.pencilColor==colors[3].arg)
+local entry=bar.sizeEntry
+entry.focused=true;entry:setText("17.25")
+assert(Toolbar.key(map,1,false) and Toolbar.key(map,1,true))
+assert(not entry.focused and entry:getText()=="4.75" and state.pencilWidth==4.75)
+state.tool="polyline";state.pen={points={{x=1,y=2},{x=3,y=4}}};bar:render()
+assert(bar.vertices==2 and find(bar,"finish") and find(bar,"closePath") and find(bar,"back"))
+local count
+for _,b in ipairs(bar.buttons) do if b.key=="vertices" then count=b;break end end
+assert(count and count.title:find("2",1,true) and not count.enable)
+state.pen.points[3]={x=5,y=6};bar:render();assert(bar.vertices==3)
+state.pen=nil
+for key=2,7 do assert(not Toolbar.key(map,key,false),"number keys must stay available to the map") end
+state.statusKey="UI_CML_Canvas_Saved";state.saveStatusKey=state.statusKey;state.saveAttempt=1;bar:render()
+assert(bar.saveButton.title==state.statusKey and bar.saveButton._cmlRole=="primary")
+now=3799;state.saveAttempt=2;bar:render();assert(bar.saveButton.title==state.statusKey)
+now=3800;bar:render();assert(bar.saveButton.title==state.statusKey)
+now=5598;bar:render();assert(bar.saveButton.title==state.statusKey)
+now=5599;bar:render();assert(bar.saveButton.title=="save")
+state.statusKey="UI_CML_Canvas_SaveFailed";state.saveStatusKey=state.statusKey;state.saveAttempt=3;bar:render()
+state.statusKey=nil;bar:render()
+now=10000;bar:render()
+assert(bar.saveButton.title==state.saveStatusKey and bar.saveButton._cmlRole=="danger")
+state.saveStatusKey=nil;bar:render()
+local labeledWidth=bar.saveButton.width
+local labeledRow=bar.primaryRect.width
+assert(not Theme.getCanvasIconMode());reach("iconMode");assert(Theme.getCanvasIconMode())
+local compactReady=false
+local labelFallback,compactIcon=0,0
+local rects={}
+function getTexture(path)
+    return {path=path,isReady=function() return compactReady end}
+end
+function ISButton:new(...)
+    local b=oldButton(self,...)
+    function b:drawRect(x,y,w,h)
+        if h==2 then rects[self.key]={x=x,y=y,w=w,h=h} end
+    end
+    function b:render() if self.key=="save" then labelFallback=labelFallback+1 end end
+    function b:drawTextureScaled(texture,x,y,w,h)
+        if texture.path:find("/save.png",1,true) then
+            assert(math.abs(2*x+w-self.width)<=1 and math.abs(2*y+h-self.height)<=1)
+            compactIcon=compactIcon+1
+        end
+    end
+    return b
+end
+Toolbar.close(map)
+now=12000;bar=Toolbar.open(map,state);assert(Theme.getCanvasIconMode())
+local save=bar.saveButton
+assert(save.width==save.height and save.width<labeledWidth and bar.primaryRect.width<labeledRow)
+assert(save.title~="" and #save.title*13+10<=save.width)
+assert(save.tooltip and save.tooltip:find("save",1,true))
+local active=assert(find(bar,"polyline"))
+for _,key in ipairs({"select","text","polyline","rect","freehand","eraser","undo","redo","more","save","close"}) do
+    for _,b in ipairs(bar.buttons) do
+        if b.key==key and b.y==save.y then
+            assert(b.width==save.width and b.height==save.height,"inconsistent compact button "..key)
+            b:prerender()
+            if b~=active then assert(not rects[b.key],"inactive tool has an underline "..key) end
+        end
+    end
+end
+local underline=assert(rects[active.key],"active tool underline missing")
+assert(underline.y+underline.h==active.height-2 and math.abs(2*underline.x+underline.w-active.width)<=1)
+local x,y,w,h=save.x,save.y,save.width,save.height
+local absX,absY=bar.x+x+w/2,bar.y+y+h/2
+assert(Toolbar.contains(map,absX,absY));save:render();assert(labelFallback==1 and compactIcon==0)
+now=12300;compactReady=true;bar:render();bar.saveButton:render()
+assert(labelFallback==1 and compactIcon==1)
+save=bar.saveButton
+assert(save.x==x and save.y==y and save.width==w and save.height==h)
+assert(bar.x+x+w/2==absX and bar.y+y+h/2==absY and Toolbar.contains(map,absX,absY))
+reach("iconMode");assert(not Theme.getCanvasIconMode())
 Toolbar.close(map)
 ISButton.new,getTexture,getTimestampMs=oldButton,oldTexture,oldTime
 print("test_p4_toolbar: all assertions passed")

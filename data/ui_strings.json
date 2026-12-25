@@ -1692,8 +1692,8 @@
     "cn": "重置此项可再次显示引导。"
   },
   "UI_CML_BilingualSubtitle_Text": {
-    "en": "English subtitles for outlined labels",
-    "cn": "现代描边地名显示英文副标"
+    "en": "English subtitles for modern labels",
+    "cn": "现代地名显示英文副标"
   },
   "UI_CML_BilingualSubtitle_Tooltip": {
     "en": "When the game language is Simplified Chinese, show an optional English subtitle under modern vanilla and mod map names when available. Subtitles move above crowded labels or hide if space runs out.",
@@ -1728,8 +1728,8 @@
     "cn": "现代化界面"
   },
   "UI_CML_ThemeGuide_ModernDetail": {
-    "en": "Switch themes and customize outlined map labels.",
-    "cn": "可切换主题，现代描边地名可选英文副标。"
+    "en": "Choose a theme, fonts and map lettering style.",
+    "cn": "可切换主题、字体与地图文字样式，地名可选英文副标。"
   },
   "UI_CML_ThemeGuide_ClassicTitle": {
     "en": "Classic vanilla",
@@ -1792,12 +1792,12 @@
     "cn": "英文副标 · 关"
   },
   "UI_CML_HaloCategories_Text": {
-    "en": "Modern outlines",
-    "cn": "现代描边分类"
+    "en": "Modern label categories",
+    "cn": "现代地名分类"
   },
   "UI_CML_HaloCategories_Tooltip": {
-    "en": "In modern label mode, checked categories use outlines. Others keep native lettering. Visibility is controlled separately.",
-    "cn": "现代排版下，勾选的分类使用描边，其余保留原版排版。此处不改变标签显隐。"
+    "en": "Checked categories use the chosen modern style. Others keep vanilla print. Visibility is controlled separately.",
+    "cn": "勾选的分类使用所选现代样式，其余保留原版排版。此处不改变标签显隐。"
   },
   "UI_CML_Draft_Safety": {
     "en": "Saves a local draft. An active watcher may update source files.",
@@ -1840,8 +1840,8 @@
     "cn": "布局密度 · %1"
   },
   "UI_CML_Studio_CategoryHelp": {
-    "en": "Choose which groups use outlines. Others keep their original lettering.",
-    "cn": "选择使用现代描边的分类，未勾选的地名保留原版印刷样式。"
+    "en": "Choose categories for modern lettering. Other names keep vanilla print.",
+    "cn": "选择使用现代样式的分类。未勾选的地名保留原版印刷。"
   },
   "UI_CML_Studio_Perspective": {
     "en": "Match map perspective",
@@ -2000,8 +2000,8 @@
     "cn": "描边色"
   },
   "UI_CML_Studio_Rotation": {
-    "en": "Rotated names keep their angle and halo. Maps without rotation support use the original lettering.",
-    "cn": "旋转地名保留角度和现代描边。地图不支持旋转绘制时沿用原版样式。"
+    "en": "Rotated names keep their angle. Maps without rotation support use the original lettering.",
+    "cn": "旋转地名保留角度。地图不支持旋转绘制时沿用原版样式。"
   },
   "UI_CML_Studio_SampleMod": {
     "en": "Raccoon City",
@@ -2468,12 +2468,12 @@
     "en": "Interface font · %1"
   },
   "UI_CML_Studio_CanvasFont": {
-    "cn": "新画板文字 · %1",
-    "en": "New canvas text · %1"
+    "cn": "画板默认字体 · %1",
+    "en": "Canvas default · %1"
   },
   "UI_CML_Studio_FontHelp": {
-    "cn": "画板字体只影响新文字。输入框、经典界面和缺字时沿用原版字体。",
-    "en": "Canvas fonts apply to new text only. Inputs, Classic mode and missing glyphs use the game font."
+    "cn": "各来源可以跟随统一字体或单独选择。原版输入框、共享笔记和缺字时保留游戏字体。",
+    "en": "Each source can use the shared font or its own. Input fields, shared notes and missing glyphs keep the game font."
   },
   "UI_CML_Studio_FontSample": {
     "cn": "地图标注 123 ABC",
@@ -2500,19 +2500,87 @@
     "en": "LXGW Neo XiHei"
   },
   "UI_CML_Studio_MapFont": {
-    "cn": "地图文字字体 · %1",
-    "en": "Map lettering · %1"
+    "cn": "地图大标签 · %1",
+    "en": "Map labels · %1"
   },
   "UI_CML_Studio_ModernNotes": {
-    "cn": "私人文字笔记使用现代字体",
-    "en": "Modern lettering for private notes"
+    "cn": "接管私人文字笔记",
+    "en": "Style private text notes"
   },
   "UI_CML_Studio_ModernPackText": {
-    "cn": "标签包文字使用现代字体",
-    "en": "Modern lettering for pack text"
+    "cn": "接管标签包文字",
+    "en": "Style pack text"
   },
   "UI_CML_Studio_MapFontHelp": {
-    "cn": "下方可单独切换大标签样式。旋转、贴地优先，缺字时沿用地图字体。原版工具编辑时恢复原件，共享笔记不变。",
-    "en": "Choose the place-name style below. Rotation and perspective take priority. Missing glyphs use the map font. Vanilla tools keep the originals. Shared notes stay unchanged."
+    "cn": "保留旋转与贴地。用原版工具编辑时恢复原件，共享笔记不变。",
+    "en": "Rotation and perspective are preserved. Editing restores the originals. Shared notes stay unchanged."
+  },
+  "UI_CML_BigLabel_modern_clean": {
+    "cn": "现代简洁",
+    "en": "Modern clean"
+  },
+  "UI_CML_Studio_Fonts": {
+    "cn": "字体与样式",
+    "en": "Fonts & styles"
+  },
+  "UI_CML_Studio_UnifiedFont": {
+    "cn": "统一字体 · %1",
+    "en": "Shared font · %1"
+  },
+  "UI_CML_Studio_NotesFont": {
+    "cn": "私人笔记 · %1",
+    "en": "Private notes · %1"
+  },
+  "UI_CML_Studio_PackFont": {
+    "cn": "标签包文字 · %1",
+    "en": "Pack text · %1"
+  },
+  "UI_CML_Studio_Font_follow": {
+    "cn": "跟随统一字体",
+    "en": "Use shared font"
+  },
+  "UI_CML_Studio_FontFollowing": {
+    "cn": "跟随 · %1",
+    "en": "Shared · %1"
+  },
+  "UI_CML_Studio_FontInactive": {
+    "cn": "未接管 · %1",
+    "en": "Inactive · %1"
+  },
+  "UI_CML_Studio_FontState_loading": {
+    "cn": "加载中…",
+    "en": "Loading…"
+  },
+  "UI_CML_Studio_FontState_missing": {
+    "cn": "缺少字形",
+    "en": "Missing glyphs"
+  },
+  "UI_CML_Studio_FontState_unavailable": {
+    "cn": "字体不可用",
+    "en": "Font unavailable"
+  },
+  "UI_CML_Studio_FontFallback": {
+    "cn": "%1，预览使用原版字体。",
+    "en": "%1. Preview uses the game font."
+  },
+  "UI_CML_Studio_MapStyle": {
+    "cn": "地图文字样式",
+    "en": "Map lettering style"
+  },
+  "UI_CML_Studio_MapShadow": {
+    "cn": "地图静止时显示轻投影",
+    "en": "Subtle shadow when the map is still"
+  },
+  "UI_CML_Studio_MapUnmanaged": {
+    "cn": "原版印刷保留游戏原有文字。切回现代样式后，会恢复各来源的字体和接管设置。",
+    "en": "Vanilla print keeps the original map text. A modern style restores your font and category choices."
+  },
+  "UI_CML_Studio_SampleUnmanaged": {
+    "cn": "当前未接管城镇地名，预览使用原版印刷。",
+    "en": "Town names use vanilla print in this preview."
+  },
+  "UI_CML_Studio_EditMapStyle": {
+    "cn": "编辑地图文字样式",
+    "en": "Edit map lettering style"
   }
 }

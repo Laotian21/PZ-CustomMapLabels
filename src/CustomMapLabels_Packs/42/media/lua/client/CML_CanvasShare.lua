@@ -271,6 +271,11 @@ local function apply(dest,decoded,receipt,region,receipts)
     local raw,why=Share.encode(decoded.doc,decoded.source,decoded.packJson)
     if not raw then return nil,why end
     local incoming,source=decoded.doc,decoded.source
+    -- Encoding freezes personal fonts on a detached copy. A caller may
+    -- also pass a pre-decoded table, which must already be portable.
+    for _,item in ipairs(incoming.items) do
+        if item.style and item.style.fontId=="@follow" then return nil,"invalid shared font" end
+    end
     if receipt~=nil then
         local ok,e=checkReceipt(receipt,dest,source)
         if not ok then return nil,e end
@@ -328,6 +333,14 @@ local function apply(dest,decoded,receipt,region,receipts)
         if old then
             if not current then return record("conflicts",id,"locally removed") end
             if edited[current.id] then return record("conflicts",id,"local edits") end
+            -- Changing a personal default can change the exported face
+            -- without advancing the author's object revision.
+            if meta.revision==old.revision and (item.kind=="text" or item.kind=="note") then
+                local a,b=item.style or {},current.style or {}
+                if a.fontId~=b.fontId or a.fontVersion~=b.fontVersion then
+                    return record("conflicts",id,"font changed")
+                end
+            end
             if meta.revision<=old.revision then return record("unchanged",id,"no newer revision") end
         end
         -- apply() also accepts pre-decoded tables. Never trust editor flags

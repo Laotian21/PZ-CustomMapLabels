@@ -91,8 +91,8 @@ local function entry(id,font,text)
     if face then
         local ok,width=pcall(face.measure,face,font,text)
         if ok and type(width)=="number" and width>=0 and width<1e8 then
-            local scale=height(font)/face:height(font)
-            run={face=face,scale=scale,width=width*scale}
+            local scale,offsetY=Faces.fit(face,height(font),font,"ui",text)
+            run={face=face,scale=scale,offsetY=offsetY,width=width*scale}
         end
     end
     byFont[text]=run
@@ -103,7 +103,7 @@ function Fonts.width(font,text,id)
     if run then return run.width end
 end
 local function paint(w,run,text,x,y,r,g,b,a,font)
-    run.face:draw(w,font,text,x,y,run.scale,{r=r,g=g,b=b,a=a or 1})
+    run.face:draw(w,font,text,x,y+run.offsetY,run.scale,{r=r,g=g,b=b,a=a or 1})
 end
 local function buttonText(w,font,title)
     local saved=w._cmlCaption
@@ -123,7 +123,7 @@ local function buttonText(w,font,title)
     if w._cmlDrawCaptionIcon and fitted==line and line~="" then
         saved.labelWidth=layout.measureTextWidth(font,line)
     end
-    if fitted~=title then saved.x=(w.width-layout.measureNativeWidth(font,fitted))/2 end
+    if fitted~=title then saved.x=(w.width-layout.measureTextWidth(font,fitted))/2 end
     w._cmlCaption=saved
     return saved
 end
@@ -138,13 +138,17 @@ local function draw(w,original,align,text,x,y,r,g,b,a,font,id)
         r,g,b,a=c.r,c.g,c.b,c.a
     end
     local caption=buttonTitle and not w.iconTexture and not w.isJoypad
+    local explicitX=caption and type(w._cmlCaptionX)=="number" and w._cmlCaptionX or nil
+    if explicitX then x=explicitX end
     local iconOffset=0
     if caption and layout and w.width and type(text)=="string" then
         local fitted=buttonText(w,f,text)
         text=fitted.text
-        if fitted.x and not w.titleLeft then x=fitted.x end
-        if fitted.multiline and w.height then y=(w.height-height(f))/2+(w.yoffset or 0) end
-        if fitted.labelWidth and w.height and not w.titleLeft then
+        -- A toolbar or custom control may provide an explicit caption origin.
+        -- Keep it stable when the shared renderer applies font fitting.
+        if fitted.x and not w.titleLeft and not explicitX then x=fitted.x end
+        if fitted.multiline and w.height and not explicitX then y=(w.height-height(f))/2+(w.yoffset or 0) end
+        if fitted.labelWidth and w.height and not w.titleLeft and not explicitX then
             local room=w.width-fitted.labelWidth
             local size=w.height>=34 and room>=42 and 24 or 16
             local left=math.floor((room-size-6)/2)
@@ -159,7 +163,7 @@ local function draw(w,original,align,text,x,y,r,g,b,a,font,id)
     local originalX=x
     if align=="centre" then x=x-run.width/2
     elseif align=="right" then x=x-run.width
-    elseif caption and not w.titleLeft then
+    elseif caption and not w.titleLeft and not explicitX then
         x=(w.width-run.width)/2+iconOffset
     end
     w._cmlDrawingFont=true

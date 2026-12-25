@@ -405,9 +405,17 @@ function Export.makeDocument(doc,region,opts)
     out.revision=#out.items
     source.groups=Export.completeGroups(doc,report.selected,source.items)
     report.source=source
-    local valid,why=Model.validate(out)
-    if not valid then return nil,why end
-    return out,report
+    local frozen,why=Model.freezeFonts(out)
+    if not frozen then return nil,why end
+    if frozen~=out then
+        -- Retain the detached pre-freeze styles for the share window's
+        -- in-place edit guard. They are never included in the envelope.
+        report.followStyles={}
+        for i,v in ipairs(out.items) do
+            if frozen.items[i]~=v then report.followStyles[i]=v.style end
+        end
+    end
+    return frozen,report
 end
 local function revision(n) return type(n)=="number" and n>=0 and n<=9007199254740990 and n==math.floor(n) end
 local function validId(id) return type(id)=="string" and #id<=96 and id:match("^[A-Za-z0-9_.:%-]+$") end
@@ -522,8 +530,8 @@ function Export.validateEnvelope(doc,raw)
     for key in pairs(doc) do
         if key~="format" and key~="version" and key~="canvas" and key~="source" and key~="groups" then return nil,"invalid canvas share" end
     end
-    local valid,err=Model.checkEdit(doc.canvas);if not valid then return nil,err end
-    if doc.canvas.version~=Model.wireVersion(doc.canvas) or doc.version~=math.max(doc.groups and 3 or 1,doc.canvas.version) then
+    local valid,err=Model.validateWire(doc.canvas,true);if not valid then return nil,err end
+    if doc.version~=math.max(doc.groups and 3 or 1,doc.canvas.version) then
         return nil,"canvas version mismatch"
     end
     local info,why=provenance(doc.source,doc.canvas,doc.version>=3);if why then return nil,why end

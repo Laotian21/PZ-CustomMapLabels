@@ -63,12 +63,15 @@ local tm={getFontHeight=function() return 29 end,MeasureStringX=function(_,font,
 function getTextManager() return tm end
 function getTimestampMs() return now end
 local face={}
+local Faces=require("CML_CanvasFonts")
+local expectedScale,expectedOffset,expectedWidth
+local function near(a,b) return math.abs(a-b)<.00001 end
 function face:isLoading() return not ready end
 function face:getLineHeight() return 38 end
 function face:isSdf() return false end
 function face:getWidth(s) widths=widths+1;return #s*16 end
 function face:drawString(x,y,scale,text)
-    assert(scale==1 and text=="ABC" and x==26)
+    assert(near(scale,expectedScale) and text=="ABC" and near(x,(100-expectedWidth)/2))
     draws=draws+1
 end
 AngelCodeFont={new=function(path) loads=loads+1;assert(path=="media/cmlfonts/reed/face.fnt");return face end}
@@ -86,9 +89,12 @@ local function draw(text) button:drawText(text,10,5,1,1,1,1,1) end
 assert(Layout.measureTextWidth(1,"ABC")==21 and loads==1)
 draw("ABC");assert(native==1 and draws==0)
 ready=true;now=130;button:prerender()
-assert(events==1 and Layout.measureTextWidth(1,"ABC")==48)
+local adapter=assert(Faces.resolve({fontId="reed",fontVersion=1},"ABC"))
+expectedScale,expectedOffset=Faces.fit(adapter,29,1,"ui","ABC")
+expectedWidth=48*expectedScale
+assert(events==1 and near(Layout.measureTextWidth(1,"ABC"),expectedWidth))
 local before=widths
-for i=1,30 do draw("ABC");button:prerender();assert(Layout.measureTextWidth(1,"ABC")==48) end
+for i=1,30 do draw("ABC");button:prerender();assert(near(Layout.measureTextWidth(1,"ABC"),expectedWidth)) end
 assert(events==1 and widths==before and draws==30 and loads==1)
 local drawString=face.drawString
 -- The adapter draws in screen space. Align by the selected font's advance
@@ -98,12 +104,12 @@ local panel={drawText=stock,drawTextCentre=stock,drawTextRight=stock,
     getXScroll=function() return -8 end,getYScroll=function() return -41 end}
 Layout.attachFont(panel)
 local sx,sy
-local baseline=181-require("generated/CML_CanvasFontsData").reed.inkTop
+local baseline=181+expectedOffset-require("generated/CML_CanvasFontsData").reed.inkTop*expectedScale
 function face:drawString(x,y,scale,text) sx,sy=x,y end
 panel:drawTextCentre("ABC",70,12,1,1,1,1,1)
-assert(sx==168 and sy==baseline)
+assert(near(sx,192-expectedWidth/2) and near(sy,baseline))
 panel:drawTextRight("ABC",70,12,1,1,1,1,1)
-assert(sx==144 and sy==baseline and widths==before and native==1)
+assert(near(sx,192-expectedWidth) and near(sy,baseline) and widths==before and native==1)
 local green=false
 function face:drawString(x,y,scale,text,r,g,b,a)
     green=text=="ABC" and r==0 and g==1 and b==0 and a==.6
@@ -119,8 +125,9 @@ ISButton={new=function(_,x,y,width,h,title,target,callback)
         drawText=stock,setTitle=function(self,value) self.title=value end}
 end}
 local label="ABC<LINE>DEF\nGHI"
-local action=Layout.newButton(0,0,90,42,label,button,draw)
-assert(action.width==90 and action.title==label and action.target==button and action.onclick==draw)
+local allocated=10+math.floor(5.5*16*expectedScale)
+local action=Layout.newButton(0,0,allocated,42,label,button,draw)
+assert(action.width==allocated and action.title==label and action.target==button and action.onclick==draw)
 Theme.paint(action)
 local captured
 function face:drawString(x,y,scale,text) captured=text end

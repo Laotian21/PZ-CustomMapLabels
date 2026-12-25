@@ -121,7 +121,7 @@ assert(s:action("sides",1000) and s.sides==128)
 assert(s:action("polygon"));click(300,400);click(340,450)
 assert(s.pen and #s.pen.points==2)
 assert(not ui:clickClose() and ui.nativeClicks==0 and s.pen and s.statusKey=="UI_CML_Canvas_Unfinished","native close lost a pending pen")
-for _,key in ipairs({"close","share","save","import","select","region"}) do
+for _,key in ipairs({"close","share","save","import","region"}) do
     assert(not s:action(key) and s.pen and #s.pen.points==2 and s.statusKey=="UI_CML_Canvas_Unfinished")
 end
 bar:dispatch("layers");assert(not bar.popup and s.pen)
@@ -131,11 +131,11 @@ ui._cmlCanvasProps.boxes.text:onOtherKey(1)
 assert(not ui._cmlCanvasEsc and not ui._cmlCanvasProps and R.isEditing(ui))
 -- B42 eats the release. A fresh ESC must still close the editor.
 esc();detached();s,c=open();bar=ui._cmlCanvasToolbar
-local y=bar.y+math.floor(bar.height/2)
+local y=bar.y+bar.primaryRect.y+math.floor(bar.primaryRect.height/2)
 local left,right=bar.x-30,bar.x+bar.width+30
 assert(left>0 and right<ui.width)
 assert(R.right(ui) and not R.wheel(ui))
-ui.mx,ui.my=bar.x+1,y;assert(R.wheel(ui))
+ui.mx,ui.my=bar.x+bar.primaryRect.x+1,y;assert(R.wheel(ui))
 ui.mx,ui.my=nil,nil
 s:action("freehand")
 -- Both samples are clear. The unseen segment between them crosses the toolbar.
@@ -379,6 +379,145 @@ end
 assert(s:action("locate",located) and not s.statusKey and c:selected().style.minZoom==2)
 assert(R.close(ui) and persisted().items[1].style.visible==true)
 R.reset();detached()
+do
+    world="toolbar-gaps";ui=map();s,c=open()
+    local toolbar=ui._cmlCanvasToolbar
+    local function bounds(tool)
+        assert(s:action(tool));toolbar:render()
+        local a,b=toolbar.primaryRect,toolbar.secondaryRect
+        local x1,x2=toolbar.x-30,toolbar.x+toolbar.width+30
+        local gap=toolbar.y+b.y-3
+        assert(x1>0 and x2<ui.width and not s:segmentBlocked(x1,gap,x2,gap))
+        for _,r in ipairs({a,b}) do
+            local row=toolbar.y+r.y+math.floor(r.height/2)
+            assert(s:segmentBlocked(x1,row,x2,row) and s:segmentBlocked(ui.width/2,row,ui.width/2,row))
+        end
+        return x1,x2,gap,toolbar.y+b.y+math.floor(b.height/2)
+    end
+    local x1,x2,gap,row=bounds("freehand")
+    down(x1,gap);up(x2,gap)
+    assert(#c.doc.items==1 and #c.doc.items[1].points==2,"transparent gap interrupted the pencil")
+    assert(s:action("undo"))
+    down(x1,row);up(x2,row)
+    assert(#c.doc.items==2 and #c.undo==1,"second row did not interrupt the pencil")
+    assert(s:action("undo"))
+    x1,x2,gap,row=bounds("eraser")
+    for _,y0 in ipairs({row,gap}) do
+        assert(c:create({kind="freehand",points={{x=ui.width/2,y=y0}}}))
+    end
+    local n=#c.undo
+    down(x1,row);up(x2,row)
+    assert(#c.doc.items==2 and #c.undo==n,"eraser crossed an opaque row")
+    down(x1,gap);up(x2,gap)
+    assert(#c.doc.items==1 and c.doc.items[1].points[1].y==row and #c.undo==n+1,"gap blocked eraser")
+    toolbar:dispatch("more")
+    local p=assert(toolbar.popup)
+    assert(s:segmentBlocked(p.x-1,p.y+2,p.x+p.width+1,p.y+2),"menu missed by sparse samples")
+    esc();R.reset();detached()
+end
+do
+    world="toolbar-popup-strokes";ui=map();s,c=open()
+    local toolbar=ui._cmlCanvasToolbar
+    local function popupBounds()
+        toolbar:dispatch("more")
+        local p=assert(toolbar.popup)
+        local x1,x2,y=p.x-30,p.x+p.width+30,p.y+20
+        assert(x1>0 and x2<ui.width and y<ui.height)
+        assert(not s:segmentBlocked(x1,y,x1,y) and not s:segmentBlocked(x2,y,x2,y))
+        assert(s:segmentBlocked(x1,y,x2,y))
+        esc();return x1,x2,y
+    end
+    assert(s:action("freehand"));local x1,x2,y=popupBounds()
+    down(x1,y);toolbar:dispatch("more");up(x2,y)
+    assert(not s.drag and not c.gesture and not ui.capture,"popup stranded pencil capture")
+    assert(#c.doc.items==2 and #c.undo==1,"pencil bridged a popup that opened during the stroke")
+    esc();assert(s:action("undo"))
+    assert(s:action("eraser"));x1,x2,y=popupBounds()
+    assert(c:create({kind="freehand",points={{x=(x1+x2)/2,y=y}}}))
+    assert(c:create({kind="freehand",points={{x=x2,y=y}}}))
+    down(x1,y);toolbar:dispatch("more")
+    assert(R.move(ui,x2,y,false));up(x2,y)
+    assert(not s.drag and not c.gesture and not ui.capture,"popup stranded eraser capture")
+    assert(#c.doc.items==1 and c.doc.items[1].points[1].x==(x1+x2)/2 and #c.undo==3,
+        "popup stopped the eraser from starting a new sweep at the clear endpoint")
+    esc();assert(s:action("freehand"))
+    down(500,400);ui._cmlCanvasProps={};up(550,400);ui._cmlCanvasProps=nil
+    assert(not s.drag and not c.gesture and not ui.capture and #c.doc.items==1 and #c.undo==3,
+        "modal dialog stranded or committed the captured stroke")
+    R.reset();detached()
+end
+do
+    world="toolbar-slider";ui=map();s,c=open()
+    local toolbar=ui._cmlCanvasToolbar
+    for _,tool in ipairs({"freehand","eraser"}) do
+        assert(s:action(tool));toolbar:render()
+        local slider=assert(toolbar.slider)
+        function slider:setCapture(v) self.capture=v end
+        function slider:getMouseX() return ui.mx-toolbar.x-self.x end
+        local function start()
+            held=true;slider:onMouseDown(slider.width-12)
+            assert(slider.dragging and slider.capture)
+        end
+        start();ui.mx,ui.my=-20,400
+        assert(R.move(ui,ui.mx,ui.my,true) and R.wheel(ui))
+        local size=tool=="eraser" and s.radius or require("CML_CanvasStyles").pencilWidth(s)
+        assert(size==1 and slider.capture)
+        held=false;assert(R.up(ui,ui.mx,ui.my,true))
+        assert(not slider.capture and not slider.dragging and not s.drag and not c.gesture and not ui.capture)
+        start();held=false;down(500,400)
+        assert(not slider.capture and not slider.dragging and ui.capture and c.gesture)
+        esc();up(500,400)
+        assert(not slider.capture and not slider.dragging and not c.gesture and #c.undo==0)
+        start();held=false;R.render(ui)
+        assert(not slider.capture and not slider.dragging)
+        start();esc()
+        assert(not slider.capture and not slider.dragging and R.isEditing(ui))
+        start();toolbar:setVisible(false);R.render(ui)
+        assert(not slider.capture and not slider.dragging)
+        toolbar:setVisible(true);held=false
+    end
+    assert(s:action("freehand"));down(500,400);up(550,400)
+    assert(#c.doc.items==1 and #c.undo==1,"slider recovery prevented a subsequent stroke")
+    R.reset();detached()
+end
+do
+    world="pen-switch";ui=map();s,c=open()
+    assert(s:action("polygon") and s:action("rect") and not s.pen)
+    assert(s:action("polyline"));click(300,400)
+    assert(s:action("select") and not s.pen and #c.undo==0 and not s.dirty)
+    for _,case in ipairs({{"polygon",2,"line"},{"polyline",2,"polyline"},{"polyline",3,"polyline"},{"polygon",3,"polygon"}}) do
+        assert(s:action(case[1]));click(300,400);click(350,400)
+        if case[2]==3 then click(350,450) end
+        local pen,create=s.pen,c.create
+        if case[1]=="polygon" then pen.style.fill="#FF0000";pen.style.fillAlpha=.5 end
+        s:action(case[1])
+        assert(s.pen==pen and #pen.points==case[2] and #c.undo==0,"same tool finished a path")
+        local toolbar=ui._cmlCanvasToolbar
+        toolbar:render();toolbar:dispatch("more")
+        assert(toolbar.popup and s.pen==pen and #c.doc.items==0)
+        esc();assert(not toolbar.popup and s.pen==pen)
+        c.create=function() error("creation unavailable") end
+        assert(not s:action("select") and s.tool==case[1] and s.statusKey=="UI_CML_Canvas_PathInvalid")
+        assert(s.pen==pen and #pen.points==case[2] and #c.undo==0 and #c.doc.items==0)
+        if case[1]=="polygon" then assert(pen.style.fill=="#FF0000" and pen.style.fillAlpha==.5) end
+        c.create=create
+        ui.mx,ui.my=620,590;R.render(ui)
+        assert(s:action("select") and s.tool=="select" and not s.pen and #c.undo==1 and #c.doc.items==1)
+        local item=c.doc.items[1]
+        assert(item.kind==case[3] and #item.points==case[2] and item.points[2].x==350 and item.points[2].y==400)
+        if item.kind=="line" then assert(not item.style.fill and not item.style.fillAlpha)
+        elseif item.kind=="polygon" then assert(item.style.fill=="#FF0000" and item.style.fillAlpha==.5) end
+        assert(s:action("undo") and #c.doc.items==0 and #c.undo==0)
+    end
+    assert(s:action("polygon"))
+    click(300,400);click(400,500);click(400,400);click(310,500)
+    local pen=s.pen
+    assert(not s:action("select") and s.tool=="polygon" and s.statusKey=="UI_CML_Canvas_PathInvalid")
+    assert(s.pen==pen and #pen.points==4 and #c.doc.items==0 and #c.undo==0,
+        "invalid polygon switch lost its draft or created an undo entry")
+    assert(not s:action("save") and s.saveAttempt==0 and not s.saveStatusKey)
+    R.reset();detached()
+end
 world="pen-close";s,c=open()
 assert(not s:action("closePath") and s:action("polyline"))
 click(300,400);click(350,400)
@@ -489,10 +628,14 @@ do
         error("missing button "..key)
     end
     text(c,"baseline");s:changed();assert(s:save())
+    assert(s.saveAttempt==1 and s.saveStatusKey=="UI_CML_Canvas_Saved")
+    assert(s:save() and s.saveAttempt==2 and s.saveStatusKey=="UI_CML_Canvas_Saved")
     local ext=assert(Store.openCurrent())
     ext.doc.items[1].text="external";assert(Store.saveCurrent(ext))
     text(c,"draft");s:changed();before=writes
     assert(not R.close(ui) and s.statusKey=="UI_CML_Canvas_Conflict" and s.dirty)
+    assert(s.saveAttempt==3 and s.saveStatusKey=="UI_CML_Canvas_Conflict")
+    assert(s:action("select") and not s.statusKey and s.saveStatusKey=="UI_CML_Canvas_Conflict")
     press("reload");assert(s.reload and s.statusKey=="UI_CML_Canvas_ConfirmReload")
     local staleButton
     for _,b in ipairs(ui._cmlCanvasToolbar.buttons) do if b.key=="discard" then staleButton=b end end
@@ -516,8 +659,10 @@ do
     assert(Store.forDocument(c.doc)==s.session,"dirty recovery lost its receipt binding")
     s,c=open()
     assert(not s.reload and s.dirty and c.doc.items[2].text=="new draft")
+    local lastAttempt=s.saveAttempt
     press("reload");press("discard")
     assert(s.controller~=c and not s.dirty and not s.conflict and #s.controller.undo==0)
+    assert(not s.saveStatusKey and s.saveAttempt==lastAttempt)
     assert(not Store.forDocument(c.doc) and Store.forDocument(s.controller.doc)==s.session)
     assert(s.controller.doc.items[1].text=="latest" and #s.controller.doc.items==1 and writes==before)
     text(s.controller,"after");s:changed();assert(R.close(ui) and persisted().items[2].text=="after")
@@ -653,6 +798,22 @@ do
     assert(#c.doc.items==1 and c.doc.items[1].text=="Before" and persisted().version==1)
     stale:click();assert(R.close(ui));R.reset()
 end
+do
+    world="font-confirm";ui=map();s,c=open()
+    assert(c:create({kind="text",text="Old",x=40,y=50}))
+    local b=ui._cmlCanvasToolbar
+    b:dispatch("resetFonts")
+    local stale=assert(b.popup).buttons[2]
+    assert(c:create({kind="note",text="Other",x=80,y=90}))
+    stale:click();assert(not b.popup and c:fontResetCount()==2)
+    b:dispatch("resetFonts");esc();assert(not b.popup and c:fontResetCount()==2)
+    b:dispatch("resetFonts");b.popup.buttons[2]:click()
+    assert(not b.popup and s.dirty and c:fontResetCount()==0)
+    b:dispatch("resetFonts");assert(b.popup.buttons[2].enable==false);esc()
+    assert(s:action("undo") and c:fontResetCount()==2)
+    assert(s:action("redo") and c:fontResetCount()==0)
+    assert(R.close(ui));R.reset()
+end
 -- One hosted world, two accounts. Do not share or save a detached draft.
 do
     world="hosted";ui=map()
@@ -667,10 +828,9 @@ do
     local before=writes
     s,c=open()
     local toolbar=ui._cmlCanvasToolbar
-    local shown
-    toolbar.drawText=function(_,v) shown=v end
     toolbar:render()
-    assert(shown=="UI_CML_Canvas_PreviousBoard",shown)
+    local warning=assert(toolbar.saveButton)
+    assert(warning._cmlRole=="danger" and warning.tooltip:find("UI_CML_Canvas_PreviousBoard",1,true))
     assert(s:action("rect"));down(302,402);up(347,454)
     assert(s.dirty and s:action("share"))
     local win=assert(ui.cmlCanvasShareUI)

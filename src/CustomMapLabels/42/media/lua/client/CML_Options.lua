@@ -190,7 +190,7 @@ function Options.getPreferences()
     end
     prefs.uiMode = comboChoice(controls.uiMode, { "modern", "classic" }, prefs.uiMode)
     prefs.density = density
-    prefs.bigLabelStyle = comboChoice(controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print" }, prefs.bigLabelStyle)
+    prefs.bigLabelStyle = comboChoice(controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print", "modern_clean" }, prefs.bigLabelStyle)
     if Locale.allowsEnglishSubtitle() then
         prefs.showBilingualSubtitle = readControlValue(controls.showBilingualSubtitle, prefs.showBilingualSubtitle)
     end
@@ -218,7 +218,7 @@ function Options.syncThemeControls(prefs)
     setCombo(Options.controls.uiMode, { "modern", "classic" }, prefs.uiMode)
     rebuildThemes(prefs,false)
     setCombo(Options.controls.density, { "compact", "standard", "comfortable" }, prefs.density)
-    setCombo(Options.controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print" }, prefs.bigLabelStyle)
+    setCombo(Options.controls.bigLabelStyle, { "follow", "modern_halo", "vanilla_print", "modern_clean" }, prefs.bigLabelStyle)
     if Options.controls.showBilingualSubtitle and Options.controls.showBilingualSubtitle.setValue then Options.controls.showBilingualSubtitle:setValue(prefs.showBilingualSubtitle == true) end
     if Options.controls.matchPerspective and Options.controls.matchPerspective.setValue then Options.controls.matchPerspective:setValue(prefs.matchPerspective == true) end
 end
@@ -327,7 +327,7 @@ function Options.init()
     for _, id in ipairs({ "compact", "standard", "comfortable" }) do density:addItem("UI_CML_Density_" .. id, id == Options.DEFAULTS.density) end
     Options.controls.density = density
     local label = panel:addComboBox("bigLabelStyle", "UI_CML_BigLabelStyle_Text", "UI_CML_BigLabelStyle_Tooltip")
-    for _, id in ipairs({ "follow", "modern_halo", "vanilla_print" }) do label:addItem("UI_CML_BigLabel_" .. id, id == Options.DEFAULTS.bigLabelStyle) end
+    for _, id in ipairs({ "follow", "modern_halo", "vanilla_print", "modern_clean" }) do label:addItem("UI_CML_BigLabel_" .. id, id == Options.DEFAULTS.bigLabelStyle) end
     Options.controls.bigLabelStyle = label
     local halo = panel:addMultipleTickBox("haloCategories", "UI_CML_HaloCategories_Text", "UI_CML_HaloCategories_Tooltip")
     for _, meta in ipairs(Options.CATEGORY_ORDER) do

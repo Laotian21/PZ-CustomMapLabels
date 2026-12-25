@@ -75,8 +75,8 @@ local function sync()
     assert(b.writes+c.writes+e.writes+f.writes+g.writes==0)
     return t
 end
-local old=Store.defaults();assert(old.modernNotes==false and old.modernPackText==false and old.mapFont=="native")
-Theme.setPreferences({uiMode="modern",bigLabelStyle="vanilla_print",modernNotes=true,modernPackText=false,matchPerspective=false})
+local old=Store.defaults();assert(old.modernNotes==false and old.modernPackText==false and old.mapFont=="follow" and old.unifiedFont=="native")
+Theme.setPreferences({uiMode="modern",bigLabelStyle="modern_halo",modernNotes=true,modernPackText=false,matchPerspective=false})
 local t=sync()
 assert(#t.notes==1 and d.visible and not a.visible)
 assert(t.notes[1].h==8 and t.notes[1].matchPerspective and #t.notes[1].rows==1 and t.notes[1].rows[1].text==a.name)
@@ -104,6 +104,27 @@ function a:canClientModify() return false end
 assert(#sync().notes==0 and a.visible)
 function a:canClientModify() return true end
 assert(#sync().notes==1 and not a.visible)
+local tex={isReady=function() return true end,getWidth=function() return 2048 end,getHeight=function() return 2048 end}
+function tex:split() return self end
+function getTexture() return tex end
+AngelCodeFont={new=function(path) return {isLoading=function() return false end,isSdf=function() return false end,
+    getWidth=function() return 48 end,getLineHeight=function() return path:find("rice") and 39 or 38 end,
+    drawString=function() end} end}
+function ui.javaObject:DrawPolygon() end
+assert(Theme.setPreferences({unifiedFont="slate",mapFont="ink",notesFont="follow",packFont="rice",modernPackText=true}))
+t=sync()
+assert(#t.notes==2 and t.font=="ink" and t.notes[1].fontId=="slate" and t.notes[2].fontId=="rice",
+    table.concat({#t.notes,t.font,t.notesFont,t.packFont,tostring(t.notes[1] and t.notes[1].fontId),
+        tostring(t.notes[1] and t.notes[1].fontIssue),tostring(t.notes[2] and t.notes[2].fontId),
+        tostring(t.notes[2] and t.notes[2].fontIssue)},","))
+assert(Theme.setPreferences({notesFont="native",packFont="follow"}) and M.check(ui))
+t=sync()
+assert(t.notes[1].fontId=="native" and t.notes[2].fontId=="slate")
+assert(Theme.setPreferences({bigLabelStyle="vanilla_print"}) and M.check(ui))
+assert(#sync().notes==0 and a.visible and d.visible)
+assert(Theme.setPreferences({bigLabelStyle="modern_clean"}) and M.check(ui))
+t=sync()
+assert(#t.notes==2 and not a.visible and not d.visible and not t.notes[1].haloStyle and not t.notes[2].shadow)
 table.remove(api.list,1);n=a.writes;M.reset();assert(n==a.writes)
 local code=assert(Store.encodeTheme({basePreset="obsidian",mapFont="reed",modernNotes=true,modernPackText=false}))
 local dto=assert(Store.decodeTheme(code));assert(dto.mapFont=="reed" and dto.modernNotes and not dto.modernPackText)

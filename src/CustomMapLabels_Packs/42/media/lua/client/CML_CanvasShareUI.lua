@@ -247,7 +247,7 @@ local reasons={
     ["locally removed"]="ReasonRemoved",["local edits"]="ReasonEdited",
     ["no newer revision"]="ReasonOlder",["same content"]="ReasonSame",
     ["protected item"]="ReasonItem",["protected layer"]="ReasonLayer",
-    ["missing or protected layer"]="ReasonMissing"
+    ["font changed"]="ReasonFontChanged",["missing or protected layer"]="ReasonMissing"
 }
 local function details(w,d,r)
     if not r or not r.details or #r.details==0 then return end
@@ -596,6 +596,7 @@ local function previewExport(w,reflow)
         local out,r=Export.makeDocument(w.doc,opts.region,{fullMap=w.full,layerIds=w.layers,itemIds=ids,
             areaIds=w.area and w.area.ids,includeCrossing=w.crossing,completeGroups=w.completeGroups})
         cache={output=out,report=r}
+        if out and r.followStyles then cache.followFont=Theme.getCanvasFont() end
         if out then w.exportCache=cache end
     end
     local out,r=cache.output,cache.report
@@ -698,6 +699,7 @@ end
 stale=function(w)
     local c=w.state.controller
     return w.controller~=c or w.session~=w.state.session or w.doc~=c.doc or w.revision~=c.doc.revision
+        or (w.exportCache and w.exportCache.followFont and w.exportCache.followFont~=Theme.getCanvasFont())
         or (w.areas and not Overview.current(w.areas))
         or w.packJson~=w.opts.packJson or w.region~=Json.encode(w.opts.region or {})
         or w.validatePack~=w.opts.validatePack or not same(w.sourceState,sourceState(w.opts))
@@ -809,9 +811,10 @@ local function stillVisible(w)
         -- A third-party editor could change an item in place without bumping
         -- the document revision. Do not publish a stale detached snapshot.
         local sent=w.output.items[i]
+        local localStyle=w.report.followStyles and w.report.followStyles[i]
         for k,value in pairs(v) do
             if k~="id" and k~="generation" and k~="revision" and k~="locked" and k~="groupId"
-                and not same(value,sent[k]) then return false end
+                and not same(value,(k=="style" and localStyle) or sent[k]) then return false end
         end
         for k in pairs(sent) do
             if k~="id" and k~="revision" and v[k]==nil then return false end

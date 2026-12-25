@@ -83,7 +83,7 @@ function Controls.paint(b,role,options)
             local edge=style.border
             if style.selected then
                 local width=math.max(6,math.floor(self.width*.42))
-                self:drawRect(math.floor((self.width-width)/2),self.height-3,width,2,1,edge.r,edge.g,edge.b)
+                self:drawRect(math.floor((self.width-width)/2),self.height-2-(self._cmlSelectedInset or 1),width,2,1,edge.r,edge.g,edge.b)
             elseif style.marker=="danger" then
                 self:drawRect(2,5,2,math.max(1,self.height-10),1,edge.r,edge.g,edge.b)
             end

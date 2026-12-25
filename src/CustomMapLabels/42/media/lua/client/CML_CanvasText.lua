@@ -69,11 +69,37 @@ local function copy(v)
 end
 -- Adapters are runtime resources. Never clone them into authored styles.
 local function heightOf(font,adapter)
+    if adapter and adapter.metrics then
+        local ok,m=pcall(adapter.metrics,adapter,font)
+        if ok and type(m)=="table" then
+            local h=number(m.height,0)
+            if h>0 then return h end
+        end
+    end
     if adapter and adapter.height then
         local h=number(adapter:height(font),0)
         if h>0 then return h end
     end
     return Text.getFontHeight(font)
+end
+local function lineHeightOf(font,adapter,height)
+    if adapter and adapter.metrics then
+        local ok,m=pcall(adapter.metrics,adapter,font)
+        if ok and type(m)=="table" then
+            local h=number(m.lineHeight,0)
+            if h>0 then return h end
+        end
+    end
+    if adapter and adapter.lineHeight then
+        local h=number(adapter:lineHeight(font),0)
+        if h>0 then return h end
+    end
+    return height+2
+end
+-- Authored sizes occupy native line slots. A standalone adapter without
+-- a requested size still exposes its own unscaled atlas coordinates.
+local function slotAdapter(style,adapter)
+    if not style.fontSize then return adapter end
 end
 local function markers(text)
     local result=text:gsub("<%s*[Bb][Rr]%s*/?%s*>","\n"):gsub("<%s*[Ll][Ii][Nn][Ee]%s*>","\n")
@@ -122,9 +148,12 @@ local function parse(text,style,adapter,fontHeight,measureRows)
     local lines,source,columns,widths,scales={},{},{},{},{}
     local overrides,runs,issue
     if style.lineStyles then
-        overrides,runs={},{}
+        overrides={}
         for _,v in ipairs(style.lineStyles) do overrides[v.line]=v end
-        fontHeight=fontHeight or heightOf(font,adapter)
+    end
+    if overrides or (adapter and style.fontSize) then
+        runs={}
+        fontHeight=fontHeight or heightOf(font,slotAdapter(style,adapter))
     end
     local caches,measured={},{}
     local face=adapter
@@ -148,8 +177,8 @@ local function parse(text,style,adapter,fontHeight,measureRows)
     end
     local function row(raw,hard)
         lineScale=index==1 and titleScale or scale
+        local v=overrides and overrides[hard]
         if overrides then
-            local v=overrides[hard]
             local ref=v and v.fontId and v or style
             face=adapter
             if ref.fontId=="native" then face=nil
@@ -162,12 +191,15 @@ local function parse(text,style,adapter,fontHeight,measureRows)
             if not caches[key] then caches[key]={} end
             measured=caches[key]
             if v and v.fontSize then lineScale=scale*v.fontSize/math.max(.01,number(style.fontSize,fontHeight)) end
-            -- Leading and column widths stay in authored units. The atlas's
-            -- own pixels per em affect only its drawing and width multiplier.
+        end
+        if runs then
             local pixels=fontHeight*lineScale
             bold=v and v.bold and math.min(2,math.max(.45,pixels*.045)) or 0
-            runs[index]={hard=hard,face=face,leading=lineScale,ink=v and v.ink,bold=bold}
-            lineScale=pixels/heightOf(font,face)
+            local run={hard=hard,face=face,leading=lineScale,ink=v and v.ink,bold=bold}
+            runs[index]=run
+            if face then
+                lineScale,run.offsetY=Fonts.fit(face,pixels,font,"canvas",raw)
+            end
         end
         local line=face and face.display and face:display(font,raw) or Glyph.display(raw,font)
         local wrap=number(style.wrapWidth,0)
@@ -202,7 +234,8 @@ local function parse(text,style,adapter,fontHeight,measureRows)
 end
 function CanvasText.parse(text,style,adapter)
     style=style or {}
-    local lines,source=parse(text,style,adapter,style.layout=="list" and heightOf(style.font,adapter) or nil)
+    local height=style.layout=="list" and heightOf(style.font,slotAdapter(style,adapter)) or nil
+    local lines,source=parse(text,style,adapter,height)
     return lines,source
 end
 function CanvasText.new(opts)
@@ -232,8 +265,9 @@ function CanvasText:setStyle(patch)
     n.font=n.font or (UIFont and UIFont.Small)
     n.scale=math.max(.01,number(n.scale,1))
     if patch and patch.lineHeight~=nil then self.fixedHeight=number(patch.lineHeight,nil) end
-    local fontHeight=heightOf(n.font,self.adapter)
-    n.lineHeight=math.max(1,self.fixedHeight or fontHeight+2)
+    local slot=slotAdapter(n,self.adapter)
+    local fontHeight=heightOf(n.font,slot)
+    n.lineHeight=math.max(1,self.fixedHeight or lineHeightOf(n.font,slot,fontHeight))
     n.align=(n.align=="center" or n.align=="right") and n.align or "left"
     n.minZoom=math.max(0,number(n.minZoom,0))
     n.maxZoom=number(n.maxZoom,24)
@@ -253,26 +287,35 @@ function CanvasText:update(p)
 end
 function CanvasText:_rebuild(fontHeight)
     local s=self.style
-    fontHeight=fontHeight or heightOf(s.font,self.adapter)
+    local slot=slotAdapter(s,self.adapter)
+    fontHeight=fontHeight or heightOf(s.font,slot)
     local manager
     if type(getTextManager)=="function" then
         local ok,tm=pcall(getTextManager)
         if ok then manager=tm end
     end
-    if not self.fixedHeight then s.lineHeight=fontHeight+2 end
+    if not self.fixedHeight then
+        s.lineHeight=lineHeightOf(s.font,slot,fontHeight)
+    end
     local revision=self.adapter and self.adapter.revision
+    local environment=Fonts.environmentRevision()
+    local resource=s.lineStyles and Fonts.revision()
     if not self.lines or self.input~=self.text or self.font~=s.font or self.scale~=s.scale
         or self.wrapWidth~=s.wrapWidth or self.fontHeight~=fontHeight or self.manager~=manager
         or self.layout~=s.layout or self.titleSize~=s.titleSize or self.fontSize~=s.fontSize
         or self.lineStyles~=s.lineStyles or self.fontId~=s.fontId or self.fontVersion~=s.fontVersion
-        or self.measuredAdapter~=self.adapter or self.revision~=revision or (not manager and not self.adapter) then
+        or self.measuredAdapter~=self.adapter or self.revision~=revision or self.environment~=environment
+        or self.resource~=resource
+        or (not manager and not self.adapter) then
         self.input,self.font,self.scale,self.wrapWidth=self.text,s.font,s.scale,s.wrapWidth
         self.fontHeight,self.manager=fontHeight,manager
         self.layout,self.titleSize,self.fontSize=s.layout,s.titleSize,s.fontSize
         self.measuredAdapter,self.revision=self.adapter,revision
+        self.environment=environment
         self.lineStyles,self.fontId,self.fontVersion=s.lineStyles,s.fontId,s.fontVersion
         self.lines,self.sourceLines,self.columns,self.widths,self.scales,self.runs,self.fontIssue=
             parse(self.text,s,self.adapter,fontHeight,true)
+        self.resource=s.lineStyles and Fonts.revision()
     end
     prepareColors(self)
     local gap=math.max(0,number(s.columnGap,fontHeight))*s.scale
@@ -362,7 +405,10 @@ function CanvasText:draw(ui,z)
         local ink=inks and inks[self.sourceLines[i]] or s.ink
         local face=self.adapter
         local run=self.runs and self.runs[self.sourceLines[i]]
-        if run then face=run.face end
+        if run then
+            face=run.face
+            top=top+(run.offsetY or 0)*ratio
+        end
         if (face and face.draw) or zoomed then
             local pixels=self.fontHeight*(run and run.leading or self.scales[i])*ratio
             if self.shadow and line~="" then

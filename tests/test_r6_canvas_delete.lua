@@ -1,7 +1,7 @@
 -- Real toolbar, runtime, history and store. No filesystem or game input.
 if package and package.path then package.path="src/CustomMapLabels/42/media/lua/client/?.lua;src/CustomMapLabels_Packs/42/media/lua/client/?.lua;"..package.path end
 local function noop() end
-local files,writes={},0
+local files,writes,failedWrites={},0,false
 function getCurrentSaveName() return "Sandbox/delete" end
 function isClient() return false end
 function getTimestampMs() return 1700000000000 end
@@ -13,6 +13,7 @@ function getModStorage()
         end,
         writer=function(_,path)
             assert(path:sub(1,7)=="canvas/","foreign write")
+            if failedWrites then error("mock storage unavailable") end
             writes=writes+1
             return {write=function(_,raw) files[path]=raw end,close=noop}
         end,
@@ -130,7 +131,7 @@ assert(#require("CML_CanvasStore").openCurrent().doc.items==1)
 ui.width,ui.height=1440,900
 bar:render()
 for _,key in ipairs({"layers","arrange","objects"}) do
-    bar:dispatch(key)
+    bar:dispatch(key=="layers" and "manageLayers" or key)
     local p=assert(bar.popup)
     check(p)
     if p.entry then
@@ -212,7 +213,7 @@ local function shownTip(b)
     return t
 end
 for _,key in ipairs({"layers","arrange","objects"}) do
-    bar:dispatch(key)
+    bar:dispatch(key=="layers" and "manageLayers" or key)
     local p=assert(bar.popup)
     check(p)
     local x,y=p.x,p.y
@@ -243,4 +244,20 @@ for _,key in ipairs({"layers","arrange","objects"}) do
     assert(R.key(ui,1,false) and R.key(ui,1,true) and not bar.popup)
     assert(not tip or (tip.removed and not tip.visible),"ESC leaked a tooltip")
 end
+-- An automatic save failure must keep the toolbar and dirty work in place.
+assert(c:updateLayer("default",{locked=false}))
+assert(c:create({kind="text",x=10,y=20,text="Unsaved on close"}))
+s:changed()
+bar:render()
+local keep=writes
+failedWrites=true
+button(bar,"close"):click()
+bar:render()
+assert(ui._cmlCanvasToolbar==bar and s.dirty and writes==keep)
+assert(bar.saveButton._cmlRole=="danger" and s.statusKey)
+assert(bar.saveButton.tooltip and bar.saveButton.tooltip:find(s.statusKey,1,true))
+failedWrites=false
+button(bar,"close"):click()
+assert(not ui._cmlCanvasToolbar and not s.dirty and writes>keep)
+assert(#require("CML_CanvasStore").openCurrent().doc.items==2)
 print("R6 toolbar deletion, clipped hints and draggable paused popups passed")

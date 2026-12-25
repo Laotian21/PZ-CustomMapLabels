@@ -6,7 +6,6 @@ local Geometry=require("CML_CanvasGeometry")
 local Theme=require("CML_Theme")
 local Controls=require("CML_ThemeControls")
 local Layout=require("CML_Packs_UIUtil")
-local CanvasText=require("CML_CanvasText")
 local Fonts=require("CML_CanvasFonts")
 local Style=require("CML_Style")
 local Picker=require("CML_CanvasColor")
@@ -235,7 +234,7 @@ local function entry(w,key,title,value,rows)
         x,y=0,y+w.rh
     else label(w,title,y+4,x-6) end
     local h=(rows or 1)*w.rh-5
-    local color=key=="color" or key=="lineColors" or key=="titleInk" or key=="halo" or key=="background" or key=="fill"
+    local color=key=="color" or key=="titleInk" or key=="halo" or key=="background" or key=="fill"
         or key=="rowInk" or key=="glowColor" or key=="shadowColor"
     local width=w.inner-x-(color and w.rh+6 or 0)
     local range=ranges[key]
@@ -275,7 +274,7 @@ local function entry(w,key,title,value,rows)
     local box=ISTextEntryBox:new(shown,x,y,width,h)
     box.cmlSection=w.section
     box.numeric=not rows and not color and key~="text"
-    box.hexColor=color and key~="lineColors"
+    box.hexColor=color
     box:initialise()
     box:instantiate()
     if rows then
@@ -378,39 +377,6 @@ local function readPoints(input)
     end
     return ps
 end
--- Match hard lines only, taking duplicate lines in their original order.
--- Pair remaining edits in sequence so renaming a line retains its color.
-local function alignColors(before,after,style,order)
-    local old=CanvasText.parse(before)
-    local new=CanvasText.parse(after)
-    local source=Rows.match(old,new)
-    if order then
-        local offsets,offset={},1
-        for i,line in ipairs(CanvasText.hardLines(before)) do
-            offsets[i]=offset;offset=offset+#CanvasText.parse(line)
-        end
-        offset=1
-        for i,line in ipairs(CanvasText.hardLines(after)) do
-            local first=offsets[order[i]]
-            for j=1,#CanvasText.parse(line) do
-                source[offset]=first and first+j-1 or nil;offset=offset+1
-            end
-        end
-    end
-    local result,last={},0
-    local ink=primary(style,true)
-    for i=1,#new do
-        local c=source[i] and style.lineColors[source[i]]
-        if c then
-            if i>256 then return false end
-            -- The model requires a dense list. New gaps use the current ink.
-            for j=last+1,i-1 do result[j]=Model.clone(ink) end
-            result[i],last=c,i
-        end
-    end
-    style.lineColors=last>0 and result or nil
-    return true
-end
 local special={rowInk=true,rowSize=true,rowFont=true,rowBold=true,glow=true,glowColor=true,glowStrength=true,
     shadow=true,shadowColor=true,shadowStrength=true}
 local function effectChanges(w,style,preview,only)
@@ -442,7 +408,7 @@ local function effectChanges(w,style,preview,only)
     return true,changed
 end
 local function readChanges(w,preview,only)
-    w.rowLimit=nil
+    w.rowLimit,w.rowInkLimited=nil,nil
     local item={}
     for k,v in pairs(w.original) do item[k]=v end
     item.style=Model.clone(item.style)
@@ -467,14 +433,6 @@ local function readChanges(w,preview,only)
             elseif k=="points" then
                 item.points=readPoints(v)
                 if not item.points then return nil end
-            elseif k=="lineColors" then
-                local list={}
-                for token in v:gmatch("%S+") do
-                    local c=parseColor(token,style.lineColors and style.lineColors[#list+1])
-                    if not c then return nil end
-                    list[#list+1]=c
-                end
-                style.lineColors=#list>0 and list or nil
             elseif k=="color" or k=="fill" or k=="halo" or k=="background" or k=="titleInk" then
                 local old,alpha,inherited=style[k],nil,nil
                 if k=="color" then old,alpha=primary(style,w.isText or item.kind=="icon")
@@ -508,14 +466,6 @@ local function readChanges(w,preview,only)
                 else style[k]=n end
             end
         end
-    end
-    local legacyText=w.rowBase and w.rowBase.text or w.original.text
-    if w.rowBase and raw(w.boxes.lineColors)==w.boxes.lineColors.initial and not (preview and preview.lineColors) then
-        style.lineColors=Model.clone(w.rowBase.style.lineColors)
-    end
-    if w.isText and style.lineColors and (item.text~=legacyText or w.rowOrder)
-        and not (preview and preview.lineColors) and ((only and not only.lineColors) or raw(w.boxes.lineColors)==w.boxes.lineColors.initial) then
-        if not alignColors(legacyText,item.text,style,w.rowOrder) then return nil end
     end
     if w.isText then
         local valid,applied=effectChanges(w,style,preview,only)
@@ -576,7 +526,16 @@ local function readChanges(w,preview,only)
         if fill and (fill.a~=0 or style.fillAlpha==0) then fill.a=fillOpacity end
         style.fill,style.fillAlpha=fill,fillOpacity
     end
-    if changed then item.style=style end
+    if w.isText and preview and preview.whole then
+        -- The paragraph picker explicitly unifies ink. Editing the base hex
+        -- field alone still preserves all independent row colors.
+        Rows.unifyInk(style)
+        changed=true
+    end
+    if changed then
+        if w.isText and style.lineColors then Rows.migrate(style,item.text) end
+        item.style=style
+    end
     return item,changed
 end
 local function sameSelection(c,ids)
@@ -669,8 +628,8 @@ local function endSection(w)
     end
     w.section=nil
 end
-local fontOrder={"default","reed","rice","slate","ink"}
-local fontNames={default="FontDefault",reed="FontReed",rice="FontRice",slate="FontSlate",ink="FontInk",unknown="FontUnknown"}
+local fontOrder={"@follow","default","reed","rice","slate","ink"}
+local fontNames={["@follow"]="FontFollow",default="FontDefault",reed="FontReed",rice="FontRice",slate="FontSlate",ink="FontInk",unknown="FontUnknown"}
 local function fontChoices(w,s)
     if not w.choices.fontId or w.syncFields then
         local id=s.fontId
@@ -719,7 +678,8 @@ end
 local fontIssues={loading="FontLoading",glyph="FontGlyph",missing="FontMissing"}
 local function fontHint(w)
     local id=w.choices.fontId
-    if not id or id=="default" then w.fontCheck=nil;return end
+    if id=="@follow" then id=Fonts.followFont() end
+    if not id or id=="default" or id=="native" then w.fontCheck=nil;return end
     if id=="unknown" then w.fontCheck=nil;return tr("FontMissing") end
     local check,text=w.fontCheck,raw(w.boxes.text)
     local revision=Fonts.poll()
@@ -773,11 +733,8 @@ local function buildSingle(w)
             cycle(w,"bracket","Bracket",bracketKeys[s.bracket] or "none",{"none","bracketLeft","bracketRight","bracketBoth"})
         end
         cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
-        local list={}
-        for i,c in ipairs(s.lineColors or {}) do list[i]=hex(c) end
         field("fontSize","FontSize",s.fontSize or w.fh)
         field("scale","Scale",s.scale or 1)
-        field("lineColors","LineColors",table.concat(list," "),2)
         startSection(w,"TextStyle")
         cycle(w,"align","Align",s.align or "left",{"left","center","right"})
         field("wrapWidth","Wrap",s.wrapWidth)
@@ -946,6 +903,15 @@ local function installEditing(w)
             if not c:updateSelected(item,clearRoute) then self.status=tr("Invalid");return false end
         end
         self:refresh(fields,changed)
+        if self.rowInkLimited then self.status=tr("RowInkLimited") end
+        return true
+    end
+    function w:applyDraftInk(values)
+        local item=readChanges(self,values)
+        if not item then self.status=tr("Invalid");return false end
+        self.rowBase={text=item.text,style=item.style}
+        if values.whole and self.boxes.titleInk then self.boxes.titleInk:setText("") end
+        self.rowReload=true;self:reflow();self.rowReload=nil
         return true
     end
     function w:saveRows(force)
@@ -957,12 +923,7 @@ local function installEditing(w)
         local item=readChanges(self)
         if not item then self.status=tr(self.rowLimit and "RowLimit" or "Invalid");return false end
         local style=item.style or {}
-        self.rowBase={text=item.text,style={lineStyles=style.lineStyles,lineColors=style.lineColors}}
-        local tokens={}
-        for i,ink in ipairs(style.lineColors or {}) do tokens[i]=hex(ink) end
-        local legacy=self.boxes.lineColors
-        legacy.initial=table.concat(tokens," ")
-        if raw(legacy)~=legacy.initial then legacy:setText(legacy.initial) end
+        self.rowBase={text=item.text,style=Model.clone(style)}
         self.preview=nil
         return true
     end

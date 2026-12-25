@@ -144,10 +144,8 @@ local function prepare(item,r)
         -- must not change the font or line breaks of the rest of a guide.
         if not s.lineStyles then adapter,issue=Fonts.resolve(s,item.text) end
         r.fontIssue=issue
-        local height=adapter and adapter:height(font) or nativeHeight
-        scale=scale*size/height
-        -- Authored spacing uses game-font units, even for a 32 px atlas.
-        local units=height/nativeHeight
+        -- CanvasText fits each face inside this native slot before wrapping.
+        scale=scale*size/nativeHeight
         local bg=s.background
         if bg==nil and item.kind=="note" then bg=true end
         local colors={}
@@ -155,8 +153,8 @@ local function prepare(item,r)
         r.text=CanvasText.new{text=item.text,adapter=adapter,style={font=font,scale=scale,ink=ink,align=s.align,
             layout=s.layout,fontSize=size,titleSize=s.titleSize,
             fontId=s.fontId,fontVersion=s.fontVersion,lineStyles=s.lineStyles,shadow=s.shadow,glow=s.glow,
-            titleInk=s.titleInk and rgba(s.titleInk,ink),columnGap=s.columnGap and s.columnGap*units,
-            lineColors=colors,wrapWidth=s.wrapWidth,padding=s.padding,lineHeight=(s.lineHeight or nativeHeight+2)*units,
+            titleInk=s.titleInk and rgba(s.titleInk,ink),columnGap=s.columnGap,
+            lineColors=colors,wrapWidth=s.wrapWidth,padding=s.padding,lineHeight=s.lineHeight or nativeHeight+2,
             stroke=bounded(s.stroke,0,0,16),halo=rgba(s.halo,{r=0,g=0,b=0,a=.9}),
             background=bg and rgba(bg,{r=.1,g=.1,b=.1,a=.8}),backgroundBorder=s.backgroundBorder and rgba(s.backgroundBorder,ink),
             minZoom=s.minZoom,maxZoom=s.maxZoom}}
@@ -434,11 +432,12 @@ local function projectRange(ui,cache,previous,deadline)
     for _,group in ipairs(groups) do for _,r in ipairs(group) do cache.visible[#cache.visible+1]=r end end
     return true
 end
-local function fontsMatch(cache)
+local function fontsMatch(cache,smallHeight)
     if cache and cache.fonts then
         for name,metric in pairs(cache.fonts) do
             local font=UIFont and (UIFont[name] or UIFont.Small)
-            if metric.font~=font or metric.height~=Layout.getFontHeight(font) then return false end
+            local height=(UIFont and font==UIFont.Small and smallHeight) or Layout.getFontHeight(font)
+            if metric.font~=font or metric.height~=height then return false end
         end
     end
     return true
@@ -455,8 +454,10 @@ local function frame(ui,doc,noCache,replay,slice)
     -- Discard both pending batches and cached preview projections on a
     -- resource transition, even if two fonts happen to have the same height.
     local revision=Fonts.poll()
-    if ui._cmlCanvasFontRevision~=revision then
+    local environment,smallHeight=Fonts.environmentRevision()
+    if ui._cmlCanvasFontRevision~=revision or ui._cmlCanvasEnvironment~=environment then
         ui._cmlCanvasFontRevision=revision
+        ui._cmlCanvasEnvironment=environment
         Renderer.invalidate(ui)
     end
     local x,y=Renderer.project(ui,0,0)
@@ -486,7 +487,7 @@ local function frame(ui,doc,noCache,replay,slice)
     local settled=translated and dx==cache.shiftX and dy==cache.shiftY
     local far=replay and shouldOverview(ui,doc,z,noCache)
     -- A finished display list can pan inside its guard band without rebuilding.
-    if replay and translated and not far and not cache.overview and cache.batch and fontsMatch(cache) then
+    if replay and translated and not far and not cache.overview and cache.batch and fontsMatch(cache,smallHeight) then
         cache.shiftX,cache.shiftY=dx,dy
         return cache,dx,dy
     end
@@ -509,7 +510,7 @@ local function frame(ui,doc,noCache,replay,slice)
     if cache and cache.overview then
         if slice and compatible then preview=cache end
         local job=preview and preview.pending
-        if job and job.worldScale==worldScale and fontsMatch(job) then
+        if job and job.worldScale==worldScale and fontsMatch(job,smallHeight) then
             local ready=advance(ui,job,getTimestampMs()+buildMs)
             if not ready then return preview,dx,dy end
             ui._cmlCanvasCache=job
@@ -518,7 +519,7 @@ local function frame(ui,doc,noCache,replay,slice)
         -- Never reuse anchor-only records as detailed paths.
         cache=nil
     end
-    if not fontsMatch(cache) then cache=nil end
+    if not fontsMatch(cache,smallHeight) then cache=nil end
     local sameView=not noCache and cache and cache.x==x and cache.y==y and cache.u==u and cache.v==v
         and cache.p==p and cache.q==q and cache.zoom==z and cache.worldScale==worldScale and cache.w==ui.width and cache.h==ui.height
     local bleed=replay and #doc.items>=48 and 128 or 0
@@ -959,7 +960,8 @@ function Renderer.draw(ui,doc,opts)
 end
 -- Keep the personal display list, draft and picking state isolated even if
 -- a third-party map widget raises during a guide draw.
-local fields={"_cmlCanvasCache","_cmlOverviewDoc","_cmlCanvasFontRevision","_cmlCanvasFilter","_cmlCanvasFilterRevision","_cmlCanvasProps"}
+local fields={"_cmlCanvasCache","_cmlOverviewDoc","_cmlCanvasFontRevision","_cmlCanvasEnvironment",
+    "_cmlCanvasFilter","_cmlCanvasFilterRevision","_cmlCanvasProps"}
 function Renderer.drawLayer(ui,doc,state,opts)
     state=state or {}
     opts=opts or {}
@@ -1032,7 +1034,8 @@ function Renderer.layerHits(ui,doc,state,x,y)
     local hits={}
     local cache=state and state._cmlCanvasCache
     if not cache or not doc or cache.doc~=doc or not cache.visible or state._cmlOverviewDoc
-        or cache.overview or (cache.batch and cache.batch.overview) then return hits end
+        or cache.overview or (cache.batch and cache.batch.overview)
+        or state._cmlCanvasEnvironment~=Fonts.environmentRevision() then return hits end
     local dx,dy=cache.shiftX or 0,cache.shiftY or 0
     if x then x,y=x-dx,y-dy end
     for _,r in ipairs(cache.visible) do

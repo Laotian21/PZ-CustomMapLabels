@@ -6,6 +6,7 @@ local Arrange=require("CML_CanvasArrange")
 local Stroke=require("CML_CanvasStroke")
 local Renderer=require("CML_CanvasRenderer")
 local Layers=require("CML_CanvasLayers")
+local Rows=require("CML_CanvasRows")
 local Controller={}
 Controller.__index=Controller
 local clone=Model.clone
@@ -443,6 +444,33 @@ function Controller:batchEdit(patch)
 end
 function Controller:batchTranslate(dx,dy) return self:batchEdit({dx=dx,dy=dy}) end
 function Controller:batchStyle(style) return self:batchEdit({style=style}) end
+-- Only personal, editable text participates. Count once when opening the
+-- confirmation, then check again before creating a single history entry.
+local function followTargets(self)
+    local allowed,indices=editableLayers(self),{}
+    for i,v in ipairs(self.doc.items) do
+        if (v.kind=="text" or v.kind=="note") and not v.locked and allowed[v.layerId or "default"]
+            and (not v.style or v.style.fontId~="@follow") then indices[#indices+1]=i end
+    end
+    return indices
+end
+function Controller:fontResetCount() return #followTargets(self) end
+function Controller:resetTextFontsToFollow(expected)
+    if self.gesture then return false,"gesture active" end
+    local indices=followTargets(self)
+    if expected and expected~=#indices then return false,"stale selection" end
+    if #indices==0 then return true,0 end
+    local before=snapshot(self)
+    for _,i in ipairs(indices) do
+        local item=clone(before.items[i])
+        item.style=item.style or {}
+        if item.style.lineColors then Rows.migrate(item.style,item.text) end
+        item.style.fontId,item.style.fontVersion="@follow",1
+        item.revision=before.revision+1
+        self.doc.items[i]=item
+    end
+    return completeBatch(self,before,#indices)
+end
 function Controller:batchDuplicate(dx,dy)
     local entries,err=targets(self);if not entries then return false,err end
     if (dx~=nil and not finite(dx)) or (dy~=nil and not finite(dy))

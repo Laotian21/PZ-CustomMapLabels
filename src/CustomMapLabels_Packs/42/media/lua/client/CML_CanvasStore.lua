@@ -103,6 +103,31 @@ end
 local function id(v)
     return type(v)=="string" and #v<=96 and v:match("^[A-Za-z0-9_.:%-]+$")~=nil
 end
+local function collectFollow(doc)
+    local out=Json.array()
+    for _,item in ipairs(doc.items or {}) do
+        local style=item.style
+        if (item.kind=="text" or item.kind=="note") and style
+            and style.fontId=="@follow" and style.fontVersion==1 then
+            out[#out+1]=item.id
+        end
+    end
+    return #out>0 and out or nil
+end
+local function restoreFollow(doc,follow)
+    if type(follow)~="table" or Json.getContainerType(follow)~="array"
+        or #follow==0 or #follow>Model.MAX_ITEMS then return false end
+    local items={}
+    for _,item in ipairs(doc.items or {}) do items[item.id]=item end
+    for _,itemId in ipairs(follow) do
+        local item=items[itemId]
+        if not item or (item.kind~="text" and item.kind~="note") or type(item.style)~="table" then return false end
+        items[itemId]=nil -- also rejects duplicates
+        item.style.fontId="@follow"
+        item.style.fontVersion=1
+    end
+    return Model.checkEdit(doc) and true or false
+end
 local function revision(v,max)
     return type(v)=="number" and v>=0 and v<=max and v==math.floor(v)
 end
@@ -211,7 +236,7 @@ local function unpackSlot(raw,route)
     local empty=true
     for k in pairs(rec) do
         empty=false
-        if k~="version" and k~="scope" and k~="generation" and k~="payload" and k~="receipts" and k~="links"
+        if k~="version" and k~="scope" and k~="generation" and k~="payload" and k~="receipts" and k~="links" and k~="follow"
             and not ((rec.version==2 or rec.version==3 or rec.version==4) and k=="backup") then
             return nil,"unsupported canvas snapshot fields"
         end
@@ -224,12 +249,15 @@ local function unpackSlot(raw,route)
     if doc then
         local ok,rv=true,1
         if rec.receipts~=nil then ok,rv=validReceipts(rec.receipts,doc) end
+        if ok and rec.follow~=nil and route.legacy then ok=false end
+        if ok and rec.follow~=nil and not restoreFollow(doc,rec.follow) then ok=false end
         local links=rec.links~=nil and Links.seal(rec.links,doc,true) or nil
         if rec.links~=nil and (route.legacy or not links) then return nil,"invalid canvas associations" end
         local old=backupVersion(rec.backup)
-        if ok and (rec.backup==nil or old) and rec.version==math.max(Model.wireVersion(doc),rv,(old or 0)+1,links and 4 or 1) then
+        if ok and (rec.backup==nil or old) and rec.version==math.max(Model.wireVersion(doc),rv,(old or 0)+1,
+            links and 4 or 1,rec.follow and 4 or 1) then
             return {doc=doc,generation=n,links=links,receipts=rec.receipts or {},receiptVersion=rv,
-                version=rec.version,backup=rec.backup}
+                follow=rec.follow,version=rec.version,backup=rec.backup}
         end
     end
     return nil,"unsupported canvas data or import receipts"
@@ -251,7 +279,8 @@ local function load(route)
         if matches(route,files) then
             local slot=cached.slot
             return {route=route,files=files,active=cached.active,generation=slot.generation,
-                version=slot.version,backup=slot.backup,boardId=slot.doc.boardId,doc=Model.clone(slot.doc),links=Model.clone(slot.links),receipts=Model.clone(slot.receipts)}
+                version=slot.version,backup=slot.backup,boardId=slot.doc.boardId,doc=Model.clone(slot.doc),
+                links=Model.clone(slot.links),receipts=Model.clone(slot.receipts),follow=Model.clone(slot.follow)}
         end
         cached=nil
     end
@@ -271,7 +300,7 @@ local function load(route)
                 if rec.generation>best.generation then
                     best.version,best.receiptVersion=rec.version,rec.receiptVersion
                     best.doc,best.generation,best.active=rec.doc,rec.generation,i
-                    best.receipts,best.links=rec.receipts,rec.links
+                    best.receipts,best.links,best.follow=rec.receipts,rec.links,rec.follow
                 end
             end
         end
@@ -282,7 +311,8 @@ local function load(route)
     if not route.legacy and complete and best.active then
         cacheSlot(route,files,best.active,{generation=best.generation,version=best.version,
             backup=best.backup,receiptVersion=best.receiptVersion,
-            doc=Model.clone(best.doc),links=Model.clone(best.links),receipts=Model.clone(best.receipts)})
+            doc=Model.clone(best.doc),links=Model.clone(best.links),receipts=Model.clone(best.receipts),
+            follow=Model.clone(best.follow)})
     end
     return best
 end
@@ -326,7 +356,7 @@ end
 -- order. Encode every dynamic value with the strict codec. Validate the
 -- two independent subdocuments before writing, then compare the complete
 -- file on disk byte for byte. External files always use unpackSlot.
-local function packSlot(session,n,payload,receipts)
+local function packSlot(session,n,payload,receipts,follow)
     if not revision(n,9007199254740991) or n<1 or type(session.route.key)~="string" then return nil end
     -- Model.encode has already enforced the canonical size. Decode an
     -- independent snapshot and check its shape without encoding it again.
@@ -343,6 +373,13 @@ local function packSlot(session,n,payload,receipts)
             break
         end
     end
+    local followJson
+    if follow~=nil then
+        if session.route.legacy or not restoreFollow(doc,follow) then return nil end
+        followJson=Json.encode(follow,{maxDepth=2})
+        if not followJson then return nil end
+        slot.follow=follow
+    end
     local associations=""
     if session.links and not session.route.legacy then
         slot.links=Links.seal(session.links,doc,false)
@@ -358,8 +395,10 @@ local function packSlot(session,n,payload,receipts)
     if not seq or not body or not scope then return nil end
     -- A reference requires a newer reader. Keep it across both
     -- slot rotations even when the payload and all receipts return to v1.
-    slot.version=math.max(Model.wireVersion(doc),slot.receiptVersion,(backupVersion(session.backup) or 0)+1,associations~="" and 4 or 1)
-    local raw='{"generation":'..seq..associations..',"payload":'..body..extra..',"scope":'..scope..',"version":'..tostring(slot.version)..'}'
+    slot.version=math.max(Model.wireVersion(doc),slot.receiptVersion,(backupVersion(session.backup) or 0)+1,
+        associations~="" and 4 or 1,followJson and 4 or 1)
+    local followPart=followJson and ',"follow":'..followJson or ""
+    local raw='{"generation":'..seq..associations..followPart..',"payload":'..body..extra..',"scope":'..scope..',"version":'..tostring(slot.version)..'}'
     if #raw<=LIMIT then return raw,slot end
 end
 -- A backup is the complete original winning slot, including the private receipt
@@ -408,10 +447,11 @@ end
 local function commit(session,doc,importReceipts)
     if session.boardId and (type(doc)~="table" or session.boardId~=doc.boardId) then return false,"canvas identity changed" end
     local payload,err=Model.encode(doc); if not payload then return false,err end
+    local follow=not session.route.legacy and collectFollow(doc) or nil
     if #payload>MAX or session.generation>=9007199254740991 then return false,"canvas limit" end
     local route=session.route
     local n=session.generation+1
-    local raw,verified=packSlot(session,n,payload,importReceipts or session.receipts)
+    local raw,verified=packSlot(session,n,payload,importReceipts or session.receipts,follow)
     if not verified then return false,"invalid canvas snapshot" end
     local s,issue=backend(); if not s then return false,issue end
     local before,why=stableFiles(s,route)
@@ -490,7 +530,7 @@ local function commit(session,doc,importReceipts)
             cacheSlot(route,after,target,verified)
         else cached=nil end
     end
-    session.version,session.backup=verified.version,verified.backup
+    session.version,session.backup,session.follow=verified.version,verified.backup,Model.clone(verified.follow)
     session.files,session.generation,session.active,session.boardId=after,n,target,doc.boardId
     return true
 end

@@ -3,10 +3,119 @@
 local Choices=require("CML_ThemeChoices")
 local Theme=require("CML_Theme")
 local Text=require("CML_TextLayout")
+local UIFonts=require("CML_UIFonts")
+local Faces=require("CML_CanvasFonts")
 local Controls=require("CML_ThemeControls")
 local singleLine=require("CML_Registry").singleLine
 local Registry=require("CML_ThemeRegistry")
 local Picker={}
+local fontStyles,queued={},{}
+local warmup=setmetatable({},{__mode="k"})
+local defaultOwner={}
+for _,id in ipairs(Theme.data.fontIds or {}) do
+    if id~="native" then fontStyles[id]={fontId=id,fontVersion=1} end
+end
+
+function Picker.fontRows(includeFollow)
+    local rows={}
+    if includeFollow then rows[1]="follow" end
+    for _,id in ipairs(Theme.data.fontIds or {"native"}) do rows[#rows+1]=id end
+    return rows
+end
+function Picker.fontLabel(id)
+    if getText then
+        local key="UI_CML_Studio_Font_"..tostring(id)
+        local value=getText(key)
+        if value and value~=key then return value end
+    end
+    return tostring(id)
+end
+
+-- Opening only arms the queue. The caller advances it once per open render.
+function Picker.startFontWarmup(owner)
+    warmup[owner or defaultOwner]=true
+end
+
+function Picker.tickFontWarmup(owner)
+    if not warmup[owner or defaultOwner] then return end
+    Faces.poll()
+    for _,id in ipairs(Theme.data.fontIds or {}) do
+        local style=fontStyles[id]
+        if style and not queued[id] then
+            queued[id]=true
+            Faces.resolve(style,"")
+            return id
+        end
+    end
+end
+
+local function preview(id,text,font)
+    if id=="native" then return "ready",nil,Text.measureNativeWidth(font,text) end
+    local style=fontStyles[id]
+    if not style then return "unavailable" end
+    -- Resolving an unqueued face could start an asset request during row paint.
+    if not queued[id] then return "loading" end
+    local face,why=Faces.resolve(style,text)
+    if not face then
+        if why=="glyph" then return "missing" end
+        return why=="loading" and "loading" or "unavailable"
+    end
+    local scale,offset=Faces.fit(face,Text.getFontHeight(font),font,"ui",text)
+    local width=UIFonts.width(font,text,id)
+    if width==nil then
+        -- The selected UI font can briefly have a cached loading result.
+        local ok,raw=pcall(face.measure,face,font,text)
+        if ok and type(raw)=="number" and raw>=0 and raw<1e8 then width=raw*scale end
+    end
+    if width==nil then return "unavailable" end
+    return "ready",face,width,scale,offset
+end
+
+function Picker.fontStatus(id,text,font)
+    local status=preview(id,tostring(text or ""),font or (UIFont and UIFont.Small))
+    return status
+end
+
+function Picker.drawFontSample(ui,id,text,x,y,color,font,fitWidth)
+    text=tostring(text or "")
+    font=font or (UIFont and UIFont.Small)
+    local status,face,width,scale,offset=preview(id,text,font)
+    if status~="ready" then return false,status end
+    if fitWidth and width>fitWidth then
+        local suffix=id=="native" and "..." or nil
+        if not suffix and Faces.resolve(fontStyles[id],"...") then suffix="..." end
+        local chars=Text.splitChars(text)
+        local function fitEnding(ending)
+            local prefix,best="",nil
+            for _,char in ipairs(chars) do
+                prefix=prefix..char
+                local candidate=prefix..ending
+                local state,run,w,s,o=preview(id,candidate,font)
+                if state~="ready" or w>fitWidth then break end
+                best,face,width,scale,offset=candidate,run,w,s,o
+            end
+            return best
+        end
+        local best=(suffix and fitEnding(suffix)) or fitEnding("")
+        if not best then return false end
+        text=best
+    end
+    if text=="" then return false,nil,width end
+    if face then
+        if face.id=="ink" and not ui.drawSubTexture then return false,"unavailable" end
+        -- Use the strict flat draw path. The general UI renderer can substitute
+        -- native text after a draw error, which would mislabel this preview.
+        local ink={r=color.r,g=color.g,b=color.b,a=color.a or 1}
+        if not pcall(face.drawFlat,face,ui,text,x,y+offset,scale,ink) then
+            return false,"unavailable"
+        end
+    else
+        local draw=ui._cmlNativeText or ui.drawText
+        if not draw then return false,"unavailable" end
+        draw(ui,text,x,y,color.r,color.g,color.b,color.a or 1,font)
+    end
+    return true,nil,width
+end
 
 -- Use an instance popup for swatches; never patch B42's shared list.
 local function swatches(box)

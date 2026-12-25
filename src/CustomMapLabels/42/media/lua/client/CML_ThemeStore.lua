@@ -16,27 +16,32 @@ local official = {}
 
 local validateTheme
 local DEFAULT_PREFS = {
-    haloCategories=ThemeData.categories, custom=false, uiFont="native", canvasFont="native", mapFont="native", modernNotes=false, modernPackText=false,
+    haloCategories=ThemeData.categories, custom=false, unifiedFont="native", mapShadow=false, modernNotes=false, modernPackText=false,
     splitModAndVanilla=true, haloThicknessPreset="standard", sourceProfiles=ThemeData.defaultProfiles,
     matchPerspective=true, matchPerspectiveCategories=ThemeData.perspectiveCategories,
-    uiMode = "modern", modernTheme = "obsidian", density = "standard",
+    uiMode = ThemeData.defaultUiMode, modernTheme = ThemeData.defaultModernTheme, density = "standard",
     bigLabelStyle = "follow", onboarded = false, showBilingualSubtitle = false,
 }
+for _,key in ipairs(ThemeData.fontSources) do DEFAULT_PREFS[key]="follow" end
 local VALID_MODES = { modern = true, classic = true }
 local VALID_DENSITY = { compact = true, standard = true, comfortable = true }
-local VALID_LABEL = { follow = true, modern_halo = true, vanilla_print = true }
 local VALID_FONT = { vanilla = true, noto_sans = true, wenkai = true, signage = true }
 local PREF_KEYS = { haloCategories=true, custom=true, uiMode=true, modernTheme=true, density=true, bigLabelStyle=true, onboarded=true, showBilingualSubtitle=true }
 local THEME_KEYS = { haloCategories=true, format=true, basePreset=true, community=true, accent=true, panelOpacity=true, radiusPanel=true, useBgTexture=true, useNinePatch=true, customFrame=true, frameFillColor=true, frameBorderColor=true, density=true, fontProfile=true, bigLabelStyle=true, showBilingualSubtitle=true }
-for _, key in ipairs({"uiFont", "canvasFont", "mapFont", "modernNotes", "modernPackText", "splitModAndVanilla", "haloThicknessPreset", "sourceProfiles", "matchPerspective", "matchPerspectiveCategories"}) do
+for _, key in ipairs({"unifiedFont", "mapShadow", "modernNotes", "modernPackText", "splitModAndVanilla", "haloThicknessPreset", "sourceProfiles", "matchPerspective", "matchPerspectiveCategories"}) do
+    PREF_KEYS[key], THEME_KEYS[key] = true, true
+end
+for _, key in ipairs(ThemeData.fontSources) do
     PREF_KEYS[key], THEME_KEYS[key] = true, true
 end
 local function validStyle(v)
-    return (v.uiFont==nil or ThemeData.validFont(v.uiFont))
-        and (v.mapFont==nil or ThemeData.validFont(v.mapFont))
+    for _,key in ipairs(ThemeData.fontSources) do
+        if v[key]~=nil and not ThemeData.validFontSource(v[key]) then return false end
+    end
+    return (v.unifiedFont==nil or ThemeData.validFont(v.unifiedFont))
+        and (v.mapShadow==nil or type(v.mapShadow)=="boolean")
         and (v.modernNotes==nil or type(v.modernNotes)=="boolean")
         and (v.modernPackText==nil or type(v.modernPackText)=="boolean")
-        and (v.canvasFont==nil or ThemeData.validFont(v.canvasFont))
         and (v.splitModAndVanilla == nil or type(v.splitModAndVanilla) == "boolean")
         and (v.haloThicknessPreset == nil or ThemeData.validThickness(v.haloThicknessPreset))
         and (v.sourceProfiles == nil or ThemeData.validProfiles(v.sourceProfiles))
@@ -100,9 +105,19 @@ end
 local function completeTheme(dto)
     local out = clone(dto)
     -- fontProfile was metadata in V1. Keep it verbatim without guessing a face.
-    out.uiFont=out.uiFont or "native"
-    out.canvasFont=out.canvasFont or "native"
-    out.mapFont=out.mapFont or "native"
+    -- Old note and pack rendering used the map label face. Pin that face
+    -- when reading old documents so later font edits remain independent.
+    local legacy=not ThemeData.hasUnifiedFonts(out)
+    out.unifiedFont=out.unifiedFont or "native"
+    if legacy then
+        out.uiFont=out.uiFont or "native"
+        out.mapFont=out.mapFont or "native"
+        out.canvasFont=out.canvasFont or "native"
+        out.notesFont,out.packFont=out.mapFont,out.mapFont
+    else
+        for _,key in ipairs(ThemeData.fontSources) do out[key]=out[key] or "follow" end
+    end
+    if out.mapShadow==nil then out.mapShadow=false end
     if out.modernNotes==nil then out.modernNotes=false end
     if out.modernPackText==nil then out.modernPackText=false end
     if out.splitModAndVanilla == nil then out.splitModAndVanilla = true end
@@ -194,7 +209,7 @@ end
 presetIds()
 local function validPrefs(p, migrating)
     if not isObject(p) or not validStyle(p) or not VALID_MODES[p.uiMode] or type(p.modernTheme) ~= "string" or #p.modernTheme > 80
-        or not VALID_DENSITY[p.density] or not VALID_LABEL[p.bigLabelStyle] or type(p.onboarded) ~= "boolean"
+        or not VALID_DENSITY[p.density] or not ThemeData.validLabelStyle(p.bigLabelStyle) or type(p.onboarded) ~= "boolean"
         or (p.showBilingualSubtitle ~= nil and type(p.showBilingualSubtitle) ~= "boolean") then return false end
     if p.haloCategories~=nil and not ThemeData.validCategories(p.haloCategories) then return false end
     if p.custom~=nil and p.custom~=false and (not validateTheme(p.custom) or p.custom.basePreset~=p.modernTheme) then return false end
@@ -202,6 +217,16 @@ local function validPrefs(p, migrating)
     if not official[p.modernTheme] and (not migrating or not p.modernTheme:match("^[A-Za-z0-9_%-]+$")) then return false end
     if p.modernTheme == "classic_vanilla" and (not migrating or p.uiMode == "modern") then return false end
     return true
+end
+-- This local editing preference is independent of Studio drafts, presets and
+-- share codes. Toggling it must never overwrite a newer theme snapshot.
+local canvasModePath="canvas_toolbar_icons.txt"
+function Store.canvasIcons(value)
+    local s,err=readStore()
+    if not s then return false,err end
+    if value==nil then return readRaw(s,canvasModePath)=="1" end
+    if type(value)~="boolean" then return false,"invalid toolbar mode" end
+    return writeChecked(s,canvasModePath,value and "1" or "0")
 end
 function Store.defaults() return clone(DEFAULT_PREFS) end
 local function readPrefs(s)
@@ -249,7 +274,7 @@ validateTheme=function(dto)
     if dto.frameBorderColor ~= nil and not validAccent(dto.frameBorderColor) then return false, "invalid frame border color" end
     if dto.density ~= nil and not VALID_DENSITY[dto.density] then return false, "invalid density" end
     if dto.fontProfile ~= nil and not VALID_FONT[dto.fontProfile] then return false, "invalid font profile" end
-    if dto.bigLabelStyle ~= nil and not VALID_LABEL[dto.bigLabelStyle] then return false, "invalid label style" end
+    if dto.bigLabelStyle ~= nil and not ThemeData.validLabelStyle(dto.bigLabelStyle) then return false, "invalid label style" end
     if dto.showBilingualSubtitle ~= nil and type(dto.showBilingualSubtitle) ~= "boolean" then return false, "invalid subtitle flag" end
     if not validStyle(dto) then return false, "invalid label style settings" end
     return true
@@ -340,7 +365,7 @@ function Store.contrastWarnings(dto)
     if contrast(lum(accent),lum(c.content4))<3 or minimum(lum(accent))<3 or contrast(lum(fg),lum(accent))<4.5 then
         warnings[#warnings+1]="UI_CML_ThemeWarn_LowAccentContrast"
     end
-    if dto.bigLabelStyle~="vanilla_print" and dto.haloThicknessPreset~="none" then
+    if dto.bigLabelStyle~="vanilla_print" and dto.bigLabelStyle~="modern_clean" and dto.haloThicknessPreset~="none" then
         local profiles=dto.sourceProfiles or ThemeData.defaultProfiles
         for _,id in ipairs({"vanilla","mod"}) do
             local track=profiles[id]

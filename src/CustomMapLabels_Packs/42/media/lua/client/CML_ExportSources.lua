@@ -73,7 +73,8 @@ function Sources.update(map,session,force)
         local ops=session.ops or {}
         local has=#ops>0
         local r=has and doc and Export.inspect(doc,{ops=ops})
-        s.counts.canvas=r and #r.selected or 0
+        s.canvasSelected=r and r.selected or {}
+        s.counts.canvas=#s.canvasSelected
         s.crossed=r and #r.crossed or 0
         local e,region=Sources.region(s,Manager.getPacks() or {})
         Sources.sync(s,e,region,ops)

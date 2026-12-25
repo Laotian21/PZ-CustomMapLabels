@@ -14,7 +14,7 @@ local CanvasText=require("CML_CanvasText")
 local Styles=require("CML_CanvasStyles")
 local Frame=require("CML_DialogFrame")
 local Props=require("CML_CanvasInspector")
-local icons={undo="undo",redo="redo",Apply="check",Duplicate="copy",Delete="trash",RowEdit="edit",RowAdd="plus",RowDelete="trash"}
+local icons={undo="undo",redo="redo",Apply="check",Done="check",Duplicate="copy",Delete="trash",RowEdit="edit",RowAdd="plus",RowDelete="trash",NamedPresets="tag"}
 local bracketKeys={left="bracketLeft",right="bracketRight",both="bracketBoth"}
 local bracketValues={bracketLeft="left",bracketRight="right",bracketBoth="both"}
 local function tr(k) return uiText("UI_CML_CanvasProps_"..k) end
@@ -494,11 +494,11 @@ local function readChanges(w,preview,only)
             end
         end
     end
-    if w.isText then
+    if w.isText or item.kind=="icon" then
         local valid,applied=effectChanges(w,style,preview,only)
         if not valid then return nil end
         changed=changed or applied
-        if not item.numbered then
+        if w.isText and not item.numbered then
             valid,applied=Rows.apply(w,item,style,preview,only,parseColor)
             if not valid then return nil end
             changed=changed or applied
@@ -518,6 +518,7 @@ local function readChanges(w,preview,only)
         if not special[k] and (not only or only[k]) and v~=w.initial[k] then
             changed=true
             if decorations[k] then style[k]=v=="fillOn" or nil
+            elseif k=="flipX" or k=="flipY" then style[k]=v=="fillOn" or nil
             elseif k=="visible" then style.visible=v=="shown"
             elseif k=="fontId" then
                 if v=="default" then style.fontId,style.fontVersion=nil,nil
@@ -727,6 +728,30 @@ local function compactDecorations(w,s)
     w.nextY=w.nextY+w.rh
 end
 
+local function flipRow(w,s)
+    label(w,tr("Flip"),w.nextY+4,w.split-6)
+    local x,gap=w.split,4
+    local bw=math.floor((w.inner-x-gap)/2)
+    for idx,entrySpec in ipairs({{key="flipX",title="FlipX"},{key="flipY",title="FlipY"}}) do
+        local key=entrySpec.key
+        if not w.choices[key] or w.syncFields then
+            w.choices[key]=s[key] and "fillOn" or "fillOff"
+            w.initial[key]=w.choices[key]
+        end
+        local b=button(w,w.body,key,entrySpec.title,x+(idx-1)*(bw+gap),w.nextY,bw,"flat",function()
+            if w.map._cmlCanvasProps~=w or w.picker or w.presetDialog then return end
+            local old=w.choices[key]
+            w.choices[key]=old=="fillOn" and "fillOff" or "fillOn"
+            if w.live and not w:commitField(key) then w.choices[key]=old end
+            Controls.paint(b,w.choices[key]=="fillOn" and "selected" or "flat")
+            if w.draft then w:previewColors({}) end
+        end)
+        Controls.paint(b,w.choices[key]=="fillOn" and "selected" or "flat")
+        fieldVisible(w,b)
+    end
+    w.nextY=w.nextY+w.rh
+end
+
 local anchorPresets={
     {key="AnchorTL",x=0,y=0},{key="AnchorC",x=.5,y=.5},{key="AnchorML",x=0,y=.5},
     {key="AnchorBC",x=.5,y=1},{key="AnchorMR",x=1,y=.5},{key="AnchorBR",x=1,y=1}
@@ -873,15 +898,25 @@ local function buildSingle(w)
         end
         w.conditional=nil
     end
-    beginGroup(w,"ContentFont")
+    beginGroup(w,item.kind=="icon" and "Appearance" or "ContentFont")
     if item.numbered then field("text","Number",item.text)
     elseif w.isText then
         field("text","Text",item.text,3)
         if not w.standardOnly then Rows.layout(w,button,field,cycle,hex,tr) end
     end
+    if item.kind=="icon" and not w.standardOnly then
+        local preset=button(w,w.body,"presets","NamedPresets",0,w.nextY,w.inner,"flat",function() w:openPresets() end)
+        fieldVisible(w,preset)
+        w.nextY=w.nextY+w.rh
+    end
     local ink,alpha=primary(s,w.isText or item.kind=="icon")
     field("color",w.isText and "WholeText" or "Color",hex(ink,alpha))
-    if item.kind=="icon" then field("scale","Scale",s.scale or 1) end
+    if item.kind=="icon" then
+        if not w.standardOnly then cycle(w,"tintMode","TintMode",s.tintMode or "auto",{"auto","none","tint"}) end
+        cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
+        field("scale","Scale",s.scale or 1)
+        if not w.standardOnly then field("opacity","Opacity",100*(s.opacity==nil and 1 or s.opacity)) end
+    end
     if w.isText and w.standardOnly then
         cycle(w,"sizeMode","SizeMode",s.fixedSize and "screenSize" or "mapSize",{"mapSize","screenSize"})
         field("scale","Scale",s.scale or 1)
@@ -938,26 +973,18 @@ local function buildSingle(w)
     elseif item.kind=="icon" then
         endGroup(w)
         page(w,"Effects")
-        beginGroup(w,"Appearance")
-        local sticker=button(w,w.body,"stickerPreset","StickerPreset",0,w.nextY,w.inner,"flat",function()
-            if not w:current() or not w:flushFields() then return end
-            local selected=w.controller:selected()
-            if not selected or selected.kind~="icon" then return end
-            local style=Model.clone(selected.style or {})
-            style.stroke=2
-            style.halo={r=1,g=1,b=1,a=1}
-            style.shadow={color={r=0,g=0,b=0,a=1},strength=.18}
-            if w.controller:updateSelected({style=style}) then
-                w:refresh(true,true)
-            end
-        end)
-        w.nextY=w.nextY+w.rh
-        field("opacity","Opacity",100*(s.opacity==nil and 1 or s.opacity))
-        cycle(w,"tintMode","TintMode",s.tintMode or "auto",{"auto","none","tint"})
+        beginGroup(w,"StrokeEffects")
         field("stroke","Stroke",s.stroke or 0)
         field("halo","Halo",hex(s.halo or "#FFFFFF",1))
-        field("shadowStrength","ShadowStrength",s.shadow and (s.shadow.strength or 0)*100 or 0)
-        field("glowStrength","GlowStrength",s.glow and (s.glow.strength or 0)*100 or 0)
+        for _,key in ipairs({"shadow","glow"}) do
+            local title=key=="shadow" and "Shadow" or "Glow"
+            local labelKey=key=="shadow" and "IconShadow" or "IconGlow"
+            local fx=s[key]
+            cycle(w,key,labelKey,fx and "fillOn" or "fillOff",{"fillOff","fillOn"})
+            local enabled=w.choices[key]=="fillOn"
+            conditional(enabled,key.."Color",title.."Color",hex(fx and fx.color or (key=="shadow" and "#000000" or "#FFFFFF")))
+            conditional(enabled,key.."Strength",title.."Strength",fx and fx.strength*100 or (key=="shadow" and 25 or 50))
+        end
         field("background","Background",s.background and hex(s.background) or "")
         field("backgroundBorder","BackgroundBorder",s.backgroundBorder and hex(s.backgroundBorder) or "")
         field("padding","Padding",s.padding or 0)
@@ -990,6 +1017,7 @@ local function buildSingle(w)
     beginGroup(w,"PoseDisplay")
     if w.isText or item.kind=="icon" then
         field("rotation","Rotation",s.rotation or 0)
+        if item.kind=="icon" and not w.standardOnly then flipRow(w,s) end
         cycle(w,"matchPerspective","Grounding",s.matchPerspective and "ground" or "flat",{"flat","ground"})
         anchorPresetRow(w,s)
     end
@@ -1257,7 +1285,8 @@ local function installEditing(w)
         return true
     end
     local function presetItem(self)
-        if self.map._cmlCanvasProps~=self or not self.isText or self.ids or self.mapDrag or self.picker or self.sliding
+        local isIcon=self.original and self.original.kind=="icon"
+        if self.map._cmlCanvasProps~=self or (not self.isText and not isIcon) or self.ids or self.mapDrag or self.picker or self.sliding
             or c.gesture or self.sourceDoc~=c.doc or self.revision~=c.doc.revision
             or (self.validate and not self.validate()) then return end
         if self.live then

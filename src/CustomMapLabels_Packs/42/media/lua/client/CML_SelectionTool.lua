@@ -325,20 +325,6 @@ function SelectionTool.toolSlotsFor(mode,mapUI,session)
     end
     return list
 end
-SelectionTool.registerToolSlot("canvasOutline",{
-    mode="selection",key="UI_CML_Sel_CopyOutline",
-    available=function() return type(CML.copySelectionToCanvas)=="function" end,
-    action=function(ui,s)
-        if #s.penVertices>0 or s.dragOwner or s.middlePan or SelectionTool.isExportModalOpen(ui) then return end
-        local ops=snapshotOps(s.ops)
-        if not ops then setSessionStatus(s,tr("UI_CML_CanvasShareUI_InvalidRegion"),true) return end
-        SelectionTool.stop(ui)
-        local ok,err=CML.copySelectionToCanvas(ui,{ops=ops})
-        if not ok and SelectionTool.start(ui) then
-            setSessionStatus(s,tr(err or "UI_CML_CanvasShareUI_Unavailable"),true)
-        end
-    end,
-})
 SelectionTool.registerToolSlot("nativeImport",{
     mode="selection",key="UI_CML_Sel_ImportNative",icon="download",
     available=function() return type(CML.openCanvas)=="function" end,
@@ -1248,6 +1234,35 @@ function SelectionTool.render(mapUI)
             end
             if stale then
                 invalidateScanCache(s)
+            end
+        end
+    end
+    -- 5. Highlight matched canvas objects when the Canvas export source is active.
+    if not SelectionTool.isExportModalOpen(mapUI) and s.exportSources and s.exportSources.canvas
+        and type(s.exportSources.canvasSelected)=="table" and #s.exportSources.canvasSelected>0 then
+        local CanvasRenderer=require("CML_CanvasRenderer")
+        local cache=mapUI._cmlCanvasCache
+        local doc=s.exportSources.doc
+        local dx=(cache and cache.shiftX) or 0
+        local dy=(cache and cache.shiftY) or 0
+        local viewW=mapUI.width or 1920
+        local viewH=mapUI.height or 1080
+        for _,item in ipairs(s.exportSources.canvasSelected) do
+            local x1,y1,x2,y2
+            local r=cache and cache.doc==doc and cache.objects and cache.objects[item]
+            if r and r.projected and r.x1 and r.y1 and r.x2 and r.y2 then
+                x1,y1,x2,y2=r.x1+dx,r.y1+dy,r.x2+dx,r.y2+dy
+            elseif doc then
+                x1,y1,x2,y2=CanvasRenderer.itemBounds(mapUI,item,doc)
+            end
+            if x1 and y1 and x2 and y2 and x2>=-40 and y2>=-40 and x1<=viewW+40 and y1<=viewH+40 then
+                local bx,by=math.floor(x1-3),math.floor(y1-3)
+                local bw,bh=math.max(8,math.ceil(x2-x1+6)),math.max(8,math.ceil(y2-y1+6))
+                if mapUI.drawRect then mapUI:drawRect(bx,by,bw,bh,0.10,0.98,0.72,0.18) end
+                if mapUI.drawRectBorder then
+                    mapUI:drawRectBorder(bx,by,bw,bh,0.95,0.98,0.72,0.18)
+                    mapUI:drawRectBorder(bx-1,by-1,bw+2,bh+2,0.75,0.98,0.72,0.18)
+                end
             end
         end
     end

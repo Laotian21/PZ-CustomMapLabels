@@ -2,12 +2,84 @@
 -- symbols and never owns an editing_lock.json file.
 local Json = require("CML_Json")
 local Model = require("CML_CanvasModel")
+local Geometry = require("CML_CanvasGeometry")
 local PackManager = require("CML_PackManager")
 local Guide = require("CML_Guide")
+local Visibility = require("CML_MapVisibility")
+local Layout = require("CML_TextLayout")
+local translate = require("CML_GlyphFallback").translate
 
 local Session = {}
 local sequence = 0
 local activeSessions = setmetatable({}, {__mode="k"})
+
+local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+
+local function localizedName(nameObj, fallback)
+    if type(nameObj)=="string" and nameObj~="" then return nameObj end
+    if type(nameObj)=="table" then
+        local cn=false
+        if Translator and type(Translator.getLanguage)=="function" then
+            local ok,lang=pcall(function()
+                local l=Translator.getLanguage()
+                return l and l:name() or ""
+            end)
+            if ok and type(lang)=="string" then
+                local up=lang:upper()
+                cn=(up=="CN" or up=="ZH" or up=="CH")
+            end
+        end
+        if cn then return nameObj.cn or nameObj.en or tostring(fallback or "") end
+        return nameObj.en or nameObj.cn or tostring(fallback or "")
+    end
+    return tostring(fallback or "")
+end
+
+local function computeEditBounds(doc, region)
+    local x1,y1,x2,y2=math.huge,math.huge,-math.huge,-math.huge
+    local found=false
+    for _,item in ipairs(doc and doc.items or {}) do
+        local a,b,c,d
+        if item.kind=="text" or item.kind=="note" or item.kind=="icon" then
+            if finite(item.x) and finite(item.y) then
+                a,b,c,d=item.x,item.y,item.x,item.y
+                if item.leader and finite(item.leader.x) and finite(item.leader.y) then
+                    a,b=math.min(a,item.leader.x),math.min(b,item.leader.y)
+                    c,d=math.max(c,item.leader.x),math.max(d,item.leader.y)
+                end
+            end
+        else
+            a,b,c,d=Geometry.bounds(item)
+        end
+        if finite(a) and finite(b) and finite(c) and finite(d) then
+            x1,y1,x2,y2=math.min(x1,a),math.min(y1,b),math.max(x2,c),math.max(y2,d)
+            found=true
+        end
+    end
+    if found then
+        return {x1=x1-600,y1=y1-600,x2=x2+600,y2=y2+600}
+    end
+    local center=region and region.scope and region.scope.center
+    if center and finite(center.x) and finite(center.y) then
+        return {x1=center.x-600,y1=center.y-600,x2=center.x+600,y2=center.y+600}
+    end
+    return nil
+end
+
+local function centerOutsideBounds(ui, bounds)
+    local api=ui and ui.mapAPI
+    if not api or not bounds or type(api.centerOn)~="function" then return end
+    local inside=false
+    if type(api.uiToWorldX)=="function" and type(api.uiToWorldY)=="function" and (ui.width or 0)>0 and (ui.height or 0)>0 then
+        local ok,wx,wy=pcall(function() return api:uiToWorldX(ui.width*.5,ui.height*.5),api:uiToWorldY(ui.width*.5,ui.height*.5) end)
+        if ok and finite(wx) and finite(wy) then
+            inside=wx>=bounds.x1 and wx<=bounds.x2 and wy>=bounds.y1 and wy<=bounds.y2
+        end
+    end
+    if not inside then
+        pcall(function() api:centerOn((bounds.x1+bounds.x2)*.5,(bounds.y1+bounds.y2)*.5) end)
+    end
+end
 
 local function clone(v)
     if type(v) ~= "table" then return v end
@@ -319,7 +391,11 @@ function Session.open(ui,packId,regionId,opts)
     local doc,meta,missingCount,hasStandardSymbols=makeDocument(entry,regionId)
     if not doc then return nil,meta end
     local guide=isGuide(entry.pack)
-    local s={ui=ui,pack=entry.pack,packId=packId,regionId=regionId,source=entry.source or "",sourceId=entry.sourceId or "",
+    local region=entry.pack.regionsById and entry.pack.regionsById[regionId]
+    local editBounds=computeEditBounds(doc,region)
+    local regionLabel=localizedName(region and region.name,regionId)
+    local s={ui=ui,pack=entry.pack,packId=packId,regionId=regionId,regionLabel=regionLabel,editBounds=editBounds,
+        source=entry.source or "",sourceId=entry.sourceId or "",
         rawSnapshot=entry.rawText,generation=entry.generation,originalPackId=packId,
         targetPackId=entry.source=="api" and (packId.."_local") or packId,standardOnly=not guide,upgraded=false,
         regionHasStandardSymbols=hasStandardSymbols==true,
@@ -353,8 +429,72 @@ function Session.open(ui,packId,regionId,opts)
             pcall(function() Props.open(ui,state.controller) end)
             s.focusedItemId=focused.id
         end
+    elseif editBounds then
+        centerOutsideBounds(ui,editBounds)
     end
     return s
+end
+
+function Session.renderOverlay(ui)
+    local s=Session.get(ui)
+    if not s or not s.active or not s.editBounds then return end
+    if Visibility.paused(ui) or Visibility.hidden(ui) then return end
+    if ui._cmlPackDiffReview or ui._cmlPackGuidePreview then return end
+    local api=ui.mapAPI
+    if not api or type(api.worldToUIX)~="function" or type(api.worldToUIY)~="function" then return end
+    local eb=s.editBounds
+    local corners={
+        {x=api:worldToUIX(eb.x1,eb.y1),y=api:worldToUIY(eb.x1,eb.y1)},
+        {x=api:worldToUIX(eb.x2,eb.y1),y=api:worldToUIY(eb.x2,eb.y1)},
+        {x=api:worldToUIX(eb.x2,eb.y2),y=api:worldToUIY(eb.x2,eb.y2)},
+        {x=api:worldToUIX(eb.x1,eb.y2),y=api:worldToUIY(eb.x1,eb.y2)},
+    }
+    local minX,minY,maxX,maxY=math.huge,math.huge,-math.huge,-math.huge
+    local valid=true
+    for _,pt in ipairs(corners) do
+        if not finite(pt.x) or not finite(pt.y) then valid=false;break end
+        minX,minY=math.min(minX,pt.x),math.min(minY,pt.y)
+        maxX,maxY=math.max(maxX,pt.x),math.max(maxY,pt.y)
+    end
+    if not valid then return end
+    if type(ui.drawLine)=="function" then
+        for i=1,4 do
+            local a,b=corners[i],corners[(i%4)+1]
+            ui:drawLine(nil,a.x,a.y,b.x,b.y,2.0,0.88,0.96,0.72,0.22)
+        end
+    end
+    if s.regionLabel and s.regionLabel~="" and UIFont and type(ui.drawRect)=="function" and (type(ui.drawText)=="function" or type(ui.drawTextZoomed)=="function") then
+        local font=UIFont.Small
+        local text=s.regionLabel
+        if type(getText)=="function" then
+            local ok,tr=pcall(translate,"UI_CML_Pack_EditBoundsTag",s.regionLabel)
+            if ok and type(tr)=="string" and tr~="UI_CML_Pack_EditBoundsTag" then text=tr end
+        end
+        local fh=Layout.getFontHeight(font)
+        local padX,padY=8,4
+        local maxW=math.max(80,(ui.width or 1280)-32)
+        local label=Layout.truncateText(font,text,maxW-padX*2)
+        local w=Layout.measureTextWidth(font,label)+padX*2
+        local h=fh+padY*2
+        local topLimit=10
+        local bar=ui._cmlCanvasToolbar
+        if bar and bar.y and bar.height and not Visibility.hidden(bar) then
+            topLimit=math.max(topLimit,bar.y+bar.height+8)
+        end
+        if maxX>=0 and minX<=(ui.width or 0) and maxY>=0 and minY<=(ui.height or 0) then
+            local tx=math.max(10,math.min((ui.width or w+10)-w-10,math.floor(minX+8)))
+            local ty=math.max(topLimit,math.min((ui.height or h+10)-h-10,math.floor(minY+8)))
+            ui:drawRect(tx,ty,w,h,0.82,0.09,0.10,0.13)
+            if type(ui.drawRectBorder)=="function" then
+                ui:drawRectBorder(tx,ty,w,h,0.85,0.96,0.72,0.22)
+            end
+            if type(ui.drawTextZoomed)=="function" then
+                ui:drawTextZoomed(label,tx+padX,ty+padY,1,0.99,0.86,0.52,1,font)
+            else
+                ui:drawText(label,tx+padX,ty+padY,0.99,0.86,0.52,1,font)
+            end
+        end
+    end
 end
 
 function Session.get(ui) return ui and ui._cmlPackSession end
@@ -422,7 +562,8 @@ function Session.requestSave(ui)
     return Review.open(s.state,makeDiff(s),function(copy)
         if copy then s.targetPackId=s.originalPackId.."_local" end
         return Session.commit(ui,{copy=copy})
-    end,{target=s.source=="api" and s.targetPackId or s.sourceId})
+    end,{target=s.source=="api" and s.targetPackId or s.sourceId,
+        onDiscard=function() return Session.discard(ui,true) end})
 end
 
 function Session.save(ui,opts) return Session.requestSave(ui,opts) end

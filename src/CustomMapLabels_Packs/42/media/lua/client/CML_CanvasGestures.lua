@@ -11,6 +11,8 @@ local Annotations=require("CML_CanvasAnnotations")
 local Styles=require("CML_CanvasStyles")
 local IconCatalog=require("CML_IconCatalog")
 local Theme=require("CML_Theme")
+local Assets=require("CML_ThemeAssets")
+local Pan=require("CML_MapPan")
 local G={}
 local closed={rect=true,square=true,circle=true,ellipse=true,triangle=true,regular=true,polygon=true}
 -- Snapshot committed defaults at the start of creation. Controller:create also
@@ -166,6 +168,17 @@ local function rebase(s,d,f)
                     local ratio=f[10]/d.frame[10]
                     d.handle.w,d.handle.h=d.handle.w*ratio,d.handle.h*ratio
                 end
+            elseif d.handle and (d.handle.iconScale or d.handle.rotate) then
+                local orig=d.gesture and d.gesture.original
+                if orig and orig.x and orig.y then
+                    local nx,ny=R.project(s.ui,orig.x,orig.y)
+                    if nx and ny then
+                        d.handle.cx,d.handle.cy=nx,ny
+                        if d.handle.iconScale and not (orig.style or {}).fixedSize and f[10] and d.frame[10] then
+                            d.handle.r0=math.max(8,d.handle.r0*(f[10]/d.frame[10]))
+                        end
+                    end
+                end
             end
         elseif d.tool=="marquee" then
             local x,y=R.project(s.ui,d.a.x,d.a.y)
@@ -191,6 +204,7 @@ function G.validate(s,keepPen)
         return abort(s,"stale gesture")
     end
     if not f then return suspend(s,d) end
+    if d.leftPan then d.frame,d.suspended=f,nil;return true end
     if d.suspended or not sameCamera(f,d.frame) then return rebase(s,d,f) end
     return true
 end
@@ -247,6 +261,38 @@ local function handles(s)
                 local t=r.text
                 out[#out+1]={x=x,y=y,anchor=pt(v.x,v.y),w=t.bounds.right-t.bounds.left,h=t.bounds.bottom-t.bounds.top,
                     fontSize=style.fontSize or t.style.fontSize or Layout.getFontHeight(t.style.font)}
+            end
+        end
+    elseif v.kind=="icon" then
+        local cache=u._cmlCanvasCache
+        local r=cache and cache.doc==c.doc and cache.revision==c.doc.revision and cache.objects[v]
+        local sx,sy=(cache and cache.shiftX or 0),(cache and cache.shiftY or 0)
+        if not (r and r.projected) then
+            r=R.eraseRecord(u,v,Scale.current(u))
+            sx,sy=0,0
+        end
+        if r and r.shape and #r.shape==4 then
+            local q=r.shape
+            local cx=(q[1].x+q[2].x+q[3].x+q[4].x)*.25+sx
+            local cy=(q[1].y+q[2].y+q[3].y+q[4].y)*.25+sy
+            local baseScale=style.scale or 1
+            for i=1,4 do
+                local hx,hy=q[i].x+sx,q[i].y+sy
+                if inside(s,hx,hy) then
+                    local r0=math.max(8,math.sqrt((hx-cx)^2+(hy-cy)^2))
+                    out[#out+1]={x=hx,y=hy,anchor=pt(v.x,v.y),cx=cx,cy=cy,r0=r0,iconScale=baseScale}
+                end
+            end
+            local mx,my=(q[1].x+q[2].x)*.5+sx,(q[1].y+q[2].y)*.5+sy
+            local vx,vy=mx-cx,my-cy
+            local vlen=math.sqrt(vx*vx+vy*vy)
+            local ux,uy=vlen>1e-4 and vx/vlen or 0,vlen>1e-4 and vy/vlen or -1
+            local padPx=((style.background or style.backgroundBorder) and (tonumber(style.padding) or 0) or 0)*(r.ratio or 1)
+            local stemX,stemY=mx+ux*padPx,my+uy*padPx
+            local rx,ry=stemX+ux*18,stemY+uy*18
+            if inside(s,rx,ry) then
+                out[#out+1]={x=rx,y=ry,cx=cx,cy=cy,mx=stemX,my=stemY,rotate=true,
+                    startRotation=style.rotation or 0,startAngle=math.atan2(ry-cy,rx-cx)}
             end
         end
     elseif v.points and v.kind~="freehand" then
@@ -311,18 +357,25 @@ local function selectDown(s,d,x,y)
     end
     for _,h in ipairs(handles(s)) do
         local dist=Geo.distance2(x,y,h.x,h.y)
-        if dist<best then d.handle=h;best=dist end
+        local limit=h.rotate and 169 or 37
+        if dist<limit and (not d.handle or dist<best) then d.handle=h;best=dist end
     end
     local h=d.handle
     if h then
         if h.insert then return true end
+        if h.rotate then return c:beginRotate(d.a.x,d.a.y) end
         if h.part then return c:beginNotePart(h.part) end
         if h.index then return c:beginVertex(h.index) end
         return c:beginTransform(d.a.x,d.a.y,h.anchor)
     end
     -- A box is only a move target. It never seeds cycling or double-click.
     v=v or grip
-    if not v then c:clearSelection();d.empty=true;return true end
+    if not v then
+        d.empty=true
+        d.clearOnClick=not d.additive
+        d.canLeftPan=not d.additive
+        return true
+    end
     if not c:isSelected(v.id) then
         local ok,err=c:selectObjects({v.id},v.id,d.frame[1])
         if not ok then return false,err end
@@ -359,6 +412,25 @@ local function updateSelection(s,d,p)
     end
     if h.part then return c:notePartTo(h.p.x+dx,h.p.y+dy) end
     if h.index then return c:vertexTo(h.p.x+dx,h.p.y+dy) end
+    if h.rotate then
+        local angle=math.atan2(s.cursor.y-h.cy,s.cursor.x-h.cx)
+        local deg=h.startRotation-(angle-h.startAngle)*180/math.pi
+        while deg>180 do deg=deg-360 end
+        while deg<=-180 do deg=deg+360 end
+        if shifted() then deg=math.floor(deg/15+.5)*15 else deg=math.floor(deg+.5) end
+        d.rotateDeg=deg
+        return c:rotateTo(deg)
+    end
+    if h.iconScale then
+        local dist=math.sqrt((s.cursor.x-h.cx)^2+(s.cursor.y-h.cy)^2)
+        local target=math.max(.05,math.min(16,h.iconScale*dist/math.max(8,h.r0)))
+        if shifted() then target=math.max(.05,math.min(16,math.floor(target*4+.5)/4)) end
+        local ok=c:transformTo(target/h.iconScale)
+        if ok and c.gesture and c.gesture.previewItem and c.gesture.previewItem.style then
+            c.gesture.previewItem.style.scale=target
+        end
+        return ok
+    end
     if h.fontSize then
         -- Text stays screen-aligned even on an isometric map. Project the
         -- pointer delta onto the initial diagonal, independent of reflow.
@@ -379,7 +451,7 @@ local function updateSelection(s,d,p)
     return c:transformTo(x~=0 and 1+dx/x or 1,y~=0 and 1+dy/y or 1)
 end
 function G.eraserWhole(s)
-    return s.whole==true or (isShiftKeyDown and isShiftKeyDown()) or false
+    return s.standardOnly==true or s.whole==true or (isShiftKeyDown and isShiftKeyDown()) or false
 end
 local function eraserOptions(s,d)
     return {ui=s.ui,radius=s.radius or 8,whole=G.eraserWhole(s),selectedOnly=s.selectedOnly,
@@ -536,6 +608,15 @@ local function sample(s,x,y,blocked,force)
     -- Click jitter is measured in pixels, independent of zoom or perspective.
     -- Pencil and eraser keep their own sampling thresholds and final sample.
     if not d.moved and Geo.distance2(d.x,d.y,x,y)>=9 then d.moved=true end
+    if d.tool=="select" and d.empty and d.canLeftPan then
+        if not d.moved then return true end
+        local api=s.ui and s.ui.mapAPI
+        if not d.leftPan and api then d.leftPan=Pan.begin(api,d.x,d.y) end
+        if d.leftPan and api then
+            if not Pan.move(api,d.leftPan,x,y) then d.leftPan=nil end
+        end
+        return true
+    end
     if not d.moved and k~="freehand" and k~="eraser" then
         if (k=="polyline" or k=="polygon") and d.shift~=shifted() then endpoint(s,d,d.raw) end
         return true
@@ -725,6 +806,8 @@ function G.up(s,x,y,blocked)
             end
         elseif d.newPoint then result(s,c:vertex(d.handle.index,d.newPoint,"insert"))
         elseif d.handle and d.handle.insert then textClick(s,d,c:selected())
+        elseif d.empty then
+            if d.clearOnClick and not d.moved and not d.leftPan then c:clearSelection() end
         elseif not d.empty and d.gesture then
             local ok,err=c:commit()
             result(s,ok,err)
@@ -879,11 +962,12 @@ function G.draw(s)
             -- Keep the placement ghost visibly translucent without changing
             -- the committed style that the next click will save.
             style=M.clone(style or {})
-            style.scale=s.iconScale or 1
+            style.scale=s.iconScale or style.scale or 1
             style.matchPerspective=s.iconPerspective==true
-        if icon and icon.defaultAnchor then style.anchorX=icon.defaultAnchor[1] or .5;style.anchorY=icon.defaultAnchor[2] or .5 end
+            if icon and icon.defaultAnchor then style.anchorX=icon.defaultAnchor[1] or .5;style.anchorY=icon.defaultAnchor[2] or .5 end
             style.ink=M.clone(s.iconColor or style.ink or Styles.quick(s,"iconColor") or {r=1,g=1,b=1,a=1})
             style.ink.a=math.min(style.ink.a or 1,.72)
+            style.opacity=math.min(style.opacity==nil and 1 or style.opacity,.72)
             preview[1]={kind="icon",x=p.x,y=p.y,symbolId=sid,style=style,layerId=c.activeLayerId}
         end
     end
@@ -937,8 +1021,46 @@ function G.draw(s)
     end
     if s.tool=="select" then
         local chosen=s.vertex and s.vertex.item==c:selected() and s.vertex.index
+        local rotDrag=d and d.handle and d.handle.rotate and d.handle or nil
+        if rotDrag and s.cursor then
+            if u.drawLine then
+                u:drawLine(nil,rotDrag.cx,rotDrag.cy,s.cursor.x,s.cursor.y,1.5,.75,1,.78,.28)
+            end
+            if u.drawRect and (u.drawTextZoomed or u.drawText) and UIFont then
+                local deg=d.rotateDeg~=nil and d.rotateDeg or (rotDrag.startRotation or 0)
+                local degMark=string.char(176)
+                local text=tostring(deg)..degMark..(shifted() and ("  15"..degMark) or "")
+                local font=UIFont.Small
+                local tw=Layout.measureTextWidth(font,text)
+                local th=Layout.getFontHeight(font)
+                local bx=math.max(6,math.min(u.width-tw-16,math.floor(s.cursor.x+14)))
+                local by=math.max(6,math.min(u.height-th-10,math.floor(s.cursor.y-th-8)))
+                u:drawRect(bx,by,tw+12,th+6,.92,.08,.1,.14)
+                if u.drawRectBorder then u:drawRectBorder(bx,by,tw+12,th+6,.9,1,.75,.2) end
+                if u.drawTextZoomed then u:drawTextZoomed(text,bx+6,by+3,1,1,.92,.62,1,font)
+                else u:drawText(text,bx+6,by+3,1,.92,.62,1,font) end
+            end
+        end
         for _,h in ipairs(handles(s)) do
-            marker(u,h.x,h.y,h.insert)
+            if h.rotate then
+                if h.mx and h.my and u.drawLine then
+                    u:drawLine(nil,h.mx,h.my,h.x,h.y,1.5,.95,1,.75,.2)
+                end
+                local r=11
+                if u.drawRect and h.x>=r and h.y>=r and h.x+r<=u.width and h.y+r<=u.height then
+                    local active=rotDrag~=nil
+                    u:drawRect(h.x-r,h.y-r,r*2,r*2,.94,.08,.1,.14)
+                    if u.drawRectBorder then
+                        u:drawRectBorder(h.x-r,h.y-r,r*2,r*2,1,1,active and .88 or .75,active and .4 or .2)
+                    end
+                    local drew=Assets.drawIcon(u,"rotate",math.floor(h.x-8),math.floor(h.y-8),16,{r=1,g=.85,b=.36,a=1})
+                    if not drew then
+                        u:drawRect(h.x-4,h.y-4,8,8,1,1,.75,.2)
+                    end
+                end
+            else
+                marker(u,h.x,h.y,h.insert)
+            end
             if chosen and h.index==chosen and not h.insert then ring(u,h,6,false) end
         end
     elseif s.pen then

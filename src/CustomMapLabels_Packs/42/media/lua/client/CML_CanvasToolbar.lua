@@ -13,6 +13,9 @@ local Inline=require("CML_CanvasToolbarControls")
 local Menu=require("CML_CanvasToolbarMenu")
 local Icons=require("CML_IconCatalogUI")
 local Toolbar={}
+local skipDeleteConfirm=false
+function Toolbar.resetSessionPrefs() skipDeleteConfirm=false end
+function Toolbar.isDeleteConfirmSkipped() return skipDeleteConfirm==true end
 local popupIcons={add="plus",rename="edit",remove="trash",locate="search",dismiss="check",assign="layers",
     ConfirmWrite="edit",ConfirmNew="plus",copy="copy",Duplicate="copy",Edit="edit",Pick="select",Review="search"}
 local families={
@@ -51,6 +54,7 @@ local function clear(p)
 end
 local panels={noteBridge=true,layers=true,objects=true,arrange=true,more=true,tools=true,styles=true,tutorial=true,
     templates=true,annotations=true,textTypes=true,shapePicker=true}
+local iconCatalogLive={iconRecent=true,iconSwatch=true,iconScale=true,iconPerspective=true,undo=true,redo=true,save=true}
 local function switchable(p)
     if not p.kind or p.dragging or p.pending then return false end
     if p.entry then
@@ -86,12 +90,18 @@ local function click(owner,b)
     end
     if bar.state.modal then return end
     if owner==bar and bar.popup then
-        if bar.popup.dropdown then bar.popup:closePanel();return end
-        if not switchable(bar.popup) then return end
-        local same=bar.popup.kind==b.key
-        if not panels[b.key] then return end
-        bar.popup:closePanel()
-        if same then return end
+        if bar.popup.kind=="iconCatalog" and not bar._packMode then
+            if bar.popup.dragging or bar.popup.resizing or (bar.popup.flyout and bar.popup.flyout.resizing) then return end
+            if b.key=="iconLibrary" then bar.popup:closePanel();return end
+            if not iconCatalogLive[b.key] then bar.popup:closePanel() end
+        else
+            if bar.popup.dropdown then bar.popup:closePanel();return end
+            if not switchable(bar.popup) then return end
+            local same=bar.popup.kind==b.key
+            if not panels[b.key] then return end
+            bar.popup:closePanel()
+            if same then return end
+        end
     end
     owner:dispatch(b.key,b.arg)
 end
@@ -146,7 +156,7 @@ local function dispose(map,p)
     p:setVisible(false);map:removeChild(p)
 end
 dismiss=function(bar)
-    if bar.popup and (bar.popup.palette or bar.popup.namedLibrary) then bar.popup:closePanel();return end
+    if bar.popup and (bar.popup.palette or bar.popup.namedLibrary or bar.popup.kind=="iconCatalog") then bar.popup:closePanel();return end
     if bar.popup then dispose(bar.map,bar.popup);bar.popup=nil end
 end
 local function wrap(i,n) return ((i-1)%n)+1 end
@@ -420,14 +430,18 @@ local function current(bar,t)
 end
 local function confirmDelete(bar,t)
     local p=panel(bar.map)
-    bar.popup=p;p.bar=bar
+    bar.popup=p;p.bar=bar;p.skipConfirm=false
     movable(p,"deleteSelected")
     function p:layout()
         clear(self)
         if not current(bar,t) then dismiss(bar);return end
         local w,h=math.min(480,bar.map.width-16),bar.row
-        local y=Frame.titleHeight(self)+bar.fontH+12
+        local topY=Frame.titleHeight(self)+bar.fontH+10
+        local toggleH=math.max(26,bar.fontH+8)
+        local y=topY+toggleH+8
         popupBounds(self,w,y+h+8)
+        local mark=self.skipConfirm and "[x] " or "[ ] "
+        button(self,"toggleSkipDelete",mark..tr("skipDeleteConfirm"),8,topY,w-16,toggleH,self.skipConfirm and "selected" or "flat")
         local half=math.floor((w-20)/2)
         button(self,"dismiss",uiText("UI_CML_CanvasProps_Cancel"),8,y,half,h)
         button(self,"confirmDelete",tr("confirmDelete"),12+half,y,half,h,"danger")
@@ -438,8 +452,15 @@ local function confirmDelete(bar,t)
     end
     function p:dispatch(key)
         if bar.popup~=self then return end
+        if key=="toggleSkipDelete" then
+            self.skipConfirm=not self.skipConfirm
+            self:layout()
+            return
+        end
+        local remember=self.skipConfirm==true
         dismiss(bar)
         if key=="confirmDelete" and current(bar,t) then
+            if remember then skipDeleteConfirm=true end
             bar.state:action("deleteSelected",{controller=t.controller,selection=t.selection,
                 revision=t.revision,tool=t.tool,confirmed=true})
         end
@@ -481,8 +502,40 @@ local function confirmBoardChange(bar,key)
     end
     p:layout()
 end
+local function confirmDiscardPack(bar)
+    local s=bar.state
+    if not s or not s.packSession then return end
+    if not s.dirty and not s.packSession.dirty then
+        s:action("discardPack",true)
+        return
+    end
+    if not s:beforeLayers() then return end
+    local p=panel(bar.map)
+    bar.popup=p;p.bar=bar
+    movable(p,"discardPack")
+    function p:layout()
+        clear(self)
+        local w=math.min(540,bar.map.width-24)
+        self.lines=Util.wrapTextLines(UIFont.Small,tr("discardPackWarning"),w-28,6)
+        local y=Frame.titleHeight(self)+(bar.fontH+4)*#self.lines+16
+        popupBounds(self,w,y+bar.row+10)
+        local half=math.floor((w-20)/2)
+        button(self,"dismiss",uiText("UI_CML_CanvasProps_Cancel"),8,y,half,bar.row)
+        button(self,"confirmDiscardPack",tr("confirmDiscardPack"),12+half,y,half,bar.row,"danger")
+    end
+    function p:render()
+        self:drawGrip()
+        for i,v in ipairs(self.lines) do line(self,v,Frame.titleHeight(self)+6+(i-1)*(bar.fontH+4)) end
+    end
+    function p:dispatch(key)
+        if bar.popup~=self then return end
+        dismiss(bar)
+        if key=="confirmDiscardPack" then s:action("discardPack",true) end
+    end
+    p:layout()
+end
 local glyphs={freehand="pencil",properties="edit",deleteSelected="trash",tutorial="help",region="marquee",
-    share="export",finish="check",lockItems="lock",duplicateSelection="copy",stylePick="styles"}
+    share="export",finish="check",lockItems="lock",duplicateSelection="copy",stylePick="eyedropper",discardPack="close",clearTemplate="refresh"}
 for _,key in ipairs({"styles","smartSnap","guides","measure","multi","objects","arrange","clearSelection",
     "cycle","group","ungroup","back","closePath","save","undo","redo","more","close","tools","whole","selectedOnly","layers"}) do glyphs[key]=key end
 for _,family in ipairs(families) do
@@ -540,7 +593,9 @@ local function commands(bar,selection)
             if s.tool=="polyline" then add("closePath") end
             add("back")
         elseif s.tool=="eraser" then
-            add("whole",tr(s.whole and "whole" or "partial"),nil,s.whole and "selected" or "flat")
+            if not s.standardOnly then
+                add("whole",tr(s.whole and "whole" or "partial"),nil,s.whole and "selected" or "flat")
+            end
             add("selectedOnly",tr(s.selectedOnly and "selectedOnly" or "all"),nil,s.selectedOnly and "selected" or "flat")
             extra[#extra+1]=command("radius",tr("eraserRadius").." -",-1)
             extra[#extra+1]=command("radius",tr("eraserRadius").." +",1)
@@ -595,7 +650,7 @@ local function drawButton(p,d,x,y,w,h)
     local restricted=d.key=="lines" or d.key=="shapes" or d.key=="shapePicker" or d.key=="annotations"
         or d.key=="line" or d.key=="arrow" or d.key=="polyline" or d.key=="polygon"
         or d.key=="rect" or d.key=="square" or d.key=="circle" or d.key=="ellipse"
-        or d.key=="triangle" or d.key=="regular" or d.key=="freehand" or d.key=="eraser"
+        or d.key=="triangle" or d.key=="regular" or d.key=="freehand"
     local allowed=not (state and state.standardOnly and restricted)
     local b=button(p,d.key,d.ink and not p.bar and "" or title,x,y,w,h,d.role,d.arg,d.enabled~=false and allowed and d.key~="vertices")
     if d.preview and not p.bar then Icons.preview(p,b,d) end
@@ -682,6 +737,7 @@ local function layout(bar)
     bar.row,bar.fontH,bar.mapW,bar.mapH,bar.theme=math.max(32,fontH+12),fontH,map.width,map.height,Theme.revision()
     bar.fontRevision=Util.fontRevision()
     bar.tool,bar.whole,bar.selectedOnly=state.tool,state.whole,state.selectedOnly
+    bar.iconSymbolId,bar.iconScale,bar.iconPerspective=state.iconSymbolId,state.iconScale,state.iconPerspective
     bar.drawSample,bar.multi,bar.namedPresetName=state.drawSample,state.multi,state.namedPresetName
     bar.stylePick=state.stylePick~=nil
     bar.conflict,bar.reload=state.conflict,state.reload
@@ -800,6 +856,9 @@ local function layout(bar)
     if state.packSession and state.standardOnly then
         bar.more[#bar.more+1]=command("upgradePack",tr("upgradePack"),nil,"primary")
     end
+    if state.packSession then
+        bar.more[#bar.more+1]=command("discardPack",tr("discardPack"),nil,"danger")
+    end
     local w=math.max(primary,secondary)+2*pad
     bounds(bar,math.floor((map.width-w)/2),barY,w,2*rowH+6)
     local function rect(width,y)
@@ -834,7 +893,11 @@ local function dispatch(bar,key,arg)
         local s=bar.state
         local items={}
         if key=="templates" then
-            local named=Styles.namedList and Styles.namedList() or {}
+            local kind=s.tool=="icon" and "icon" or "text"
+            if s.namedPreset or s.drawSample then
+                items[#items+1]=command("clearTemplate",tr("clearTemplate"),nil,"flat")
+            end
+            local named=Styles.namedList and Styles.namedList(kind) or {}
             if #named==0 then
                 local empty=command("emptyTemplates",tr("emptyTemplates"),nil,"flat")
                 empty.enabled=false
@@ -867,7 +930,8 @@ local function dispatch(bar,key,arg)
     if key=="manageTemplates" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         local s=bar.state
-        local source=s.styleSample or Styles.sample(s.controller) or Styles.currentText(s) or s.drawSample
+        local current=s.tool=="icon" and (Styles.currentIcon and Styles.currentIcon(s)) or Styles.currentText(s)
+        local source=s.styleSample or Styles.sample(s.controller) or current or s.drawSample
         local ok,reason=require("CML_CanvasPresetUI").open(bar,source,false)
         if not ok and reason then s.statusKey=reason end
         return
@@ -916,6 +980,7 @@ local function dispatch(bar,key,arg)
         require("CML_NoteBridgeUI").open(bar);return
     end
     if key=="restoreV1" or key=="resetFonts" then confirmBoardChange(bar,key);return end
+    if key=="discardPack" then confirmDiscardPack(bar);return end
     if key=="tutorial" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
         require("CML_CanvasTutorial").open(bar);return
@@ -932,10 +997,11 @@ local function dispatch(bar,key,arg)
     end
     if key=="deleteSelected" then
         if bar.popup or bar.state.middlePan or not current(bar,arg) then return end
-        if arg.count>1 then
+        if arg.count>1 and not skipDeleteConfirm then
             if bar.state:beforeLayers() then confirmDelete(bar,arg) end
             return
         end
+        arg.confirmed=true
     end
     if key=="arrange" then
         if bar.state.beforeLayers and bar.state:beforeLayers()==false then return end
@@ -1015,7 +1081,7 @@ function Toolbar.open(map,state)
         if p and p.visible~=false and (not p.isVisible or p:isVisible()) then
             rects[3]={x=p.x-self.x,y=p.y-self.y,width=p.width,height=p.height}
             local f=p.flyout
-            if f then rects[4]={x=f.x-self.x,y=f.y-self.y,width=f.width,height=f.height} end
+            if f and f.visible~=false and (not f.isVisible or f:isVisible()) then rects[4]={x=f.x-self.x,y=f.y-self.y,width=f.width,height=f.height} end
         end
         return rects
     end
@@ -1047,6 +1113,7 @@ function Toolbar.open(map,state)
         if fontReady or self.paused~=Util.pauseVisible() or self.mapW~=map.width or self.mapH~=map.height or self.theme~=Theme.revision() or self.fontH~=Util.getFontHeight(UIFont.Small)
             or self.selection~=selection or (selection and self.selectionRevision~=s.controller.doc.revision)
             or self.tool~=s.tool or self.whole~=s.whole or self.selectedOnly~=s.selectedOnly or self.multi~=s.multi
+            or self.iconSymbolId~=s.iconSymbolId or self.iconScale~=s.iconScale or self.iconPerspective~=s.iconPerspective
             or self.drawSample~=s.drawSample or self.namedPresetName~=s.namedPresetName or self.stylePick~=(s.stylePick~=nil) or self.conflict~=s.conflict or self.reload~=s.reload
             or self.vertices~=(s.pen and #s.pen.points or 0) or self.layerId~=s.controller.activeLayerId
             or self.docRevision~=s.controller.doc.revision or self.statusKey~=s.statusKey
@@ -1082,6 +1149,23 @@ local function packEditable(state)
     end
     return true
 end
+function Toolbar.triggerDelete(map)
+    local bar=map and map._cmlCanvasToolbar
+    if not bar or bar.popup or bar.state.middlePan or bar.state.controller.gesture then return false end
+    local s=bar.state
+    local sel=selected(s)
+    if not sel then return false end
+    local c=s.controller
+    local ticket={controller=c,selection=sel,revision=c.doc.revision,tool=s.tool,count=c:selectionCount()}
+    if ticket.count>1 and not skipDeleteConfirm then
+        if s:beforeLayers() then confirmDelete(bar,ticket) end
+        return true
+    end
+    ticket.confirmed=true
+    local ok=s:action("deleteSelected",ticket)
+    if map._cmlCanvasToolbar==bar then layout(bar) end
+    return ok
+end
 function Toolbar.outsideDown(map,x,y)
     local bar=map._cmlCanvasToolbar
     local p=bar and bar.popup
@@ -1116,6 +1200,10 @@ function Toolbar.key(map,key,release)
     end
     if not bar.popup then return false end
     if bar.popup.namedLibrary then return bar.popup:key(key,release) end
+    if bar.popup.kind=="iconCatalog" and bar.popup.key then
+        if bar.popup:key(key,release) then return true end
+        return false
+    end
     if key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         if not release then bar.consume=key end
         if bar.popup.dropdown and bar.popup.back and bar.popup:back() then return true end

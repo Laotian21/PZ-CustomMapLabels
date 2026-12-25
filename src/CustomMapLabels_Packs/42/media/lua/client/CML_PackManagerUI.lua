@@ -1237,7 +1237,9 @@ local function buildPackManagerClass()
             end
             if PackDraft and type(PackDraft.begin) == "function" then
                 local ok, err = PackDraft.begin(self.worldMap, data.packId, reg.id)
-                if not ok then
+                if ok then
+                    self:close()
+                else
                     self:setStatus(tostring(err), true)
                 end
             end

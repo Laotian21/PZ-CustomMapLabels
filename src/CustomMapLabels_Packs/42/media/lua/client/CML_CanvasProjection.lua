@@ -71,18 +71,38 @@ local function icon(ui,r,p,s)
         for i,v in ipairs(q) do out[i]={x=v.x+dx,y=v.y+dy} end
         return out
     end
+    local function oriented(q,flipX,flipY)
+        local out=q
+        if flipX then out={out[2],out[1],out[4],out[3]} end
+        if flipY then out={out[4],out[3],out[2],out[1]} end
+        return out
+    end
     local function add(q,texture,ink,kind,maskTex)
         p[#p+1]={quad=q,tex=texture,mask=maskTex,ink=ink,iconEffect=kind}
     end
     local style=r.iconStyle or {}
     local opacity=math.max(0,math.min(1,tonumber(style.opacity) or 1))
     local pad=math.max(0,tonumber(style.padding) or 0)*r.ratio
+    local bl,bt,bw,bh=l-pad,t-pad,w+pad*2,h+pad*2
     if style.background then
-        local q=shifted(box(r,p,l-pad,t-pad,w+pad*2,h+pad*2),0,0)
+        local q=shifted(box(r,p,bl,bt,bw,bh),0,0)
         local bg=tint(style.background,{r=.1,g=.1,b=.1,a=.8});bg.a=bg.a*opacity
         add(q,nil,bg,"background")
     end
-    local base=r.shape
+    if style.backgroundBorder then
+        local bc=tint(style.backgroundBorder,{r=1,g=1,b=1,a=.9});bc.a=bc.a*opacity
+        if bc.a>0 then
+            local b=math.max(1,math.min(math.min(bw,bh)*.25,1.5*r.ratio))
+            add(box(r,p,bl,bt,bw,b),nil,bc,"backgroundBorder")
+            add(box(r,p,bl,bt+bh-b,bw,b),nil,bc,"backgroundBorder")
+            local innerH=math.max(0,bh-b*2)
+            if innerH>0 then
+                add(box(r,p,bl,bt+b,b,innerH),nil,bc,"backgroundBorder")
+                add(box(r,p,bl+bw-b,bt+b,b,innerH),nil,bc,"backgroundBorder")
+            end
+        end
+    end
+    local base=oriented(r.shape,style.flipX==true,style.flipY==true)
     local shadow=style.shadow
     if type(shadow)=="table" and (tonumber(shadow.strength) or 0)>0 then
         local c=shadow.color or {r=0,g=0,b=0,a=.45}

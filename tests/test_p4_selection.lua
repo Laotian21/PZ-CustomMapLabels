@@ -156,8 +156,10 @@ assert(not opts.validatePack(nativeOnly,opts.region,false,true))
 sym.text="native"
 manager.sourceIsCurrent=original
 opts.onClose() now=now+250 assert(S.onKeyRelease(ui,1) and not S.isExportModalOpen(ui) and S.isActive(ui))
-fail=true s.toolbar.toolSlots.canvasOutline:click() assert(S.isActive(ui))
-fail=false s.toolbar.toolSlots.canvasOutline:click() assert(outline.ops[3].mode=="sub" and not S.isActive(ui))
+assert(not s.toolbar.toolSlots.canvasOutline,"trim duplicate canvas outline button")
+local savedOps=s.ops
+S.stop(ui)
+assert(CML.copySelectionToCanvas(ui,{ops=savedOps})==true and outline.ops[3].mode=="sub")
 modal=assert(S.openFullMapExportModal(ui))
 assert(modal:onShareCanvas() and not opts.region and not opts.packJson)
 assert(not opts.sources.native and not opts.sources.pack and opts.sources.nativeCount==1)

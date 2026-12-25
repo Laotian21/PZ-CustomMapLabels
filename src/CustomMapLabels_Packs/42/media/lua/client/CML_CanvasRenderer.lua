@@ -13,7 +13,7 @@ local Renderer={}
 local maxOps,maxQuads=26000,36000
 -- Time the build, not the number of marks on screen. Small boards skip
 -- timing entirely. Large boards keep their existing motion safeguard.
-local timedItems,largeItems,buildMs=96,1000,12
+local timedItems,largeItems,buildMs=480,1000,24
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function bounded(n,d,lo,hi) return finite(n) and math.min(hi,math.max(lo,n)) or d end
 local function rgba(v,d)
@@ -115,13 +115,46 @@ local function viewport(ui)
 end
 local function inView(r,view,bleed)
     if not view or not r.wx1 then return true end
-    -- Test the actual projected stroke, including wings and rounding.
-    local pad=r.width*.5+3+bleed
-    if r.item.kind=="arrow" or (r.item.style and r.item.style.arrow) then
-        pad=pad+4*r.ratio+r.width*.75
+    local k=r.item.kind
+    local pad
+    if k=="icon" then
+        local s=r.item.style
+        local sc=bounded(s and s.scale,1,.05,16)
+        pad=math.max(192,sc*96*r.ratio)+bleed
+    elseif k=="text" or k=="note" then
+        local extent=384
+        if r.text then
+            extent=math.max(extent,math.max(r.text.width or 0,r.text.height or 0)*r.ratio+64)
+        end
+        pad=extent+bleed
+    else
+        -- Test the actual projected stroke, including wings and rounding.
+        pad=r.width*.5+3+bleed
+        if k=="arrow" or (r.item.style and r.item.style.arrow) then
+            pad=pad+4*r.ratio+r.width*.75
+        end
     end
     local dx,dy=pad*view.dx,pad*view.dy
     return r.wx2>=view.x1-dx and r.wy2>=view.y1-dy and r.wx1<=view.x2+dx and r.wy1<=view.y2+dy
+end
+local function anchorNearScreen(ui,item,ratio,bleed)
+    if not finite(item.x) or not finite(item.y) then return true end
+    local px,py=Renderer.project(ui,item.x,item.y)
+    if not px then return false end
+    local pad
+    if item.kind=="icon" then
+        local sc=bounded(item.style and item.style.scale,1,.05,16)
+        pad=math.max(192,sc*96*ratio)+bleed
+    else
+        pad=384+bleed
+    end
+    if px>=-pad and py>=-pad and px<=ui.width+pad and py<=ui.height+pad then return true end
+    local tip=item.leader
+    if tip and finite(tip.x) and finite(tip.y) then
+        local tx,ty=Renderer.project(ui,tip.x,tip.y)
+        if tx and tx>=-pad and ty>=-pad and tx<=ui.width+pad and ty<=ui.height+pad then return true end
+    end
+    return false
 end
 -- Conversion previews and canvas rendering must resolve the same inherited
 -- channels, including array colours and opacity on a parent style.
@@ -396,9 +429,15 @@ local function projectRange(ui,cache,previous,deadline)
             local r=reused or cache.objects[item]
             if not r then
                 r={item=item,baseWidth=Stroke.screenWidth(item.style and item.style.width)}
-                -- Text has screen-space extents and may reach in from outside.
                 if item.kind~="text" and item.kind~="note" and item.kind~="icon" then
                     r.wx1,r.wy1,r.wx2,r.wy2=Geometry.bounds(item)
+                elseif finite(item.x) and finite(item.y) then
+                    local x1,y1,x2,y2=item.x,item.y,item.x,item.y
+                    if item.leader and finite(item.leader.x) and finite(item.leader.y) then
+                        x1,y1=math.min(x1,item.leader.x),math.min(y1,item.leader.y)
+                        x2,y2=math.max(x2,item.leader.x),math.max(y2,item.leader.y)
+                    end
+                    r.wx1,r.wy1,r.wx2,r.wy2=x1,y1,x2,y2
                 end
             end
             cache.objects[item]=r
@@ -416,8 +455,11 @@ local function projectRange(ui,cache,previous,deadline)
                 r.ratio=Scale.factor(item.style,cache.worldScale)
                 r.width=r.baseWidth*r.ratio
                 if inView(r,view,bleed) then
-                    if not r.ink then prepare(item,r) end
-                    r.projected=projectItem(ui,r)
+                    local pointMark=item.kind=="text" or item.kind=="note" or item.kind=="icon"
+                    if view or not pointMark or anchorNearScreen(ui,item,r.ratio,bleed) then
+                        if not r.ink then prepare(item,r) end
+                        r.projected=projectItem(ui,r)
+                    end
                 end
             end
             if r.pendingIcon then
@@ -843,8 +885,10 @@ local function overview(ui,cache,dx,dy)
         local h=Layout.getFontHeight(font)
         local label=Layout.truncateText(font,Glyph.translate((cache.pending or cache.waiting) and "UI_CML_Canvas_Rebuilding" or "UI_CML_Canvas_Overview"),ui.width-24)
         local w=Layout.measureTextWidth(font,label)
-        local x,y=(ui.width-w)*.5,(ui.height-h)*.5
-        ui:drawRect(x-8,y-4,w+16,h+8,.94,.09,.1,.12)
+        local x=math.floor((ui.width-w)*.5)
+        local y=math.max(8,ui.height-h-54)
+        ui:drawRect(x-10,y-4,w+20,h+8,.86,.09,.1,.13)
+        if ui.drawRectBorder then ui:drawRectBorder(x-10,y-4,w+20,h+8,.75,.96,.72,.22) end
         ui:drawTextZoomed(label,x,y,1,1,.92,.72,1,font)
     end
     return n

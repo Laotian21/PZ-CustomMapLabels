@@ -11,7 +11,7 @@ local closed={rect=true,polygon=true,circle=true,ellipse=true,square=true,triang
 local paths={freehand=true,arrow=true,line=true,polyline=true}
 local function fields(kind)
     if text[kind] then return "ink fontSize scale align stroke halo background backgroundBorder padding lineHeight wrapWidth fixedSize layout titleSize titleInk columnGap bracket fontId fontVersion lineSpacing letterSpacing paragraphSpacing opacity lineStyles shadow glow bold underline strike italic" end
-    if kind=="icon" then return "ink scale fixedSize stroke halo shadow glow background backgroundBorder padding opacity tintMode" end
+    if kind=="icon" then return "ink scale fixedSize stroke halo shadow glow background backgroundBorder padding opacity tintMode flipX flipY" end
     local list="color width dash dashPhase"
     if closed[kind] then return list.." fill fillAlpha" end
     if kind=="arrow" or kind=="line" or kind=="polyline" then return list.." arrow" end
@@ -57,7 +57,11 @@ local function merge(v,kind,base)
     local source=" "..fields(v.kind).." "
     if (kind=="icon")~=(v.kind=="icon") then source="" end
     for key in fields(kind):gmatch("%S+") do
-        if source:find(" "..key.." ",1,true) then out[key]=Model.clone(v.style[key]) end
+        if source:find(" "..key.." ",1,true) then
+            if not (kind=="icon" and (key=="scale" or key=="fixedSize") and v.style[key]==nil) then
+                out[key]=Model.clone(v.style[key])
+            end
+        end
     end
     out.r,out.g,out.b,out.a,out.alpha,out.color=nil,nil,nil,nil,nil,nil
     if text[kind] or kind=="icon" then
@@ -141,29 +145,58 @@ end
 function Styles.clearQuick(s)
     s.namedPreset,s.namedPresetName,s.nextTextSize,s.nextTextColor=nil,nil,nil,nil
     s.shapeWidth,s.shapeFill,s.shapeFillColor,s.shapeStrokeColor=nil,nil,nil,nil
-    s.pencilColor,s.pencilWidth=nil,nil
+    s.pencilColor,s.pencilWidth,s.iconColor=nil,nil,nil
 end
-function Styles.namedList()
+function Styles.applyDrawSample(s,sample,presetId,presetName)
+    if not s or not valid(sample) then return false end
+    local width=s.pencilWidth
+    Styles.clearQuick(s)
+    s.namedPreset,s.namedPresetName=presetId,presetName
+    s.drawSample=Model.clone(sample)
+    if not s.drawSample.style.width then s.pencilWidth=width end
+    if sample.kind=="icon" and type(sample.style.scale)=="number" then
+        s.iconScale=sample.style.scale
+    end
+    return true
+end
+function Styles.namedList(kind)
     local t=Presets.load()
     local names={}
+    local wantIcon=kind=="icon"
+    if wantIcon then
+        for _,v in ipairs(Presets.builtins("icon")) do
+            names[#names+1]={id=v.id,name=v.name,builtin=true}
+        end
+    end
     if t then
         for _,v in ipairs(t.items) do
-            if text[v.sample.kind] then names[#names+1]={id=v.id,name=v.name} end
+            if (wantIcon and v.sample.kind=="icon") or (not wantIcon and text[v.sample.kind]) then
+                names[#names+1]={id=v.id,name=v.name}
+            end
         end
     end
     return names
 end
 function Styles.useNamed(s,id)
-    local v=Presets.find(Presets.load(),id)
-    if not v or s.pen or s.drag or (s.controller and s.controller.gesture) then return false end
+    if not s or s.pen or s.drag or (s.controller and s.controller.gesture) then return false end
+    if s.namedPreset==id then
+        s.drawSample=nil;Styles.clearQuick(s)
+        return true
+    end
+    local v=Presets.findAny(Presets.load(),id)
+    if not v then return false end
     if text[v.sample.kind] and layouts[s.tool] then s.tool=v.sample.kind end
+    local namedLabel=(text[v.sample.kind] or v.sample.kind=="icon") and v.name or nil
+    return Styles.applyDrawSample(s,v.sample,v.id,namedLabel)
+end
+function Styles.clearTemplate(s)
+    if not s or s.pen or s.drag or (s.controller and s.controller.gesture) then return false end
+    s.drawSample=nil
     Styles.clearQuick(s)
-    s.namedPreset,s.namedPresetName=v.id,text[v.sample.kind] and v.name or nil
-    s.drawSample=Model.clone(v.sample)
     return true
 end
 function Styles.saveFromInspector(w,kind,style,focus)
-    if not text[kind] or not w or w.presetDialog or w.picker or w.mapDrag or w.map._cmlCanvasProps~=w then return false end
+    if (not text[kind] and kind~="icon") or not w or w.presetDialog or w.picker or w.mapDrag or w.map._cmlCanvasProps~=w then return false end
     local sample=Styles.fromStyle(kind,style)
     if not sample then return false,"UI_CML_CanvasStyles_Unavailable" end
     return require("CML_CanvasPresetUI").open(w,sample,true,focus)
@@ -176,8 +209,17 @@ function Styles.currentText(s)
     style.ink=Styles.quick(s,"nextTextColor")
     return Styles.fromStyle(kind,style)
 end
+function Styles.currentIcon(s)
+    if not s or s.tool~="icon" then return nil end
+    local style=Styles.creation(s,"icon",s.style)
+    style=Model.clone(style or {})
+    style.scale=s.iconScale or style.scale or 1
+    style.ink=Styles.quick(s,"iconColor")
+    return Styles.fromStyle("icon",style)
+end
 function Styles.saveTemplate(bar)
-    local sample=Styles.currentText(bar.state)
+    local s=bar and bar.state
+    local sample=s and (s.tool=="icon" and Styles.currentIcon(s) or Styles.currentText(s))
     if not sample or bar.popup then return false,"UI_CML_CanvasStyles_Unavailable" end
     return require("CML_CanvasPresetUI").open(bar,sample,false,true)
 end
@@ -304,9 +346,22 @@ local Controls=require("CML_ThemeControls")
 local Layout=require("CML_Packs_UIUtil")
 local uiText=require("CML_GlyphFallback").translate
 local function tr(k) return uiText("UI_CML_CanvasStyles_"..k) end
+local buttonIcons={Sample="select",Apply="check",Draw="pencil",Reset="refresh",Load="copy",Save="save",
+    Named="tag",MapPick="eyedropper",Confirm="check",Done="close"}
+function Styles.summaryEffects(v)
+    if not v or type(v.style)~="table" then return "" end
+    local s,parts=v.style,{}
+    if type(s.stroke)=="number" and s.stroke>0 then parts[#parts+1]=tr("FxStroke")..tostring(math.floor(s.stroke*10+.5)/10) end
+    if type(s.shadow)=="table" and (s.shadow.strength or 0)>0 then parts[#parts+1]=tr("FxShadow") end
+    if type(s.glow)=="table" and (s.glow.strength or 0)>0 then parts[#parts+1]=tr("FxGlow") end
+    if s.background or s.backgroundBorder then parts[#parts+1]=tr("FxCard") end
+    if s.flipX or s.flipY then parts[#parts+1]=tr("FxFlip") end
+    if #parts==0 then return "" end
+    return "  /  "..table.concat(parts," + ")
+end
 local function describe(v)
     if not v then return tr("Empty") end
-    return uiText("UI_CML_BoardBar_"..v.kind).."   "..Style.hex(v.style.ink or v.style.color)
+    return uiText("UI_CML_BoardBar_"..v.kind).."   "..Style.hex(v.style.ink or v.style.color)..Styles.summaryEffects(v)
 end
 local function close(p)
     if p.bar.popup~=p then return end
@@ -316,13 +371,13 @@ end
 function Styles.startMapPick(bar,reopen)
     if not bar or not bar.state or bar.map._cmlCanvasToolbar~=bar then return false end
     if bar.state.controller.gesture or bar.state.modal or bar.state.pen then return false end
-    if bar.popup and bar.popup.kind=="styles" then close(bar.popup) end
+    if bar.popup and (bar.popup.kind=="styles" or bar.popup.namedLibrary) then bar.popup:closePanel() end
     if bar.state.stylePick and not reopen then
         bar.state.stylePick,bar.state.stylePickHover,bar.state.stylePickBox=nil,nil,nil
         bar.state.statusKey="UI_CML_CanvasStyles_PickCancelled"
         return true
     end
-    bar.state.stylePick={reopen=reopen==true}
+    bar.state.stylePick={reopen=reopen==true and "styles" or reopen}
     bar.state.stylePickHover,bar.state.stylePickBox=nil,nil
     bar.state.statusKey="UI_CML_CanvasStyles_PickHint"
     return true
@@ -354,7 +409,8 @@ local function action(p,b)
         close(p)
         return Styles.startMapPick(bar,true)
     elseif key=="Named" then
-        local source=s.styleSample or Styles.sample(s.controller) or Styles.currentText(s) or s.drawSample
+        local current=s.tool=="icon" and Styles.currentIcon(s) or Styles.currentText(s)
+        local source=s.styleSample or Styles.sample(s.controller) or current or s.drawSample
         require("CML_CanvasPresetUI").open(p,source,false)
         return
     elseif key=="Sample" then
@@ -365,10 +421,7 @@ local function action(p,b)
         if ok then close(p);if n>0 then s:changed() end;return end
         p.message=tr("Unavailable")
     elseif key=="Draw" and s.styleSample then
-        s.drawSample=Model.clone(s.styleSample)
-        local width=s.pencilWidth
-        Styles.clearQuick(s)
-        if not s.drawSample.style.width then s.pencilWidth=width end
+        Styles.applyDrawSample(s,s.styleSample)
         close(p);return
     elseif key=="Reset" then s.drawSample=nil;Styles.clearQuick(s)
     else
@@ -399,10 +452,11 @@ local function layout(p)
     p:popupBounds(width,top+6*step+fh+16)
     p.step,p.top,p.fh=step,top,fh
     local function button(key,x,y,w,title,role)
+        local icon=buttonIcons[title or key] or buttonIcons[key]
         local full=tr(title or key)
-        local shown=Layout.truncateText(UIFont.Small,full,w-14)
+        local shown=Layout.truncateText(UIFont.Small,full,w-(icon and 32 or 14))
         local b=ISButton:new(x,y,w,step-4,shown,p,action)
-        b.key=key;b:initialise();Layout.captionHint(b,shown,full);Controls.paint(b,role or "flat")
+        b.key=key;b:initialise();Layout.captionHint(b,shown,full);Controls.paint(b,role or "flat",icon and {icon=icon} or nil)
         p:addChild(b);p.buttons[key]=b
     end
     local half=math.floor((width-28)/2)
@@ -430,7 +484,16 @@ local function render(p)
         local x=12
         if v then
             local col=v.style.ink or v.style.color
-            p:drawRect(x,y+2,12,p.fh-3,1,col.r,col.g,col.b);x=x+18
+            if v.style.background and p.drawRect then
+                local bg=v.style.background
+                p:drawRect(x-1,y+1,14,p.fh-1,math.max(.4,bg.a or .8),bg.r or .1,bg.g or .1,bg.b or .1)
+            end
+            p:drawRect(x,y+2,12,p.fh-3,1,col.r,col.g,col.b)
+            if type(v.style.stroke)=="number" and v.style.stroke>0 and type(v.style.halo)=="table" and p.drawRectBorder then
+                local h=v.style.halo
+                p:drawRectBorder(x-1,y+1,14,p.fh-1,1,h.r or 1,h.g or 1,h.b or 1)
+            end
+            x=x+18
         end
         local str=Layout.truncateText(UIFont.Small,label,(width or p.width)-x-12)
         p:drawText(str,x,y,c.fgPrimary.r,c.fgPrimary.g,c.fgPrimary.b,1,UIFont.Small)

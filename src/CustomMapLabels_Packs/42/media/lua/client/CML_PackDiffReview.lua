@@ -48,6 +48,21 @@ Review.close=close
 function Review.isOpen(owner) return owner and owner._cmlPackDiffReview~=nil end
 function Review.handleEscape(owner) return close(owner) end
 
+local fieldDefaults={
+    scale=1,rotation=0,anchorX=0.5,anchorY=0.5,
+    matchPerspective=false,applyZoom=true,minZoom=0,maxZoom=24,
+    r=0,g=0,b=0,a=1
+}
+
+local function normField(sym,key)
+    local v=sym and sym[key]
+    if v~=nil then return v end
+    if key=="layerID" then
+        return (sym and sym.kind=="text") and "text-note" or nil
+    end
+    return fieldDefaults[key]
+end
+
 local function content(p)
     local d=p.diff
     local rows={}
@@ -60,6 +75,7 @@ local function content(p)
         rows[#rows+1]={left=label,right=other,tone=tone}
     end
     if p.failure then add(p.failure,"danger") end
+    if p.discardConfirmed then add(tr("UI_CML_Edit_DiscardExitHint"),"danger") end
     if d.upgraded then add(tr("UI_CML_Edit_TargetUpgrade"),"info") end
     if d.crossSessionDeletions then add(tr("UI_CML_Edit_ErrCrossSessionDeleteConfirm",d.deleted),"warning") end
     if (d.preservedMissing or 0)>0 then add(tr("UI_CML_Edit_MissingKept",d.preservedMissing),"warning") end
@@ -79,7 +95,7 @@ local function content(p)
                     {"applyZoom","UI_CML_ExportReview_FieldZoom"},{"minZoom","UI_CML_ExportReview_FieldMinZoom"},
                     {"maxZoom","UI_CML_ExportReview_FieldMaxZoom"},{"r","UI_CML_ExportReview_FieldRed"},
                     {"g","UI_CML_ExportReview_FieldGreen"},{"b","UI_CML_ExportReview_FieldBlue"},{"a","UI_CML_ExportReview_FieldAlpha"}}) do
-                    local a,b=change.before[field[1]],change.after[field[1]]
+                    local a,b=normField(change.before,field[1]),normField(change.after,field[1])
                     local changed=false
                     if type(a)=="number" and type(b)=="number" then
                         local k=field[1]
@@ -170,13 +186,32 @@ function Review.open(owner,diff,accept,opts)
         p.deleteBtn=button("UI_CML_Edit_DeleteConfirm","danger",function() p.deleteConfirmed=not p.deleteConfirmed;sync() end)
         p.actions[1].title="[x] "..tr("UI_CML_Edit_DeleteConfirm")
     end
+    local layout
+    if type(opts.onDiscard)=="function" then
+        local t1,t2=tr("UI_CML_Edit_Btn_DiscardExit"),tr("UI_CML_Edit_Btn_ConfirmDiscardExit")
+        p.discardBtn=button("UI_CML_Edit_Btn_DiscardExit","danger",function()
+            if owner._cmlPackDiffReview~=p then return end
+            if not p.discardConfirmed then
+                p.discardConfirmed=true
+                p.discardBtn:setTitle(t2)
+                p.rows=content(p)
+                if p._cmlFrame and p._cmlFrame.layout then layout(p,p._cmlFrame.layout) end
+                return
+            end
+            close(owner)
+            opts.onDiscard()
+        end)
+        local font=UIFont and UIFont.Small
+        local wide=Text.measureTextWidth(font,t2)>Text.measureTextWidth(font,t1) and t2 or t1
+        p.actions[#p.actions].title=wide
+    end
     p.cancelBtn=button("UI_CML_Edit_ContinueEditing","flat",function() close(owner) end)
     if not opts.blocked then
         if opts.failure then p.copyBtn=button("UI_CML_Edit_SaveCopy","selected",function() submit(true) end) end
         if not opts.conflict then p.okBtn=button("UI_CML_Edit_Btn_ConfirmSave","primary",function() submit(false) end) end
     end
     sync()
-    local function layout(self,l)
+    layout=function(self,l)
         for i,r in ipairs(l.actionRects) do
             local b=self.actions[i].button
             b:setX(r.x);b:setY(r.y)

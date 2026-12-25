@@ -150,22 +150,46 @@ local function capsule(a,b,c,d,r)
     if left<=right then lo,hi=math.min(lo,left),math.max(hi,right) end
     return lo,hi
 end
+local function pointInConvex(q,p)
+    local n=#q
+    if n<3 then return false end
+    local sign=0
+    for i=1,n do
+        local a,b=q[i],q[(i%n)+1]
+        local c=(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x)
+        if math.abs(c)>1e-9 then
+            if sign==0 then sign=c>0 and 1 or -1
+            elseif (c>0 and sign<0) or (c<0 and sign>0) then return false end
+        end
+    end
+    return true
+end
 -- The same swept disk used to split paths also tests entire screen marks.
 function Stroke.hitsRecord(r,a,b,radius)
     local function hit(p,q,pad)
         local lo,hi=capsule(p,q,a,b,pad)
         return lo<=hi
     end
-    if r.text then
+    if r.shape and #r.shape>=3 then
+        local q=r.shape
+        if pointInConvex(q,a) or pointInConvex(q,b) then return true end
+        for i=1,#q do
+            if hit(q[i],q[(i%#q)+1],radius) then return true end
+        end
+        if not r.points then return false end
+    elseif r.text or (r.item and r.item.kind=="icon") then
         local box=r.textBox or r
-        if a.x>=box.x1 and a.x<=box.x2 and a.y>=box.y1 and a.y<=box.y2 then return true end
-        local tl,tr,br,bl=point(box.x1,box.y1),point(box.x2,box.y1),point(box.x2,box.y2),point(box.x1,box.y2)
-        if hit(tl,tr,radius) or hit(tr,br,radius) or hit(br,bl,radius) or hit(bl,tl,radius) then return true end
+        if box.x1 and box.x2 and box.y1 and box.y2 then
+            if a.x>=box.x1 and a.x<=box.x2 and a.y>=box.y1 and a.y<=box.y2 then return true end
+            local tl,tr,br,bl=point(box.x1,box.y1),point(box.x2,box.y1),point(box.x2,box.y2),point(box.x1,box.y2)
+            if hit(tl,tr,radius) or hit(tr,br,radius) or hit(br,bl,radius) or hit(bl,tl,radius) then return true end
+        end
         if not r.points then return false end
     end
     local pad=radius+r.width*.5
     for _,wing in ipairs(r.wings or {}) do if hit(wing.tip,wing,pad) then return true end end
     local ps=r.points
+    if not ps or #ps==0 then return false end
     for i=2,#ps do if hit(ps[i-1],ps[i],pad) then return true end end
     return r.closed and hit(ps[#ps],ps[1],pad)
 end

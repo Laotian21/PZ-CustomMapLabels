@@ -57,7 +57,8 @@ function Model.itemVersion(item)
     if s and (s.letterSpacing~=nil or s.lineSpacing~=nil or s.paragraphSpacing~=nil
         or s.opacity~=nil or s.tintMode~=nil
         or (item.kind=="icon" and (s.stroke~=nil or s.halo~=nil or s.shadow~=nil or s.glow~=nil
-            or s.background~=nil or s.backgroundBorder~=nil or s.padding~=nil))) then return 5 end
+            or s.background~=nil or s.backgroundBorder~=nil or s.padding~=nil
+            or s.flipX~=nil or s.flipY~=nil))) then return 5 end
     if item.kind=="icon" or (s and (s.anchorX~=nil or s.anchorY~=nil or s.matchPerspective~=nil
         or s.bold~=nil or s.underline~=nil or s.strike~=nil or s.italic~=nil)) then return 4 end
     if s and (s.lineStyles or s.shadow or s.glow) then return 3 end
@@ -114,6 +115,8 @@ local function validStyle(s,isText,isIcon)
         elseif (isText or isIcon) and (k=="anchorX" or k=="anchorY") then
             if not range(v,0,1) then return false end
         elseif (isText or isIcon) and k=="matchPerspective" then
+            if type(v)~="boolean" then return false end
+        elseif isIcon and (k=="flipX" or k=="flipY") then
             if type(v)~="boolean" then return false end
         elseif isText and (k=="bold" or k=="underline" or k=="strike" or k=="italic") then
             if type(v)~="boolean" then return false end

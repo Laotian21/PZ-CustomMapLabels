@@ -10,6 +10,8 @@ Catalog._colors={}
 Catalog._packs={}
 Catalog._pendingIconPacks={}
 Catalog._packMeta={}
+Catalog._catalogSize=nil
+Catalog._lastSource=nil
 Catalog.MAX_PENDING_PACKS=64
 Catalog._prefsLoaded=false
 
@@ -67,11 +69,54 @@ function Catalog.loadPrefs()
     if type(decoded.favorites)=="table" then
         for id,value in pairs(decoded.favorites) do if value==true then Catalog._favorites[id]=true end end
     end
+    if type(decoded.catalogSize)=="table" then
+        local w,h=tonumber(decoded.catalogSize.w),tonumber(decoded.catalogSize.h)
+        if w and h and w>=360 and w<=2400 and h>=260 and h<=1600 then
+            Catalog._catalogSize={w=math.floor(w+0.5),h=math.floor(h+0.5)}
+        end
+    end
+    if type(decoded.lastSource)=="string" and decoded.lastSource~="" then
+        Catalog._lastSource=decoded.lastSource
+    end
 end
 
 function Catalog.savePrefs()
-    local encoded=Json.encode({recent=Catalog._recent,favorites=Catalog._favorites})
+    local payload={recent=Catalog._recent,favorites=Catalog._favorites}
+    if Catalog._catalogSize then payload.catalogSize={w=Catalog._catalogSize.w,h=Catalog._catalogSize.h} end
+    if Catalog._lastSource then payload.lastSource=Catalog._lastSource end
+    local encoded=Json.encode(payload)
     if encoded then pcall(prefsIO,encoded) end
+end
+
+function Catalog.getCatalogSize()
+    Catalog.loadPrefs()
+    if not Catalog._catalogSize then return nil end
+    return {w=Catalog._catalogSize.w,h=Catalog._catalogSize.h}
+end
+
+function Catalog.setCatalogSize(w,h)
+    Catalog.loadPrefs()
+    w,h=tonumber(w),tonumber(h)
+    if not w or not h then return false end
+    w=math.floor(math.max(360,math.min(2400,w))+0.5)
+    h=math.floor(math.max(260,math.min(1600,h))+0.5)
+    Catalog._catalogSize={w=w,h=h}
+    Catalog.savePrefs()
+    return true
+end
+
+function Catalog.getLastSource()
+    Catalog.loadPrefs()
+    return Catalog._lastSource
+end
+
+function Catalog.setLastSource(id)
+    Catalog.loadPrefs()
+    if type(id)~="string" or id=="" then return false end
+    if Catalog._lastSource==id then return true end
+    Catalog._lastSource=id
+    Catalog.savePrefs()
+    return true
 end
 
 local vanilla={

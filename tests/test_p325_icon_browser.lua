@@ -101,30 +101,47 @@ for _,preset in ipairs({"obsidian","atlas_light","classic_vanilla"}) do
     assert(not s.iconColor and not bar.popup)
     click(bar,"iconLibrary")
     local p=assert(bar.popup)
+    assert(p.kind=="iconCatalog" and p.isCascading)
     assert(p.y>=bar.y+bar.height and p.y+p.height<=map.height)
     p:prerender();p:render();inside(p)
+    local host
+    if p.narrow then
+        assert(not p.flyout.visible and #p.sourceButtons>=1)
+        p.sourceButtons[1]:click()
+        assert(p.drillIn)
+        host=p
+        assert(find(host,"menuReturn"))
+    else
+        host=assert(p.flyout)
+        assert(host.visible and host.x>=p.x+p.width)
+    end
+    host:prerender();host:render();inside(host)
     assert(#p.tabs==9 and #p.rows>145 and #p.cells<#p.rows)
     local first=p.cells[1].item
     p.cells[1]:render();p.cells[1]:onMouseWheel(1)
     assert(p.offset==1 and p.cells[1].item~=first)
     p.cells[1]:onRightMouseUp()
-    click(p,"category",2);assert(#p.rows==1)
+    click(host,"category",2);assert(#p.rows==1)
     p.cells[1]:onRightMouseUp();assert(#p.rows==0)
-    click(p,"category",1);assert(#p.rows>145)
-    while not find(p,"category",8) do click(p,"tabNext") end
-    click(p,"category",8);assert(#p.rows>0 and #p.rows<=#Catalog.list())
-    click(p,"category",1)
+    click(host,"category",1);assert(#p.rows>145)
+    while not find(host,"category",8) do click(host,"tabNext") end
+    click(host,"category",8);assert(#p.rows>0 and #p.rows<=#Catalog.list())
+    click(host,"category",1)
     p.entry:setText("MissingFixture");p.entry:onTextChange();assert(#p.rows==1 and not p.cells[1].tex)
-    p.cells[1]:render();p.cells[1]:click();p:render()
+    p.cells[1]:render();p.cells[1]:click();host:render()
     p.entry:setText("Extension145");p.entry:onTextChange()
     assert(#p.rows==1 and p.rows[1].id=="Extension145")
-    p.cells[1]:click();click(p,"fold");assert(p.collapsed and #p.buttons==1 and not p.entry.visible)
-    click(p,"fold");assert(not p.collapsed and #p.rows==1)
-    p:onMouseDown(30,10);p:onMouseMove(-15,-250);p:onMouseUp()
-    assert(p.y>=bar.y+bar.height and not p.dragging)
-    click(p,"apply");assert(not bar.popup and s.iconSymbolId=="Extension145")
+    p.cells[1]:click()
+    if p.narrow then
+        click(host,"menuReturn");assert(not p.drillIn and #p.sourceButtons>=1)
+        p.sourceButtons[1]:click();assert(p.drillIn)
+    end
+    click(host,"apply");assert(not bar.popup and s.iconSymbolId=="Extension145")
     assert(find(bar,"iconRecent").arg=="Extension145")
-    click(bar,"iconLibrary");bar.popup:prerender();bar.popup.closeButton:click()
+    click(bar,"iconLibrary")
+    local p2=assert(bar.popup)
+    if p2.narrow then p2.sourceButtons[1]:click() end
+    p2:prerender();p2.closeButton:click()
     assert(not bar.popup)
     Toolbar.close(map)
     for _ in pairs(map.children) do error("leaked popup") end

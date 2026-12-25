@@ -17,6 +17,8 @@ local Pan=require("CML_MapPan")
 local Visibility=require("CML_MapVisibility")
 local IconCatalog=require("CML_IconCatalog")
 local PackCanvas=require("CML_PackSession")
+local Assets=require("CML_ThemeAssets")
+local Layout=require("CML_TextLayout")
 local Runtime={}
 local State={};State.__index=State
 local maps=setmetatable({},{__mode="k"})
@@ -55,12 +57,19 @@ local function finishStylePick(s,item)
         s.statusKey="UI_CML_CanvasStyles_PickUnavailable"
         return false
     end
-    if Styles.clearQuick then Styles.clearQuick(s) end
     s.styleSample=sample
-    s.drawSample=sample
+    if Styles.applyDrawSample then Styles.applyDrawSample(s,sample)
+    else
+        if Styles.clearQuick then Styles.clearQuick(s) end
+        s.drawSample=sample
+    end
     s.statusKey="UI_CML_CanvasStyles_Picked"
     if pick and pick.reopen and s.ui._cmlCanvasToolbar then
-        Styles.open(s.ui._cmlCanvasToolbar)
+        if pick.reopen=="named" then
+            require("CML_CanvasPresetUI").open(s.ui._cmlCanvasToolbar,sample,false,true)
+        else
+            Styles.open(s.ui._cmlCanvasToolbar)
+        end
     end
     return true
 end
@@ -93,12 +102,12 @@ local function capture(s,on)
     if s.ui.setCapture then s.ui:setCapture(on) end
 end
 local function cancel(s)
-    capture(s,false);s.middlePan=nil
+    capture(s,false);s.middlePan=nil;s.leftPan=nil
     return Gestures.cancel(s)
 end
 local function interrupt(s)
     if Props.mapActive and Props.mapActive(s.ui) then Props.mapCancel(s.ui) end
-    capture(s,false);Pan.reset(s)
+    capture(s,false);Pan.reset(s);s.leftPan=nil
     return Gestures.interrupt(s)
 end
 local function axis(a,b,x,w,t0,t1)
@@ -113,7 +122,7 @@ local function crosses(w,x,y,a,b,inset)
     l,h=axis(y,b,w.y,w.height-(inset or 0),l,h)
     return l and l<=h
 end
-local panels={"buttonPanel","symbolsUI","keyUI","_cmlPacksBtn","optionsUI","stashMapUI","_cmlCanvasProps"}
+local panels={"buttonPanel","symbolsUI","keyUI","_cmlPacksBtn","_cmlVanillaCanvasDock","optionsUI","stashMapUI","_cmlCanvasProps"}
 function State:segmentBlocked(x,y,a,b)
     local bar=self.ui._cmlCanvasToolbar
     if bar and not Visibility.hidden(bar) then
@@ -315,9 +324,15 @@ function State:action(key,arg)
             self.upgradePending=nil
             return require("CML_PackSession").upgrade(u)
         end
+        if key=="discardPack" then
+            if arg==true or (not self.dirty and not self.packSession.dirty) then
+                return require("CML_PackSession").discard(u,true)
+            end
+            return false
+        end
         if self.standardOnly and (key=="lines" or key=="shapes" or key=="line" or key=="arrow" or key=="polyline" or key=="polygon"
             or key=="rect" or key=="square" or key=="circle" or key=="ellipse" or key=="triangle"
-            or key=="regular" or key=="freehand" or key=="eraser") then
+            or key=="regular" or key=="freehand") then
             self.statusKey="UI_CML_Pack_StandardOnly";return false
         end
     end
@@ -420,6 +435,8 @@ function State:action(key,arg)
         self.iconPerspective=not self.iconPerspective;return true
     elseif key=="namedPreset" then
         return Styles.useNamed and Styles.useNamed(self,arg) or false
+    elseif key=="clearTemplate" then
+        return Styles.clearTemplate and Styles.clearTemplate(self) or false
     elseif key=="shapeFill" then self.shapeFill=not Styles.quick(self,key)
     elseif key=="shapeWidth" or key=="nextTextSize" then
         local lo,hi=key=="shapeWidth" and .1 or 4,key=="shapeWidth" and 128 or 256
@@ -440,7 +457,9 @@ function State:action(key,arg)
         local ok,err=selection.startWithRegion(u,region)
         if not ok then Runtime.open(u);self.statusKey=err end
         return ok,err
-    elseif key=="whole" then self.whole=not self.whole
+    elseif key=="whole" then
+        if self.standardOnly then self.whole=true
+        else self.whole=not self.whole end
     elseif key=="selectedOnly" then self.selectedOnly=not self.selectedOnly
     elseif key=="radius" then self.radius=math.max(1,math.min(128,self.radius+arg))
     elseif key=="pencilWidth" or key=="eraserRadius" then
@@ -571,7 +590,7 @@ function Runtime.attachPackSession(u, pack)
     if not c then return nil,"invalid pack document" end
     local s=setmetatable({ui=u,session=pack,packSession=pack,controller=c,tool="select",
         iconSymbolId="Apple",iconScale=1,iconPerspective=true,radius=8,sides=6,grid=false,snap=false,gridStep=10,
-        smartSnap=true,guides=true,measure=true,whole=false,selectedOnly=false,dirty=false,saveAttempt=0,
+        smartSnap=true,guides=true,measure=true,whole=pack.standardOnly==true,selectedOnly=false,dirty=false,saveAttempt=0,
         standardOnly=pack.standardOnly,packMode=pack.standardOnly and "standard" or "guide"},State)
     pack.state=s
     u._cmlPackSession=pack
@@ -609,11 +628,22 @@ function Runtime.copySelection(u,region)
     s:changed();s.tool="select";return true
 end
 local DialogFrame=require("CML_DialogFrame")
+local function restoreHiddenSymbols(u,force)
+    local restore=u and u._cmlRestoreSymbolsOnCanvasClose
+    if u then u._cmlRestoreSymbolsOnCanvasClose=nil end
+    if restore and not force and not u._cmlClosingMap and (not u.isVisible or u:isVisible()) then
+        local sym=u.symbolsUI
+        if sym and sym.setVisible then sym:setVisible(true) end
+        if sym and sym._cmlAdvancedCanvasEntry and sym._cmlAdvancedCanvasEntry.setVisible then
+            sym._cmlAdvancedCanvasEntry:setVisible(true)
+        end
+    end
+end
 function Runtime.close(u,force)
     if not u then return false end
     if u._cmlPackSession then
         local ok=PackCanvas.close(u,force)
-        if ok then restoreClose(u) end
+        if ok then restoreClose(u);restoreHiddenSymbols(u,force) end
         if force then DialogFrame.clearSession(u) end
         return ok
     end
@@ -622,6 +652,7 @@ function Runtime.close(u,force)
     ShareUI.close(u);Props.close(u)
     if not s then
         restoreClose(u);Toolbar.close(u);u._cmlCanvasReadFailed=nil
+        restoreHiddenSymbols(u,force)
         if force then maps[u]=nil;DialogFrame.clearSession(u) end
         return true
     end
@@ -630,12 +661,14 @@ function Runtime.close(u,force)
     local ok=not s.dirty or s:save()
     if not ok and not force then return false,s.statusKey end
     restoreClose(u);Toolbar.close(u);s.modal=false;s.middleHeld=false;s.notePick=nil;s.stylePick=nil;s.stylePickHover=nil;s.stylePickBox=nil
+    restoreHiddenSymbols(u,force)
     if force then detach(u);DialogFrame.clearSession(u) end
     return ok,s.statusKey
 end
 function Runtime.reset()
     local pending={};for u in pairs(maps) do pending[#pending+1]=u end
     for _,u in ipairs(pending) do Runtime.close(u,true) end
+    if Toolbar.resetSessionPrefs then Toolbar.resetSessionPrefs() end
     Store.clearReopenCache()
 end
 local function input(u)
@@ -683,6 +716,11 @@ function Runtime.down(u,x,y,outside)
         return true
     end
     if modal(u) then return true end
+    local spaceKey=(Keyboard and Keyboard.KEY_SPACE) or 57
+    if not outside and not blocked(s,x,y) and (s.spaceHeld or (isKeyDown and isKeyDown(spaceKey))) then
+        local lp=Pan.begin(u.mapAPI,x,y)
+        if lp then s.leftPan=lp;capture(s,true);return true end
+    end
     if s.notePick and not outside and not blocked(s,x,y) then
         require("CML_NoteBridgeUI").pick(u._cmlCanvasToolbar,x,y)
         return true
@@ -692,6 +730,12 @@ function Runtime.down(u,x,y,outside)
 end
 function Runtime.move(u,x,y,outside)
     local s=input(u);if not s then return false end
+    if s.leftPan then
+        if (isMouseButtonDown and not isMouseButtonDown(0)) or not Pan.move(u.mapAPI,s.leftPan,x,y) then
+            s.leftPan=nil;capture(s,false)
+        end
+        return true
+    end
     if s.stylePick then
         s.stylePickHover,s.stylePickBox=stylePickHit(s,x,y,outside)
         return true
@@ -712,6 +756,7 @@ function Runtime.move(u,x,y,outside)
 end
 function Runtime.up(u,x,y,outside)
     local s=input(u);if not s then return false end
+    if s.leftPan then s.leftPan=nil;capture(s,false);return true end
     if draggedSlider(u) then stopSlider(u);return true end
     capture(s,false)
     if Props.mapActive and Props.mapActive(u) then
@@ -724,23 +769,64 @@ function Runtime.up(u,x,y,outside)
     elseif Gestures.active(s) then interrupt(s) end
     return true
 end
-function Runtime.wheel(u)
+function Runtime.wheel(u,del)
     local s=input(u)
-    if s then s:cancelReload() end
-    return s~=nil and (draggedSlider(u)~=nil or mapBusy(u) or s.middlePan~=nil or
-        (u.getMouseX and u.getMouseY and blocked(s,u:getMouseX(),u:getMouseY())) or false)
+    if not s then return false end
+    s:cancelReload()
+    if draggedSlider(u)~=nil or mapBusy(u) or s.middlePan~=nil or s.leftPan~=nil
+        or (u.getMouseX and u.getMouseY and blocked(s,u:getMouseX(),u:getMouseY())) then
+        return true
+    end
+    if type(del)=="number" and del~=0 and isShiftKeyDown and isShiftKeyDown() then
+        local horiz=(isAltKeyDown and isAltKeyDown()) or (isCtrlKeyDown and isCtrlKeyDown())
+        local step=del*90
+        if horiz then Pan.step(u.mapAPI,step,0) else Pan.step(u.mapAPI,0,step) end
+        return true
+    end
+    return false
 end
 function Runtime.right(u,x,y,down)
     local s=input(u)
     if not s then return false end
     s:cancelReload()
-    if down and s.stylePick then
+    if not down then return true end
+    if s.stylePick then
         s.stylePick,s.stylePickHover,s.stylePickBox=nil,nil,nil
         s.statusKey="UI_CML_CanvasStyles_PickCancelled"
         return true
     end
-    if down and s.pen and not modal(u) and not s.middlePan and s:validateContext() then
+    if s.notePick then
+        s.notePick,s.statusKey=nil,nil
+        return true
+    end
+    if modal(u) or s.middlePan or not s:validateContext() then return true end
+    if s.pen then
         Gestures.rightDown(s,x,y,blocked(s,x,y))
+        return true
+    end
+    if blocked(s,x,y) then return true end
+    if Gestures.active(s) then
+        interrupt(s)
+        return true
+    end
+    if s.tool~="select" then
+        local wasIcon=s.tool=="icon"
+        cancel(s)
+        if iconCatalogNonModal(u) and u._cmlCanvasToolbar and u._cmlCanvasToolbar.popup then
+            u._cmlCanvasToolbar.popup:closePanel()
+        end
+        s.tool="select";s.multi=false;s.cursor=nil
+        if wasIcon then s.statusKey="UI_CML_Canvas_IconCancelled" end
+        return true
+    end
+    if s.multi then
+        s.multi=false
+        return true
+    end
+    if s.controller:selectionCount()>0 then
+        s.controller:clearSelection()
+        s.pick=nil;s.vertex=nil
+        return true
     end
     return true
 end
@@ -782,6 +868,43 @@ function Runtime.key(u,key,release)
         if not s.middlePan and not Gestures.pending(s) then s:action(history) end
         return true
     end
+    local spaceKey=(Keyboard and Keyboard.KEY_SPACE) or 57
+    if key==spaceKey then
+        s.spaceHeld=not release
+        if release and s.leftPan and (not isMouseButtonDown or not isMouseButtonDown(0)) then
+            s.leftPan=nil;capture(s,false)
+        end
+        return true
+    end
+    if not release and not s.middlePan and not s.leftPan and not Gestures.active(s) then
+        local upKey=(Keyboard and Keyboard.KEY_UP) or 200
+        local downKey=(Keyboard and Keyboard.KEY_DOWN) or 208
+        local leftKey=(Keyboard and Keyboard.KEY_LEFT) or 203
+        local rightKey=(Keyboard and Keyboard.KEY_RIGHT) or 205
+        local dx,dy=0,0
+        if key==upKey then dy=-1
+        elseif key==downKey then dy=1
+        elseif key==leftKey then dx=-1
+        elseif key==rightKey then dx=1 end
+        if dx~=0 or dy~=0 then
+            local step=(isShiftKeyDown and isShiftKeyDown()) and 200 or 90
+            Pan.step(u.mapAPI,dx*step,dy*step)
+            return true
+        end
+        local delKey=(Keyboard and Keyboard.KEY_DELETE) or 211
+        local backKey=(Keyboard and Keyboard.KEY_BACK) or 14
+        if key==delKey or key==backKey then
+            if s.pen and key==backKey then
+                s:action("back")
+                return true
+            end
+            if not s.pen and (s.tool=="select" or s.tool=="marquee") and s.controller:selectionCount()>0
+                and Toolbar.triggerDelete then
+                Toolbar.triggerDelete(u)
+                return true
+            end
+        end
+    end
     if not release and key==((Keyboard and Keyboard.KEY_ESCAPE) or 1) then
         if Gestures.active(s) then interrupt(s)
         elseif Gestures.pending(s) then cancel(s)
@@ -814,11 +937,46 @@ function Runtime.render(u)
     end
     if s.middlePan then s:cancelReload() end
     Gestures.draw(s)
-    if s.stylePick and s.stylePickBox and u.drawRectBorder then
-        local box=s.stylePickBox
-        u:drawRectBorder(box.x1-3,box.y1-3,box.x2-box.x1+6,box.y2-box.y1+6,1,.2,.85,1)
+    if s.stylePick then
+        if s.stylePickBox and u.drawRectBorder then
+            local box=s.stylePickBox
+            u:drawRectBorder(box.x1-3,box.y1-3,box.x2-box.x1+6,box.y2-box.y1+6,1,.2,.85,1)
+        end
+        local mx=u.getMouseX and u:getMouseX()
+        local my=u.getMouseY and u:getMouseY()
+        if type(mx)=="number" and type(my)=="number" and not blocked(s,mx,my) and u.drawRect then
+            -- Precision crosshair + eyedropper cursor icon at pointer.
+            u:drawRect(mx-9,my-1,6,3,.95,.05,.06,.08);u:drawRect(mx+4,my-1,6,3,.95,.05,.06,.08)
+            u:drawRect(mx-1,my-9,3,6,.95,.05,.06,.08);u:drawRect(mx-1,my+4,3,6,.95,.05,.06,.08)
+            u:drawRect(mx-8,my,5,1,1,1,.92,.52);u:drawRect(mx+4,my,5,1,1,1,.92,.52)
+            u:drawRect(mx,my-8,1,5,1,1,.92,.52);u:drawRect(mx,my+4,1,5,1,1,.92,.52)
+            local ix,iy=math.max(2,math.min(u.width-20,math.floor(mx+4))),math.max(2,math.min(u.height-20,math.floor(my-20)))
+            u:drawRect(ix-2,iy-2,20,20,.88,.08,.1,.14)
+            if u.drawRectBorder then u:drawRectBorder(ix-2,iy-2,20,20,.95,.96,.72,.22) end
+            if not Assets.drawIcon(u,"eyedropper",ix,iy,16,{r=1,g=.88,b=.42,a=1}) then
+                u:drawRect(ix+3,iy+11,4,4,1,1,.88,.42)
+                u:drawRect(ix+7,iy+5,5,5,1,1,.88,.42)
+            end
+            if s.stylePickHover and UIFont and (u.drawTextZoomed or u.drawText) then
+                local item=s.stylePickHover
+                local ink=Renderer.styleInk(item.style or {},item.kind=="text" or item.kind=="note" or item.kind=="icon")
+                local font=UIFont.Small
+                local tag=item.kind=="icon" and (item.symbolId or "icon") or (item.text and item.text:gsub("%c"," "):sub(1,14) or item.kind)
+                local tw=Layout.measureTextWidth(font,tag)
+                local th=Layout.getFontHeight(font)
+                local bw,bh=tw+30,math.max(22,th+6)
+                local bx=math.max(6,math.min(u.width-bw-6,math.floor(mx+14)))
+                local by=math.max(6,math.min(u.height-bh-6,math.floor(my+14)))
+                u:drawRect(bx,by,bw,bh,.92,.08,.1,.14)
+                if u.drawRectBorder then u:drawRectBorder(bx,by,bw,bh,.85,.2,.85,1) end
+                u:drawRect(bx+6,by+math.floor((bh-12)/2),12,12,ink.a or 1,ink.r or 1,ink.g or 1,ink.b or 1)
+                if u.drawRectBorder then u:drawRectBorder(bx+5,by+math.floor((bh-12)/2)-1,14,14,.9,1,1,1) end
+                if u.drawTextZoomed then u:drawTextZoomed(tag,bx+24,by+math.floor((bh-th)/2),1,.95,.96,.98,1,font)
+                else u:drawText(tag,bx+24,by+math.floor((bh-th)/2),.95,.96,.98,1,font) end
+            end
+        end
     end
-    if not Gestures.active(s) and not (Props.mapActive and Props.mapActive(u)) then capture(s,false) end
+    if not s.leftPan and not Gestures.active(s) and not (Props.mapActive and Props.mapActive(u)) then capture(s,false) end
     return true
 end
 return Runtime

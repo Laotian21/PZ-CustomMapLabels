@@ -7225,7 +7225,7 @@ runTest("35. Selection island: adaptive icons, fallback, visibility, registered 
         end
     end
     bounds()
-assertEq(#tb.buttons,CustomMapLabels and CustomMapLabels.openCanvasShare and 13 or 9,"includes source chips, canvas outline, and native import")
+assertEq(#tb.buttons,CustomMapLabels and CustomMapLabels.openCanvasShare and 12 or 8,"includes source chips and native import")
     assertTrue(tb.rectBtn.activeTool and tb.rectBtn.title=="","rect icon selected")
     assertEq(tb.penBtn.title,"Pen","missing icon uses text")
     tb.rectBtn:render()
@@ -7282,7 +7282,7 @@ assertEq(#tb.buttons,CustomMapLabels and CustomMapLabels.openCanvasShare and 13 
     assertFalse(SelectionTool.registerToolSlot("test",{mode="selection",key="test",action=action}))
     assertTrue(SelectionTool.start(ui))
     tb=ui._cmlSelectionSession.toolbar
-    assertEq(#tb.buttons,(CustomMapLabels and CustomMapLabels.openCanvasShare) and 14 or 10,"only registered available commands")
+    assertEq(#tb.buttons,(CustomMapLabels and CustomMapLabels.openCanvasShare) and 13 or 9,"only registered available commands")
     assertTrue(tb.toolSlots.test~=nil and not tb.toolSlots.off and not tb.toolSlots.board)
     tb.toolSlots.test.onclick(tb)
     tb:syncButtons()

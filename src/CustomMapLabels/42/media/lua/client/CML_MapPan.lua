@@ -3,6 +3,8 @@
 local Pan={}
 local function finite(n) return type(n)=="number" and math.abs(n)<math.huge end
 local function begin(api,x,y)
+    if not api or not api.getCenterWorldX or not api.getCenterWorldY or not api.getZoomF
+        or not api.centerOn or not api.uiToWorldX or not api.uiToWorldY then return nil end
     local cx,cy,z=api:getCenterWorldX(),api:getCenterWorldY(),api:getZoomF()
     local wx,wy=api:uiToWorldX(x,y),api:uiToWorldY(x,y)
     if finite(cx) and finite(cy) and finite(z) and finite(wx) and finite(wy) then
@@ -10,6 +12,7 @@ local function begin(api,x,y)
     end
 end
 local function move(api,pan,x,y)
+    if not api or not pan then return false end
     local wx=api:uiToWorldX(x,y,pan.zoom,pan.cx,pan.cy)
     local wy=api:uiToWorldY(x,y,pan.zoom,pan.cx,pan.cy)
     if not finite(wx) or not finite(wy) then return false end
@@ -17,6 +20,20 @@ local function move(api,pan,x,y)
     if not finite(cx) or not finite(cy) or api:centerOn(cx,cy)==false then return false end
     pan.x,pan.y=x,y
     return true
+end
+function Pan.begin(api,x,y)
+    local ok,pan=pcall(begin,api,x,y)
+    return ok and pan or nil
+end
+function Pan.move(api,pan,x,y)
+    local ok,moved=pcall(move,api,pan,x,y)
+    return ok and moved==true
+end
+function Pan.step(api,dx,dy)
+    if not api or not finite(dx) or not finite(dy) or (dx==0 and dy==0) then return false end
+    local pan=Pan.begin(api,0,0)
+    if not pan then return false end
+    return Pan.move(api,pan,-dx,-dy)
 end
 
 -- A gesture belongs to the tool that saw the press. When ownership

@@ -20,6 +20,7 @@ local PackExporter = require("CML_PackExporter")
 local SelectionTool = require("CML_SelectionTool")
 local Areas = require("CML_CoverageAreas")
 local PackEditor = require("CML_PackEditor")
+local PackSession = require("CML_PackSession")
 local PackDraft = require("CML_PackDraft")
 local UnifiedMarkersUI = require("CML_UnifiedMarkersUI")
 local CanvasRuntime = require("CML_CanvasRuntime")
@@ -86,6 +87,9 @@ local function enterCanvas(ui,open,arg)
         end
         if symbols and symbols.currentTool then
             if symbols.setCurrentTool then symbols:setCurrentTool(nil) else symbols.currentTool=nil end
+        end
+        if symbols and symbols._cmlAdvancedCanvasEntry and symbols._cmlAdvancedCanvasEntry.setVisible then
+            symbols._cmlAdvancedCanvasEntry:setVisible(false)
         end
     end
     return ok,err
@@ -578,96 +582,109 @@ function Bootstrap.getHistoricalDuplicateStats(mapUI,packId)
     return #list,list
 end
 
--- Keep the CML entry inside the vanilla symbol panel. B42 lays out the native
--- controls as direct children of ISWorldMapSymbols, so the extension must use
--- the same parent and the same button metrics. This makes the entry follow
--- panel visibility, movement and resize without a second floating HUD.
+-- Embed a native-styled "Map Canvas" button directly inside ISWorldMapSymbols
+-- immediately above addNoteBtn (below the symbol grid tab panel). Prefer
+-- gently trimming spare empty rows at the bottom of panel.panel so total panel
+-- height and lower mod controls (sketch/slider mods) never move or overflow;
+-- fall back to shifting lower buttons only if a mega symbol pack fills all rows.
 local function ensureVanillaCanvasEntry(mapUI)
     local panel=mapUI and mapUI.symbolsUI
     if not panel or not ISButton or not panel.addChild then return end
-    if not panel.removeBtn then
+    local anchorBtn=panel.addNoteBtn or panel.removeBtn
+    if not anchorBtn then
         if not panel._cmlVanillaEntryDiagnostic then
             panel._cmlVanillaEntryDiagnostic=true
-            panel._cmlVanillaEntryDiagnosticReason="removeBtn_unavailable"
+            panel._cmlVanillaEntryDiagnosticReason="addNoteBtn_unavailable"
         end
         return
     end
-    local spacing=UI_BORDER_SPACING or 4
-    local remove=panel.removeBtn
-    local function visible(child)
-        if not child or child==panel._cmlAdvancedCanvasEntry then return false end
-        if type(child.x)~="number" or type(child.y)~="number"
-            or type(child.width)~="number" or type(child.height)~="number" then return false end
-        if child.isVisible then
-            local ok,value=pcall(function() return child:isVisible() end)
-            if ok and value==false then return false end
-        elseif child.visible==false then
-            return false
-        end
-        return true
-    end
-    local function bottom(child)
-        if child.getBottom then
-            local ok,value=pcall(function() return child:getBottom() end)
-            if ok and type(value)=="number" then return value end
-        end
-        return child.y+child.height
-    end
-    local function layoutBottom()
-        local maxBottom=bottom(remove)
-        for _,child in pairs(panel.children or {}) do
-            if visible(child) then
-                local childBottom=bottom(child)
-                if childBottom>maxBottom then maxBottom=childBottom end
-            end
-        end
-        return maxBottom
-    end
+    local spacing=UI_BORDER_SPACING or 6
     local b=panel._cmlAdvancedCanvasEntry
     if not b then
-        local innerWidth=(panel.width or 160)-spacing*2-2
-        local width=remove.width or innerWidth
-        local height=remove.height or 24
-        local x=remove.x or (UI_BORDER_SPACING or 4)+1
-        local y=layoutBottom()+spacing
-        b=ISButton:new(x,y,width,height,getText("UI_CML_BoardBar_canvasAdvanced"),panel,function()
+        local bx=anchorBtn.x or (spacing+1)
+        local bw=anchorBtn.width or math.max(40,(panel.width or 180)-spacing*2-2)
+        local bh=anchorBtn.height or 24
+        b=ISButton:new(bx,math.max(0,(anchorBtn.y or 0)-bh-2),bw,bh,getText("UI_CML_BoardBar_canvasAdvanced"),panel,function()
             if CML.isCanvasEditing(mapUI) then return true end
             if panel.setCurrentTool then pcall(function() panel:setCurrentTool(nil) end) else panel.currentTool=nil end
-            if CML.openCanvas then CML.openCanvas(mapUI) end
+            local wasVisible=not panel.isVisible or panel:isVisible()
+            if CML.openCanvas and CML.openCanvas(mapUI) and panel.setVisible then
+                mapUI._cmlRestoreSymbolsOnCanvasClose=wasVisible
+                panel:setVisible(false)
+            end
             return true
         end)
         b:initialise()
-        -- Match the native button skin. Keep the assignments guarded because
-        -- B42 themes may omit one of these optional fields.
-        for _,key in ipairs({"backgroundColor","backgroundColorMouseOver","backgroundColorPressed","borderColor","textColor","font","enable","tooltip"}) do
-            if remove[key] ~= nil then b[key]=remove[key] end
+        for _,key in ipairs({"backgroundColor","backgroundColorMouseOver","backgroundColorPressed","textColor","font","enable"}) do
+            local v=anchorBtn[key]
+            if type(v)=="table" then b[key]={r=v.r,g=v.g,b=v.b,a=v.a}
+            elseif v~=nil then b[key]=v end
         end
+        b.borderColor={r=0.45,g=0.45,b=0.45,a=0.85}
         b.internal="CML_CANVAS"
         panel:addChild(b)
         panel._cmlAdvancedCanvasEntry=b
         mapUI._cmlAdvancedCanvasEntry=b
-        if panel.insertNewLineOfButtons and not panel._cmlAdvancedCanvasJoypadAdded then
-            pcall(function() panel:insertNewLineOfButtons(b) end)
-            panel._cmlAdvancedCanvasJoypadAdded=true
+    end
+    local bx=anchorBtn.x or (spacing+1)
+    local bw=anchorBtn.width or math.max(40,(panel.width or 180)-spacing*2-2)
+    local bh=anchorBtn.height or 24
+    local editBtn=panel.editNoteBtn
+    local compact=editBtn and editBtn.y and anchorBtn.y and ((editBtn.y-(anchorBtn.y+bh))<=4)
+    local gapY=compact and 2 or 6
+    local targetY=(anchorBtn.y or 0)-bh-gapY
+    local tabPanel=panel.panel
+    if tabPanel and tabPanel.y and tabPanel.height then
+        local tabBottom=tabPanel.y+tabPanel.height
+        local wantTabBottom=targetY-gapY
+        if tabBottom>wantTabBottom then
+            local tabHeaderH=tabPanel.tabHeight or (bh+2)
+            local maxSymBottom=0
+            if type(panel.buttonList)=="table" then
+                for _,symBtn in ipairs(panel.buttonList) do
+                    if symBtn and symBtn.y and symBtn.height then
+                        local sb=symBtn.y+symBtn.height
+                        if sb>maxSymBottom then maxSymBottom=sb end
+                    end
+                end
+            end
+            local minTabH=math.max(120,tabHeaderH+maxSymBottom+10)
+            local desiredTabH=wantTabBottom-tabPanel.y
+            if desiredTabH>=minTabH then
+                if tabPanel.setHeight then tabPanel:setHeight(desiredTabH) else tabPanel.height=desiredTabH end
+                if type(tabPanel.viewList)=="table" then
+                    local viewH=math.max(40,desiredTabH-tabHeaderH)
+                    for _,entry in ipairs(tabPanel.viewList) do
+                        local view=entry and entry.view
+                        if view then
+                            if view.setHeight then view:setHeight(viewH) else view.height=viewH end
+                        end
+                    end
+                end
+            else
+                -- Symbol tabs are packed full: keep tabPanel intact and shift lower controls cleanly.
+                local by=tabBottom+gapY
+                local shift=(by+bh+gapY)-(anchorBtn.y or 0)
+                if shift>0 then
+                    local anchorY=anchorBtn.y or 0
+                    if type(panel.children)=="table" then
+                        for _,ch in pairs(panel.children) do
+                            if ch and ch~=b and ch~=tabPanel and type(ch.y)=="number" and ch.y>=anchorY then
+                                if ch.setY then ch:setY(ch.y+shift) else ch.y=ch.y+shift end
+                            end
+                        end
+                    end
+                    local newH=(panel.height or 0)+shift
+                    if panel.setHeight then panel:setHeight(newH) else panel.height=newH end
+                    targetY=by
+                end
+            end
         end
     end
-    -- Re-anchor if the native panel rebuilt or changed its metrics.
-    local innerWidth=(panel.width or 160)-spacing*2-2
-    local x=remove.x or spacing+1
-    local width=remove.width or innerWidth
-    if type(remove.width)=="number" and type(panel.width)=="number" and remove.width<panel.width*.6 then
-        x=spacing+1
-        width=innerWidth
-    end
-    local y=layoutBottom()+spacing
-    if b.setX then b:setX(x) else b.x=x end
-    if b.setY then b:setY(y) else b.y=y end
-    if b.setWidth then b:setWidth(width) else b.width=width end
-    if b.setHeight and remove.height then b:setHeight(remove.height) else b.height=remove.height or b.height end
-    if panel.setHeight then
-        local current=tonumber(panel.height) or 0
-        panel:setHeight(math.max(current,bottom(b)+spacing+1))
-    end
+    if b.setX then b:setX(bx) else b.x=bx end
+    if b.setY then b:setY(targetY) else b.y=targetY end
+    if b.setWidth then b:setWidth(bw) else b.width=bw end
+    if b.setHeight then b:setHeight(bh) else b.height=bh end
     if b.setTitle then b:setTitle(getText("UI_CML_BoardBar_canvasAdvanced")) end
     local toolbar=mapUI._cmlCanvasToolbar
     local busy=toolbar and (not toolbar.isVisible or toolbar:isVisible())
@@ -720,6 +737,7 @@ function Bootstrap.installHooks()
                 ensureVanillaCanvasEntry(self)
                 PackManagerUI.renderQuickPins(self)
                 PackEditor.renderOverlay(self)
+                PackSession.renderOverlay(self)
                 SelectionTool.render(self)
                 StyleEditor.overlay(self)
                 if not Visibility.editorPaused(self,self._cmlDesk) then Desk.overlay(self) end
@@ -800,7 +818,7 @@ function Bootstrap.installHooks()
     if type(ISWorldMap.onMouseWheel) == "function" then
         local origOnMouseWheel = ISWorldMap.onMouseWheel
         function ISWorldMap:onMouseWheel(del, ...)
-            if isInGameSession() and CanvasRuntime.wheel(self) then return true end
+            if isInGameSession() and CanvasRuntime.wheel(self, del) then return true end
             local desk=self._cmlDesk
             if desk and not Visibility.editorPaused(self,desk) then
                 if desk.guideDrag or desk.drag or desk.middlePan or (desk.isMouseOver and desk:isMouseOver()) then return true end

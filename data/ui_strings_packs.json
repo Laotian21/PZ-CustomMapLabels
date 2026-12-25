@@ -5340,8 +5340,8 @@
     "cn": "文字装饰使用画板 V4，接收端需要 P3.23c 或更新版本。"
   },
   "UI_CML_BoardBar_saveTemplate": {
-    "en": "+ Save current text style",
-    "cn": "+ 另存当前文字样式"
+    "en": "+ Save current style",
+    "cn": "+ 另存当前样式"
   },
   "UI_CML_CanvasStyles_Named": {
     "en": "Named presets",
@@ -5380,8 +5380,8 @@
     "cn": "已删除本机预设"
   },
   "UI_CML_CanvasStyles_ApplyHere": {
-    "en": "Apply to current text",
-    "cn": "套用到当前文字"
+    "en": "Apply to Current",
+    "cn": "套用到当前对象"
   },
   "UI_CML_CanvasStyles_NameHint": {
     "en": "Name the current style to save it across local games.",
@@ -5536,8 +5536,8 @@
     "cn": "分类"
   },
   "UI_CML_BoardBar_canvasAdvanced": {
-    "en": "CML advanced canvas",
-    "cn": "切换到 CML 高级画板"
+    "en": "Map Canvas",
+    "cn": "地图画板"
   },
   "UI_CML_IconCatalog_Close": {
     "en": "Close",
@@ -9716,7 +9716,103 @@
     "cn": "还原原版标记"
   },
   "UI_CML_Sel_ImportNative": {
-    "en": "Import native markers to canvas",
-    "cn": "导入原版标记到画板"
+    "en": "Import native",
+    "cn": "导入原版标记"
+  },
+  "UI_CML_Canvas_IconCancelled": {
+    "en": "Icon placement cancelled",
+    "cn": "已取消图标放置"
+  },
+  "UI_CML_CanvasProps_Flip": {
+    "en": "Flip",
+    "cn": "翻转"
+  },
+  "UI_CML_CanvasProps_FlipX": {
+    "en": "Flip H",
+    "cn": "水平翻转"
+  },
+  "UI_CML_CanvasProps_FlipY": {
+    "en": "Flip V",
+    "cn": "垂直翻转"
+  },
+  "UI_CML_CanvasStyles_BuiltinBadge": {
+    "en": "Built-in",
+    "cn": "内置"
+  },
+  "UI_CML_CanvasStyles_BuiltinSticker": {
+    "en": "Sticker White Outline",
+    "cn": "手账贴纸白边"
+  },
+  "UI_CML_CanvasStyles_BuiltinClean": {
+    "en": "Clean Original",
+    "cn": "清透原色"
+  },
+  "UI_CML_CanvasStyles_FxStroke": {
+    "en": "Outline ",
+    "cn": "描边"
+  },
+  "UI_CML_CanvasStyles_FxShadow": {
+    "en": "Shadow",
+    "cn": "阴影"
+  },
+  "UI_CML_CanvasStyles_FxGlow": {
+    "en": "Glow",
+    "cn": "柔光"
+  },
+  "UI_CML_CanvasStyles_FxCard": {
+    "en": "Card",
+    "cn": "底板"
+  },
+  "UI_CML_CanvasStyles_FxFlip": {
+    "en": "Flip",
+    "cn": "翻转"
+  },
+  "UI_CML_CanvasProps_IconShadow": {
+    "en": "Shadow",
+    "cn": "阴影"
+  },
+  "UI_CML_CanvasProps_IconGlow": {
+    "en": "Glow",
+    "cn": "柔光"
+  },
+  "UI_CML_Edit_Btn_DiscardExit": {
+    "en": "Discard & Exit",
+    "cn": "放弃修改退出"
+  },
+  "UI_CML_Edit_Btn_ConfirmDiscardExit": {
+    "en": "Confirm Discard?",
+    "cn": "确认放弃修改？"
+  },
+  "UI_CML_Edit_DiscardExitHint": {
+    "en": "Click 'Confirm Discard?' again to discard all unsaved changes and exit editing.",
+    "cn": "再次点击“确认放弃修改？”将丢弃本次全部未保存修改并退出编辑。"
+  },
+  "UI_CML_BoardBar_discardPack": {
+    "en": "Discard & exit edit",
+    "cn": "放弃修改并退出"
+  },
+  "UI_CML_BoardBar_discardPackWarning": {
+    "en": "Discard all unsaved edits to this label pack region and exit editing?",
+    "cn": "确定放弃本次对标签包区域的全部未保存修改并退出编辑吗？"
+  },
+  "UI_CML_BoardBar_confirmDiscardPack": {
+    "en": "Discard & Exit",
+    "cn": "确认放弃退出"
+  },
+  "UI_CML_Pack_EditBoundsTag": {
+    "en": "Editing region: %1",
+    "cn": "编辑区域：%1"
+  },
+  "UI_CML_BoardBar_clearTemplate": {
+    "en": "Clear template (default)",
+    "cn": "清除当前模板（恢复默认）"
+  },
+  "UI_CML_BoardBar_skipDeleteConfirm": {
+    "en": "Don't ask again this session",
+    "cn": "本次游玩期间不再提示"
+  },
+  "UI_CML_IconCatalog_PageInfo": {
+    "en": "Page %1/%2",
+    "cn": "第 %1/%2 页"
   }
 }

@@ -2,7 +2,66 @@
 local Json=require("CML_Json")
 local Model=require("CML_CanvasModel")
 local Layout=require("CML_TextLayout")
+local translate=require("CML_GlyphFallback").translate
 local P={LIMIT=24,MAX_CHARS=24*128*1024+16384}
+local builtinDefs={
+    {
+        id="builtin_icon_sticker",
+        nameKey="UI_CML_CanvasStyles_BuiltinSticker",
+        sample={
+            kind="icon",
+            style={
+                ink={r=1,g=1,b=1,a=1},
+                stroke=2,
+                halo={r=1,g=1,b=1,a=1},
+                shadow={color={r=0,g=0,b=0,a=1},strength=.18},
+                tintMode="auto",
+                opacity=1
+            }
+        }
+    },
+    {
+        id="builtin_icon_clean",
+        nameKey="UI_CML_CanvasStyles_BuiltinClean",
+        sample={
+            kind="icon",
+            style={
+                ink={r=1,g=1,b=1,a=1},
+                stroke=0,
+                tintMode="auto",
+                opacity=1
+            }
+        }
+    }
+}
+local function hydrateBuiltin(def)
+    return {
+        id=def.id,
+        name=translate(def.nameKey),
+        builtin=true,
+        sample=Model.clone(def.sample)
+    }
+end
+function P.builtins(kind)
+    local out={}
+    for _,def in ipairs(builtinDefs) do
+        if not kind or def.sample.kind==kind then
+            out[#out+1]=hydrateBuiltin(def)
+        end
+    end
+    return out
+end
+function P.findBuiltin(id)
+    if type(id)~="string" then return nil end
+    for _,def in ipairs(builtinDefs) do
+        if def.id==id then return hydrateBuiltin(def) end
+    end
+end
+function P.findAny(t,id)
+    local found,idx=P.find(t,id)
+    if found then return found,idx end
+    return P.findBuiltin(id),nil
+end
 local function nameOf(v)
     if type(v)~="string" or #v>192 or v:find("%c") then return nil end
     local name=v:match("^%s*(.-)%s*$")
